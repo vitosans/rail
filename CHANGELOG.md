@@ -6,6 +6,21 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Microsoft 365 actions can recover from stale local copies.** When Outlook reports that a
+  message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
+  message keeps its cached body. A complete listing can clear a missing copy that was still
+  appearing in search or receiving the thread's star action.
+
+### Upgrading
+
+- Microsoft 365 accounts with `history_days = 0` reread their folders once on the first
+  sync from an older bookmark. Accounts with a history window reuse their existing links.
+  An older build that can open the profile but only understands the previous bookmark format
+  rereads the synced folders after a downgrade. If that build saves an older bookmark,
+  returning to this version triggers another folder read for all-history accounts.
+
 ## [0.11.0] - 2026-11-28
 
 Pixel pictures in Zellij inside Kitty (#212), a Nix flake (#193) and an AUR package in the

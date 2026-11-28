@@ -50,6 +50,25 @@ pub(crate) fn address_text<'a>(mailboxes: impl IntoIterator<Item = &'a Mailbox>)
 }
 
 impl Store {
+    /// Whether a sweep at this point could delete mail. The final page's pending upserts
+    /// may still account for some of these rows.
+    pub(crate) fn has_sweep_candidates(
+        &self,
+        account: i64,
+        sweep: Sweep,
+    ) -> Result<bool, StoreError> {
+        let query = format!(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE {})",
+            sweep_condition()
+        );
+        let start = sweep.window_start_ms.unwrap_or(i64::MIN);
+        Ok(self
+            .conn
+            .query_row(&query, params![account, sweep.started_at, start], |r| {
+                r.get(0)
+            })?)
+    }
+
     /// Apply `batch` in one `IMMEDIATE` transaction, recomputing rollups for the threads it
     /// touched. Any failure rolls all of it back.
     pub fn apply(&mut self, batch: &Batch, now: i64) -> Result<BatchOutcome, StoreError> {
@@ -59,8 +78,11 @@ impl Store {
         let account = batch.account_id;
         let mut touched = BTreeSet::new();
         let mut outcome = BatchOutcome::default();
+        if let Some(start) = batch.begin_delta_inventory {
+            begin_delta_inventory(&tx, account, start)?;
+        }
         if let Some(folders) = &batch.folders {
-            replace_folders(&tx, account, folders)?;
+            store_folders(&tx, account, folders, batch.partial_folders)?;
         }
         for envelope in &batch.upserts {
             upsert(&tx, account, envelope, batch.origin, now, &mut touched)?;
@@ -70,8 +92,7 @@ impl Store {
             relabel(&tx, account, change, &mut touched)?;
         }
         outcome.deleted = delete(&tx, account, &batch.deletes, &mut touched)?;
-        // What the server said about these threads settles their failed actions (a body
-        // fetched for the reader, a sweep or a prune does not).
+        // Fresh server state settles the threads' failed actions.
         outcome.failed_cleared = super::outbox::clear_failed(&tx, account, &touched)?;
         for (id, body) in &batch.bodies {
             store_body(&tx, account, id, body, now, &mut touched)?;
@@ -110,10 +131,22 @@ fn incoming_snoozes(tx: &Transaction, batch: &Batch, now: i64) -> Result<usize, 
     super::snoozes::incoming(tx, batch.account_id, &arrived, now)
 }
 
-fn replace_folders(
+/// A previous pass can share the new inventory's Unix second. Only fresh observations
+/// may count toward its sweep, even if the wall clock moved backwards.
+fn begin_delta_inventory(tx: &Transaction, account: i64, start: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE messages SET synced_at = NULL
+         WHERE account_id = ?1 AND origin = 'sync' AND synced_at >= ?2",
+        params![account, start],
+    )?;
+    Ok(())
+}
+
+fn store_folders(
     tx: &Transaction,
     account: i64,
     folders: &[RemoteFolder],
+    partial: bool,
 ) -> Result<(), StoreError> {
     for folder in folders {
         tx.execute(
@@ -130,6 +163,9 @@ fn replace_folders(
              WHERE account_id = ?1 AND remote_id = ?2",
             params![account, folder.remote_id, folder.parent],
         )?;
+    }
+    if partial {
+        return Ok(());
     }
     let keep: HashSet<&str> = folders.iter().map(|f| f.remote_id.as_str()).collect();
     let mut stmt = tx.prepare("SELECT id, remote_id FROM folders WHERE account_id = ?1")?;
@@ -405,6 +441,13 @@ fn delete_where(
     Ok(tx.execute(&format!("DELETE FROM messages WHERE {condition}"), args)?)
 }
 
+fn sweep_condition() -> String {
+    format!(
+        "account_id = ?1 AND origin = 'sync' AND (synced_at IS NULL OR synced_at < ?2)
+         AND internal_date >= ?3 AND {NOT_SNOOZED}"
+    )
+}
+
 fn sweep_unseen(
     tx: &Transaction,
     account: i64,
@@ -414,10 +457,7 @@ fn sweep_unseen(
     let start = sweep.window_start_ms.unwrap_or(i64::MIN);
     delete_where(
         tx,
-        &format!(
-            "account_id = ?1 AND origin = 'sync' AND (synced_at IS NULL OR synced_at < ?2)
-             AND internal_date >= ?3 AND {NOT_SNOOZED}"
-        ),
+        &sweep_condition(),
         &[&account, &sweep.started_at, &start],
         touched,
     )

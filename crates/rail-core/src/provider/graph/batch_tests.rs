@@ -1,5 +1,5 @@
 //! A throttled batch item: how long it waits (its `Retry-After`, capped at
-//! `MAX_ITEM_RETRY_AFTER`, a second without one), and the wait itself under a paused clock.
+//! `MAX_ITEM_RETRY_AFTER`, a second without one), and how a resend's answer is classified.
 
 use std::time::Duration;
 
@@ -8,9 +8,10 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::batch::{ITEM_RETRY_DEFAULT, item_wait};
+use super::errors::{CONSENT_MESSAGE, MAILBOX_MESSAGE, MESSAGE_REFUSED};
 use super::fixtures::{Graph, ROOT, api_untimed};
 use super::{GraphProvider, MAX_ITEM_RETRY_AFTER};
-use crate::provider::{Change, FolderKind, Provider, TargetMessage, ThreadTarget};
+use crate::provider::{Change, EnvelopePage, FolderKind, Provider, TargetMessage, ThreadTarget};
 
 fn headers(value: Value) -> serde_json::Map<String, Value> {
     value.as_object().cloned().unwrap_or_default()
@@ -109,6 +110,62 @@ async fn a_throttled_item_refused_on_its_resend_is_skipped_and_the_others_stand(
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_refused_retry_of_the_only_message_reports_the_item_error_and_graph_detail() {
+    let g = Graph::start().await;
+    g.batch.throttle_with("PATCH", "/me/messages/m1", None);
+    Mock::given(method("PATCH"))
+        .and(path(format!("{ROOT}/me/messages/m1")))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_body_json(json!({"error": {"code": "ErrorAccessDenied", "message": "no"}})),
+        )
+        .expect(1)
+        .mount(&g.server)
+        .await;
+    let provider = GraphProvider::new(api_untimed(&g.base()));
+    let error = provider
+        .apply(&[inbox(&["m1"])], &Change::Read { on: true })
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), MESSAGE_REFUSED);
+    assert_eq!(error.detail(), Some("ErrorAccessDenied: no"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_read_and_its_resend_classify_the_same_graph_answer() {
+    let g = Graph::start().await;
+    let provider = GraphProvider::new(api_untimed(&g.base()));
+    for (status, code, message) in [
+        (403, "ErrorAccessDenied", Some(MESSAGE_REFUSED)),
+        (403, "ConsentRequired", Some(CONSENT_MESSAGE)),
+        (404, "MailboxNotEnabledForRESTAPI", Some(MAILBOX_MESSAGE)),
+        (404, "ErrorItemNotFound", None),
+    ] {
+        let id = [code.to_string()];
+        let item = format!("/me/messages/{code}");
+        let body = json!({"error": {"code": code, "message": "reason"}});
+        g.batch.answer("GET", &item, status, body.clone());
+        let inline = provider.envelopes(&id).await;
+        g.batch.throttle_with("GET", &item, None);
+        Mock::given(method("GET"))
+            .and(path(format!("{ROOT}{item}")))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .expect(1)
+            .mount(&g.server)
+            .await;
+        assert_eq!(provider.envelopes(&id).await, inline, "{code}");
+        match message {
+            Some(expected) => {
+                let error = inline.unwrap_err();
+                assert_eq!(error.to_string(), expected, "{code}");
+                assert_eq!(error.detail(), Some(format!("{code}: reason").as_str()));
+            }
+            None => assert_eq!(inline.unwrap(), EnvelopePage::default(), "{code}"),
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn throttled_items_of_a_chunk_wait_once_for_the_longest_capped_retry_after() {
     let g = Graph::start().await;
     for (id, after) in [("m1", "5"), ("m2", "20"), ("m3", "60")] {
@@ -128,4 +185,44 @@ async fn throttled_items_of_a_chunk_wait_once_for_the_longest_capped_retry_after
         .await
         .unwrap();
     assert_eq!(started.elapsed(), MAX_ITEM_RETRY_AFTER);
+}
+
+#[tokio::test]
+async fn a_batch_must_answer_each_requested_id_exactly_once_before_any_resend() {
+    let g = Graph::start().await;
+    let cases: &[&[&str]] = &[
+        &["0", "1", "0"],
+        &["0", "1", "2"],
+        &["0", "0"],
+        &["0", "2"],
+        &["0"],
+    ];
+    for ids in cases {
+        g.server.reset().await;
+        let responses: Vec<_> = ids
+            .iter()
+            .map(|id| json!({"id": id, "status": 429, "headers": {"Retry-After": "0"}}))
+            .collect();
+        Mock::given(method("POST"))
+            .and(path(format!("{ROOT}/$batch")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"responses": responses})))
+            .expect(1)
+            .mount(&g.server)
+            .await;
+        let error = g
+            .provider()
+            .envelopes(&["m1".into(), "m2".into()])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Microsoft 365's batch answer was unreadable",
+            "{ids:?}"
+        );
+        assert_eq!(
+            g.server.received_requests().await.unwrap().len(),
+            1,
+            "{ids:?}"
+        );
+    }
 }

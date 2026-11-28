@@ -4,6 +4,8 @@
 //! starts every folder over with the new filter; a load that leaves a folder unwalked (given
 //! up on, or in a skipped subtree) sweeps nothing.
 
+mod removals;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

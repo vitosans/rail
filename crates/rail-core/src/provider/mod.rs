@@ -39,6 +39,10 @@ pub use types::{
 pub trait Provider: Send + Sync {
     /// Every folder (Gmail: label) of the mailbox.
     async fn folders(&self) -> Result<Vec<RemoteFolder>, ProviderError>;
+    /// The sync folder listing and whether it can establish that a missing folder is gone.
+    async fn sync_folders(&self) -> Result<(Vec<RemoteFolder>, bool), ProviderError> {
+        Ok((self.folders().await?, true))
+    }
     /// The mailbox's current sync cursor and size, read before a backfill.
     async fn profile(&self) -> Result<Profile, ProviderError>;
     /// One page of the message ids inside `window`, in the provider's order (Gmail: roughly
@@ -63,11 +67,15 @@ pub trait Provider: Send + Sync {
     fn standing_error(&self) -> Option<ProviderError> {
         None
     }
-    /// False when `cursor`, the one a load caught up on, holds folders the load never walked
-    /// (Graph: a folder it gave up syncing, or one of a subtree its listing skipped): the load
-    /// then ends without its sweep, which would delete their mail. True by default.
+    /// Whether the completed load covered the mailbox well enough to sweep unseen mail.
+    /// Graph withholds a sweep for gaps in coverage or changes seen during confirmation.
     fn walked_everything(&self, _cursor: &SyncCursor) -> bool {
         true
+    }
+    /// A further delta to confirm a completed inventory before sweeping unseen local mail.
+    /// The engine follows it only when there are candidates, keeping the inventory's start.
+    fn confirm_sweep(&self, _at: &SyncCursor) -> Result<Option<SyncCursor>, ProviderError> {
+        Ok(None)
     }
     /// What changed since `cursor`. `ProviderError::CursorExpired` means a full resync.
     async fn changes(&self, cursor: &SyncCursor) -> Result<ChangeSet, ProviderError>;

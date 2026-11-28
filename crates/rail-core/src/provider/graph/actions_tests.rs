@@ -10,7 +10,7 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::MOVE_TARGET_GONE;
-use super::errors::CONSENT_MESSAGE;
+use super::errors::MESSAGE_REFUSED;
 use super::fixtures::{Graph, ROOT, folder};
 use crate::ops::{M365_LABELS, M365_NO_ARCHIVE};
 use crate::provider::http::IMMUTABLE_IDS;
@@ -269,7 +269,7 @@ async fn every_message_refused_fails_with_graphs_reason_for_the_first() {
         .apply(&[inbox(&["m1", "m2"], true)], &Change::Read { on: true })
         .await
         .unwrap_err();
-    assert_eq!(error.to_string(), CONSENT_MESSAGE);
+    assert_eq!(error.to_string(), MESSAGE_REFUSED);
     assert_eq!(error.detail(), Some("ErrorAccessDenied: no m1"));
 }
 

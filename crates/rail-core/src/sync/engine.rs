@@ -215,7 +215,7 @@ impl Engine {
     /// made snoozes due wakes the outbox worker, which puts them back.
     pub(super) async fn write(&self, mut batch: Batch) -> Result<BatchOutcome, SyncError> {
         batch.account_id = self.account_id;
-        batch.at = Some((self.clock)());
+        batch.at.get_or_insert_with(|| (self.clock)());
         let outcome = self.writer.write(batch).await?;
         if outcome.snoozes_due > 0 {
             self.outbox.notify_one();

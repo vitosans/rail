@@ -52,8 +52,7 @@ mod unsnooze_tests;
 #[cfg(test)]
 mod upload_tests;
 
-use std::collections::HashSet;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::http::ApiClient;
@@ -63,6 +62,7 @@ use super::{
     Window,
 };
 use crate::config::SyncSettings;
+use folders::FolderInventory;
 
 pub use actions::MOVE_TARGET_GONE;
 pub use attachment::REFERENCE_ATTACHMENT;
@@ -92,11 +92,8 @@ pub struct GraphProvider {
     api: ApiClient,
     /// The account's `history_days` (0: the whole mailbox): the cutoff of a new cursor.
     history_days: u32,
-    /// What the last folder listing found: the delta's folders and their order.
-    folders: Mutex<Vec<RemoteFolder>>,
-    /// The folders of `folders` whose parent's child listing answered not found in the last
-    /// listing: kept as known, not walked this pass.
-    skipped: Mutex<HashSet<RemoteId>>,
+    /// The last successful enumeration, including whether all in-scope folders were seen.
+    folders: Mutex<Option<FolderInventory>>,
     /// Folders whose delta links keep running over the cap, for the daemon's life.
     stuck: Mutex<stuck::Stuck>,
     /// The domain of the account's own address: the only one Exchange's stamp of internal
@@ -109,8 +106,7 @@ impl GraphProvider {
         Self {
             api,
             history_days: 0,
-            folders: Mutex::new(Vec::new()),
-            skipped: Mutex::new(HashSet::new()),
+            folders: Mutex::new(None),
             stuck: Mutex::new(stuck::Stuck::default()),
             own_domain: None,
         }
@@ -132,31 +128,29 @@ impl GraphProvider {
         self.stuck.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// List the folders, and remember them.
-    async fn listed_folders(&self) -> Result<Vec<RemoteFolder>, ProviderError> {
-        let listed = self.list_folders().await?;
-        *self.folders.lock().unwrap_or_else(PoisonError::into_inner) = listed.clone();
-        Ok(listed)
+    fn folder_cache(&self) -> MutexGuard<'_, Option<FolderInventory>> {
+        self.folders.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Folder rows and coverage from the same enumeration, even during a concurrent refresh.
+    async fn known_folder_inventory(&self) -> Result<FolderInventory, ProviderError> {
+        let cached = self.folder_cache().clone();
+        match cached {
+            Some(inventory) => Ok(inventory),
+            None => self.list_folders().await,
+        }
     }
 
     /// The folders the last listing found; listed now when none has run.
     pub(crate) async fn known_folders(&self) -> Result<Vec<RemoteFolder>, ProviderError> {
-        let cached = self
-            .folders
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if cached.is_empty() {
-            self.listed_folders().await
-        } else {
-            Ok(cached)
-        }
+        Ok(self.known_folder_inventory().await?.folders)
     }
 
     /// The id of the folder of `kind` the last listing found; `None` before any listing.
     pub(crate) fn known_folder(&self, kind: FolderKind) -> Option<RemoteId> {
-        let folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
-        folders
+        self.folder_cache()
+            .as_ref()?
+            .folders
             .iter()
             .find(|f| f.kind == kind)
             .map(|f| f.remote_id.clone())
@@ -164,8 +158,9 @@ impl GraphProvider {
 
     /// Whether the last listing found `folder` (true before any listing).
     pub(crate) fn syncs(&self, folder: &str) -> bool {
-        let folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
-        folders.is_empty() || folders.iter().any(|f| f.remote_id == folder)
+        self.folder_cache().as_ref().is_none_or(|inventory| {
+            inventory.folders.is_empty() || inventory.folders.iter().any(|f| f.remote_id == folder)
+        })
     }
 
     /// The receive-time cutoff of a new cursor, as the engine's window computes it.
@@ -192,7 +187,12 @@ pub(crate) fn graph_id(text: &str) -> bool {
 #[async_trait::async_trait]
 impl super::Provider for GraphProvider {
     async fn folders(&self) -> Result<Vec<RemoteFolder>, ProviderError> {
-        self.listed_folders().await
+        Ok(self.list_folders().await?.folders)
+    }
+
+    async fn sync_folders(&self) -> Result<(Vec<RemoteFolder>, bool), ProviderError> {
+        let inventory = self.list_folders().await?;
+        Ok((inventory.folders, inventory.complete))
     }
 
     async fn profile(&self) -> Result<Profile, ProviderError> {
@@ -220,6 +220,10 @@ impl super::Provider for GraphProvider {
     /// caught up with no link (set aside, given up on), or when it does not read.
     fn walked_everything(&self, cursor: &SyncCursor) -> bool {
         cursor::GraphCursor::decode(cursor).is_ok_and(|c| c.walked_all())
+    }
+
+    fn confirm_sweep(&self, cursor: &SyncCursor) -> Result<Option<SyncCursor>, ProviderError> {
+        cursor::GraphCursor::decode(cursor)?.confirmation()
     }
 
     async fn changes(&self, cursor: &SyncCursor) -> Result<ChangeSet, ProviderError> {
