@@ -233,7 +233,15 @@ fn picture(
         }
         return;
     }
-    let label = if inline.alt.is_empty() && matches!(inline.source, Source::Remote(_)) {
+    let label = if matches!(placing.states.get(&key), Some(Picture::Failed))
+        && matches!(inline.source, Source::Remote(_))
+    {
+        if inline.alt.is_empty() {
+            "[image unavailable]".to_string()
+        } else {
+            format!("[image unavailable: {}]", inline.alt)
+        }
+    } else if inline.alt.is_empty() && matches!(inline.source, Source::Remote(_)) {
         return;
     } else if inline.alt.is_empty() {
         "[image]".to_string()

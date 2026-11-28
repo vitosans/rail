@@ -198,7 +198,7 @@ Every command and flag is in [Commands](docs/commands.md).
 | Page | What it covers |
 |---|---|
 | [Account setup](docs/accounts.md) | The setup wizard, Gmail and Microsoft 365 app registration, admin consent, Microsoft 365 differences, organisation presets. |
-| [Reading mail](docs/reading.md) | The mail screen, the reader, pictures, links, attachments, filtering, saved searches, the palette, themes. |
+| [Reading mail](docs/reading.md) | The mail screen, trusting a sender's pictures, retrying downloads for an open thread, links, attachments, filtering, saved searches, the palette, themes. |
 | [Doing things to mail](docs/actions.md) | Archive, trash, star, labels, moving, selections, undo, snooze. |
 | [Writing mail](docs/writing.md) | The editor, the review, sending with undo, drafts, limits. |
 | [Keys](docs/keys.md) | Key names, `[keys]`, presets, editing keys in text fields, and every action with its default keys. |
