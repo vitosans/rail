@@ -89,6 +89,62 @@ pub fn open_jev_key_store(
     }
 }
 
+/// Fingerprint the lookup parameters without opening a keyring, reading a key, or invoking op.
+pub(crate) fn locator_fingerprint(
+    paths: &Paths,
+    setup: &SplitSetupRecord,
+    onepassword: Option<&crate::config::OnePasswordConfig>,
+) -> Option<String> {
+    use sha2::{Digest, Sha256};
+
+    let mut digest = Sha256::new();
+    let mut field = |bytes: &[u8]| {
+        digest.update((bytes.len() as u64).to_be_bytes());
+        digest.update(bytes);
+    };
+    field(setup.credential_backend.as_str().as_bytes());
+    field(setup.credential_ref.to_string().as_bytes());
+    match setup.credential_backend {
+        SecretsBackend::Keyring => field(KEYRING_SERVICE.as_bytes()),
+        SecretsBackend::File => {
+            let path = FileJevKeyStore::new(&paths.data_dir).path(&setup.credential_ref);
+            field(path.as_os_str().as_encoded_bytes());
+        }
+        SecretsBackend::OnePassword => {
+            let settings = onepassword?;
+            let cli = OpCli::from_config(Some(settings), &paths.runtime_dir);
+            let program = cli.checked_program()?;
+            field(settings.vault.as_bytes());
+            field(program.as_os_str().as_encoded_bytes());
+            if settings.op_path.is_none() {
+                field(
+                    std::env::var_os("PATH")
+                        .unwrap_or_default()
+                        .as_encoded_bytes(),
+                );
+            }
+            if let Some(account) = cli.account() {
+                field(b"--account");
+                field(account.as_bytes());
+            } else {
+                field(b"environment");
+                field(
+                    std::env::var_os("OP_ACCOUNT")
+                        .unwrap_or_default()
+                        .as_encoded_bytes(),
+                );
+            }
+        }
+    }
+    Some(
+        digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
+}
+
 trait KeyringAccess: Send + Sync {
     fn get(&self, service: &str, reference: &str) -> Result<Option<String>, keyring::Error>;
     fn put(&self, service: &str, reference: &str, key: &str) -> Result<(), keyring::Error>;
@@ -620,7 +676,6 @@ impl PendingJevKey {
             store,
             record: SplitSetupRecord {
                 setup_version: 1,
-                consent_version: crate::splits::hosted_consent::PAYLOAD_VERSION,
                 credential_backend,
                 credential_ref: reference,
             },

@@ -11,7 +11,7 @@ pub fn runtime(conn: &Connection) -> StoreResult<RuntimeState> {
     let row = conn
         .query_row(
             "SELECT config_revision,generation,view_revision,next_rule_revision,
-        enabled,ready,model,daily_request_limit FROM split_runtime WHERE singleton=1",
+        enabled,ready,daily_request_limit FROM split_runtime WHERE singleton=1",
             [],
             |row| {
                 Ok((
@@ -21,8 +21,7 @@ pub fn runtime(conn: &Connection) -> StoreResult<RuntimeState> {
                     row.get::<_, i64>(3)?,
                     row.get::<_, bool>(4)?,
                     row.get::<_, bool>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, u32>(7)?,
+                    row.get::<_, u32>(6)?,
                 ))
             },
         )
@@ -38,8 +37,7 @@ pub fn runtime(conn: &Connection) -> StoreResult<RuntimeState> {
         rules_revision: RulesRevision(row.3 - 1),
         enabled: row.4,
         ready: row.5,
-        model: row.6,
-        daily_request_limit: row.7,
+        daily_request_limit: row.6,
     })
 }
 
@@ -138,11 +136,9 @@ pub(super) fn next_rule_revision(conn: &Connection) -> StoreResult<i64> {
 }
 
 pub(super) fn consented(conn: &Connection, account_id: i64) -> StoreResult<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM split_accounts WHERE account_id=?1)",
-        [account_id],
-        |row| row.get(0),
-    )?)
+    let current = super::consent::current_sql("a");
+    let sql = format!("SELECT 1 FROM split_accounts a WHERE account_id=?1 AND {current}");
+    Ok(conn.prepare_cached(&sql)?.exists([account_id])?)
 }
 
 pub(super) fn current_input(

@@ -68,7 +68,7 @@ impl Actor {
         if pending.is_empty() {
             return Ok(true);
         }
-        let request = match evaluation_request(&input.canonical, &pending, &snapshot.model) {
+        let request = match evaluation_request(&input.canonical, &pending) {
             Ok(request) => request,
             Err(_) => {
                 self.preparation_failed(
@@ -177,15 +177,35 @@ impl Actor {
         self.start(claim).await
     }
 
+    async fn dispatch_current(
+        &mut self,
+        lease: crate::splits::LeaseToken,
+    ) -> Result<bool, OpError> {
+        let now = self.clock.now();
+        let Some(snapshot) = &self.snapshot else {
+            return Ok(false);
+        };
+        let Some(account) = snapshot
+            .active_accounts
+            .iter()
+            .find(|a| a.account_id == lease.thread.account_id)
+        else {
+            return Ok(false);
+        };
+        let address = account.address.clone();
+        let revision = snapshot.revision.clone();
+        let evaluator = self.evaluator.clone();
+        read(self.db.clone(), move |conn| {
+            Ok(repository::lease_is_current(conn, &lease, now)?
+                && evaluator.allows_dispatch(&revision, &address)?)
+        })
+        .await
+    }
+
     async fn start(&mut self, claim: ClaimedEvaluation) -> Result<bool, OpError> {
         #[cfg(test)]
         self.admission.wait().await;
-        let lease = claim.lease.clone();
-        let now = self.clock.now();
-        let current = read(self.db.clone(), move |conn| {
-            repository::lease_is_current(conn, &lease, now)
-        })
-        .await?;
+        let current = self.dispatch_current(claim.lease.clone()).await?;
         let Some(epoch) = self.permit_epoch else {
             return Ok(false);
         };
@@ -261,7 +281,7 @@ impl Actor {
                         kind,
                         retry_at,
                     },
-                    matches!(kind, FailureKind::AuthFailed | FailureKind::ModelMismatch),
+                    kind == FailureKind::AuthFailed,
                 )
             }
         };

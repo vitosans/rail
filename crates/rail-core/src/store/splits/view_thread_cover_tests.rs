@@ -15,7 +15,7 @@ const CANDIDATE_DDL: &str = "CREATE INDEX split_counts_memberships_thread_cover
 ON split_memberships(thread_id, split_id, definition_hash, input_hash, source, probability, removal_safe)
 WHERE kind='included';
 CREATE INDEX split_counts_predictions_thread_cover
-ON split_predictions(thread_id, split_id, input_hash, question_hash, requested_model, returned_model, probability);";
+ON split_predictions(thread_id, split_id, input_hash, question_hash, probability);";
 const INDEX_NAMES: [&str; 2] = [
     "split_counts_memberships_thread_cover",
     "split_counts_predictions_thread_cover",
@@ -113,9 +113,9 @@ fn read_signature(conn: &Connection) -> (bool, i64, i64) {
     )
 }
 
-fn source_schema(conn: &Connection) -> Vec<(String, String, Option<String>)> {
+fn source_schema(conn: &Connection) -> Vec<(String, String, String)> {
     conn.prepare(
-        "SELECT type,name,sql FROM sqlite_schema
+        "SELECT type,name,tbl_name FROM sqlite_schema
          WHERE name NOT IN ('split_counts_memberships_thread_cover',
                             'split_counts_predictions_thread_cover')
          ORDER BY type,name",
@@ -224,13 +224,16 @@ fn seed_initial(conn: &Connection) -> SplitSnapshot {
     }
     let config = snapshot();
     conn.execute(
-        "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,model,
-         daily_request_limit) VALUES(1,?1,'synthetic-dispatch',1,1,?2,2)",
-        params![config.revision.to_string(), config.model],
+        "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,
+         daily_request_limit) VALUES(1,?1,'synthetic-dispatch',1,1,2)",
+        [config.revision.to_string()],
     )
     .unwrap();
-    conn.execute_batch("INSERT INTO split_accounts(account_id) VALUES(1),(2)")
-        .unwrap();
+    conn.execute_batch(
+        "INSERT INTO split_accounts(account_id,consent_version,approved_at,payload_version)
+        VALUES(1,1,1700000000,1),(2,1,1700000000,1)",
+    )
+    .unwrap();
     for (position, definition) in config.definitions.iter().enumerate() {
         seed_definition(conn, definition, position);
     }
@@ -249,8 +252,8 @@ fn seed_initial(conn: &Connection) -> SplitSnapshot {
 fn seed_definition(conn: &Connection, definition: &SplitDefinition, position: usize) {
     conn.execute(
         "INSERT INTO split_definitions(id,name,question,filter,definition_hash,question_hash,
-         position,enabled,hide_empty,remove_from_unsorted,lower_threshold,upper_threshold)
-         VALUES(?1,?2,?3,'',?4,?5,?6,1,0,1,0.3,0.7)",
+         position,enabled,hide_empty,remove_from_unsorted)
+         VALUES(?1,?2,?3,'',?4,?5,?6,1,0,1)",
         params![
             definition.id.to_string(),
             definition.name,
@@ -268,8 +271,8 @@ fn seed_large(conn: &mut Connection, config: &SplitSnapshot) {
     for position in config.definitions.len()..20 {
         tx.execute(
             "INSERT INTO split_definitions(id,name,question,filter,definition_hash,question_hash,
-             position,enabled,hide_empty,remove_from_unsorted,lower_threshold,upper_threshold)
-             VALUES(?1,'Synthetic','Synthetic question','',?2,?3,?4,1,0,1,0.3,0.7)",
+             position,enabled,hide_empty,remove_from_unsorted)
+             VALUES(?1,'Synthetic','Synthetic question','',?2,?3,?4,1,0,1)",
             params![
                 SplitId::new().to_string(),
                 format!("definition-{position}"),
@@ -307,15 +310,15 @@ fn seed_bulk_mail(conn: &Connection) {
 fn seed_bulk_projection(conn: &Connection) {
     conn.execute_batch(
         "INSERT INTO split_predictions(thread_id,split_id,input_hash,question_hash,
-         requested_model,returned_model,probability,computed_at)
-         SELECT s.thread_id,d.id,s.input_hash,d.question_hash,'jev-1.14.0','jev-1.14.0',
+         probability,computed_at)
+         SELECT s.thread_id,d.id,s.input_hash,d.question_hash,
            CASE WHEN s.thread_id%4=2 THEN 0.5 ELSE 0.9 END,1
          FROM split_thread_state s CROSS JOIN split_definitions d WHERE s.thread_id%4<>3;
          INSERT INTO split_memberships(thread_id,split_id,definition_hash,input_hash,
            kind,source,probability,removal_safe)
          SELECT s.thread_id,d.id,d.definition_hash,s.input_hash,
            CASE s.thread_id%4 WHEN 3 THEN 'pending' WHEN 2 THEN 'uncertain' ELSE 'included' END,
-           CASE WHEN s.thread_id%4=3 THEN 'none' ELSE 'jev' END,
+           CASE WHEN s.thread_id%4=3 THEN 'none' ELSE 'model' END,
            CASE s.thread_id%4 WHEN 3 THEN NULL WHEN 2 THEN 0.5 ELSE 0.9 END,
            s.thread_id%4=1 FROM split_thread_state s CROSS JOIN split_definitions d;",
     )

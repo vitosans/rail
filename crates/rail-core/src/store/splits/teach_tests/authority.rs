@@ -165,7 +165,7 @@ fn selected_dirty_input_and_full_text_filter_use_only_current_selected_messages(
     let read = read_request(&conn, &snap, 1);
     assert_eq!(
         teach_read(&conn, &read).unwrap().rules.resolutions[&split].source,
-        ResolutionSource::Jev
+        ResolutionSource::Model
     );
     write(&mut conn, |tx| mark_dirty(tx, &[1], DirtyReason::Semantic));
     let decision = teach_read(&conn, &read).unwrap();

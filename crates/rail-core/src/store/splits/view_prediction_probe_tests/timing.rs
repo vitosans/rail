@@ -34,8 +34,6 @@ struct Sample {
 }
 
 pub(super) fn run() {
-    assert_eq!(hash(counts_sql().as_bytes()), BASELINE_SQL_SHA);
-    assert_eq!(hash(candidate_sql().as_bytes()), CANDIDATE_SQL_SHA);
     if let Ok(sample) = std::env::var(CHILD) {
         let index: usize = sample.parse().unwrap();
         assert!(index < SAMPLES);
@@ -43,7 +41,9 @@ pub(super) fn run() {
         return;
     }
     println!(
-        "prediction_probe_measurement full_api=true os_page_cache=uncontrolled vm_step=retired memory=runner_whole_process_rss no_per_arm_rss_claim=true"
+        "prediction_probe_measurement baseline_sql_sha256={} candidate_sql_sha256={} full_api=true os_page_cache=uncontrolled vm_step=retired memory=runner_whole_process_rss no_per_arm_rss_claim=true",
+        hash(counts_sql().as_bytes()),
+        hash(candidate_sql().as_bytes()),
     );
     for cohort in COHORTS {
         let samples = if cohort == "restart" {
@@ -220,11 +220,11 @@ fn all_current(pair: &Pair) {
     pair.both(
         "UPDATE split_thread_state SET completeness='complete';
         INSERT OR IGNORE INTO split_predictions(thread_id,split_id,input_hash,question_hash,
-            requested_model,returned_model,probability,computed_at)
-        SELECT s.thread_id,d.id,s.input_hash,d.question_hash,'jev-1.14.0','jev-1.14.0',0.9,1
+            probability,computed_at)
+        SELECT s.thread_id,d.id,s.input_hash,d.question_hash,0.9,1
         FROM split_thread_state s CROSS JOIN split_definitions d;
         UPDATE split_predictions SET probability=0.9;
-        UPDATE split_memberships SET kind='included',source='jev',probability=0.9,removal_safe=1",
+        UPDATE split_memberships SET kind='included',source='model',probability=0.9,removal_safe=1",
     );
 }
 

@@ -109,6 +109,14 @@ pub enum StoreError {
     )]
     TooNew { found: i64, supported: i64 },
     #[error(
+        "split schema version {found} is newer than this build supports ({supported}); upgrade rail"
+    )]
+    SplitSchemaTooNew { found: i64, supported: i64 },
+    #[error("the split schema is damaged: {reason}")]
+    DamagedSplitSchema { reason: &'static str },
+    #[error("another database object depends on split storage")]
+    SplitSchemaInUse,
+    #[error(
         "the store is at schema version {found}, not {expected}; start the daemon so it can set the store up"
     )]
     NotSetUp { found: i64, expected: i64 },
@@ -133,6 +141,9 @@ impl StoreError {
             Self::Sqlite(_)
             | Self::CreateDir { .. }
             | Self::TooNew { .. }
+            | Self::SplitSchemaTooNew { .. }
+            | Self::DamagedSplitSchema { .. }
+            | Self::SplitSchemaInUse
             | Self::NotSetUp { .. } => ErrorClass::Permanent,
         }
     }
@@ -217,7 +228,7 @@ impl Store {
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        migrations::legacy::migrate_up_to(&mut conn, version)?;
+        migrations::migrate_up_to(&mut conn, version)?;
         Ok(Self::inactive(conn))
     }
 
@@ -247,10 +258,14 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         migrations::migrate(&mut conn)?;
-        if splits::view::count_projection::installed(&conn) {
-            splits::view::count_projection::restore_on_open(&mut conn)?;
-        }
-        let observed = splits::mail_tracking_observed(&conn)?;
+        let observed = if migrations::splits_installed(&conn)? {
+            if splits::view::count_projection::installed(&conn) {
+                splits::view::count_projection::restore_on_open(&mut conn)?;
+            }
+            splits::mail_tracking_observed(&conn)?
+        } else {
+            false
+        };
         let store = Self::inactive(conn);
         store.unobserved_mail.0.set(observed);
         Ok(store)
@@ -334,7 +349,23 @@ impl Store {
             || snapshot
                 .is_some_and(|snapshot| !snapshot.enabled || !splits::target_ready(snapshot))
             || matches!(&outcome, splits::SplitWriteOutcome::Finished(Some(state)) if !state.enabled || !state.ready);
-        let suspended = matches!(write, splits::SplitWrite::SuspendProjection);
+        // A changed grant fences the writer's previous account set immediately.
+        // Reconciliation enables the new set only after it validates that grant.
+        let changed_grant = matches!(
+            (write, &outcome),
+            (
+                splits::SplitWrite::RecordConsent { .. },
+                splits::SplitWriteOutcome::Applied(true)
+            )
+        );
+        let suspended = changed_grant
+            || matches!(
+                write,
+                splits::SplitWrite::SuspendProjection | splits::SplitWrite::RevokeConsent
+            );
+        // Keep a narrowed recheck scope while mail is untouched. An ordinary
+        // edit during the gap invalidates the old checkpoint in its transaction.
+        let watch_unobserved = changed_grant && splits::mail_tracking_observed(&tx)?;
         if disabling || suspended {
             splits::view::count_projection::retire(&tx)?;
         } else if self.splits_active && self.count_projection_enabled {
@@ -354,6 +385,7 @@ impl Store {
         );
         if disabling || suspended {
             self.set_split_accounts(None);
+            self.unobserved_mail.0.set(watch_unobserved);
         } else if let Some(snapshot) = snapshot {
             self.set_split_accounts(Some(&snapshot.consented_accounts));
         }

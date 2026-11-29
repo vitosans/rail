@@ -36,7 +36,7 @@ fn fixture(paths: &Paths) -> (SplitId, crate::provider::mock::MockProvider) {
     let split = SplitId::new();
     let text = format!(
         "{}\n[split_inboxes]\nenabled=true\naccounts=['owner@example.test']\n\
-        [split_inboxes.setup]\nsetup_version=1\nconsent_version=1\ncredential_backend='file'\ncredential_ref='{key}'\n\
+        [split_inboxes.setup]\nsetup_version=1\ncredential_backend='file'\ncredential_ref='{key}'\n\
         [[split_inboxes.splits]]\nid='{split}'\nname='Incidents'\nquestion='Active operational incidents'\n",
         super::CONFIG
     );

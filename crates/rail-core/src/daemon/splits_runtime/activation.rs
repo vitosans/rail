@@ -18,13 +18,13 @@ impl SplitRuntime {
         if !config.split_inboxes.enabled {
             return Ok(None);
         }
-        if let Err(reason) = config.split_inboxes.activation() {
+        if let Err(reason) = config.split_inboxes.validate_setup_settings() {
             return Ok(Some(reason));
         }
         let paths = ctx.paths.clone();
-        let settings = config.split_inboxes.clone();
+        let config = config.clone();
         ctx.blocking(move || {
-            crate::splits::hosted_consent::covers(&paths, &settings)
+            crate::splits::hosted_consent::covers_in_config(&paths, &config)
                 .map(|covers| (!covers).then_some(SplitPauseReason::SetupRequired))
                 .map_err(|error| {
                     OpError::io(ErrorCode::Store, "reading hosted sorting consent", &error)
@@ -39,6 +39,9 @@ impl SplitRuntime {
         ctx: &DaemonContext,
         config: &Config,
     ) -> Result<bool, OpError> {
+        if config.split_inboxes.enabled {
+            self.disabled_checked.store(false, Ordering::Release);
+        }
         let reason = match self.inactive_reason(ctx, config).await {
             Ok(reason) => reason,
             Err(error) => {
@@ -50,16 +53,15 @@ impl SplitRuntime {
         if config.split_inboxes.enabled && reason.is_none() {
             return Ok(false);
         }
+        let needs_revocation = !self.disabled_checked.load(Ordering::Acquire);
         let stopped = self.deactivate(ctx, reason).await;
-        if !config.split_inboxes.enabled {
-            // Observing an external disable retires the durable grant too. On a
-            // fresh profile there is no grant; pending setup approvals stay live.
-            let paths = ctx.paths.clone();
-            ctx.blocking(move || {
-                crate::splits::hosted_consent::revoke(&paths)
-                    .map_err(|e| OpError::io(ErrorCode::Store, "revoking hosted consent", &e))
-            })
-            .await?;
+        if !config.split_inboxes.enabled
+            && needs_revocation
+            && let Err(error) = super::revoke::revoke(ctx).await
+        {
+            self.disabled_checked.store(false, Ordering::Release);
+            self.request_check();
+            return Err(error);
         }
         stopped?;
         self.check_on_tick
@@ -108,36 +110,45 @@ impl SplitRuntime {
             writer.split_at(SplitWrite::Deactivate, self.now()).await?;
             self.publish(ctx.paths.db_file()).await;
         }
-        self.disabled_checked.store(true, Ordering::Release);
+        self.disabled_checked
+            .store(reason.is_none(), Ordering::Release);
         Ok(())
     }
 }
 
-fn enabled_projection(db: &std::path::Path) -> Result<bool, OpError> {
+pub(super) fn split_reader(db: &std::path::Path) -> Result<Option<Store>, OpError> {
     if !db
         .try_exists()
         .map_err(|e| OpError::io(ErrorCode::Store, "checking the mail store", &e))?
     {
-        return Ok(false);
+        return Ok(None);
     }
     let store = match Store::open_reader(db) {
         Ok(store) => store,
         // The ordinary writer commits each mail migration separately. None of
         // the layouts before v12 can contain a split projection to deactivate.
-        Err(crate::store::StoreError::NotSetUp { found: 0..=11, .. }) => return Ok(false),
+        Err(crate::store::StoreError::NotSetUp { found: 0..=11, .. }) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let conn = store.conn();
-    if !crate::store::migrations::splits_installed(conn).map_err(crate::store::StoreError::from)? {
+    Ok(crate::store::migrations::has_split_storage(store.conn())?.then_some(store))
+}
+
+fn enabled_projection(db: &std::path::Path) -> Result<bool, OpError> {
+    let Some(store) = split_reader(db)? else {
+        return Ok(false);
+    };
+    if !crate::store::migrations::splits_installed(store.conn())? {
         return Ok(false);
     }
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM split_runtime WHERE enabled=1)",
-        [],
-        |r| r.get(0),
-    )
-    .map_err(crate::store::StoreError::from)
-    .map_err(OpError::from)
+    store
+        .conn()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM split_runtime WHERE enabled=1)",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(crate::store::StoreError::from)
+        .map_err(OpError::from)
 }
 
 pub(super) async fn stop_running(active: Running) -> Result<(), OpError> {
@@ -164,7 +175,7 @@ pub(super) async fn resume_if_current(
         {
             return Ok(false);
         }
-        crate::splits::hosted_consent::covers(&paths, &config.split_inboxes)
+        crate::splits::hosted_consent::covers_in_config(&paths, &config)
             .map_err(|e| OpError::io(ErrorCode::Store, "reading hosted sorting consent", &e))
     })
     .await
@@ -203,12 +214,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = crate::paths::Paths::all_in(dir.path());
         crate::paths::create_private_dir(&paths.config_dir).unwrap();
-        let version = crate::splits::hosted_consent::PAYLOAD_VERSION;
         let credential = crate::splits::CredentialRef::new();
         let text = format!(
             "[[accounts]]\nname='a'\nkind='gmail'\naddress='a@example.test'\nclient_id='synthetic'\n\
              [split_inboxes]\nenabled=true\naccounts=['a@example.test']\n[split_inboxes.setup]\n\
-             setup_version=1\nconsent_version={version}\ncredential_backend='file'\ncredential_ref='{credential}'\n"
+             setup_version=1\ncredential_backend='file'\ncredential_ref='{credential}'\n"
         );
         std::fs::write(paths.config_file(), text).unwrap();
         let (ctx, _) = crate::test_support::daemon_context(&paths);

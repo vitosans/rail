@@ -214,18 +214,21 @@ fn fixture() -> (Connection, SplitSnapshot) {
     }
     let config = snapshot();
     conn.execute(
-        "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,model,
-         daily_request_limit) VALUES(1,?1,'synthetic-dispatch',1,1,?2,2)",
-        params![config.revision.to_string(), config.model],
+        "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,
+         daily_request_limit) VALUES(1,?1,'synthetic-dispatch',1,1,2)",
+        [config.revision.to_string()],
     )
     .unwrap();
-    conn.execute_batch("INSERT INTO split_accounts(account_id) VALUES(1),(2)")
-        .unwrap();
+    conn.execute_batch(
+        "INSERT INTO split_accounts(account_id,consent_version,approved_at,payload_version)
+        VALUES(1,1,1,1),(2,1,1,1)",
+    )
+    .unwrap();
     for (position, definition) in config.definitions.iter().enumerate() {
         conn.execute(
             "INSERT INTO split_definitions(id,name,question,filter,definition_hash,question_hash,
-             position,enabled,hide_empty,remove_from_unsorted,lower_threshold,upper_threshold)
-             VALUES(?1,?2,?3,'',?4,?5,?6,1,0,1,0.3,0.7)",
+             position,enabled,hide_empty,remove_from_unsorted)
+             VALUES(?1,?2,?3,'',?4,?5,?6,1,0,1)",
             params![
                 definition.id.to_string(),
                 definition.name,
@@ -252,8 +255,8 @@ fn fixture() -> (Connection, SplitSnapshot) {
 fn prediction(conn: &Connection, thread: i64, split: SplitId) {
     conn.execute(
         "INSERT OR REPLACE INTO split_predictions(thread_id,split_id,input_hash,question_hash,
-         requested_model,returned_model,probability,computed_at)
-         SELECT ?1,id,'input-current',question_hash,'jev-1.14.0','jev-1.14.0',0.9,1
+         probability,computed_at)
+         SELECT ?1,id,'input-current',question_hash,0.9,1
          FROM split_definitions WHERE id=?2",
         params![thread, split.to_string()],
     )
@@ -369,15 +372,10 @@ fn split_projection_current_automatic_results_require_all_provenance_tokens() {
     assert_resolution(
         &resolve_thread(&conn, 1, &[]).unwrap()[&split],
         ResolutionKind::Included,
-        ResolutionSource::Jev,
+        ResolutionSource::Model,
         true,
     );
-    for assignment in [
-        "input_hash='old-input'",
-        "question_hash='old-question'",
-        "requested_model='old-model'",
-        "returned_model='wrong-model'",
-    ] {
+    for assignment in ["input_hash='old-input'", "question_hash='old-question'"] {
         prediction(&conn, 1, split);
         conn.execute(
             &format!("UPDATE split_predictions SET {assignment} WHERE thread_id=1"),
@@ -419,7 +417,7 @@ fn split_projection_partial_inclusion_is_not_removal_safe_but_manual_inclusion_i
     assert_resolution(
         &resolve_thread(&conn, 1, &[]).unwrap()[&split],
         ResolutionKind::Included,
-        ResolutionSource::Jev,
+        ResolutionSource::Model,
         false,
     );
     let manual = choice(
@@ -535,7 +533,7 @@ fn split_projection_duplicates_consent_snooze_and_retained_rows_do_not_grant_mem
     conn.execute("DELETE FROM split_accounts WHERE account_id=1", [])
         .unwrap();
     assert!(!eligible_thread(&conn, 1).unwrap());
-    conn.execute("INSERT INTO split_accounts(account_id) VALUES(1)", [])
+    conn.execute("INSERT INTO split_accounts(account_id,consent_version,approved_at,payload_version) VALUES(1,1,1,1)", [])
         .unwrap();
     conn.execute(
         "INSERT INTO outbox(id,account_id,kind,payload,client_token)
@@ -629,7 +627,7 @@ fn split_projection_reproject_uses_outer_transaction_and_leaves_counters_to_call
     let projected: (String,String,bool) = conn.query_row(
         "SELECT kind,source,removal_safe FROM split_memberships WHERE thread_id=1 AND split_id=?1",
         [split.to_string()],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
-    assert_eq!(projected, ("included".into(), "jev".into(), true));
+    assert_eq!(projected, ("included".into(), "model".into(), true));
 }
 
 fn save_conversation_choice(conn: &Connection, split: SplitId, decision: RuleDecision) {

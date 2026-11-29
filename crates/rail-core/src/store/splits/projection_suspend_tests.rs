@@ -88,6 +88,7 @@ fn split_g2_suspend_projection_fences_unfinished_tokens_and_keeps_retirement_his
         .retain(|account| account.account_id != 1);
     removed.consented_accounts.retain(|account| *account != 1);
     removed.revision = ConfigRevision::from_bytes(b"retire-before-invalid-config");
+    grant(&conn, &removed.consented_accounts);
     let old = write(&mut conn, |tx| begin_reconcile(tx, &removed));
     let view_revision = runtime(&conn).unwrap().view_revision;
     assert!(suspend(&mut conn));
@@ -110,6 +111,7 @@ fn split_g2_suspend_projection_fences_unfinished_tokens_and_keeps_retirement_his
     );
     assert_eq!(fresh.token.generation, runtime(&conn).unwrap().generation);
     assert_eq!(fresh.phase, ReconcilePhase::Rules);
+    grant(&conn, &original.consented_accounts);
     write(&mut conn, |tx| reconcile(tx, &original));
     assert_ne!(
         thread_ref(&conn, 1).unwrap().unwrap().incarnation,

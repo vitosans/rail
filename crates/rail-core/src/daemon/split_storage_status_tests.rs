@@ -21,6 +21,47 @@ use crate::test_support::daemon_context;
 
 const LIMIT: Duration = Duration::from_secs(5);
 
+#[tokio::test]
+async fn disabled_startup_clears_foundation_grants_without_installing_product_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(dir.path());
+    let store = Store::open(&paths.db_file()).unwrap();
+    store
+        .conn()
+        .execute_batch(include_str!(
+            "../store/migrations/split_schema_tests/fixtures/foundation_0001.sql"
+        ))
+        .unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "INSERT INTO accounts(id,name,kind,address) VALUES(1,'a','gmail','a@example.test');
+         INSERT INTO split_accounts(account_id,consent_version,payload_version,approved_at)
+         VALUES(1,1,1,17);
+         INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready)
+         VALUES(1,'base','base',1,1)",
+        )
+        .unwrap();
+    let (ctx, _) = daemon_context(&paths);
+    ctx.splits.reconcile(&ctx).await.unwrap();
+    let (grants, enabled): (i64, bool) = store
+        .conn()
+        .query_row(
+            "SELECT (SELECT count(*) FROM split_accounts),enabled FROM split_runtime",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((grants, enabled), (0, false));
+    assert!(
+        !store
+            .conn()
+            .table_exists(None, "split_personal_examples")
+            .unwrap()
+    );
+    assert!(ctx.splits.running.lock().await.is_none());
+}
+
 fn write_config(paths: &Paths) -> ConfigRevision {
     crate::paths::create_private_dir(&paths.config_dir).unwrap();
     let reference = CredentialRef::new();
@@ -31,7 +72,7 @@ fn write_config(paths: &Paths) -> ConfigRevision {
         "[general]\nsecrets='file'\n[[accounts]]\nname='a'\nkind='gmail'\n\
          address='a@example.test'\nclient_id='synthetic'\n[split_inboxes]\n\
          enabled=true\naccounts=['a@example.test']\n[split_inboxes.setup]\n\
-         setup_version=1\nconsent_version=1\ncredential_backend='file'\ncredential_ref='{reference}'\n"
+         setup_version=1\ncredential_backend='file'\ncredential_ref='{reference}'\n"
     );
     std::fs::write(paths.config_file(), &config).unwrap();
     let parsed = crate::config::load(&paths.config_file()).unwrap();
@@ -137,7 +178,6 @@ async fn restore_admission(client: &DaemonClient, paths: &Paths, revision: Confi
             session_id: session.session_id,
             accounts,
             daily_request_limit: session.current_nonsecret_settings.daily_request_limit,
-            consent_version: hosted_consent::PAYLOAD_VERSION,
             enable: true,
             expected_revision: disabled.revision,
         })
@@ -192,6 +232,14 @@ async fn assert_requires_new_grant(daemon: &TestDaemon, client: &DaemonClient) {
     assert!(daemon.runtime.hosted_accounts().is_empty());
 }
 
+fn consent_rows(paths: &Paths) -> i64 {
+    Store::open_reader(&paths.db_file())
+        .unwrap()
+        .conn()
+        .query_row("SELECT count(*) FROM split_accounts", [], |row| row.get(0))
+        .unwrap()
+}
+
 #[tokio::test]
 async fn observed_config_disable_revokes_grant_even_after_restart_with_restored_toml() {
     let dir = tempfile::tempdir().unwrap();
@@ -230,23 +278,61 @@ async fn cold_disabled_startup_revokes_existing_grant_before_any_split_request()
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::all_in(dir.path());
     let revision = write_config(&paths);
+    let receipt = paths.data_dir.join("split-hosted-consent.json");
+    let saved_receipt = std::fs::read(&receipt).unwrap();
+    assert_eq!(consent_rows(&paths), 1);
     let (original, settings) = edit_config_off(&paths);
     let (ctx, _) = daemon_context(&paths);
     let daemon = TestDaemon::start(ctx).await;
     tokio::time::timeout(LIMIT, async {
-        while hosted_consent::covers(&paths, &settings).unwrap() {
+        while receipt.exists() || consent_rows(&paths) != 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
     .expect("daemon startup must observe the disabled file and revoke the prior grant");
 
+    daemon.stop().await;
+    crate::paths::replace_private_atomic(&receipt, &saved_receipt).unwrap();
     crate::paths::replace_private_atomic(&paths.config_file(), original.as_bytes()).unwrap();
-    let client = daemon.connect().await;
-    assert_requires_new_grant(&daemon, &client).await;
+    assert!(!hosted_consent::covers(&paths, &settings).unwrap());
+    let (ctx, _) = daemon_context(&paths);
+    let restarted = TestDaemon::start(ctx).await;
+    let client = restarted.connect().await;
+    assert_requires_new_grant(&restarted, &client).await;
     restore_admission(&client, &paths, revision).await;
     wait_ready(&client).await;
-    daemon.stop().await;
+    restarted.stop().await;
+}
+
+#[tokio::test]
+async fn failed_consent_removal_fences_dispatch_and_retries_the_database_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(dir.path());
+    write_config(&paths);
+    let (ctx, _) = daemon_context(&paths);
+    drop(ready_service(&ctx).await);
+    assert_eq!(ctx.splits.hosted_accounts(), ["a@example.test"]);
+    let (_, settings) = edit_config_off(&paths);
+    let store = Store::open(&paths.db_file()).unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "CREATE TRIGGER stop_consent_delete BEFORE DELETE ON split_accounts
+             BEGIN SELECT RAISE(ABORT, 'forced consent write error'); END;",
+        )
+        .unwrap();
+    ctx.splits.reconcile(&ctx).await.unwrap_err();
+    assert_eq!(consent_rows(&paths), 1);
+    assert!(!hosted_consent::covers(&paths, &settings).unwrap());
+    assert!(ctx.splits.running.lock().await.is_none());
+    assert!(ctx.splits.hosted_accounts().is_empty());
+    store
+        .conn()
+        .execute_batch("DROP TRIGGER stop_consent_delete")
+        .unwrap();
+    ctx.splits.reconcile(&ctx).await.unwrap();
+    assert_eq!(consent_rows(&paths), 0);
 }
 
 #[tokio::test]

@@ -206,9 +206,9 @@ pub fn begin_reconcile(
 
 fn prepare_snapshot(tx: &Transaction<'_>, snapshot: &SplitSnapshot) -> StoreResult<()> {
     super::schema::validate_snapshot(tx, snapshot)?;
-    if snapshot.enabled {
-        crate::store::migrations::install_split_schema(tx)?;
-    } else if !crate::store::migrations::splits_installed(tx)? {
+    if !crate::store::migrations::splits_installed(tx)?
+        || (snapshot.enabled && !super::consent::covers_ids(tx, &snapshot.consented_accounts)?)
+    {
         return Err(SplitStoreError::NotReady);
     }
     if snapshot.enabled && target_ready(snapshot) {
@@ -228,9 +228,6 @@ pub(super) fn begin(
         prepare_snapshot(tx, snapshot)?;
         let hash = DefinitionHash::from_bytes(&serde_json::to_vec(snapshot)?).to_string();
         let mut prior = rebuild(tx)?;
-        if prior.is_some() && snapshot.enabled && target_ready(snapshot) {
-            super::mail_tracking::include_new_accounts(tx, &snapshot.consented_accounts)?;
-        }
         if let Some(prior) = prior.as_ref().filter(|prior| prior.snapshot_hash == hash)
             && prior.token.revision == snapshot.revision
         {
@@ -416,13 +413,12 @@ fn reusable_publication(
         return Ok(false);
     }
     Ok(conn.query_row(
-        "SELECT dispatch_hash=?1 AND credential_binding_hash=?2 AND enabled=?3 AND model=?4
-            AND daily_request_limit=?5 FROM split_runtime WHERE singleton=1",
+        "SELECT dispatch_hash=?1 AND credential_binding_hash=?2 AND enabled=?3
+            AND daily_request_limit=?4 FROM split_runtime WHERE singleton=1",
         params![
             super::schema::dispatch_hash(snapshot)?,
             credential_binding(snapshot)?.as_str(),
             snapshot.enabled,
-            snapshot.model,
             snapshot.daily_request_limit
         ],
         |row| row.get(0),
@@ -594,9 +590,7 @@ fn addition_checkpoint(
 pub(crate) fn target_ready(snapshot: &SplitSnapshot) -> bool {
     !snapshot.enabled
         || snapshot.setup.as_ref().is_some_and(|setup| {
-            setup.setup_version == 1
-                && setup.consent_version == crate::splits::hosted_consent::PAYLOAD_VERSION
-                && !snapshot.consented_accounts.is_empty()
+            setup.setup_version == 1 && !snapshot.consented_accounts.is_empty()
         })
 }
 
@@ -613,23 +607,15 @@ fn mirror_snapshot(
     )?;
     conn.execute("UPDATE split_definitions SET enabled=0 WHERE enabled=1 AND id NOT IN (SELECT value FROM json_each(?1))", [&state.definitions])?;
     super::schema::mirror_definitions(conn, snapshot)?;
-    conn.execute("DELETE FROM split_accounts", [])?;
-    for account in &snapshot.consented_accounts {
-        conn.execute(
-            "INSERT INTO split_accounts(account_id) VALUES(?1)",
-            [account],
-        )?;
-    }
-    if !super::personal::legacy(conn)? {
-        conn.execute("DELETE FROM split_personal_examples WHERE account_id NOT IN (SELECT account_id FROM split_accounts)", [])?;
-        conn.execute("DELETE FROM split_personal_undo WHERE account_id NOT IN (SELECT account_id FROM split_accounts)", [])?;
+    if snapshot.enabled {
+        super::consent::forget_withdrawn_examples(conn)?;
     }
     Ok(())
 }
 
 fn credential_binding(snapshot: &SplitSnapshot) -> StoreResult<DefinitionHash> {
     Ok(DefinitionHash::from_bytes(&serde_json::to_vec(
-        &serde_json::json!({"setup":snapshot.setup,"model":snapshot.model}),
+        &snapshot.setup,
     )?))
 }
 

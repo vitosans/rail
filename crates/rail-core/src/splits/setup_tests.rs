@@ -70,7 +70,6 @@ fn settings(mode: SplitSetupMode) -> SplitSetupSettings {
         daily_request_limit: 100,
         setup: (!initial).then(|| SplitSetupRecord {
             setup_version: 1,
-            consent_version: 1,
             credential_backend: SecretsBackend::File,
             credential_ref: CredentialRef::new(),
         }),
@@ -189,7 +188,6 @@ fn split_setup_u02_auth_probe_is_single_effect_and_never_commits() {
         panic!("expected final commit")
     };
     assert!(request.enable);
-    assert_eq!(request.consent_version, 1);
     assert_eq!(request.accounts, ["reader@example.test"]);
     assert!(wizard.handle(SetupInput::Continue).is_empty());
 }
@@ -299,15 +297,12 @@ fn split_setup_c04_repair_uses_saved_reference_only_after_deliberate_choice() {
 
 #[test]
 fn split_setup_c04_missing_or_unsupported_credential_cannot_be_reused_or_overwritten() {
-    for version_case in [0, 1, 2] {
-        let unsupported = version_case != 0;
+    for unsupported in [false, true] {
         let mut wizard = SetupWizard::new(SplitSetupMode::Repair, revision());
         let begin = wizard.handle(SetupInput::Start);
         let mut current = settings(SplitSetupMode::Repair);
-        if version_case == 1 {
+        if unsupported {
             current.setup.as_mut().unwrap().setup_version = 2;
-        } else if version_case == 2 {
-            current.setup.as_mut().unwrap().consent_version = 2;
         } else {
             current.credential_state = SplitCredentialState::Missing;
         }
@@ -333,10 +328,9 @@ fn split_setup_c04_missing_or_unsupported_credential_cannot_be_reused_or_overwri
 }
 
 #[test]
-fn split_setup_older_disclosure_requires_new_selection_before_any_verification() {
-    let mut current = settings(SplitSetupMode::Repair);
-    current.setup.as_mut().unwrap().consent_version = 0;
-    let mut wizard = SetupWizard::new(SplitSetupMode::Repair, revision());
+fn split_setup_enabled_settings_cannot_preapprove_an_initial_account_selection() {
+    let current = settings(SplitSetupMode::Settings);
+    let mut wizard = SetupWizard::new(SplitSetupMode::Initial, revision());
     let begin = wizard.handle(SetupInput::Start);
     respond(
         &mut wizard,
@@ -346,6 +340,7 @@ fn split_setup_older_disclosure_requires_new_selection_before_any_verification()
             current_nonsecret_settings: current,
         }),
     );
+    assert_eq!(wizard.mode(), SplitSetupMode::Settings);
     assert_eq!(wizard.step(), SetupStep::Consent);
     assert!(wizard.draft().accounts.is_empty());
     assert!(wizard.handle(SetupInput::Verify(None)).is_empty());
@@ -529,17 +524,23 @@ fn split_setup_u02_auth_unavailable_never_marks_credential_ready() {
 }
 
 #[test]
-fn split_setup_commit_cannot_override_the_hosted_model() {
+fn split_setup_commit_cannot_override_the_hosted_model_or_assert_a_disclosure_version() {
     let mut wizard = verified();
     wizard.handle(SetupInput::Continue);
     let effects = wizard.handle(SetupInput::Continue);
     let SetupRequest::Commit(commit) = &effects[0].request else {
         panic!("expected a setup commit");
     };
-    let mut wire = serde_json::to_value(commit).unwrap();
-    assert!(wire.get("model").is_none());
-    wire["model"] = serde_json::json!("jev-9.9.9");
-    assert!(serde_json::from_value::<SplitSetupCommitRequest>(wire).is_err());
+    let wire = serde_json::to_value(commit).unwrap();
+    for (key, value) in [
+        ("model", serde_json::json!("custom")),
+        ("consent_version", serde_json::json!(1)),
+    ] {
+        assert!(wire.get(key).is_none());
+        let mut forged = wire.clone();
+        forged[key] = value;
+        assert!(serde_json::from_value::<SplitSetupCommitRequest>(forged).is_err());
+    }
 }
 
 #[test]

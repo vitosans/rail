@@ -242,7 +242,10 @@ fn selected_rebuild_uuid_fences_retired_and_readded_filter_at_identical_config_a
 fn invalidate_selected_authority(conn: &mut Connection, snapshot: &mut SplitSnapshot, cause: &str) {
     match cause {
         "off" => snapshot.enabled = false,
-        "unconsented" => snapshot.consented_accounts = vec![2],
+        "unconsented" => {
+            snapshot.consented_accounts = vec![2];
+            grant(conn, &snapshot.consented_accounts);
+        }
         "invalid setup" => snapshot.setup = None,
         "suspended" => {
             write(conn, lifecycle::suspend_projection);

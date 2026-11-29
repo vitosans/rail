@@ -303,6 +303,16 @@ impl Drop for SplitServiceTask {
 /// One attempt, with the same canonical request/result as the real Jev adapter.
 #[async_trait]
 pub trait SplitEvaluator: Send + Sync {
+    /// Called on the blocking pool alongside the final lease check. The daemon checks the
+    /// current config and durable account grant here before the service polls the transport.
+    fn allows_dispatch(
+        &self,
+        _revision: &crate::splits::ConfigRevision,
+        _account: &str,
+    ) -> Result<bool, SplitStoreError> {
+        Ok(true)
+    }
+
     async fn evaluate(
         &self,
         request: &EvaluationRequest,
@@ -407,7 +417,6 @@ pub(super) fn failure_kind(kind: JevErrorKind) -> FailureKind {
         }
         JevErrorKind::RateLimited => FailureKind::RateLimited,
         JevErrorKind::AuthFailed => FailureKind::AuthFailed,
-        JevErrorKind::ModelMismatch => FailureKind::ModelMismatch,
         JevErrorKind::InvalidResponse => FailureKind::InvalidResponse,
         JevErrorKind::InvalidRequest | JevErrorKind::Rejected => FailureKind::Permanent,
     }
@@ -442,9 +451,7 @@ pub(super) fn activation_pause(snapshot: &SplitSnapshot) -> Option<SplitPauseRea
     let Some(setup) = &snapshot.setup else {
         return Some(SplitPauseReason::SetupRequired);
     };
-    if setup.setup_version != 1
-        || setup.consent_version != crate::splits::hosted_consent::PAYLOAD_VERSION
-    {
+    if setup.setup_version != 1 {
         return Some(SplitPauseReason::UnsupportedSetup);
     }
     snapshot
@@ -456,7 +463,6 @@ pub(super) fn activation_pause(snapshot: &SplitSnapshot) -> Option<SplitPauseRea
 pub(super) fn empty_status() -> SplitServiceStatus {
     SplitServiceStatus {
         pause_reason: Some(SplitPauseReason::ReconcilePending),
-        model: String::new(),
         pending_count: 0,
         error_count: 0,
         requests_started_today: 0,

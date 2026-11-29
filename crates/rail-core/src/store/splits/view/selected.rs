@@ -41,7 +41,7 @@ impl SelectedThread {
             state.sender = Some(sender.address.clone());
             state.domain = Some(sender.domain.clone());
         }
-        let definitions = definitions(conn, &state, &runtime.model, Some(active_ids))?;
+        let definitions = definitions(conn, &state, Some(active_ids))?;
         let error = current_error(conn, &state, runtime.generation.0)?;
         Ok(Self {
             state,

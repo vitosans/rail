@@ -239,29 +239,15 @@ pub(super) fn on_arrival(tx: &Transaction<'_>, id: i64) -> StoreResult<()> {
 }
 
 pub(super) fn has_examples(conn: &Connection) -> StoreResult<bool> {
-    if legacy(conn)? {
-        return Ok(false);
-    }
     Ok(conn
         .prepare_cached("SELECT 1 FROM split_personal_scopes LIMIT 1")?
         .exists([])?)
 }
 
 pub(super) fn has_unsigned(conn: &Connection) -> StoreResult<bool> {
-    if super::reward::legacy(conn)? {
-        return has_examples(conn);
-    }
     Ok(conn
         .prepare_cached("SELECT 1 FROM split_personal_examples WHERE shown IS NULL LIMIT 1")?
         .exists([])?)
-}
-
-/// Only migration fixtures can run a current writer against an older schema.
-pub(super) fn legacy(_conn: &Connection) -> rusqlite::Result<bool> {
-    #[cfg(any(test, feature = "test-gates"))]
-    return Ok(crate::store::migrations::split_layout_version(_conn)? < 18);
-    #[cfg(not(any(test, feature = "test-gates")))]
-    Ok(false)
 }
 
 fn pin_anchor(conn: &Connection, input: &PreparedInput) -> StoreResult<bool> {
@@ -307,9 +293,6 @@ pub(super) fn prepare_rebuilding(
     ids: &[i64],
     token: &super::ReconcileToken,
 ) -> StoreResult<()> {
-    if legacy(tx)? {
-        return Ok(());
-    }
     let pending = tx
         .prepare_cached(
             "SELECT q.thread_id FROM split_reconcile_dirty q JOIN threads t ON t.id=q.thread_id
@@ -338,9 +321,6 @@ pub(super) fn classify(
     thread: &ThreadRef,
     input: &CanonicalInput,
 ) -> StoreResult<()> {
-    if legacy(conn)? {
-        return Ok(());
-    }
     conn.prepare_cached(
         "UPDATE split_memberships SET personal_revision=NULL,personal_opposition=NULL
         WHERE thread_id=?1 AND personal_revision IS NOT NULL AND reward_version IS NULL",

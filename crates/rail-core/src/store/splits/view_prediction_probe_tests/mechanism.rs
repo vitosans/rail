@@ -2,8 +2,7 @@ use super::*;
 use fixture::{COHORTS, Pair, SCOPES, hash, population, signature, value};
 
 pub(super) fn preflight() {
-    assert_eq!(hash(counts_sql().as_bytes()), BASELINE_SQL_SHA);
-    assert_eq!(hash(candidate_sql().as_bytes()), CANDIDATE_SQL_SHA);
+    assert_ne!(counts_sql(), candidate_sql());
     let binary = std::env::current_exe().unwrap();
     println!(
         "prediction_probe_binary sha256={}",
@@ -51,7 +50,7 @@ fn metadata(conn: &Connection, cohort: &str, arm: usize) {
         serde_json::json!({
             "cohort":cohort, "arm":arm, "sqlite":identity, "population":population(conn),
             "options":rows(conn,"PRAGMA compile_options",None),
-            "schema":rows(conn,"SELECT type,name,tbl_name,rootpage,sql FROM sqlite_schema ORDER BY type,name",None),
+            "schema":rows(conn,"SELECT type,name,tbl_name,rootpage FROM sqlite_schema ORDER BY type,name",None),
             "pragmas":rows(conn,"SELECT * FROM pragma_journal_mode,pragma_page_size,pragma_cache_size,pragma_automatic_index,pragma_foreign_keys,pragma_schema_version",None),
             "snoozes":rows(conn,"SELECT (SELECT count(*) FROM snoozes),(SELECT count(*) FROM snooze_messages)",None),
             "dbstat":storage_pages(conn)

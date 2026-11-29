@@ -12,14 +12,17 @@ fn superseding_an_account_recheck_preserves_its_pending_scope() {
         address: "owner3@example.test".into(),
     });
     snapshot.consented_accounts = vec![1];
+    grant(&conn, &snapshot.consented_accounts);
     snapshot.revision = ConfigRevision::from_bytes(b"one account");
     let first = begin(&mut conn, &snapshot);
     assert!(finish(&mut conn, first).ready);
 
     snapshot.consented_accounts.push(2);
+    grant(&conn, &snapshot.consented_accounts);
     snapshot.revision = ConfigRevision::from_bytes(b"two accounts");
     begin(&mut conn, &snapshot);
     snapshot.consented_accounts.push(3);
+    grant(&conn, &snapshot.consented_accounts);
     snapshot.revision = ConfigRevision::from_bytes(b"three accounts");
     let second = begin(&mut conn, &snapshot);
     let pending = || {

@@ -53,12 +53,8 @@ fn hosted_request_omits_cache_only_message_fields_and_attachments() {
     let request = || {
         let thread = thread_ref(&conn, 1).unwrap().unwrap();
         let input = canonical_input(&raw_conversation(&conn, &thread).unwrap()).unwrap();
-        let request = crate::splits::input::evaluation_request(
-            &input,
-            &snapshot.definitions,
-            &snapshot.model,
-        )
-        .unwrap();
+        let request =
+            crate::splits::input::evaluation_request(&input, &snapshot.definitions).unwrap();
         serde_json::to_value(request).unwrap()
     };
     let original = request();

@@ -10,9 +10,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
-use super::{CredentialRef, SetupSessionId, normalize_sender};
+use super::{CredentialRef, SetupSessionId, SplitSetupRecord, normalize_sender};
+use crate::auth::jev_key::locator_fingerprint;
 use crate::config::splits::SplitInboxes;
+use crate::config::{self, Config, OnePasswordConfig, SecretsBackend};
 use crate::paths::{Paths, create_private_dir, replace_private_atomic};
+use crate::store::Store;
+use crate::store::splits::{SplitWrite, consent_covers};
 
 mod cleanup;
 mod transaction;
@@ -20,14 +24,19 @@ pub use cleanup::confirm_cleanup;
 pub(crate) use cleanup::take_cleanup;
 pub(crate) use transaction::{has_pending, prepare, settle};
 
-/// Increment whenever the disclosed payload, recipient or data uses change.
+/// Increment whenever the disclosure, recipient or data uses change.
+pub const CONSENT_VERSION: u32 = 1;
+/// Increment whenever the outbound mail payload changes.
 pub const PAYLOAD_VERSION: u32 = 1;
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Approval {
-    version: u32,
+    // The TUI attests which disclosure it showed. The daemon rejects stale TUI
+    // acknowledgments before a key probe and stamps its own versions on grants.
+    consent_version: u32,
+    payload_version: u32,
     session_id: SetupSessionId,
     accounts: Vec<String>,
 }
@@ -42,13 +51,43 @@ impl Approval {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Grant {
-    version: u32,
-    approved_at: u64,
+    consent_version: u32,
+    payload_version: u32,
+    approved_at: i64,
     accounts: Vec<String>,
     credential_ref: CredentialRef,
+    credential_backend: SecretsBackend,
+    credential_locator: String,
+}
+
+impl Grant {
+    fn write(&self) -> SplitWrite {
+        SplitWrite::RecordConsent {
+            accounts: self.accounts.clone(),
+            consent_version: self.consent_version,
+            payload_version: self.payload_version,
+            approved_at: self.approved_at,
+        }
+    }
+
+    fn recorded(&self, paths: &Paths) -> io::Result<bool> {
+        let db = paths.db_file();
+        if !db.try_exists()? {
+            return Ok(false);
+        }
+        let reader = Store::open_reader(&db).map_err(io::Error::other)?;
+        consent_covers(
+            reader.conn(),
+            &self.accounts,
+            self.consent_version,
+            self.payload_version,
+            self.approved_at,
+        )
+        .map_err(io::Error::other)
+    }
 }
 
 fn normalized(accounts: &[String]) -> io::Result<Vec<String>> {
@@ -83,7 +122,8 @@ fn grant_path(paths: &Paths) -> PathBuf {
 /// Returns an error for an empty or invalid scope or when private storage is unavailable.
 pub fn confirm(paths: &Paths, session_id: SetupSessionId, accounts: &[String]) -> io::Result<()> {
     let approval = Approval {
-        version: PAYLOAD_VERSION,
+        consent_version: CONSENT_VERSION,
+        payload_version: PAYLOAD_VERSION,
         session_id,
         accounts: normalized(accounts)?,
     };
@@ -94,7 +134,10 @@ pub(crate) fn take(paths: &Paths, id: SetupSessionId) -> io::Result<Option<Appro
     let Some(approval) = claim::<Approval>(paths, &approval_path(paths, id))? else {
         return Ok(None);
     };
-    if approval.session_id != id || approval.version != PAYLOAD_VERSION {
+    if approval.session_id != id
+        || approval.consent_version != CONSENT_VERSION
+        || approval.payload_version != PAYLOAD_VERSION
+    {
         return Ok(None);
     }
     if !approval.matches_accounts(approval.accounts()) {
@@ -124,49 +167,102 @@ pub(crate) fn discard(paths: &Paths, id: SetupSessionId) -> io::Result<()> {
     remove(&approval_path(paths, id))
 }
 
-fn grant(approval: &Approval, credential_ref: CredentialRef) -> io::Result<Grant> {
+fn grant(paths: &Paths, approval: &Approval, setup: &SplitSetupRecord) -> io::Result<Grant> {
+    // Setup holds the file lock. Its edit only changes split settings, so the
+    // 1Password context also applies to the staged key in the candidate config.
+    let onepassword = if setup.credential_backend == SecretsBackend::OnePassword {
+        config::load(&paths.config_file())
+            .map_err(io::Error::other)?
+            .onepassword
+    } else {
+        None
+    };
     let approved_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_secs();
     Ok(Grant {
-        version: approval.version,
-        approved_at,
+        consent_version: CONSENT_VERSION,
+        payload_version: PAYLOAD_VERSION,
+        approved_at: i64::try_from(approved_at).map_err(io::Error::other)?,
         accounts: approval.accounts.clone(),
-        credential_ref,
+        credential_ref: setup.credential_ref,
+        credential_backend: setup.credential_backend,
+        credential_locator: locator_fingerprint(paths, setup, onepassword.as_ref())
+            .ok_or_else(invalid)?,
     })
 }
 
-#[cfg(any(test, feature = "test-gates"))]
+#[cfg(test)]
 pub(crate) fn record(
     paths: &Paths,
     approval: &Approval,
     credential_ref: CredentialRef,
 ) -> io::Result<()> {
-    write(&grant_path(paths), &grant(approval, credential_ref)?)
+    let setup = SplitSetupRecord {
+        setup_version: 1,
+        credential_backend: SecretsBackend::File,
+        credential_ref,
+    };
+    record_for_setup(paths, approval, &setup)
 }
 
+#[cfg(any(test, feature = "test-gates"))]
+fn record_for_setup(
+    paths: &Paths,
+    approval: &Approval,
+    setup: &SplitSetupRecord,
+) -> io::Result<()> {
+    let grant = grant(paths, approval, setup)?;
+    persist_fixture(paths, grant.write())?;
+    write(&grant_path(paths), &grant)
+}
+
+pub(crate) fn covers_in_config(paths: &Paths, config: &Config) -> io::Result<bool> {
+    covers_scope(paths, &config.split_inboxes, config.onepassword.as_ref())
+}
+
+#[cfg(test)]
 pub(crate) fn covers(paths: &Paths, split: &SplitInboxes) -> io::Result<bool> {
+    let config = config::load_text_or_empty(&paths.config_file())
+        .map_err(io::Error::other)?
+        .1;
+    covers_scope(paths, split, config.onepassword.as_ref())
+}
+
+fn covers_scope(
+    paths: &Paths,
+    split: &SplitInboxes,
+    onepassword: Option<&OnePasswordConfig>,
+) -> io::Result<bool> {
     let Some(setup) = &split.setup else {
         return Ok(false);
     };
-    if !split.enabled || setup.setup_version != 1 || setup.consent_version != PAYLOAD_VERSION {
+    if !split.enabled || setup.setup_version != 1 {
         return Ok(false);
     }
     let Some(grant) = transaction::current_grant(paths)? else {
         return Ok(false);
     };
-    Ok(grant.version == PAYLOAD_VERSION
-        && grant.approved_at > 0
-        && grant.credential_ref == setup.credential_ref
-        && normalized(&split.accounts).is_ok_and(|accounts| accounts == grant.accounts))
+    if grant.consent_version != CONSENT_VERSION
+        || grant.payload_version != PAYLOAD_VERSION
+        || grant.approved_at <= 0
+        || grant.credential_ref != setup.credential_ref
+        || grant.credential_backend != setup.credential_backend
+        || locator_fingerprint(paths, setup, onepassword).as_deref()
+            != Some(grant.credential_locator.as_str())
+        || !normalized(&split.accounts).is_ok_and(|accounts| accounts == grant.accounts)
+    {
+        return Ok(false);
+    }
+    grant.recorded(paths)
 }
 
 pub(crate) fn revoke(paths: &Paths) -> io::Result<()> {
     remove(&grant_path(paths))
 }
 
-/// Grant the exact accounts of a positive test fixture through the normal file protocol.
+/// Grant a test profile using the production receipt and store commands.
 ///
 /// # Errors
 /// Returns an error for incomplete setup or when the fixture cannot store consent.
@@ -176,7 +272,18 @@ pub fn record_fixture_consent(paths: &Paths, split: &SplitInboxes) -> io::Result
     let id = SetupSessionId::new();
     confirm(paths, id, &split.accounts)?;
     let approval = take(paths, id)?.ok_or_else(invalid)?;
-    record(paths, &approval, setup.credential_ref)
+    record_for_setup(paths, &approval, setup)
+}
+
+#[cfg(any(test, feature = "test-gates"))]
+fn persist_fixture(paths: &Paths, write: SplitWrite) -> io::Result<()> {
+    let mut store = Store::open(&paths.db_file()).map_err(io::Error::other)?;
+    let config = crate::config::load(&paths.config_file()).map_err(io::Error::other)?;
+    store
+        .sync_accounts_from_config(&config)
+        .map_err(io::Error::other)?;
+    store.split_write(&write, 0).map_err(io::Error::other)?;
+    Ok(())
 }
 
 fn remove(path: &Path) -> io::Result<()> {

@@ -30,16 +30,6 @@ pub(super) struct Captured {
     pub(super) shown: RuleDecision,
 }
 
-pub(super) fn legacy(conn: &Connection) -> rusqlite::Result<bool> {
-    #[cfg(any(test, feature = "test-gates"))]
-    return Ok(crate::store::migrations::split_layout_version(conn)? < 20);
-    #[cfg(not(any(test, feature = "test-gates")))]
-    {
-        let _ = conn;
-        Ok(false)
-    }
-}
-
 struct Events {
     feedback: Vec<BanditFeedback>,
     ordinals: Vec<i64>,
@@ -47,14 +37,13 @@ struct Events {
 }
 
 pub(crate) fn has_work(conn: &Connection) -> StoreResult<bool> {
-    if legacy(conn)? {
-        return Ok(false);
-    }
+    let current = super::consent::current_sql("a");
     Ok(conn
-        .prepare_cached(
-            "SELECT 1 WHERE EXISTS(SELECT 1 FROM split_reward_models WHERE wanted<>active)
+        .prepare_cached(&format!(
+            "SELECT 1 WHERE EXISTS(SELECT 1 FROM split_reward_models m
+             JOIN split_accounts a ON a.account_id=m.account_id WHERE m.wanted<>m.active AND {current})
         OR EXISTS(SELECT 1 FROM split_reward_recheck)",
-        )?
+        ))?
         .exists([])?)
 }
 
@@ -215,9 +204,6 @@ impl Admission {
 
 impl Selected {
     pub(super) fn read(conn: &Connection, thread: &ThreadRef) -> StoreResult<Option<Self>> {
-        if legacy(conn)? {
-            return Ok(None);
-        }
         let Some(input) = personal::bounded_input(conn, thread)? else {
             return Ok(None);
         };
@@ -343,10 +329,10 @@ fn initial_action(
 ) -> (SplitTeachAction, SplitTeachProposalSource) {
     use SplitTeachProposalSource::{CurrentFiling, Learned, Practice};
     match (resolution.kind, resolution.source) {
-        (ResolutionKind::Included, ResolutionSource::Jev | ResolutionSource::Personal) => {
+        (ResolutionKind::Included, ResolutionSource::Model | ResolutionSource::Personal) => {
             (SplitTeachAction::Include, CurrentFiling)
         }
-        (ResolutionKind::Excluded, ResolutionSource::Jev | ResolutionSource::Personal) => {
+        (ResolutionKind::Excluded, ResolutionSource::Model | ResolutionSource::Personal) => {
             (SplitTeachAction::Exclude, CurrentFiling)
         }
         _ if learned => (SplitTeachAction::Abstain, Learned),

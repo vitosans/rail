@@ -3,8 +3,7 @@
 use super::{
     Arc, Call, ConfigRevision, Credential, DaemonContext, OpError, SetupSettings, SplitApplyState,
     SplitEdit, SplitSetupCommitRequest, SplitSetupCommitResponse, Work, active, clean_credential,
-    conflict, discard_approval, expired, hosted_consent, lock, report_cleanup, splits,
-    storage_failed,
+    conflict, discard_approval, expired, lock, report_cleanup, splits, storage_failed,
 };
 
 pub(super) async fn try_commit(
@@ -86,6 +85,6 @@ fn persist(
         splits::commit(&path, &request.expected_revision, &edit).map_err(super::config_error)?;
     // An approval in another session can outlive a local edit that kept the same revision.
     ctx.split_sessions.invalidate_consent();
-    hosted_consent::revoke(&ctx.paths).map_err(|_| storage_failed())?;
+    crate::daemon::splits_runtime::revoke_locked(ctx)?;
     Ok(revision)
 }

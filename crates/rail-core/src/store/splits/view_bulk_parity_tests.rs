@@ -83,11 +83,12 @@ pub(super) fn record_bulk_plan(conn: &Connection) {
         );
     }
     let sql = format!(
-        "WITH eligible AS MATERIALIZED (SELECT t.id FROM threads t WHERE {} AND {CONSENTED})
+        "WITH eligible AS MATERIALIZED (SELECT t.id FROM threads t WHERE {} AND {})
         SELECT (SELECT count(*) FROM eligible),
           (SELECT count(*) FROM split_memberships WHERE thread_id IN (SELECT id FROM eligible)),
           (SELECT count(*) FROM split_predictions WHERE thread_id IN (SELECT id FROM eligible))",
-        inbox_scope_sql()
+        inbox_scope_sql(),
+        consented_sql()
     );
     let (threads, members, predictions): (i64, i64, i64) = conn
         .query_row(&sql, [ids_json(&[1, 2])], |row| {
@@ -110,8 +111,6 @@ fn split_query_bulk_every_provenance_field_and_missing_prediction_matches_sql() 
         "UPDATE split_memberships SET definition_hash='stale' WHERE thread_id=1",
         "UPDATE split_predictions SET input_hash='stale' WHERE thread_id=1",
         "UPDATE split_predictions SET question_hash='stale' WHERE thread_id=1",
-        "UPDATE split_predictions SET requested_model='stale' WHERE thread_id=1",
-        "UPDATE split_predictions SET returned_model='stale' WHERE thread_id=1",
         "UPDATE split_predictions SET probability=0.8 WHERE thread_id=1",
         "UPDATE split_memberships SET probability=NULL WHERE thread_id=1",
         "DELETE FROM split_predictions WHERE thread_id=1",
@@ -130,6 +129,24 @@ fn split_query_bulk_every_provenance_field_and_missing_prediction_matches_sql() 
 }
 
 #[test]
+fn split_query_bulk_counts_exclude_stale_account_grants() {
+    let (conn, config) = populated();
+    for update in [
+        "UPDATE split_accounts SET consent_version=2 WHERE account_id=1",
+        "UPDATE split_accounts SET payload_version=2 WHERE account_id=1",
+        "UPDATE split_accounts SET approved_at=0 WHERE account_id=1",
+    ] {
+        let tx = conn.unchecked_transaction().unwrap();
+        tx.execute(update, []).unwrap();
+        parity(&tx);
+        let result = candidate_counts(&tx, &[1, 2]).unwrap();
+        assert_eq!(result.splits[&config.definitions[0].id], Some(1));
+        assert_eq!(result.unsorted, Some(2));
+        tx.rollback().unwrap();
+    }
+}
+
+#[test]
 fn split_query_bulk_manual_winners_bypass_only_semantic_provenance() {
     let (conn, _) = populated();
     for source in ["conversation", "sender", "domain"] {
@@ -138,8 +155,7 @@ fn split_query_bulk_manual_winners_bypass_only_semantic_provenance() {
             .unwrap();
         tx.execute_batch(
             "UPDATE split_thread_state SET dirty_revision=2,completeness='partial',input_hash=NULL;
-             UPDATE split_predictions SET input_hash=CAST(X'FF' AS TEXT),question_hash=X'FF',
-               requested_model=X'FF',returned_model=CAST(X'FF' AS TEXT)",
+             UPDATE split_predictions SET input_hash=CAST(X'FF' AS TEXT),question_hash=X'FF'",
         )
         .unwrap();
         parity(&tx);
@@ -187,7 +203,7 @@ fn split_query_bulk_dynamic_values_nulls_and_probability_equality_match_sql() {
 fn alias(conn: &Connection, original: SplitId, raw: &str, threads: i64) {
     conn.execute(
         "INSERT INTO split_definitions SELECT ?1,name,question,filter,definition_hash,question_hash,
-         position,enabled,hide_empty,remove_from_unsorted,lower_threshold,upper_threshold
+         position,enabled,hide_empty,remove_from_unsorted
          FROM split_definitions WHERE id=?2", params![raw, original.to_string()],
     ).unwrap();
     conn.execute(
@@ -225,7 +241,7 @@ fn split_query_bulk_raw_uuid_alias_groups_keep_output_overwrite_semantics() {
             Some(expected)
         );
         conn.execute(
-            "UPDATE split_memberships SET source='jev' WHERE split_id=?1",
+            "UPDATE split_memberships SET source='model' WHERE split_id=?1",
             [canonical.to_uppercase()],
         )
         .unwrap();
@@ -278,7 +294,7 @@ fn split_query_bulk_header_errors_disabled_unknown_and_irrelevant_rows_match_sql
         "UPDATE split_runtime SET ready=0",
         "UPDATE split_runtime SET ready=2",
         "DELETE FROM split_runtime",
-        "UPDATE split_runtime SET enabled=0,model=X'FF'",
+        "UPDATE split_runtime SET enabled=0,generation=X'FF'",
         "UPDATE split_runtime SET config_revision='invalid'",
         "UPDATE split_runtime SET generation=X'FF'",
         "UPDATE split_definitions SET id='invalid',enabled=0 WHERE position=0",
@@ -318,7 +334,7 @@ fn split_query_bulk_inactive_missing_schema_keeps_genuine_storage_errors() {
             "DROP TABLE split_predictions",
             "DROP TABLE split_memberships",
             "DROP TABLE split_thread_state",
-            "ALTER TABLE split_predictions RENAME COLUMN returned_model TO missing_model",
+            "ALTER TABLE split_predictions RENAME COLUMN question_hash TO missing_hash",
         ] {
             let (conn, _) = populated();
             conn.execute_batch("PRAGMA foreign_keys=OFF").unwrap();

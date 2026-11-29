@@ -1,6 +1,6 @@
 //! A page holds the writer for at most sixteen complete thread projections; background
 //! discard removes at most 64 physical rows. Every continuation re-reads durable state.
-use super::{CONSENTED, State, maintenance};
+use super::{State, consented_sql, maintenance};
 use rusqlite::{Connection, OptionalExtension, Result, params};
 
 const PAGE: i64 = 16;
@@ -21,9 +21,6 @@ pub(super) struct InboxRepair {
 }
 
 pub(super) fn personal_pending(c: &Connection) -> Result<Option<InboxRepair>> {
-    if crate::store::splits::personal::legacy(c)? {
-        return Ok(None);
-    }
     c.prepare_cached("SELECT account,removed,cursor FROM rail_count_v1_personal_pending ORDER BY account LIMIT 1")?
         .query_row([], |r| Ok(InboxRepair { account: r.get(0)?, removed: r.get(1)?, cursor: r.get(2)? }))
         .optional()
@@ -248,7 +245,8 @@ fn project(c: &Connection, page: &[i64]) -> Result<()> {
     statement(&format!("INSERT INTO rail_count_v1_positive(thread,raw,account,safe)
         SELECT m.thread_id,d.id,(SELECT account FROM rail_count_v1_thread WHERE thread=m.thread_id),coalesce(({removes}),0)
         FROM split_memberships m {included} AND m.thread_id IN
-        (SELECT t.id FROM threads t JOIN rail_count_v1_thread l ON l.thread=t.id WHERE t.id IN PAGE_IDS AND l.inbox=1 AND {CONSENTED})"))?;
+        (SELECT t.id FROM threads t JOIN rail_count_v1_thread l ON l.thread=t.id WHERE t.id IN PAGE_IDS AND l.inbox=1 AND {consent})",
+        consent = consented_sql()))?;
     statement("UPDATE rail_count_v1_thread SET removed=EXISTS(
         SELECT 1 FROM rail_count_v1_positive p WHERE p.thread=rail_count_v1_thread.thread AND p.safe=1) WHERE thread IN PAGE_IDS")?;
     statement("INSERT INTO rail_count_v1_account SELECT account,sum(inbox),sum(removed) FROM rail_count_v1_thread WHERE thread IN PAGE_IDS GROUP BY account

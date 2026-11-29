@@ -18,8 +18,8 @@ fn synthetic_store() -> (Store, SplitId) {
     for position in config.definitions.len()..SPLITS {
         tx.execute(
             "INSERT INTO split_definitions(id,name,question,filter,definition_hash,question_hash,
-             position,enabled,hide_empty,remove_from_unsorted,lower_threshold,upper_threshold)
-             VALUES(?1,'Synthetic','Synthetic question','',?2,?3,?4,1,0,1,0.3,0.7)",
+             position,enabled,hide_empty,remove_from_unsorted)
+             VALUES(?1,'Synthetic','Synthetic question','',?2,?3,?4,1,0,1)",
             params![
                 SplitId::new().to_string(),
                 format!("definition-{position}"),
@@ -58,15 +58,15 @@ fn seed_bulk_mail(conn: &Connection) {
 fn seed_bulk_projection(conn: &Connection) {
     conn.execute_batch(
         "INSERT INTO split_predictions(thread_id,split_id,input_hash,question_hash,
-         requested_model,returned_model,probability,computed_at)
-         SELECT s.thread_id,d.id,s.input_hash,d.question_hash,'jev-1.14.0','jev-1.14.0',
+         probability,computed_at)
+         SELECT s.thread_id,d.id,s.input_hash,d.question_hash,
            CASE WHEN s.thread_id%4=2 THEN 0.5 ELSE 0.9 END,1
          FROM split_thread_state s CROSS JOIN split_definitions d WHERE s.thread_id%4<>3;
          INSERT INTO split_memberships(thread_id,split_id,definition_hash,input_hash,
            kind,source,probability,removal_safe)
          SELECT s.thread_id,d.id,d.definition_hash,s.input_hash,
            CASE s.thread_id%4 WHEN 3 THEN 'pending' WHEN 2 THEN 'uncertain' ELSE 'included' END,
-           CASE WHEN s.thread_id%4=3 THEN 'none' ELSE 'jev' END,
+           CASE WHEN s.thread_id%4=3 THEN 'none' ELSE 'model' END,
            CASE s.thread_id%4 WHEN 3 THEN NULL WHEN 2 THEN 0.5 ELSE 0.9 END,
            s.thread_id%4=1 FROM split_thread_state s CROSS JOIN split_definitions d;",
     )
@@ -194,14 +194,14 @@ fn explain_count_sql(conn: &Connection, query: &str, label: &str) {
 }
 
 const MEMBERS: &str = "SELECT m.thread_id,m.split_id,m.definition_hash,m.input_hash,
-    m.source<>'jev',COALESCE(m.removal_safe=1,0),m.probability
+    m.source<>'model',COALESCE(m.removal_safe=1,0),m.probability,m.source='filter'
     FROM split_memberships m INDEXED BY sqlite_autoindex_split_memberships_1
     WHERE m.thread_id IN (SELECT value FROM json_each(?1))
       AND +m.split_id IN (SELECT value FROM json_each(?2))
-      AND m.kind='included' AND m.source IN ('conversation','sender','domain','jev')
+      AND m.kind='included' AND m.source IN ('conversation','sender','domain','filter','model')
     ORDER BY m.thread_id,m.split_id COLLATE BINARY";
 const PREDICTIONS: &str = "SELECT p.thread_id,p.split_id,p.input_hash,p.question_hash,
-    p.requested_model,p.returned_model,p.probability
+    p.probability
     FROM split_predictions p INDEXED BY sqlite_autoindex_split_predictions_1
     WHERE p.thread_id IN (SELECT value FROM json_each(?1))
       AND +p.split_id IN (SELECT value FROM json_each(?2))
@@ -323,7 +323,6 @@ struct BulkRead {
     states: HashMap<i64, BulkState>,
     ids: String,
     split_ids: String,
-    model: String,
     metrics: BulkMetrics,
 }
 
@@ -362,7 +361,8 @@ fn bulk_eligible(
     metrics: &mut BulkMetrics,
 ) -> Result<Vec<i64>> {
     let sql = format!(
-        "SELECT t.id,({CONSENTED}) FROM threads t WHERE {}",
+        "SELECT t.id,({}) FROM threads t WHERE {}",
+        consented_sql(),
         inbox_scope_sql()
     );
     let mut statement = conn.prepare_cached(&sql)?;
@@ -403,7 +403,6 @@ fn bulk_states(conn: &Connection, work: &mut BulkRead) -> Result<()> {
 fn bulk_work(
     definitions: Vec<BulkDefinition>,
     ids: Vec<i64>,
-    model: String,
     mut metrics: BulkMetrics,
 ) -> BulkRead {
     let keys: HashMap<Vec<u8>, usize> = definitions
@@ -424,7 +423,6 @@ fn bulk_work(
     let ids = ids_json(&ids);
     metrics.retained_payload_bytes += ids.capacity()
         + split_ids.capacity()
-        + model.capacity()
         + definitions.capacity() * size_of::<BulkDefinition>()
         + totals.capacity() * size_of::<u64>()
         + keys.capacity() * size_of::<(Vec<u8>, usize)>();
@@ -440,7 +438,6 @@ fn bulk_work(
         states: HashMap::new(),
         ids,
         split_ids,
-        model,
         metrics,
     }
 }
@@ -457,7 +454,6 @@ fn automatic_current(
     prediction: Option<&rusqlite::Row<'_>>,
     state: &BulkState,
     definition: &BulkDefinition,
-    model: &str,
 ) -> Result<bool> {
     if !state.prepared || !sql_equal(member.get_ref(3)?, state.input.as_ref()) {
         return Ok(false);
@@ -467,9 +463,7 @@ fn automatic_current(
     };
     Ok(sql_equal(prediction.get_ref(2)?, state.input.as_ref())
         && sql_equal(prediction.get_ref(3)?, definition.question.as_ref())
-        && sql_equal(prediction.get_ref(4)?, ValueRef::Text(model.as_bytes()))
-        && sql_equal(prediction.get_ref(5)?, ValueRef::Text(model.as_bytes()))
-        && sql_equal(prediction.get_ref(6)?, member.get_ref(6)?))
+        && sql_equal(prediction.get_ref(4)?, member.get_ref(6)?))
 }
 
 fn bulk_member(
@@ -489,7 +483,10 @@ fn bulk_member(
         return Ok(());
     }
     let manual: bool = member.get(4)?;
-    if !manual && !automatic_current(member, prediction, state, definition, &work.model)? {
+    let filter_only = sql_equal(definition.question.as_ref(), ValueRef::Text(b""));
+    if (member.get::<_, bool>(7)? && !filter_only)
+        || (!manual && (filter_only || !automatic_current(member, prediction, state, definition)?))
+    {
         return Ok(());
     }
     work.totals[index] = work.totals[index]
@@ -587,12 +584,7 @@ fn bulk_counts_with_phase(
         if !active {
             return Ok((result, metrics));
         }
-        let mut work = bulk_work(
-            definitions,
-            ids,
-            state.map(|state| state.model).unwrap_or_default(),
-            metrics,
-        );
+        let mut work = bulk_work(definitions, ids, metrics);
         bulk_states(conn, &mut work)?;
         phase(BulkPhase::State)?;
         bulk_merge(conn, &mut work, &mut phase)?;
@@ -696,7 +688,7 @@ fn measure_count_pair(conn: &Connection, expected: &SplitCounts) {
 }
 
 fn snapshot_bulk_candidate(conn: &Connection) {
-    const SCHEMA: &str = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name";
+    const SCHEMA: &str = "SELECT type,name,tbl_name FROM sqlite_schema ORDER BY type,name";
     let before = database_pages(conn);
     let schema = fixture_rows(conn, SCHEMA, []);
     println!(

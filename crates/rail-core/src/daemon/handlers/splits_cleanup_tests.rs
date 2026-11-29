@@ -11,7 +11,7 @@ fn fixture() -> (tempfile::TempDir, Paths, CredentialRef, ConfigRevision) {
     let id = CredentialRef::new();
     let text = format!(
         "[general]\nhints = true\n[split_inboxes]\nenabled = false\ndaily_request_limit = 52\n\
-         [split_inboxes.setup]\nsetup_version = 1\nconsent_version = 1\n\
+         [split_inboxes.setup]\nsetup_version = 1\n\
          credential_ref = '{id}'\ncredential_backend = 'file'\n"
     );
     std::fs::write(paths.config_file(), &text).unwrap();

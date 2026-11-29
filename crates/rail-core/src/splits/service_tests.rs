@@ -4,7 +4,7 @@ use std::time::Duration;
 use futures_util::FutureExt;
 
 use super::jev::JevErrorKind;
-use super::service_test_support::{Fixture, NOW, key, seed};
+use super::service_test_support::{Fixture, NOW, consent, key, seed};
 use super::{ConfigRevision, ResolutionKind, ResolutionSource};
 use crate::ops::splits::SplitPauseReason;
 use crate::store::splits::{DirtyReason, SplitWrite};
@@ -78,6 +78,7 @@ async fn split_service_w03_consent_removal_cancels_old_generation_and_only_resta
     let old = (fixture.call().await, fixture.call().await);
     fixture.snapshot.consented_accounts = vec![2];
     fixture.snapshot.revision = ConfigRevision::from_bytes(b"consent-revoked");
+    fixture.writer.split_at(consent(&[2]), NOW).await.unwrap();
     fixture.enable().await;
     assert!(!old.0.complete());
     assert!(!old.1.complete());
@@ -160,6 +161,35 @@ async fn split_service_w01_dirty_before_prepare_rejects_old_response() {
         })
         .await;
     fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn stale_account_consent_after_reservation_blocks_the_first_evaluator_poll() {
+    for invalidate in [
+        "UPDATE split_accounts SET consent_version=consent_version+1 WHERE account_id=1",
+        "UPDATE split_accounts SET payload_version=payload_version+1 WHERE account_id=1",
+        "UPDATE split_accounts SET approved_at=0 WHERE account_id=1",
+        "DELETE FROM split_accounts WHERE account_id=1",
+    ] {
+        let mut fixture = Fixture::new(1, 100);
+        let (reserved, release) = fixture.service.pause_before_admission(0);
+        let client = fixture.service.clone();
+        let snapshot = fixture.snapshot.clone();
+        let reconcile = tokio::spawn(async move { client.reconcile(snapshot, Some(key())).await });
+        tokio::time::timeout(Duration::from_secs(3), reserved)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fixture.dispatch_counts(), (0, 1));
+        let conn = rusqlite::Connection::open(&fixture.db).unwrap();
+        assert_eq!(conn.execute(invalidate, []).unwrap(), 1);
+        drop(conn);
+        release.send(()).unwrap();
+        reconcile.await.unwrap().unwrap();
+        fixture.no_call().await;
+        assert_eq!(fixture.dispatch_counts(), (0, 1));
+        fixture.shutdown().await;
+    }
 }
 
 #[tokio::test]
@@ -430,6 +460,7 @@ async fn split_service_w07_metadata_refresh_reuses_semantic_probability() {
 async fn split_service_j08_unconsented_and_manually_decided_work_never_dispatches() {
     let mut fixture = Fixture::new(2, 100);
     fixture.snapshot.consented_accounts = vec![1];
+    fixture.writer.split_at(consent(&[1]), NOW).await.unwrap();
     fixture
         .service
         .reconcile(fixture.snapshot.clone(), None)
@@ -487,9 +518,20 @@ async fn split_service_published_activation_failures_report_their_specific_pause
         match case {
             0 => fixture.snapshot.setup = None,
             1 => fixture.snapshot.setup.as_mut().unwrap().setup_version = 2,
-            _ => fixture.snapshot.consented_accounts.clear(),
+            _ => {
+                fixture
+                    .writer
+                    .split_at(SplitWrite::RevokeConsent, NOW)
+                    .await
+                    .unwrap();
+                fixture.snapshot.consented_accounts.clear();
+            }
         }
-        fixture.enable().await;
+        fixture
+            .service
+            .reconcile(fixture.snapshot.clone(), Some(key()))
+            .await
+            .unwrap_or_else(|error| panic!("failed to publish {expected:?}: {error:?}"));
         assert_eq!(
             fixture.service.subscribe_status().borrow().pause_reason,
             Some(expected)
@@ -605,48 +647,41 @@ async fn split_service_dropped_staged_work_resolves_waiters_without_dispatch() {
 }
 
 #[tokio::test]
-async fn split_service_explicit_current_repair_is_required_after_auth_or_model_failure() {
+async fn split_service_explicit_current_repair_is_required_after_auth_failure() {
     use crate::store::splits::{SplitWriteOutcome, repair_context};
-    for (failure, pause) in [
-        (JevErrorKind::AuthFailed, SplitPauseReason::AuthFailed),
-        (
-            JevErrorKind::ModelMismatch,
-            SplitPauseReason::UnsupportedModel,
-        ),
-    ] {
-        let mut fixture = Fixture::new(2, 100);
-        fixture.enable().await;
-        let rejected = fixture.call().await;
-        let other = fixture.call().await;
-        let stale = fixture.read(|conn| repair_context(conn).unwrap());
-        assert!(rejected.fail(failure));
-        fixture
-            .status_until(|status| status.pause_reason == Some(pause))
-            .await;
-        assert!(!other.complete());
-        let refused = fixture
-            .writer
-            .split_at(SplitWrite::RepairVerified { context: stale }, NOW)
-            .await
-            .unwrap();
-        assert!(matches!(refused, SplitWriteOutcome::Applied(false)));
-        fixture.service.resume().await.unwrap();
-        fixture.no_call().await;
-        assert_eq!(fixture.dispatch_counts(), (2, 2));
-        let current = fixture.read(|conn| repair_context(conn).unwrap());
-        let repaired = fixture
-            .writer
-            .split_at(SplitWrite::RepairVerified { context: current }, NOW)
-            .await
-            .unwrap();
-        assert!(matches!(repaired, SplitWriteOutcome::Applied(true)));
-        fixture.service.resume().await.unwrap();
-        let repaired_attempt = fixture.call().await;
-        assert_eq!(
-            fixture.service.subscribe_status().borrow().pause_reason,
-            None
-        );
-        drop(repaired_attempt);
-        fixture.shutdown().await;
-    }
+
+    let mut fixture = Fixture::new(2, 100);
+    fixture.enable().await;
+    let rejected = fixture.call().await;
+    let other = fixture.call().await;
+    let stale = fixture.read(|conn| repair_context(conn).unwrap());
+    assert!(rejected.fail(JevErrorKind::AuthFailed));
+    fixture
+        .status_until(|status| status.pause_reason == Some(SplitPauseReason::AuthFailed))
+        .await;
+    assert!(!other.complete());
+    let refused = fixture
+        .writer
+        .split_at(SplitWrite::RepairVerified { context: stale }, NOW)
+        .await
+        .unwrap();
+    assert!(matches!(refused, SplitWriteOutcome::Applied(false)));
+    fixture.service.resume().await.unwrap();
+    fixture.no_call().await;
+    assert_eq!(fixture.dispatch_counts(), (2, 2));
+    let current = fixture.read(|conn| repair_context(conn).unwrap());
+    let repaired = fixture
+        .writer
+        .split_at(SplitWrite::RepairVerified { context: current }, NOW)
+        .await
+        .unwrap();
+    assert!(matches!(repaired, SplitWriteOutcome::Applied(true)));
+    fixture.service.resume().await.unwrap();
+    let repaired_attempt = fixture.call().await;
+    assert_eq!(
+        fixture.service.subscribe_status().borrow().pause_reason,
+        None
+    );
+    drop(repaired_attempt);
+    fixture.shutdown().await;
 }

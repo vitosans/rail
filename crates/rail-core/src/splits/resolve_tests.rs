@@ -6,6 +6,7 @@ use serde_json::Value;
 use super::*;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FixtureInput {
     eligible: bool,
     split_enabled: bool,
@@ -16,8 +17,6 @@ struct FixtureInput {
     probability: Option<f64>,
     error: bool,
     complete: bool,
-    lower: f64,
-    upper: f64,
     remove_from_unsorted: bool,
 }
 
@@ -37,8 +36,6 @@ impl FixtureInput {
             } else {
                 InputCompleteness::partial([PartialReason::BodyMissing])
             },
-            lower: self.lower,
-            upper: self.upper,
         })
     }
 }
@@ -54,17 +51,12 @@ fn base() -> ResolveInput {
         probability: None,
         error: false,
         completeness: InputCompleteness::Complete,
-        lower: 0.3,
-        upper: 0.7,
     }
 }
 
 #[test]
 fn split_d01_routing_fixtures() {
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../docs/jev-split-inboxes/fixtures/routing-cases.json"
-    ))
-    .unwrap();
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/routing-cases.json")).unwrap();
     for case in fixture["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap();
         let mut input = fixture["defaults"].as_object().unwrap().clone();
@@ -103,10 +95,7 @@ fn split_d01_routing_fixtures() {
 
 #[test]
 fn split_d02_overlap_is_independent_of_order() {
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../docs/jev-split-inboxes/fixtures/routing-cases.json"
-    ))
-    .unwrap();
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/routing-cases.json")).unwrap();
     for case in fixture["overlap_cases"].as_array().unwrap() {
         let mut questions: Vec<_> = case["probabilities"].as_object().unwrap().iter().collect();
         let expected: BTreeSet<_> = case["included"]
@@ -191,7 +180,7 @@ fn split_d03_d04_every_manual_scope_permutation_defeats_probability_and_filter()
                             assert_eq!(result.source, ResolutionSource::Filter);
                             assert_eq!(result.kind, ResolutionKind::Excluded);
                         } else {
-                            assert_eq!(result.source, ResolutionSource::Jev);
+                            assert_eq!(result.source, ResolutionSource::Model);
                             assert!(!result.removal_safe);
                         }
                     }
@@ -239,18 +228,6 @@ fn split_d05_strict_thresholds_without_rounding() {
         assert_eq!(result.probability, Some(probability));
         assert_eq!(result.removal_safe, kind == ResolutionKind::Included);
     }
-    for probability in [0.0, 1.0] {
-        assert_eq!(
-            resolve_split(&ResolveInput {
-                lower: 0.0,
-                upper: 1.0,
-                probability: Some(probability),
-                ..base()
-            })
-            .kind,
-            ResolutionKind::Uncertain
-        );
-    }
 }
 
 #[test]
@@ -294,23 +271,6 @@ fn split_invalid_evidence_is_never_removal_authority() {
         });
         assert_eq!(result.kind, ResolutionKind::Error);
         assert_eq!(result.probability, None);
-        assert!(!result.removal_safe);
-    }
-    for (lower, upper) in [
-        (0.7, 0.3),
-        (0.5, 0.5),
-        (-0.1, 0.7),
-        (0.3, 1.1),
-        (f64::NAN, 0.7),
-        (0.3, f64::INFINITY),
-    ] {
-        let result = resolve_split(&ResolveInput {
-            lower,
-            upper,
-            probability: Some(1.0),
-            ..base()
-        });
-        assert_eq!(result.kind, ResolutionKind::Error);
         assert!(!result.removal_safe);
     }
 }

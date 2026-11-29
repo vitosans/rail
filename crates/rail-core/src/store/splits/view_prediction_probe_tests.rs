@@ -21,12 +21,25 @@ mod wal;
 #[path = "view_prediction_probe_tests/writers.rs"]
 mod writers;
 
-const BASELINE_SQL_SHA: &str = "e1db77d2cbfd04f1162d7cf51f0a54c66b30d454f638b9282d5464a4b30fc459";
-const CANDIDATE_SQL_SHA: &str = "06e7481f38ff2be509fe78d378160cafeb318b8b8290011d19b5eda3c220f539";
-
-const CANDIDATE_CURRENT: &str = "JOIN split_definitions d ON d.id=m.split_id\nJOIN split_thread_state s ON s.thread_id=m.thread_id\nJOIN split_runtime r ON r.singleton=1\nWHERE r.enabled=1 AND r.ready=1 AND d.enabled=1 AND m.kind='included'\n  AND m.definition_hash=d.definition_hash\n  AND CASE\n    WHEN m.source IN ('conversation','sender','domain') THEN 1\n    WHEN m.source='jev' AND s.prepared_revision=s.dirty_revision\n      AND m.input_hash=s.input_hash THEN EXISTS (\n        SELECT 1 FROM split_predictions p\n        WHERE p.thread_id=m.thread_id AND p.split_id=m.split_id\n          AND p.input_hash=s.input_hash AND p.question_hash=d.question_hash\n          AND p.requested_model=r.model AND p.returned_model=r.model\n          AND p.probability=m.probability\n      )\n    ELSE 0 END";
+const CANDIDATE_CURRENT: &str = "JOIN split_definitions d ON d.id=m.split_id
+JOIN split_thread_state s ON s.thread_id=m.thread_id
+JOIN split_runtime r ON r.singleton=1
+WHERE r.enabled=1 AND r.ready=1 AND d.enabled=1 AND m.kind='included'
+  AND m.definition_hash=d.definition_hash
+  AND CASE
+    WHEN m.source IN ('conversation','sender','domain') THEN 1
+    WHEN m.source='filter' AND d.question_hash='' THEN 1
+    WHEN m.source='model' AND d.question_hash<>'' AND s.prepared_revision=s.dirty_revision
+      AND m.input_hash=s.input_hash THEN EXISTS (
+        SELECT 1 FROM split_predictions p
+        WHERE p.thread_id=m.thread_id AND p.split_id=m.split_id
+          AND p.input_hash=s.input_hash AND p.question_hash=d.question_hash
+          AND p.probability=m.probability
+      )
+    ELSE 0 END";
 
 fn candidate_sql() -> String {
+    let consented = consented_sql();
     let removes = "d.remove_from_unsorted=1 AND m.removal_safe=1
         AND (m.source IN ('conversation','sender','domain','filter') OR s.completeness='complete')";
     format!(
@@ -35,7 +48,7 @@ fn candidate_sql() -> String {
          ), current AS MATERIALIZED (
            SELECT m.thread_id,d.rowid AS definition_key,({removes}) AS removes
            FROM split_memberships m {CANDIDATE_CURRENT}
-           AND m.thread_id IN (SELECT t.id FROM inbox t WHERE {CONSENTED})
+           AND m.thread_id IN (SELECT t.id FROM inbox t WHERE {consented})
          )
          SELECT NULL,(SELECT count(*) FROM inbox)-
            (SELECT count(DISTINCT thread_id) FROM current WHERE removes)

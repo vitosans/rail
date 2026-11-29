@@ -1,5 +1,5 @@
 {
-  "model": "jev-1.14.0",
+  "model": "jev-latest",
   "state": {
     "schema_version": 1,
     "account_owner": "reader@example.test",

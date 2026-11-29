@@ -4,14 +4,12 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
 use super::common::{
-    atomic, bump_view, check_thread, current_input, runtime, snapshot_read, thread_ref,
+    atomic, bump_view, check_thread, consented, current_input, runtime, snapshot_read, thread_ref,
 };
 use super::schema::refresh_job;
 use super::types::StoreResult;
 use super::{BudgetReservation, FailureKind, RequestReservation, SplitStoreError, view};
-use crate::splits::input::{
-    ACTIVE_QUESTION_TEMPLATE, BASELINE_QUESTION_TEMPLATE, QuestionTemplate,
-};
+use crate::splits::input::{ACTIVE_QUESTION_TEMPLATE, QuestionTemplate};
 use crate::splits::{
     ClaimedEvaluation, EvaluationRequest, LeaseToken, PreparedInput, QuestionHash,
     ResolutionSource, RuntimeGeneration, SplitId, ThreadRef, ValidatedBatch,
@@ -81,6 +79,7 @@ fn due_threads_scoped(
         }
         // Claim compares the input and question hashes. Even an exhausted queued
         // job needs that local decision after interrupted preparation or re-entry.
+        let current = super::consent::current_sql("a");
         let sql=format!("SELECT thread_id FROM (SELECT j.thread_id,t.account_id,j.next_attempt_at,
         row_number() OVER(PARTITION BY t.account_id ORDER BY j.next_attempt_at,j.thread_id) AS turn
         FROM split_jobs j JOIN threads t ON t.id=j.thread_id JOIN split_accounts a ON a.account_id=t.account_id
@@ -90,6 +89,7 @@ fn due_threads_scoped(
               AND ((j.state='error' AND j.generation IS NOT ?4)
                    OR EXISTS(SELECT 1 FROM split_thread_state s WHERE s.thread_id=j.thread_id
                     AND s.prepared_revision<>s.dirty_revision))))
+          AND {current}
           AND (?3 IS NULL OR t.account_id=?3) AND {})
         ORDER BY turn,next_attempt_at,account_id,thread_id LIMIT ?2",view::inbox_eligible_sql());
         let ids = conn
@@ -205,7 +205,6 @@ fn claim_inner(
         generation: state.generation,
         dirty_revision: input.expected_dirty_revision,
         input_hash: input.canonical.hash.clone(),
-        model: state.model,
         question_template_version: template.version(),
         question_hashes: questions,
     };
@@ -226,17 +225,14 @@ fn claimable_job(
     input: &PreparedInput,
     request: &EvaluationRequest,
 ) -> StoreResult<Option<(super::RuntimeState, Job)>> {
-    if !prepared_current(tx, input)?
-        || !view::eligible_thread(tx, input.thread.thread_id)?
+    if !view::eligible_thread(tx, input.thread.thread_id)?
+        || !prepared_current(tx, input)?
         || super::status::pause(tx)?.is_some()
     {
         return Ok(None);
     }
     let state = runtime(tx)?;
-    if state.model != request.model
-        || request.state != input.canonical.state
-        || serde_json::to_vec(request)?.len() > 60 * 1024
-    {
+    if request.state != input.canonical.state || serde_json::to_vec(request)?.len() > 60 * 1024 {
         return Err(SplitStoreError::InvalidInput);
     }
     let Some(existing) = job(tx, input.thread.thread_id)? else {
@@ -375,7 +371,6 @@ fn pending_request(
     Ok((
         EvaluationRequest {
             collect_mail_evidence: false,
-            model: request.model.clone(),
             state: request.state.clone(),
             questions,
         },
@@ -411,7 +406,7 @@ fn lease_current(
         || !state.ready
         || super::status::pause(conn)?.is_some()
         || state.generation != lease.generation
-        || state.model != lease.model
+        || !consented(conn, lease.thread.account_id)?
     {
         return Ok(false);
     }
@@ -543,8 +538,7 @@ pub fn complete(
         if !job(tx, lease.thread.thread_id)?.is_some_and(|job| job.reserved) {
             return Ok(false);
         }
-        if batch.model != lease.model
-            || batch.answers.len() != lease.question_hashes.len()
+        if batch.answers.len() != lease.question_hashes.len()
             || batch.answers.iter().any(|(id, p)| {
                 !lease.question_hashes.contains_key(id)
                     || !p.is_finite()
@@ -576,24 +570,26 @@ fn store_predictions(
     batch: &ValidatedBatch,
     now: i64,
 ) -> StoreResult<()> {
-    let version = lease.question_template_version;
-    if version != BASELINE_QUESTION_TEMPLATE.version() {
-        super::prediction_version::ensure_installed(tx)?;
-    }
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO split_predictions(thread_id,split_id,input_hash,question_hash,probability,computed_at,question_template_version)
+         VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(thread_id,split_id) DO UPDATE SET
+         input_hash=excluded.input_hash,question_hash=excluded.question_hash,probability=excluded.probability,
+         computed_at=excluded.computed_at,question_template_version=excluded.question_template_version",
+    )?;
     for (id, probability) in &batch.answers {
         let question = lease
             .question_hashes
             .get(id)
             .ok_or(SplitStoreError::InvalidInput)?;
-        tx.execute("INSERT INTO split_predictions(thread_id,split_id,input_hash,question_hash,requested_model,returned_model,probability,computed_at)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(thread_id,split_id) DO UPDATE SET
-                input_hash=excluded.input_hash,question_hash=excluded.question_hash,requested_model=excluded.requested_model,
-                returned_model=excluded.returned_model,probability=excluded.probability,computed_at=excluded.computed_at",
-                params![lease.thread.thread_id,id.to_string(),lease.input_hash.as_str(),question.as_str(),lease.model,batch.model,probability,now])?;
-        if version != BASELINE_QUESTION_TEMPLATE.version() {
-            tx.prepare_cached("UPDATE split_predictions SET question_template_version=?3 WHERE thread_id=?1 AND split_id=?2")?
-                    .execute(params![lease.thread.thread_id, id.to_string(), version])?;
-        }
+        insert.execute(params![
+            lease.thread.thread_id,
+            id.to_string(),
+            lease.input_hash.as_str(),
+            question.as_str(),
+            probability,
+            now,
+            lease.question_template_version
+        ])?;
     }
     Ok(())
 }
@@ -650,7 +646,7 @@ fn apply_provider_failure(
             [deadline],
         )?;
     }
-    if kind == FailureKind::AuthFailed || kind == FailureKind::ModelMismatch {
+    if kind == FailureKind::AuthFailed {
         if tx.execute(
             "UPDATE split_runtime SET dispatch_pause=?1,pause_epoch=pause_epoch+1
                 WHERE singleton=1 AND pause_epoch<9223372036854775807",

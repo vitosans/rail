@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{
     BanditModel, Events, MailEvidence, Policy, RuleDecision, SplitStoreError, StoreResult,
-    ThreadRef, events, extract_with_evidence, legacy, mail_evidence, personal,
+    ThreadRef, events, extract_with_evidence, mail_evidence, personal,
 };
 use crate::ops::daemon::SplitTrainingStatus;
 use crate::splits::PreparedInput;
@@ -65,17 +65,15 @@ impl Batch {
 }
 
 pub(crate) fn candidate(conn: &Connection) -> StoreResult<Option<Batch>> {
-    if legacy(conn)? {
-        return Ok(None);
-    }
     snapshot_read(conn, |conn| {
+        let current = crate::store::splits::consent::current_sql("a");
         let scope = conn
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT m.account_id,m.split_id,m.wanted FROM split_reward_models m
             JOIN split_runtime r ON r.singleton=1 AND r.enabled=1 AND r.ready=1
             JOIN split_accounts a ON a.account_id=m.account_id
-            WHERE m.wanted<>m.active ORDER BY m.wanted LIMIT 1",
-            )?
+            WHERE {current} AND m.wanted<>m.active ORDER BY m.wanted LIMIT 1",
+            ))?
             .query_row([], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
@@ -109,13 +107,14 @@ fn schedule_review(conn: &Connection, account: i64) -> StoreResult<()> {
 }
 
 pub(crate) fn publish(tx: &Transaction<'_>, model: &Trained) -> StoreResult<bool> {
+    let current = crate::store::splits::consent::current_sql("a");
     let changed =
-        tx.prepare_cached(
+        tx.prepare_cached(&format!(
             "UPDATE split_reward_models SET active=?3,last_ordinal=?4,weights=?5
         WHERE account_id=?1 AND split_id=?2 AND wanted=?3 AND active<>?3
-        AND EXISTS(SELECT 1 FROM split_accounts WHERE account_id=?1)
+        AND EXISTS(SELECT 1 FROM split_accounts a WHERE a.account_id=?1 AND {current})
         AND EXISTS(SELECT 1 FROM split_runtime WHERE singleton=1 AND enabled=1 AND ready=1)",
-        )?
+        ))?
         .execute(params![
             model.account,
             model.split,
@@ -132,10 +131,9 @@ pub(crate) fn publish(tx: &Transaction<'_>, model: &Trained) -> StoreResult<bool
 
 /// One coalesced point per thread, with an indexed Inbox cursor for overflow.
 pub(crate) fn evidence_available(tx: &Transaction<'_>, thread: &ThreadRef) -> StoreResult<()> {
-    if legacy(tx)?
-        || !tx
-            .prepare_cached("SELECT 1 FROM split_reward_models WHERE account_id=?1 LIMIT 1")?
-            .exists([thread.account_id])?
+    if !tx
+        .prepare_cached("SELECT 1 FROM split_reward_models WHERE account_id=?1 LIMIT 1")?
+        .exists([thread.account_id])?
     {
         return Ok(());
     }
@@ -177,11 +175,10 @@ pub(crate) fn evidence_available(tx: &Transaction<'_>, thread: &ThreadRef) -> St
 }
 
 pub(crate) fn finish_overflow(conn: &Connection, account: i64) -> StoreResult<()> {
-    if !legacy(conn)?
-        && conn
-            .prepare_cached("DELETE FROM split_reward_overflow WHERE account_id=?1")?
-            .execute([account])?
-            != 0
+    if conn
+        .prepare_cached("DELETE FROM split_reward_overflow WHERE account_id=?1")?
+        .execute([account])?
+        != 0
     {
         schedule_review(conn, account)?;
     }
@@ -204,9 +201,6 @@ pub(crate) struct Scores {
 }
 
 pub(crate) fn rescore(conn: &Connection, input: &PreparedInput) -> StoreResult<Option<Scores>> {
-    if legacy(conn)? {
-        return Ok(None);
-    }
     let thread = &input.thread;
     let mut query = conn.prepare_cached(
         "SELECT split_id FROM split_reward_models
@@ -267,7 +261,7 @@ pub(crate) fn apply_scores(tx: &Transaction<'_>, scores: &Scores) -> StoreResult
               personal_opposition=(SELECT CASE WHEN ?3 IS NULL THEN NULL WHEN ?3>0 THEN last_exclude ELSE last_include END
                  FROM split_personal_scopes WHERE account_id=?4 AND split_id=?2),
               reward_version=CASE WHEN ?3 IS NULL THEN NULL ELSE ?5 END
-              WHERE thread_id=?1 AND split_id=?2 AND source IN ('none','jev')
+              WHERE thread_id=?1 AND split_id=?2 AND source IN ('none','model')
                 AND (?3 IS NOT NULL OR reward_version IS NOT NULL)
                 AND (personal_revision IS NOT ?3 OR reward_version IS NOT CASE WHEN ?3 IS NULL THEN NULL ELSE ?5 END
                  OR personal_opposition IS NOT (SELECT CASE WHEN ?3 IS NULL THEN NULL WHEN ?3>0 THEN last_exclude ELSE last_include END
@@ -311,9 +305,6 @@ pub struct Point {
 }
 
 pub(crate) fn pending_point(conn: &Connection) -> StoreResult<Option<Point>> {
-    if legacy(conn)? {
-        return Ok(None);
-    }
     snapshot_read(conn, |conn| {
         let first=conn.prepare_cached("SELECT q.thread_id,q.nonce FROM split_reward_recheck q
             JOIN split_runtime r ON r.singleton=1 AND r.enabled=1 AND r.ready=1 ORDER BY q.thread_id LIMIT 1")?

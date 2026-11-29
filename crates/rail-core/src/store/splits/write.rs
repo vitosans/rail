@@ -20,6 +20,14 @@ use crate::splits::{
 
 #[derive(Clone)]
 pub enum SplitWrite {
+    /// Persist the selected accounts after successful setup in the daemon.
+    RecordConsent {
+        accounts: Vec<String>,
+        consent_version: u32,
+        payload_version: u32,
+        approved_at: i64,
+    },
+    RevokeConsent,
     /// Withdraw a projection when new configuration cannot form a valid snapshot.
     SuspendProjection,
     /// Withdraw a previously activated projection while preserving lessons and rules.
@@ -175,6 +183,20 @@ use SplitWriteOutcome::{
 /// an error must never authorize transport or a partial routing operation.
 pub fn apply(tx: &Transaction<'_>, command: &SplitWrite, now: i64) -> Result<SplitWriteOutcome> {
     match command {
+        RecordConsent {
+            accounts,
+            consent_version,
+            payload_version,
+            approved_at,
+        } => super::consent::record(
+            tx,
+            accounts,
+            *consent_version,
+            *payload_version,
+            *approved_at,
+        )
+        .map(Applied),
+        RevokeConsent => super::consent::revoke(tx).map(|()| Changed),
         SuspendProjection => lifecycle::suspend_projection(tx).map(Applied),
         Deactivate => lifecycle::deactivate(tx).map(Applied),
         BeginReconcile { snapshot } => lifecycle::begin_reconcile(tx, snapshot).map(Progress),

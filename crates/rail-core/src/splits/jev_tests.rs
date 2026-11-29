@@ -13,14 +13,11 @@ use crate::auth::jev_key::JevApiKey;
 use crate::error::ErrorClass;
 
 fn request() -> EvaluationRequest {
-    serde_json::from_str(include_str!(
-        "../../../../docs/jev-split-inboxes/fixtures/request.json"
-    ))
-    .unwrap()
+    fixture_request()
 }
 
 fn response() -> Vec<u8> {
-    include_bytes!("../../../../docs/jev-split-inboxes/fixtures/response.json").to_vec()
+    include_bytes!("fixtures/response.json").to_vec()
 }
 
 #[test]
@@ -69,7 +66,6 @@ fn invalid(value: Value) {
 #[test]
 fn split_j01_response_fixture_preserves_two_independent_probabilities() {
     let batch = validate_response(&response(), &request()).unwrap();
-    assert_eq!(batch.model, "jev-1.14.0");
     assert_eq!(batch.answers.len(), 2);
     assert_eq!(
         batch.answers[&"10000000-0000-4000-8000-000000000001".parse().unwrap()],
@@ -175,18 +171,18 @@ fn split_j02_validates_optional_usage_without_using_it_for_routing() {
 }
 
 #[test]
-fn split_j07_model_mismatch_and_aliases_are_not_silent_migrations() {
+fn split_j07_response_accepts_resolved_model_names_and_rejects_malformed_metadata() {
     let mut value: Value = serde_json::from_slice(&response()).unwrap();
-    value["model"] = json!("jev-latest");
-    assert_eq!(
-        validate_response(&serde_json::to_vec(&value).unwrap(), &request())
-            .unwrap_err()
-            .kind,
-        JevErrorKind::ModelMismatch
-    );
-    let mut aliased = request();
-    aliased.model = "jev-latest".into();
-    assert!(validate_response(&response(), &aliased).is_err());
+    for name in ["jev-latest", "resolved-release"] {
+        value["model"] = json!(name);
+        assert!(validate_response(&serde_json::to_vec(&value).unwrap(), &request()).is_ok());
+    }
+    for malformed in [json!(null), json!(23), json!("  ")] {
+        value["model"] = malformed;
+        invalid(value.clone());
+    }
+    value.as_object_mut().unwrap().remove("model");
+    invalid(value);
 }
 
 #[test]

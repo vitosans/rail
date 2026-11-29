@@ -30,11 +30,18 @@ fn thread_identity_follows_the_reader_snapshot_across_disable_and_replacement() 
     let tx = writer.conn().unchecked_transaction().unwrap();
     install_split_schema(&tx).unwrap();
     tx.execute_batch(
-        "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,model)
-         VALUES (1,'revision','hash',1,'model');
-         INSERT INTO split_accounts(account_id) VALUES (1);
+        "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled)
+         VALUES (1,'revision','hash',1);
          INSERT INTO split_thread_state(thread_id,incarnation)
          VALUES (1,'a81bc81b-dead-4e5d-abff-90865d1e13b1');",
+    )
+    .unwrap();
+    let consent_version = crate::splits::hosted_consent::CONSENT_VERSION;
+    let payload_version = crate::splits::hosted_consent::PAYLOAD_VERSION;
+    tx.execute(
+        "INSERT INTO split_accounts(account_id,consent_version,approved_at,payload_version)
+         VALUES(1,?1,1234,?2)",
+        (consent_version, payload_version),
     )
     .unwrap();
     tx.commit().unwrap();
@@ -57,12 +64,22 @@ fn thread_identity_follows_the_reader_snapshot_across_disable_and_replacement() 
     pinned.commit().unwrap();
     assert!(identities(&reader).is_none());
 
+    writer.conn().execute_batch(
+        "UPDATE split_runtime SET enabled=1; UPDATE split_accounts SET payload_version=payload_version+1",
+    ).unwrap();
+    assert!(identities(&reader).is_none());
     writer
         .conn()
-        .execute_batch(
-            "UPDATE split_thread_state SET incarnation='invalid';
-         UPDATE split_runtime SET enabled=1;",
+        .execute(
+            "UPDATE split_accounts SET payload_version=?1",
+            [payload_version],
         )
+        .unwrap();
+    assert_eq!(identities(&reader).as_ref(), Some(&identity));
+
+    writer
+        .conn()
+        .execute("UPDATE split_thread_state SET incarnation='invalid'", [])
         .unwrap();
     assert!(identities(&reader).is_none());
 }

@@ -247,6 +247,21 @@ fn reject_practice_proposal(db: &mut Connection, snapshot: &SplitSnapshot) {
 }
 
 #[test]
+fn changed_payload_consent_blocks_training_and_an_in_flight_publication() {
+    let (mut db, mut config) = fixture();
+    setup(&mut db, &mut config);
+    reject_practice_proposal(&mut db, &config);
+    let trained = reward::candidate(&db).unwrap().unwrap().train();
+    db.execute(
+        "UPDATE split_accounts SET payload_version=payload_version+1 WHERE account_id=1",
+        [],
+    )
+    .unwrap();
+    assert!(reward::candidate(&db).unwrap().is_none());
+    assert!(!write(&mut db, |tx| reward::publish(tx, &trained)));
+}
+
+#[test]
 fn cold_feedback_binds_shown_action_and_snapshot_then_restarts_and_hot_loads() {
     let (dir, mut db, mut snapshot) = persisted_fixture();
     setup(&mut db, &mut snapshot);

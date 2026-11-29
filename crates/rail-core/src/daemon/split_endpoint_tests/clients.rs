@@ -57,7 +57,6 @@ async fn split_endpoint_canonical_success_ipv4_and_ipv6() {
             .await
             .unwrap()
             .unwrap();
-        assert!(batch.model == request().model, "pinned model identity");
         assert_eq!(batch.answers.len(), 2);
         assert_eq!(
             batch.answers[&"10000000-0000-4000-8000-000000000001".parse().unwrap()],
@@ -72,9 +71,9 @@ async fn split_endpoint_canonical_success_ipv4_and_ipv6() {
         assert!(requests[0].method == "GET" && requests[0].path == "/v1/models");
         assert!(requests[0].body.is_empty());
         assert!(requests[1].method == "POST" && requests[1].path == "/v1/systemone");
-        let expected =
-            crate::splits::input::canonical_json(&serde_json::to_value(request()).unwrap())
-                .unwrap();
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../splits/fixtures/request.json")).unwrap();
+        let expected = crate::splits::input::canonical_json(&expected).unwrap();
         assert!(requests[1].body == expected, "canonical request bytes");
         for request in requests {
             assert!(
@@ -95,7 +94,7 @@ async fn split_endpoint_request_validation_sends_nothing() {
     let server = Fixture::new("127.0.0.1", Reply::Canonical).await;
     let client = JevClient::new(ReqwestTransport::for_loopback_fixture(&server.base).unwrap());
     let mut invalid = request();
-    invalid.model = "wrong-model".into();
+    invalid.questions.clear();
     assert_eq!(
         client.evaluate(&invalid, &key()).await.unwrap_err().kind,
         JevErrorKind::InvalidRequest

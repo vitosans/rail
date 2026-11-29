@@ -25,7 +25,7 @@ fn final_request_preflight_withdraws_an_excerpt_replaced_by_an_older_writer() {
 }
 
 #[test]
-fn split_question_version_survives_reopen_and_legacy_overwrite() {
+fn split_question_version_records_the_producer_and_survives_reopen() {
     let (dir, mut conn, snapshot) = persisted_fixture();
     let baseline = question_versions::complete_baseline(&mut conn, &snapshot);
     let upgraded = question_versions::complete_upgrade(&mut conn, &snapshot);
@@ -36,7 +36,7 @@ fn split_question_version_survives_reopen_and_legacy_overwrite() {
         .into_connection();
     let count = snapshot.definitions.len();
     question_versions::assert_versions(&conn, &baseline, count, 1);
-    let before_overwrite = question_versions::assert_versions(&conn, &upgraded, count, 2);
+    question_versions::assert_versions(&conn, &upgraded, count, 2);
     assert!(
         rules_list(&conn, &upgraded)
             .unwrap()
@@ -44,15 +44,48 @@ fn split_question_version_survives_reopen_and_legacy_overwrite() {
             .is_empty()
     );
     assert!(due_threads(&conn, 14, 10).unwrap().is_empty());
-    let split = snapshot.definitions[0].id;
-    question_versions::legacy_overwrite(&conn, &upgraded, split);
-    let after = rules_list_with_versions(&conn, &upgraded, true).unwrap();
-    assert_eq!(after.resolutions, before_overwrite.resolutions);
-    assert_eq!(after.question_versions[&split], 1);
-    assert_eq!(after.question_versions[&snapshot.definitions[1].id], 2);
-    assert!(due_threads(&conn, 14, 10).unwrap().is_empty());
     assert_eq!(dispatch_status(&conn, 14).unwrap().requests_started, 2);
-    question_versions::assert_unusable_triggers(&conn, &upgraded, &after);
+}
+
+#[test]
+fn stale_grants_stop_preparation_and_reservation_before_a_config_refresh() {
+    for stale in [
+        "consent_version=consent_version+1",
+        "payload_version=payload_version+1",
+        "approved_at=0",
+    ] {
+        let (mut conn, snapshot) = fixture();
+        let mut input = prepared(&conn, 1);
+        input.canonical =
+            canonical_input(&raw_conversation(&conn, &input.thread).unwrap()).unwrap();
+        write(&mut conn, |tx| prepare(tx, &input));
+        let request = evaluation(&snapshot, &input);
+        let grant = write(&mut conn, |tx| claim(tx, &input, &request, 10)).unwrap();
+        assert!(lease_is_current(&conn, &grant.lease, 11).unwrap());
+        conn.execute(
+            &format!("UPDATE split_accounts SET {stale} WHERE account_id=?1"),
+            [input.thread.account_id],
+        )
+        .unwrap();
+        assert!(matches!(
+            raw_conversation(&conn, &input.thread),
+            Err(SplitStoreError::NotReady)
+        ));
+        assert!(!lease_is_current(&conn, &grant.lease, 11).unwrap());
+        assert!(
+            !due_threads(&conn, 60, 100)
+                .unwrap()
+                .iter()
+                .any(|t| t.account_id == input.thread.account_id)
+        );
+        let tx = conn.transaction().unwrap();
+        assert_eq!(
+            reserve_request(&tx, &grant.lease, "1970-01-01", 11),
+            Err(SplitStoreError::StaleLease)
+        );
+        assert_eq!(dispatch_status(&tx, 11).unwrap().requests_started, 0);
+        assert!(claim(&tx, &input, &request, 60).unwrap().is_none());
+    }
 }
 
 #[test]
@@ -511,11 +544,7 @@ fn split_expired_failures_cannot_pause_or_change_any_state() {
         reserve_request(tx, &claimed.lease, "2026-11-13", 10)
     });
     let before = dump(&conn);
-    for kind in [
-        FailureKind::AuthFailed,
-        FailureKind::ModelMismatch,
-        FailureKind::Transient,
-    ] {
+    for kind in [FailureKind::AuthFailed, FailureKind::Transient] {
         assert!(!write(&mut conn, |tx| fail(
             tx,
             &claimed.lease,

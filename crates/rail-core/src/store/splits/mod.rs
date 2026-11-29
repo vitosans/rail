@@ -1,6 +1,7 @@
 //! Split persistence. All writes are composed inside the existing store writer transaction.
 
 mod common;
+mod consent;
 mod input;
 mod jobs;
 mod lifecycle;
@@ -19,6 +20,8 @@ pub mod view;
 mod write;
 
 pub use common::{runtime, thread_ref};
+pub use consent::consent_covers;
+pub(in crate::store) use consent::current_sql;
 pub use input::raw_conversation;
 pub use jobs::{
     claim, complete, due_threads, due_threads_for_account, fail, lease_is_current,

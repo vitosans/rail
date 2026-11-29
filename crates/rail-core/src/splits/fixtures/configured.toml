@@ -6,7 +6,6 @@ daily_request_limit = 100
 
 [split_inboxes.setup]
 setup_version = 1
-consent_version = 1
 credential_backend = "keyring"
 credential_ref = "00000000-0000-4000-8000-000000000001"
 

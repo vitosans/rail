@@ -1,7 +1,7 @@
 use super::*;
 use crate::provider::Relabel;
 use crate::provider::mock::envelope;
-use crate::store::splits::test_support::{answers, lease, reserved, write};
+use crate::store::splits::test_support::{answers, grant, lease, reserved, write};
 use crate::store::splits::{
     SplitWrite, begin_reconcile, complete, dispatch_status, due_threads, finish_reconcile,
     reconcile_page, reserve_request,
@@ -14,6 +14,7 @@ fn local_fixture() -> (Store, SplitSnapshot) {
     seed(store.conn(), 2, 2);
     let mut config = snapshot();
     config.consented_accounts = vec![1];
+    grant(store.conn(), &config.consented_accounts);
     config.definitions.truncate(1);
     config.definitions[0].question.clear();
     config.definitions[0].filter = "from:<sender@example.test> is:unread".into();
@@ -172,6 +173,7 @@ fn replacing_a_reserved_question_with_a_local_rule_publishes_the_latest_provider
         .to_filter_text()
         .unwrap();
     config.consented_accounts = vec![1, 2];
+    grant(store.conn(), &config.consented_accounts);
     config.revision = ConfigRevision::from_bytes(b"local-for-both");
     let progress = advance_to_publication(&mut store, &config);
     assert_eq!(counts(store.conn(), &[1, 2]).unwrap().splits[&split], None);

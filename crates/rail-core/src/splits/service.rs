@@ -447,10 +447,10 @@ impl Actor {
             && self.snapshot.as_ref().is_some_and(|snapshot| {
                 snapshot.revision == state.runtime.revision
                     && snapshot.enabled
-                    && snapshot.setup.as_ref().is_some_and(|setup| {
-                        setup.setup_version == 1
-                            && setup.consent_version == super::hosted_consent::PAYLOAD_VERSION
-                    })
+                    && snapshot
+                        .setup
+                        .as_ref()
+                        .is_some_and(|setup| setup.setup_version == 1)
             })
     }
 
@@ -497,7 +497,6 @@ impl Actor {
         let next_retry_at = state.public_retry_at();
         self.status.send_replace(SplitServiceStatus {
             pause_reason,
-            model: state.runtime.model,
             pending_count: state.pending,
             error_count: state.errors,
             requests_started_today: state.requests_started,
@@ -512,7 +511,6 @@ impl Actor {
         if let Some(pause) = state.pause {
             return Some(match pause {
                 DispatchPause::AuthFailed => SplitPauseReason::AuthFailed,
-                DispatchPause::ModelMismatch => SplitPauseReason::UnsupportedModel,
             });
         }
         if !state.runtime.enabled {

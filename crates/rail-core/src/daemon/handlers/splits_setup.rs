@@ -22,7 +22,9 @@ use crate::ops::splits::{
     SplitSetupSettings, SplitSetupVerifyRequest, SplitSetupVerifyResponse,
 };
 use crate::splits::hosted_consent::{self, Approval};
-use crate::splits::{ConfigRevision, SetupSessionId, SplitAccount, SplitSetupRecord};
+use crate::splits::{
+    ConfigRevision, SetupSessionId, SplitAccount, SplitSetupRecord, normalize_sender,
+};
 
 const MAX_SESSIONS: usize = 16;
 const SESSION_LIFETIME: Duration = Duration::from_secs(15 * 60);
@@ -172,7 +174,7 @@ fn active(session: &Session, caller: &Caller) -> bool {
 }
 
 fn reusable_record(record: &SplitSetupRecord) -> bool {
-    record.setup_version == 1 && record.consent_version <= hosted_consent::PAYLOAD_VERSION
+    record.setup_version == 1
 }
 
 pub(super) async fn begin(
@@ -240,17 +242,19 @@ async fn current_settings(
     offline_settings: bool,
 ) -> Result<SplitSetupSettings, OpError> {
     let writer = ctx.sync.writer(ctx).await?;
+    let selectable = splits::selectable_accounts(&config.accounts);
     let mut available_accounts = Vec::with_capacity(config.accounts.len());
     for batch in config.accounts.chunks(100) {
         let ids = writer.sync_accounts(batch.to_vec()).await?;
         if batch.len() != ids.len() {
             return Err(storage_failed());
         }
-        available_accounts.extend(batch.iter().zip(ids).map(|(account, account_id)| {
-            SplitAccount {
+        available_accounts.extend(batch.iter().zip(ids).filter_map(|(account, account_id)| {
+            let address = normalize_sender(&account.address).ok()?.address;
+            selectable.contains(&address).then_some(SplitAccount {
                 account_id,
-                address: account.address.to_ascii_lowercase(),
-            }
+                address,
+            })
         }));
     }
     let paths = ctx.paths.clone();
@@ -356,7 +360,7 @@ async fn run_probe(
         return Err(expired());
     }
     let status = if let Some(key) = key {
-        approval::verify_key(&call, &mut probe, &key).await
+        approval::verify_key(&call.ctx, &mut probe, &key).await
     } else {
         Some(SplitAuthStatus::Reused)
     };
@@ -425,7 +429,7 @@ async fn prepare_credential(
     let mode = probe.mode;
     ctx.blocking(move || {
         if let Some(input) = request.api_key {
-            let key = JevApiKey::new(input).map_err(|_| unavailable())?;
+            let key = JevApiKey::new(input.expose()).map_err(|_| unavailable())?;
             let store = open_jev_key_store(request.backend, &config, &paths);
             let pending = PendingJevKey::stage(store, &key).map_err(|error| {
                 report_cleanup(error.cleanup_warning);
@@ -488,9 +492,7 @@ pub(super) async fn commit(
 }
 
 fn validate_commit(request: &SplitSetupCommitRequest) -> Result<(), OpError> {
-    if request.consent_version != hosted_consent::PAYLOAD_VERSION
-        || (request.enable && request.accounts.is_empty())
-    {
+    if request.enable && request.accounts.is_empty() {
         return Err(
             OpError::invalid_input("review split account consent before saving")
                 .with_detail("setup_required"),
@@ -542,7 +544,7 @@ async fn save(
     #[cfg(any(test, feature = "test-gates"))]
     ctx.save_gate.pass().await;
     let settings = SetupSettings {
-        accounts: request.accounts.clone(),
+        accounts: approval.accounts().to_vec(),
         daily_request_limit: request.daily_request_limit,
         enable: request.enable,
     };
@@ -554,7 +556,7 @@ async fn save(
             if !ctx.split_sessions.saving_with_consent(session_id) {
                 return Err(consent_required());
             }
-            transaction::save_config(&ctx.paths, &writing, &expected, settings, &approval)
+            transaction::save_config(ctx, &writing, &expected, settings, &approval)
         })
         .await;
     let revision = match result {

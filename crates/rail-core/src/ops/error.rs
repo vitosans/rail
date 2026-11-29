@@ -166,7 +166,10 @@ impl From<crate::store::splits::SplitStoreError> for OpError {
     fn from(error: crate::store::splits::SplitStoreError) -> Self {
         use crate::store::splits::SplitStoreError;
         let code = match error {
-            SplitStoreError::Storage(_) => ErrorCode::Store,
+            SplitStoreError::Storage(_)
+            | SplitStoreError::SchemaTooNew
+            | SplitStoreError::DamagedSchema
+            | SplitStoreError::SchemaInUse => ErrorCode::Store,
             SplitStoreError::NotFound => ErrorCode::NotFound,
             _ => ErrorCode::InvalidInput,
         };
@@ -322,6 +325,10 @@ impl From<StoreError> for OpError {
             StoreError::TooNew { .. } | StoreError::NotSetUp { .. } => {
                 Self::new(ErrorCode::Store, class, error.to_string())
             }
+            StoreError::SplitSchemaTooNew { .. }
+            | StoreError::DamagedSplitSchema { .. }
+            | StoreError::SplitSchemaInUse => Self::new(ErrorCode::Store, class, error.to_string())
+                .with_detail(crate::store::splits::SplitStoreError::from(error).code()),
         }
     }
 }
