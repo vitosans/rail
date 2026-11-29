@@ -347,11 +347,11 @@ impl SyncManager {
         account: &AccountConfig,
     ) -> Result<Prepared, OpError> {
         let db = ctx.paths.db_file();
-        let writer = {
-            let mut engines = self.engines.lock().await;
-            Self::writer_in(ctx, &mut engines)?
-        };
-        let ids = writer.sync_accounts(vec![account.clone()]).await?;
+        let ids = self
+            .writer(ctx)
+            .await?
+            .sync_accounts(vec![account.clone()])
+            .await?;
         let id = *ids
             .first()
             .ok_or_else(|| OpError::internal("account writer returned no row"))?;
