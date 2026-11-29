@@ -129,6 +129,25 @@ fn stale_selected_id_or_mismatched_owner_never_falls_back_to_another_message() {
 }
 
 #[test]
+fn criteria_use_the_open_mail_transaction_without_installing_split_storage() {
+    let store = fixture();
+    assert!(!crate::store::migrations::splits_installed(store.conn()).unwrap());
+    let transaction = store.conn().unchecked_transaction().unwrap();
+    transaction
+        .execute("UPDATE messages SET subject='Preview' WHERE id=10", [])
+        .unwrap();
+    let selected = store.split_creation_context(1, Some(10)).unwrap().unwrap();
+    assert_eq!(values(&selected, SplitCreationKind::Subject), ["Preview"]);
+    transaction.rollback().unwrap();
+    let selected = store.split_creation_context(1, Some(10)).unwrap().unwrap();
+    assert_eq!(
+        values(&selected, SplitCreationKind::Subject),
+        ["Initial proposal"]
+    );
+    assert!(!crate::store::migrations::splits_installed(store.conn()).unwrap());
+}
+
+#[test]
 fn context_captures_the_same_identity_as_the_reader_and_reuses_an_open_snapshot() {
     let store = fixture();
     let transaction = store.conn().unchecked_transaction().unwrap();

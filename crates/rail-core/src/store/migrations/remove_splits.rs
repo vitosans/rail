@@ -14,11 +14,7 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::uninstall_split_schema(&tx)?;
         tx.commit()?;
-        self.count_projection_enabled = false;
-        self.count_projection_watch = false;
-        self.splits_active = false;
-        self.split_semantic_accounts.clear();
-        self.unobserved_mail.0.set(false);
+        self.set_split_accounts(None);
         Ok(())
     }
 }

@@ -225,12 +225,7 @@ pub(super) fn begin(
     cold_start: bool,
 ) -> StoreResult<ReconcileProgress> {
     atomic(tx, || {
-        super::schema::validate_snapshot(tx, snapshot)?;
-        if snapshot.enabled {
-            crate::store::migrations::install_split_schema(tx)?;
-        } else if !crate::store::migrations::splits_installed(tx)? {
-            return Err(SplitStoreError::NotReady);
-        }
+        prepare_snapshot(tx, snapshot)?;
         let hash = DefinitionHash::from_bytes(&serde_json::to_vec(snapshot)?).to_string();
         let mut prior = rebuild(tx)?;
         if let Some(prior) = prior.as_ref().filter(|prior| prior.snapshot_hash == hash)
@@ -592,7 +587,7 @@ fn addition_checkpoint(
     })
 }
 
-fn target_ready(snapshot: &SplitSnapshot) -> bool {
+pub(crate) fn target_ready(snapshot: &SplitSnapshot) -> bool {
     !snapshot.enabled
         || snapshot.setup.as_ref().is_some_and(|setup| {
             setup.setup_version == 1 && !snapshot.consented_accounts.is_empty()
@@ -657,8 +652,15 @@ pub fn finish_reconcile(
 ) -> StoreResult<Option<RuntimeState>> {
     atomic(tx, || {
         let state = checked(tx, token)?;
+        if state.phase == ReconcilePhase::Complete
+            && state.target_ready
+            && runtime(tx)?.enabled
+            && super::mail_tracking::restart_if_invalidated(tx)?
+        {
+            return Ok(None);
+        }
         if state.published {
-            return runtime(tx).map(Some);
+            return tracked_runtime(tx);
         }
         if state.phase != ReconcilePhase::Complete || dirty_exists(tx)? {
             return Ok(None);
@@ -671,10 +673,15 @@ pub fn finish_reconcile(
             "UPDATE split_reconcile_state SET published=1 WHERE singleton=1",
             [],
         )?;
-        super::mail_tracking::finish(tx, state.target_ready)?;
         bump_view(tx)?;
-        runtime(tx).map(Some)
+        tracked_runtime(tx)
     })
+}
+
+fn tracked_runtime(tx: &Transaction<'_>) -> StoreResult<Option<RuntimeState>> {
+    let current = runtime(tx)?;
+    super::mail_tracking::finish(tx, current.enabled && current.ready)?;
+    Ok(Some(current))
 }
 
 /// True only for currently configured, non-retired identities, even when mail is retained.

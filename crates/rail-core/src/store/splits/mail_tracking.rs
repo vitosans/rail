@@ -44,7 +44,7 @@ pub(crate) fn invalidate_mail_tracking(conn: &Connection) -> rusqlite::Result<()
 
 /// A new grant can resume an untouched interrupted rebuild. Unobserved edits require
 /// restarting even a matching rebuild: its cursor may have passed the changed thread.
-pub(crate) fn resume_mail_tracking(tx: &Transaction<'_>) -> StoreResult<()> {
+pub(super) fn resume_mail_tracking(tx: &Transaction<'_>) -> StoreResult<()> {
     if tracking(tx)? == Some(UNTRACKED) {
         let retained: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM split_reconcile_state)
@@ -90,7 +90,7 @@ pub(super) fn include_new_accounts(tx: &Transaction<'_>, accounts: &[i64]) -> St
     Ok(())
 }
 
-fn start_revalidation(tx: &Transaction<'_>) -> StoreResult<()> {
+fn start_revalidation(tx: &Transaction<'_>, scope: Option<&str>) -> StoreResult<()> {
     super::lifecycle::suspend_projection(tx)?;
     tx.execute(
         "UPDATE rail_split_schema SET tracking=?1,recheck_accounts=?2 WHERE version=1 AND product_layout=1",
@@ -115,7 +115,8 @@ pub(super) fn restart_if_invalidated(tx: &Transaction<'_>) -> StoreResult<bool> 
         "UPDATE rail_split_schema SET tracking=?1,recheck_accounts=NULL WHERE version=1 AND product_layout=1",
         [REVALIDATING],
     )?;
-    Ok(())
+    super::common::bump_view(tx)?;
+    Ok(true)
 }
 
 pub(super) fn finish(conn: &Connection, ready: bool) -> rusqlite::Result<()> {
@@ -139,7 +140,8 @@ pub(super) fn revalidate_page(tx: &Transaction<'_>, ids: &[i64]) -> StoreResult<
     // and can reuse an existing answer without reserving another hosted request.
     let page = serde_json::to_string(ids)?;
     let consented = "SELECT t.id FROM json_each(?1) p JOIN threads t ON t.id=p.value
-              JOIN split_accounts a ON a.account_id=t.account_id";
+              JOIN split_accounts a ON a.account_id=t.account_id CROSS JOIN rail_split_schema s
+              WHERE s.recheck_accounts IS NULL OR a.account_id IN (SELECT value FROM json_each(s.recheck_accounts))";
     tx.execute(
         &format!(
             "UPDATE split_thread_state SET dirty_revision=dirty_revision+1

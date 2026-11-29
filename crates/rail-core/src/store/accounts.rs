@@ -35,13 +35,7 @@ impl Store {
 
     /// Insert or update by address. Addresses are stored lowercase.
     pub fn upsert_account(&self, account: &AccountConfig) -> Result<i64, StoreError> {
-        let Some(before) = self.unobserved_mail.before(&self.conn) else {
-            return upsert(&self.conn, account);
-        };
-        let tx = self.conn.unchecked_transaction()?;
-        let id = upsert(&tx, account)?;
-        self.unobserved_mail.commit(tx, Some(before))?;
-        Ok(id)
+        self.write_account_config(|conn| upsert(conn, account))
     }
 
     /// Synchronize one bounded config page through the daemon's existing writer.
@@ -104,11 +98,23 @@ impl Store {
     /// Make the store reflect every account in config. Rows for accounts no longer in
     /// config are left alone: Rail never deletes mail implicitly.
     pub fn sync_accounts_from_config(&self, config: &Config) -> Result<Vec<i64>, StoreError> {
-        config
-            .accounts
-            .iter()
-            .map(|a| self.upsert_account(a))
-            .collect()
+        self.write_account_config(|conn| config.accounts.iter().map(|a| upsert(conn, a)).collect())
+    }
+
+    /// Login and account setup can use a separate connection while the writer is running.
+    /// Fence a retained index in the same transaction as the whole configuration change.
+    fn write_account_config<T>(
+        &self,
+        write: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let before = tx.total_changes();
+        let value = write(&tx)?;
+        if tx.total_changes() != before {
+            super::splits::invalidate_mail_tracking(&tx)?;
+        }
+        tx.commit()?;
+        Ok(value)
     }
 }
 

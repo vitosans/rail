@@ -12,6 +12,8 @@ use crate::provider::mock::envelope;
 use crate::provider::{Envelope, FolderKind, Mailbox, RemoteFolder};
 use crate::sync::batch::Batch;
 
+mod thread_identity;
+
 const MINUTE_MS: i64 = 60_000;
 const BASE_MS: i64 = 1_760_000_000_000;
 const NOW: i64 = 1_760_100_000;

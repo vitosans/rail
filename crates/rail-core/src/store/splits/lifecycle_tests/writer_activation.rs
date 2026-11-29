@@ -69,16 +69,20 @@ fn due(store: &Store, id: i64) -> bool {
         .any(|thread| thread.thread_id == id)
 }
 
-fn claim_current_mail(store: &mut Store, scope: &SplitSnapshot, id: i64) -> LeaseToken {
-    assert!(due(store, id), "scheduler did not surface thread {id}");
+fn prepared_mail(store: &Store, id: i64) -> PreparedInput {
     let thread = thread_ref(store.conn(), id).unwrap().unwrap();
     let raw = raw_conversation(store.conn(), &thread).unwrap();
-    let input = PreparedInput {
+    PreparedInput {
         canonical: canonical_input(&raw).unwrap(),
         thread,
         anchor: raw.anchor,
         expected_dirty_revision: raw.dirty_revision,
-    };
+    }
+}
+
+fn claim_current_mail(store: &mut Store, scope: &SplitSnapshot, id: i64) -> LeaseToken {
+    assert!(due(store, id), "scheduler did not surface thread {id}");
+    let input = prepared_mail(store, id);
     let request = evaluation(scope, &input);
     write(&mut store.conn, |tx| {
         assert!(prepare(tx, &input)?);

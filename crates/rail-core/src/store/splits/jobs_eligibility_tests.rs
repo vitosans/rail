@@ -24,6 +24,87 @@ fn attempts(conn: &Connection) -> i64 {
     .unwrap()
 }
 
+fn unchanged_failure_after_reactivation() -> (Connection, SplitSnapshot, PreparedInput) {
+    let (mut conn, snapshot) = fixture();
+    let claimed = lease(&mut conn, &snapshot, 1, 10);
+    reserved(write(&mut conn, |tx| {
+        reserve_request(tx, &claimed.lease, "1970-01-01", 10)
+    }));
+    assert!(write(&mut conn, |tx| fail(
+        tx,
+        &claimed.lease,
+        FailureKind::InvalidResponse,
+        None,
+        11
+    )));
+    write(&mut conn, |tx| {
+        apply(tx, &SplitWrite::SuspendProjection, 12)
+    });
+    let current = write(&mut conn, |tx| reconcile(tx, &snapshot));
+    assert_ne!(claimed.lease.generation, current.generation);
+    let input = prepared(&conn, 1);
+    assert!(write(&mut conn, |tx| prepare(tx, &input)));
+    (conn, snapshot, input)
+}
+
+#[test]
+fn unchanged_terminal_failure_remains_visible_after_reactivation_without_another_request() {
+    let (mut conn, snapshot, input) = unchanged_failure_after_reactivation();
+    // The worker can stop after Prepare commits and before it compares the pending questions.
+    assert!(
+        due_threads_for_account(&conn, 1, 20, 100)
+            .unwrap()
+            .contains(&input.thread)
+    );
+    let result = write(&mut conn, |tx| {
+        claim(tx, &input, &evaluation(&snapshot, &input), 20)
+    });
+    assert!(result.is_none());
+    let memberships = kinds(&conn, 1);
+    assert_eq!(memberships.len(), snapshot.definitions.len());
+    assert!(memberships.values().all(|kind| kind == "error"));
+    assert!(
+        due_threads_for_account(&conn, 1, 20, 100)
+            .unwrap()
+            .is_empty()
+    );
+    let intact: bool = conn
+        .query_row(
+            "SELECT state='error' AND error_code='invalid_response' AND attempts=1
+         AND request_reserved=0 AND lease_id IS NULL AND next_attempt_at=0
+         AND generation=(SELECT generation FROM split_runtime WHERE singleton=1)
+         FROM split_jobs WHERE thread_id=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(intact);
+    assert_eq!(dispatch_status(&conn, 20).unwrap().requests_started, 1);
+}
+
+#[test]
+fn changed_input_or_questions_can_start_a_new_batch_after_a_terminal_failure() {
+    for change_question in [false, true] {
+        let (mut conn, mut snapshot, mut input) = unchanged_failure_after_reactivation();
+        if change_question {
+            snapshot.definitions[0].question = "Is a refund due?".into();
+            snapshot.revision = ConfigRevision::from_bytes(b"new question");
+            write(&mut conn, |tx| reconcile(tx, &snapshot));
+        } else {
+            write(&mut conn, |tx| mark_dirty(tx, &[1], DirtyReason::Semantic));
+            input = prepared(&conn, 1);
+            input.canonical.hash = InputHash::from_bytes(b"changed after failure");
+            assert!(write(&mut conn, |tx| prepare(tx, &input)));
+        }
+        let next = write(&mut conn, |tx| {
+            claim(tx, &input, &evaluation(&snapshot, &input), 21)
+        })
+        .unwrap();
+        assert_eq!(next.attempt, 1);
+        assert_eq!(dispatch_status(&conn, 21).unwrap().requests_started, 1);
+    }
+}
+
 fn exhausted_fixture() -> (Connection, SplitSnapshot) {
     let (mut conn, mut snapshot) = fixture();
     snapshot.daily_request_limit = 10;

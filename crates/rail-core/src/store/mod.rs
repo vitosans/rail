@@ -344,9 +344,6 @@ impl Store {
             | splits::SplitWrite::Reconcile { snapshot } => Some(snapshot),
             _ => None,
         };
-        if !self.splits_active && snapshot.is_some_and(|snapshot| snapshot.enabled) {
-            splits::resume_mail_tracking(&tx)?;
-        }
         let outcome = splits::apply(&tx, write, now)?;
         let disabling = matches!(write, splits::SplitWrite::Deactivate)
             || snapshot
