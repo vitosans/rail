@@ -120,6 +120,7 @@ fn context(
         .filter(|dir| dir.to_str().is_some()),
         saved_searches: config.saved_searches.clone(),
         saved_search_counts: config.general.saved_search_counts,
+        split_setup_recorded: config.split_inboxes.setup.is_some(),
     }
 }
 

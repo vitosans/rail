@@ -1,0 +1,22 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+1  DATA AND ACCOUNTS
+  sent/received direction, From, To and Cc addresses (up to
+  20 each for To and Cc), subject and snippet (up to 512
+  bytes each), and up to 2,048 bytes of plain text. This
+  includes other people's addresses.
+  Jev also receives your account address, model,
+  conversation completeness, split questions and any extra
+  mail-evidence question. Attachments, HTML markup, raw
+  headers and Bcc are excluded. Excerpts can include quoted
+  or forwarded content.
+  TypeSafe says it does not train Jev on inputs or outputs.
+  It gives no fixed standard retention period. Rail cannot
+  control what TypeSafe retains.
+  Privacy policy: https://typesafe.ai/legal/privacy-policy
+  Data use and retention:
+  https://help.typesafe.ai/articles/5974925716
+› [Cancel]
+Esc back | Tab/Enter | PgUp/PgDn

@@ -88,9 +88,10 @@ impl MailScreen {
         glyphs: &Glyphs,
     ) -> Line<'static> {
         match &row.kind {
-            RowKind::Heading(text) => {
-                Line::styled(fit(text, cols), theme.muted.add_modifier(Modifier::BOLD))
-            }
+            RowKind::Heading(_) => Line::styled(
+                fit(&row.label, cols),
+                theme.muted.add_modifier(Modifier::BOLD),
+            ),
             RowKind::Rule => Line::styled(glyphs.rule.repeat(cols), theme.border),
             RowKind::Account { index } => {
                 self.account_line(row, *index, style, cols, glyphs, theme)
@@ -158,7 +159,7 @@ fn folder_line(row: &SidebarRow, style: Style, cols: usize, glyphs: &Glyphs) -> 
 /// Two cells per depth beyond the first, then the fold arrow and a space (two spaces when the
 /// row does not fold); nothing for a merged mailbox, which starts with its icon.
 fn lead(row: &SidebarRow, glyphs: &Glyphs) -> String {
-    if matches!(row.kind, RowKind::Unified(_)) {
+    if matches!(row.kind, RowKind::Unified(_) | RowKind::Split(_)) {
         return String::new();
     }
     let indent = "  ".repeat(usize::from(row.depth.saturating_sub(1)));
@@ -192,6 +193,7 @@ fn icon(row: &SidebarRow, glyphs: &Glyphs) -> String {
             FolderKind::Label | FolderKind::User => "",
         },
         RowKind::Saved { .. } => glyphs.icon_search,
+        RowKind::Split(_) => glyphs.icon_split,
         RowKind::More { .. } | RowKind::Parent { .. } => glyphs.icon_folder,
         RowKind::Heading(_) | RowKind::Rule | RowKind::Account { .. } => "",
     };
@@ -200,6 +202,9 @@ fn icon(row: &SidebarRow, glyphs: &Glyphs) -> String {
 
 /// `22,853`; blank for none or 0.
 fn count_text(row: &SidebarRow) -> String {
+    if matches!(row.kind, RowKind::Split(_)) {
+        return row.count.map(thousands).unwrap_or_else(|| "...".into());
+    }
     row.count
         .filter(|&n| n > 0)
         .map(thousands)
@@ -215,6 +220,91 @@ mod tests {
 
     use super::*;
     use crate::tui::screens::mail::sidebar_tree::RowKey;
+
+    #[test]
+    fn split_sidebar_counts_show_unknown_zero_and_total_in_both_icon_sets() {
+        for icons in [Icons::Ascii, Icons::Unicode] {
+            for (count, suffix) in [(None, "..."), (Some(0), "0"), (Some(12), "12")] {
+                let mut row = leaf("Unsorted", 0, count);
+                row.kind = RowKind::Split(None);
+                row.key = RowKey::Split(None);
+                let line = folder_line(&row, Style::default(), 26, &Glyphs::of(icons));
+                let text = line.to_string();
+                assert!(text.contains("Unsorted"), "{text}");
+                assert!(text.ends_with(suffix), "{text}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn split_markers_share_the_inbox_label_column_and_survive_selection() {
+        use crate::tui::screens::mail::view_tests::{draw, screen};
+
+        let id = rail_core::splits::SplitId::new();
+        for (icons, branch, inbox) in [(Icons::Unicode, '├', '✉'), (Icons::Ascii, 'Y', 'i')] {
+            let (_profile, mut mail) = screen(icons).await;
+            mail.sidebar_shown = Some(true);
+            mail.sidebar.set_split_rows(vec![
+                SidebarRow {
+                    kind: RowKind::Split(None),
+                    key: RowKey::Split(None),
+                    ..leaf("Unsorted", 0, Some(9))
+                },
+                SidebarRow {
+                    kind: RowKind::Split(Some(id)),
+                    key: RowKey::Split(Some(id)),
+                    ..leaf("Work receipts", 0, Some(10))
+                },
+            ]);
+            mail.sidebar.point_at(&ScopeChoice::Split {
+                id,
+                name: "Work receipts".into(),
+            });
+            for (w, h) in [(90, 24), (150, 40)] {
+                for focus in [Focus::List, Focus::Sidebar] {
+                    mail.focus = focus;
+                    let frame = draw(&mail, w, h);
+                    let column = |row: &str, within: &str| {
+                        let line = frame.lines().find(|line| line.contains(row)).expect(row);
+                        width(line.split_once(within).expect(within).0)
+                    };
+                    let unified = format!("{inbox}  All inboxes");
+                    let unsorted = format!("{branch}  Unsorted");
+                    let custom = format!("{branch}  Work receipts");
+                    let x = column(&unified, &unified);
+                    assert_eq!(column(&unsorted, &unsorted), x);
+                    assert_eq!(column(&custom, &custom), x);
+                    assert_eq!(column(&unsorted, "9"), column(&custom, "10") + 1);
+                }
+            }
+            for (w, h) in [(0, 3), (1, 1), (2, 2), (8, 3)] {
+                let _ = draw(&mail, w, h);
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_split_names_leave_room_for_counts_and_other_row_kinds_keep_their_icons() {
+        let id = rail_core::splits::SplitId::new();
+        let split = SidebarRow {
+            kind: RowKind::Split(Some(id)),
+            key: RowKey::Split(Some(id)),
+            ..leaf("📬 Travel expenses", 0, Some(1_234))
+        };
+        let saved = SidebarRow {
+            kind: RowKind::Saved { index: 0 },
+            ..leaf("Receipts", 0, None)
+        };
+        for (icons, branch, saved_icon) in [(Icons::Ascii, "Y", "? "), (Icons::Unicode, "├", "🔍")]
+        {
+            let glyphs = Glyphs::of(icons);
+            let line = folder_line(&split, Style::default(), 12, &glyphs).to_string();
+            assert_eq!(width(&line), 12);
+            assert_eq!(line, format!("{branch}  📬… 1,234"));
+            assert_eq!(icon(&saved, &glyphs), saved_icon);
+            assert_eq!(icon(&leaf("Travel", 1, None), &glyphs), "  ");
+        }
+    }
 
     fn leaf(label: &str, depth: u8, count: Option<u64>) -> SidebarRow {
         SidebarRow {

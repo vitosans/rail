@@ -51,7 +51,7 @@ const RANK_RETRYING: u8 = 2;
 const RANK_STOPPED: u8 = 3;
 const RANK_BROKEN: u8 = 4;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 enum NoticeKind {
     Message,
     Selection,
@@ -62,6 +62,8 @@ enum NoticeKind {
 pub struct StatusBar {
     statuses: Vec<AccountSyncStatus>,
     pub daemon: DaemonState,
+    /// First active tick, preserved across duplicate snapshots.
+    training_since: Option<usize>,
     /// The notice, its expiry tick, and what produced it.
     notice: Option<(String, usize, NoticeKind)>,
     errors: VecDeque<ErrorEntry>,
@@ -74,6 +76,7 @@ impl Default for StatusBar {
         Self {
             statuses: Vec::new(),
             daemon: DaemonState::Connecting,
+            training_since: None,
             notice: None,
             errors: VecDeque::new(),
             hinted: HashSet::new(),
@@ -112,11 +115,27 @@ impl StatusBar {
 
     pub fn connecting(&mut self) {
         self.daemon = DaemonState::Connecting;
+        self.training_since = None;
+    }
+
+    pub(super) fn training_changed(&mut self, active: bool, tick: usize) {
+        if active {
+            self.training_since.get_or_insert(tick);
+        } else {
+            self.training_since = None;
+        }
+    }
+
+    /// Skip the flicker for fits that finish within two ordinary screen ticks.
+    pub(super) fn show_training(&self, tick: usize) -> bool {
+        self.training_since
+            .is_some_and(|since| tick.saturating_sub(since) >= 2)
     }
 
     /// The daemon went away (or could not be reached).
     pub fn lost(&mut self, error: &OpError, now: i64, tick: usize) {
         self.daemon = DaemonState::Unreachable;
+        self.training_since = None;
         self.error(error_line(error), now, tick);
     }
 
@@ -446,6 +465,20 @@ mod tests {
         bar.dismiss_selection();
         assert_eq!(bar.notice(), Some("action failed"));
         assert!(bar.notice_is_error());
+    }
+
+    #[test]
+    fn quick_fits_stay_quiet_and_reconnect_retires_old_training() {
+        let mut bar = StatusBar::default();
+        bar.training_changed(true, 4);
+        assert!(!bar.show_training(5));
+        bar.training_changed(false, 5);
+        assert!(!bar.show_training(8));
+        bar.training_changed(true, 10);
+        bar.training_changed(true, 12);
+        assert!(bar.show_training(12));
+        bar.connecting();
+        assert!(!bar.show_training(13));
     }
 
     fn summary_of(bar: &StatusBar) -> Summary {

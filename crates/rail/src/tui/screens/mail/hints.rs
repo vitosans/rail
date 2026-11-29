@@ -173,6 +173,7 @@ pub(super) fn fit_hints(hints: &[Hint], boxed: bool, room: usize) -> Vec<Hint> {
 /// What the bar draws.
 pub(super) struct Bar<'a> {
     pub hints: Vec<Hint>,
+    pub training: bool,
     /// `hints = false` (or `:hints`): the left part keeps only the notice.
     pub show_hints: bool,
     /// A notice in place of the hints, and whether it is an error.
@@ -183,27 +184,14 @@ pub(super) struct Bar<'a> {
     pub right: Vec<(Color, String)>,
 }
 
-impl Bar<'_> {
-    /// The accounts joined, as one string.
-    fn right_text(&self) -> String {
-        let parts: Vec<String> = self
-            .right
-            .iter()
-            .map(|(_, text)| format!("{} {text}", self.dot))
-            .collect();
-        parts.join(ACCOUNT_SEP)
-    }
-}
-
 /// The right part: coloured per account when it fits whole, else cut as one muted string.
 fn right_spans(bar: &Bar<'_>, theme: &Theme, room: usize) -> Vec<Span<'static>> {
-    let whole = bar.right_text();
-    if width(&whole) > room {
-        return vec![Span::styled(fit(&whole, room), theme.muted)];
-    }
     let mut spans = Vec::new();
-    for (i, (color, text)) in bar.right.iter().enumerate() {
-        if i > 0 {
+    if bar.training {
+        spans.push(Span::styled("Training locally", theme.muted));
+    }
+    for (color, text) in &bar.right {
+        if !spans.is_empty() {
             spans.push(Span::styled(ACCOUNT_SEP, theme.muted));
         }
         spans.push(Span::styled(
@@ -211,6 +199,10 @@ fn right_spans(bar: &Bar<'_>, theme: &Theme, room: usize) -> Vec<Span<'static>> 
             theme.muted.fg(*color),
         ));
         spans.push(Span::styled(text.clone(), theme.muted));
+    }
+    if spans_width(&spans) > room {
+        let whole: String = spans.iter().map(|span| span.content.as_ref()).collect();
+        return vec![Span::styled(fit(&whole, room), theme.muted)];
     }
     spans
 }
@@ -253,7 +245,7 @@ pub(super) fn render_hints(
         _ => 0,
     };
     let right_room = cols.saturating_sub(help_w + width(SEP));
-    let right = right_spans(bar, theme, width(&bar.right_text()).min(right_room));
+    let right = right_spans(bar, theme, right_room);
     let right_w = spans_width(&right);
     let gap = if right_w > 0 { width(SEP) } else { 0 };
     let room = cols.saturating_sub(right_w + gap);
@@ -388,6 +380,7 @@ impl MailScreen {
         };
         Bar {
             hints,
+            training: self.status.show_training(self.tick),
             show_hints: self.hints,
             notice,
             dot: glyphs.account,
@@ -527,6 +520,7 @@ mod tests {
     fn sample_bar(notice: Option<(&'static str, bool)>) -> Bar<'static> {
         Bar {
             hints: hints(Pane::List, &keymap(), true, "Gmail"),
+            training: false,
             show_hints: true,
             notice,
             dot: "●",
@@ -639,6 +633,7 @@ mod tests {
                 hint("Tab".to_string(), "pane"),
                 hint("Enter".to_string(), "open"),
             ],
+            training: false,
             show_hints: true,
             notice: None,
             dot: "●",

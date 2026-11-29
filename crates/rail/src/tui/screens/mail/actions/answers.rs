@@ -49,7 +49,8 @@ fn left_out(call: &ApplyCall, error: &OpError) -> bool {
     call.snooze.is_some() && error.code == ErrorCode::InvalidInput && error.message == NOT_IN_INBOX
 }
 
-/// Sibling failures restore their marks until the user edits the selection.
+/// A failed call's selected `threads` come back to the selection, if nothing was selected
+/// since (or an earlier failed call of the record already put its threads back).
 fn put_back(record: &mut LastAction, selection: &mut Selection, threads: &[i64]) {
     put_back_threads(
         &record.selected,
@@ -302,7 +303,7 @@ impl MailScreen {
                 (true, true, _) => "undone in part: some were already sent",
                 (true, false, _) => "too late to undo",
                 (false, _, Record::Pushed) => "kept on this computer",
-                (false, _, Record::Threads | Record::Sent) => "undone",
+                (false, _, Record::Threads | Record::Sent | Record::Split) => "undone",
             };
             self.status.notify(text, tick);
         } else if say_nothing && !last.undo_failed {
