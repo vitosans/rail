@@ -68,7 +68,7 @@ async fn initialize(writer: &WriterHandle, snapshot: &SplitSnapshot, now: i64) {
         )
         .await
         .unwrap();
-    assert!(matches!(receipt, SplitWriteOutcome::Changed));
+    assert!(matches!(receipt, SplitWriteOutcome::Applied(true)));
     let result = writer
         .split_at(
             SplitWrite::Reconcile {
