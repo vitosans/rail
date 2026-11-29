@@ -93,6 +93,14 @@ pub enum StoreError {
     )]
     TooNew { found: i64, supported: i64 },
     #[error(
+        "split storage version {found} is newer than this build supports ({supported}); upgrade rail"
+    )]
+    SplitSchemaTooNew { found: i64, supported: i64 },
+    #[error("split storage is damaged: {reason}")]
+    DamagedSplitSchema { reason: &'static str },
+    #[error("another database object depends on split storage")]
+    SplitSchemaInUse,
+    #[error(
         "the store is at schema version {found}, not {expected}; start the daemon so it can set the store up"
     )]
     NotSetUp { found: i64, expected: i64 },
@@ -116,6 +124,9 @@ impl StoreError {
             Self::Sqlite(_)
             | Self::CreateDir { .. }
             | Self::TooNew { .. }
+            | Self::SplitSchemaTooNew { .. }
+            | Self::DamagedSplitSchema { .. }
+            | Self::SplitSchemaInUse
             | Self::NotSetUp { .. } => ErrorClass::Permanent,
         }
     }
