@@ -19,10 +19,9 @@ use crate::splits::{
 mod worker;
 pub use worker::{Point, Trained};
 pub(crate) use worker::{
-    Scores, apply_point, apply_scores, evidence_available, finish_overflow, publish,
+    Scores, apply_point, apply_scores, candidate, evidence_available, finish_overflow,
+    pending_point, publish, rescore,
 };
-#[cfg(test)]
-pub(crate) use worker::{candidate, pending_point, rescore};
 
 #[derive(Clone)]
 pub(super) struct Captured {
