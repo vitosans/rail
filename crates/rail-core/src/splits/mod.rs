@@ -7,6 +7,7 @@ mod model;
 mod normalize;
 pub mod personalization;
 mod resolve;
+pub mod setup;
 
 pub use input::{canonical_input, definition_hash, question_hash};
 pub use mail_evidence::MailEvidence;
@@ -25,3 +26,5 @@ mod model_tests;
 mod normalize_tests;
 #[cfg(test)]
 mod resolve_tests;
+#[cfg(test)]
+mod setup_tests;
