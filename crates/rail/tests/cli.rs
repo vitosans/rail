@@ -756,6 +756,13 @@ mod bulk;
 #[path = "cli/daemon.rs"]
 mod daemon;
 
+/// HTML mail in the reader, in a pseudo-terminal like `pty` (Linux, debug), whose helpers it
+/// reuses: padding made of character references draws nothing.
+#[cfg(target_os = "linux")]
+#[cfg(debug_assertions)]
+#[path = "cli/html_mail.rs"]
+mod html_mail;
+
 /// The flows that need a terminal, run in a pseudo-terminal: the wizard's Ctrl-C during the
 /// login wait, and the question `rail account remove` asks.
 #[cfg(target_os = "linux")]

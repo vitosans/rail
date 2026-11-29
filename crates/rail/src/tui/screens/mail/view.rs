@@ -183,9 +183,11 @@ impl MailScreen {
                     self.render_browse(frame, &parts, boxed, theme, &glyphs);
                     let focused = self.focus == Focus::Reader;
                     let inner = self.boxed(frame, pane, boxed, focused, theme);
-                    reader.render(frame, inner, theme, hyperlinks, focused);
+                    reader.render(frame, inner, theme, hyperlinks, focused, self.ctx.depth);
                 }
-                (Some(reader), None) => reader.render(frame, parts.body, theme, hyperlinks, true),
+                (Some(reader), None) => {
+                    reader.render(frame, parts.body, theme, hyperlinks, true, self.ctx.depth);
+                }
                 (None, pane) => {
                     self.render_browse(frame, &parts, boxed, theme, &glyphs);
                     if let Some(pane) = pane {
