@@ -40,6 +40,39 @@ jobs:
       - run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Exercise the release terminal with split inboxes disabled
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          RAIL_ENDPOINT_EXPECT_OVERRIDE: disabled
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --workspace --bin rail
+          binary="$CARGO_TARGET_DIR/release/rail"
+          "$binary" --version
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            checksum=$(shasum -a 256 "$binary")
+          else
+            checksum=$(sha256sum "$binary")
+          fi
+          sha=${checksum%% *}
+          export RAIL_E03_RELEASE_SHA256="$sha"
+          export RAIL_E03_RELEASE_BINARY="$binary"
+          export RAIL_ENDPOINT_TEST_BINARY="$binary"
+
+          guard=split_endpoint_binary_guard_executes_context_without_remote_requests
+          selector="splits_endpoint_qualification::guards::$guard"
+          check=(cargo test --locked --workspace --test cli -- "$selector" --exact)
+          listing="$RUNNER_TEMP/rail-release-pty-list.txt"
+          "${check[@]}" --list > "$listing"
+          grep -Fx "$selector: test" "$listing"
+          test "$(grep -c ': test$' "$listing")" -eq 1
+          log="$RUNNER_TEMP/rail-release-pty.log"
+          "${check[@]}" --nocapture --test-threads=1 | tee "$log"
+          grep -Fx 'running 1 test' "$log"
+          grep -E '^test result: ok\. 1 passed; 0 failed;' "$log"
+          witness="E03 release feature-off complete sha256=$sha"
+          grep -Fx "$witness endpoint_requests=0 proxy_requests=0" "$log"
 
   msrv:
     name: msrv
@@ -58,7 +91,7 @@ jobs:
         with:
           toolchain: "1.90"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo check --workspace --all-targets
+      - run: cargo check --locked --workspace --all-targets
 
   coverage:
     name: coverage
