@@ -339,7 +339,9 @@ fn compile_message(message: &RawMessage, timestamp: i64, owner: &str) -> Evidenc
         &mut reasons,
     );
     let body = match (message.body_fetched, message.body_text.as_deref()) {
-        (true, Some(body)) => Some(compile_body(body, &mut reasons)),
+        (true, Some(body)) if body != crate::sync::UNREADABLE_BODY => {
+            Some(compile_body(body, &mut reasons))
+        }
         _ => {
             reasons.insert(PartialReason::BodyMissing);
             None

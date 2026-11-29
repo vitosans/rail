@@ -4,13 +4,16 @@ use super::{
     ResolutionKind, ResolutionSource, ResolveInput, RuleDecision, SplitDecision, SplitResolution,
 };
 
-/// Resolve one split independently of every other split and display order.
+/// Resolve a split with a semantic question.
 #[must_use]
 pub fn resolve_split(input: &ResolveInput) -> SplitResolution {
     resolve_with_filter_mode(input, false)
 }
 
-pub(crate) fn resolve_with_filter_mode(input: &ResolveInput, filter_only: bool) -> SplitResolution {
+/// Resolve one split using [`super::SplitDefinition::is_filter_only`] from its definition.
+/// A filter-only split uses the local match after manual overrides, without a prediction.
+#[must_use]
+pub fn resolve_with_filter_mode(input: &ResolveInput, filter_only: bool) -> SplitResolution {
     if !input.eligible || !input.split_enabled {
         return without_probability(ResolutionKind::Excluded, ResolutionSource::None);
     }
