@@ -2,7 +2,7 @@ use std::process::Command;
 
 #[path = "cli/process_capture.rs"]
 mod process_capture;
-use process_capture::finish_within;
+use process_capture::{KillsChild, StopsDaemon, finish_within};
 
 /// Point a command's five XDG-style directories under `dir`, so no test ever reads or
 /// writes the real config, store, secrets or daemon socket, and give it the stand-in browser
@@ -10,7 +10,13 @@ use process_capture::finish_within;
 /// the real one. A test may set its own `RAIL_TEST_URL_FILE`. The daemon a command starts
 /// inherits this environment and exits two seconds after its last client leaves.
 fn rail_env<'a>(cmd: &'a mut Command, dir: &tempfile::TempDir) -> &'a mut Command {
-    cmd.env("RAIL_TEST_OPENER", write_opener(dir))
+    let _ = write_opener(dir);
+    isolated_env(cmd, dir)
+}
+
+/// Configure private test paths without file creation, including during unwinding.
+fn isolated_env<'a>(cmd: &'a mut Command, dir: &tempfile::TempDir) -> &'a mut Command {
+    cmd.env("RAIL_TEST_OPENER", dir.path().join("opener.sh"))
         .env("RAIL_TEST_URL_FILE", opened_url_file(dir))
         .env("RAIL_CONFIG_DIR", dir.path().join("config"))
         .env("RAIL_DATA_DIR", dir.path().join("data"))
@@ -35,26 +41,74 @@ fn rail_env<'a>(cmd: &'a mut Command, dir: &tempfile::TempDir) -> &'a mut Comman
         .env("RAIL_TEST_NO_IMAGE_QUERY", "1")
 }
 
-/// Runs `rail daemon stop` for `dir` when dropped, so a test that starts a daemon ends it,
-/// even when the test fails half way.
-struct StopsDaemon<'a>(&'a tempfile::TempDir);
-
-impl Drop for StopsDaemon<'_> {
-    fn drop(&mut self) {
-        let _ = rail_cmd(self.0).args(["daemon", "stop"]).output();
-    }
+#[test]
+fn bounded_capture_drains_both_pipes_before_waiting_for_exit() {
+    let child = Command::new("sh")
+        .args([
+            "-c",
+            "i=0; while [ \"$i\" -lt 8192 ]; do printf '0123456789abcdef'; printf 'fedcba9876543210' >&2; i=$((i + 1)); done",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = finish_within(child, std::time::Duration::from_secs(5));
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"0123456789abcdef".repeat(8192));
+    assert_eq!(output.stderr, b"fedcba9876543210".repeat(8192));
 }
 
-/// Kills a spawned `rail` if the test fails before it is waited on.
-struct KillsChild(Option<std::process::Child>);
+#[test]
+fn bounded_capture_timeout_reaps_the_child() {
+    let child = Command::new("sh")
+        .args(["-c", "while :; do :; done"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = rustix::process::Pid::from_child(&child);
+    let started = std::time::Instant::now();
+    let result =
+        std::panic::catch_unwind(|| finish_within(child, std::time::Duration::from_millis(50)));
+    assert!(result.is_err(), "a hung child fails the bounded wait");
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(
+        rustix::process::test_kill_process(pid),
+        Err(rustix::io::Errno::SRCH)
+    );
+}
 
-impl Drop for KillsChild {
-    fn drop(&mut self) {
-        if let Some(child) = self.0.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
+#[test]
+fn bounded_daemon_stop_runs_during_test_unwinding() {
+    let dir = tempfile::tempdir().unwrap();
+    write_config(&dir, "[general]\nsecrets = 'file'\n");
+    let started = bounded(rail_cmd(&dir).args(["account", "list"]));
+    assert!(started.status.success(), "{started:?}");
+    let socket = dir.path().join("run").join("rail.sock");
+    assert!(socket.exists());
+    let began = std::time::Instant::now();
+    let failed = std::panic::catch_unwind(|| {
+        let _daemon = StopsDaemon(&dir);
+        panic!("synthetic test failure after daemon startup");
+    });
+    assert!(failed.is_err(), "the original test failure is preserved");
+    assert!(began.elapsed() < std::time::Duration::from_secs(13));
+    assert!(!socket.exists(), "failure cleanup stopped the real daemon");
+    let status = bounded(rail_cmd(&dir).args(["daemon", "status"]));
+    assert_eq!(status.status.code(), Some(1));
+}
+
+#[test]
+fn bounded_daemon_stop_does_not_create_an_opener() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocked = dir
+        .path()
+        .join(format!("opener.{:?}.tmp", std::thread::current().id()));
+    std::fs::create_dir(&blocked).unwrap();
+    let stopped = std::panic::catch_unwind(|| drop(StopsDaemon(&dir)));
+    assert!(stopped.is_ok(), "cleanup command construction cannot panic");
+    assert!(blocked.is_dir(), "cleanup leaves opener setup untouched");
+    assert!(!dir.path().join("opener.sh").exists());
 }
 
 /// A `rail` command confined to `dir` by `rail_env`.
@@ -70,7 +124,7 @@ fn version_flag_prints_name_and_version() {
     let out = rail_cmd(&dir).arg("--version").output().expect("run rail");
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(stdout, "rail 0.11.0\n");
+    assert_eq!(stdout, concat!("rail ", env!("CARGO_PKG_VERSION"), "\n"));
 }
 
 #[test]
@@ -730,6 +784,13 @@ mod service;
 #[cfg(debug_assertions)]
 #[path = "cli/snooze.rs"]
 mod snooze;
+
+// Independent split-policy checks run on every platform; PTY acceptance is separate.
+#[path = "cli/splits.rs"]
+mod splits;
+
+#[path = "cli/splits_endpoint_qualification.rs"]
+mod splits_endpoint_qualification;
 
 #[path = "cli/sync.rs"]
 mod sync;
