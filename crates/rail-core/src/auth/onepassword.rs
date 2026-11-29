@@ -80,6 +80,11 @@ impl OpCli {
         self.account.as_deref()
     }
 
+    /// The executable selected for a credential lookup, after configured-path validation.
+    pub(crate) fn checked_program(&self) -> Option<&Path> {
+        self.refused.is_none().then_some(self.program.as_path())
+    }
+
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
