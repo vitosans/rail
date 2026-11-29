@@ -340,11 +340,18 @@ impl SyncManager {
         config: &Config,
         account: &AccountConfig,
     ) -> Result<Prepared, OpError> {
-        let (db, row) = (ctx.paths.db_file(), account.clone());
+        let db = ctx.paths.db_file();
+        let writer = {
+            let mut engines = self.engines.lock().await;
+            Self::writer_in(ctx, &mut engines)?
+        };
+        let ids = writer.sync_accounts(vec![account.clone()]).await?;
+        let id = *ids
+            .first()
+            .ok_or_else(|| OpError::internal("account writer returned no row"))?;
         let (account_id, state, reader, outbox_reader) = ctx
             .blocking(move || {
-                let store = Store::open(&db)?;
-                let id = store.upsert_account(&row)?;
+                let store = Store::open_reader(&db)?;
                 Ok((
                     id,
                     store.sync_state(id)?,
