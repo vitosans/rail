@@ -1,6 +1,9 @@
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::StoreError;
+
+#[cfg(test)]
+mod split_schema_tests;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("migrations/0001_init.sql")),
@@ -18,6 +21,57 @@ const MIGRATIONS: &[(i64, &str)] = &[
 ];
 
 pub const LATEST_VERSION: i64 = 12;
+
+const SPLIT_SCHEMA: &str = include_str!("migrations/splits/0001_initial.sql");
+
+// A body cached by an older client has no MIME part provenance. Even an older
+// writer must invalidate the marker when it replaces a previously verified body.
+const VERIFIED_BODY_SCHEMA: &str = "
+    CREATE TABLE split_verified_bodies (
+        message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER split_invalidate_body
+    BEFORE UPDATE OF body_text, body_html, body_fetched_at ON messages
+    WHEN EXISTS (SELECT 1 FROM split_verified_bodies WHERE message_id=OLD.id)
+    BEGIN
+        DELETE FROM split_verified_bodies WHERE message_id=OLD.id;
+    END;";
+
+/// Whether this mail database has the supported optional split-inbox schema.
+pub fn splits_installed(conn: &Connection) -> rusqlite::Result<bool> {
+    if !conn
+        .prepare_cached(
+            "SELECT 1 FROM main.sqlite_schema
+             WHERE type='table' AND name='rail_split_schema'",
+        )?
+        .exists([])?
+    {
+        return Ok(false);
+    }
+    let version: i64 = conn.query_row(
+        "SELECT min(version) FROM main.rail_split_schema HAVING count(*)=1",
+        [],
+        |row| row.get(0),
+    )?;
+    match version {
+        1 => Ok(true),
+        _ => Err(rusqlite::Error::InvalidQuery),
+    }
+}
+
+/// Install the optional layout in the same transaction as the first authorized
+/// split reconciliation. The shipped core mail schema version stays unchanged.
+pub fn install_split_schema(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let mail_version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if mail_version != LATEST_VERSION {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    if !splits_installed(tx)? {
+        tx.execute_batch(SPLIT_SCHEMA)?;
+        tx.execute_batch(VERIFIED_BODY_SCHEMA)?;
+    }
+    Ok(())
+}
 
 /// Apply every migration newer than the database's `user_version`, each in its own transaction.
 pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
