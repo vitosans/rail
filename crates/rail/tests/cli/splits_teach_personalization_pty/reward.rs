@@ -137,6 +137,7 @@ async fn train(
     client: &DaemonClient,
     tui: &mut Terminal,
     remote: &str,
+    subject: &str,
     account: usize,
     answer: u8,
 ) {
@@ -144,10 +145,25 @@ async fn train(
     let before = signed_count(profile);
     let include = reveal_suggestion(tui, account).await;
     let accepted = include == (answer == b'i');
+    let heading = format!("Only this conversation: {subject}");
+    let owner = format!("Account: {}", ACCOUNTS[account]);
+    let saved = if answer == b'i' {
+        "Saved example: Include"
+    } else {
+        "Saved example: Exclude"
+    };
     tui.keys(if accepted { b"\r" } else { b"r" });
-    tui.wait("the actual feedback was committed", |frame| {
-        frame.contains("Feedback saved. Local learning queued.") && frame.contains("u Undo")
-    })
+    // Undo is offered while the write is pending. The saved example comes from the readback.
+    tui.wait_for_draw(
+        "the selected conversation shows its saved decision",
+        |frame| {
+            frame.contains(&heading)
+                && frame.contains(&owner)
+                && frame.contains(saved)
+                && frame.contains("Feedback saved. Local learning queued.")
+                && frame.contains("u Undo")
+        },
+    )
     .await;
     let current = read(profile, client, remote).await;
     let (stored_shown, stored_decision): (i64, i64) = Store::open_reader(&profile.paths.db_file())
@@ -428,7 +444,7 @@ async fn teach_drill_after_undo(
     control: &str,
 ) {
     select_teach(tui, drill, 0).await;
-    train(profile, client, tui, learned, 0, b'e').await;
+    train(profile, client, tui, learned, drill, 0, b'e').await;
     tui.keys(b"u");
     tui.wait("real Undo restores the prior choice", |frame| {
         frame.contains("Split choices restored.")
@@ -438,7 +454,7 @@ async fn teach_drill_after_undo(
     assert!(undone.lessons.is_empty());
     assert_eq!(signed_count(profile), 0);
     expect_case(profile, client, control, "abstain", "undo").await;
-    train(profile, client, tui, learned, 0, b'e').await;
+    train(profile, client, tui, learned, drill, 0, b'e').await;
     leave(tui, drill).await;
 }
 
@@ -481,7 +497,7 @@ async fn teach_other_rewards(
             .await;
         }
         select_teach(tui, subject, up).await;
-        train(profile, client, tui, remote, account, answer).await;
+        train(profile, client, tui, remote, subject, account, answer).await;
         leave(tui, subject).await;
     }
 }
@@ -566,7 +582,16 @@ async fn split_reward_held_learner_serves_terminal_and_writer() {
     let daemon = Daemon::start_with_latch(&profile, &binary, Some(&gate)).await;
     let mut tui = open_teach(&profile, &binary, subject, 0).await;
     std::fs::write(gate.join("arm"), []).unwrap();
-    train(&profile, &daemon.client, &mut tui, &lesson, 0, b'i').await;
+    train(
+        &profile,
+        &daemon.client,
+        &mut tui,
+        &lesson,
+        subject,
+        0,
+        b'i',
+    )
+    .await;
     exercise_held_learner(
         &profile,
         &daemon.client,
