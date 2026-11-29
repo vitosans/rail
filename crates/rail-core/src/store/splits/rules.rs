@@ -19,11 +19,10 @@ use crate::splits::{
 
 mod teach;
 pub use teach::bulk::{BulkAdmission, BulkUndoAdmission, teach_bulk_read};
-pub(crate) use teach::bulk::{bulk_undo_deadline, expire_bulk_undo};
-#[cfg(test)]
-pub(crate) use teach::bulk::{prepare_bulk_feedback, prepare_bulk_undo};
+pub(crate) use teach::bulk::{
+    bulk_undo_deadline, expire_bulk_undo, prepare_bulk_feedback, prepare_bulk_undo,
+};
 pub(super) use teach::bulk::{teach_bulk_apply, teach_bulk_undo};
-#[cfg(test)]
 pub(crate) use teach::prepare_feedback;
 pub use teach::teach_read;
 pub(super) use teach::{teach_apply, teach_feedback, teach_undo};

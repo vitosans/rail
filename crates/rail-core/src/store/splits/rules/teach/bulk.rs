@@ -1,12 +1,10 @@
 //! One read snapshot binds the selected set, the visible subject and each
 //! optional suggestion. One writer savepoint admits them all before mutation.
 use super::*;
-#[cfg(test)]
-use crate::ops::splits::SplitTeachProposalSource;
 use crate::ops::splits::{
     MAX_TEACH_BULK_THREADS, SplitTeachAction, SplitTeachBulkApplyRequest, SplitTeachBulkItem,
     SplitTeachBulkReadRequest, SplitTeachBulkReadResponse, SplitTeachBulkRow,
-    SplitTeachBulkUndoRequest, SplitTeachProposal,
+    SplitTeachBulkUndoRequest, SplitTeachProposal, SplitTeachProposalSource,
 };
 use crate::splits::{MailEvidence, PreparedInput, personalization};
 use crate::store::splits::{common::current_input, mail_evidence, personal};
@@ -14,10 +12,8 @@ use crate::store::splits::{common::current_input, mail_evidence, personal};
 mod examples;
 mod undo;
 pub use undo::BulkUndoAdmission;
-#[cfg(test)]
-pub(crate) use undo::prepare_bulk_undo;
 pub(in crate::store::splits) use undo::teach_bulk_undo;
-pub(crate) use undo::{bulk_undo_deadline, expire_bulk_undo};
+pub(crate) use undo::{bulk_undo_deadline, expire_bulk_undo, prepare_bulk_undo};
 
 fn digest(value: &impl Serialize) -> StoreResult<ConfigRevision> {
     Ok(ConfigRevision::from_bytes(&serde_json::to_vec(value)?))
@@ -137,23 +133,10 @@ struct Lesson {
 }
 
 struct Reviewed {
-    review_token: ConfigRevision,
-    proposal: Option<SplitTeachProposal>,
+    row: SplitTeachBulkRow,
     stamp: Stamp,
     signed: Option<Lesson>,
     unsigned: Option<Lesson>,
-}
-
-impl Reviewed {
-    fn into_row(self, thread: &ThreadRef) -> SplitTeachBulkRow {
-        SplitTeachBulkRow {
-            thread: thread.clone(),
-            subject: self.stamp.subject,
-            review_token: self.review_token,
-            proposal: self.proposal,
-            can_learn: self.signed.is_some() || self.unsigned.is_some(),
-        }
-    }
 }
 
 fn inspect(conn: &Connection, scope: &Scope, thread: &ThreadRef) -> StoreResult<Reviewed> {
@@ -189,8 +172,13 @@ fn inspect(conn: &Connection, scope: &Scope, thread: &ThreadRef) -> StoreResult<
         &proposal,
     ))?;
     Ok(Reviewed {
-        review_token,
-        proposal,
+        row: SplitTeachBulkRow {
+            thread: thread.clone(),
+            subject: stamp.subject.clone(),
+            review_token,
+            proposal,
+            can_learn,
+        },
         stamp,
         signed,
         unsigned,
@@ -242,7 +230,7 @@ pub fn teach_bulk_read(
         let rows = request
             .threads
             .iter()
-            .map(|t| Ok(inspect(conn, &scope, t)?.into_row(t)))
+            .map(|t| Ok(inspect(conn, &scope, t)?.row))
             .collect::<StoreResult<_>>()?;
         Ok(SplitTeachBulkReadResponse {
             split_id: scope.split,
@@ -266,12 +254,11 @@ pub struct BulkAdmission {
     points: Vec<PointAdmission>,
 }
 
-#[cfg(test)]
 fn admit(item: &SplitTeachBulkItem, reviewed: Reviewed) -> StoreResult<PointAdmission> {
-    if reviewed.review_token != item.review_token {
+    if reviewed.row.review_token != item.review_token {
         return Err(SplitStoreError::Conflict);
     }
-    let lesson = match (&item.proposal, &reviewed.proposal) {
+    let lesson = match (&item.proposal, &reviewed.row.proposal) {
         (Some(visible), Some(current))
             if visible == current && visible.action != SplitTeachAction::Abstain =>
         {
@@ -292,7 +279,6 @@ fn admit(item: &SplitTeachBulkItem, reviewed: Reviewed) -> StoreResult<PointAdmi
     })
 }
 
-#[cfg(test)]
 pub(crate) fn prepare_bulk_feedback(
     conn: &Connection,
     request: &SplitTeachBulkApplyRequest,

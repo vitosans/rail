@@ -108,7 +108,6 @@ fn image(bytes: &[u8], scope: &Scope) -> StoreResult<Image> {
     Ok(image)
 }
 
-#[cfg(test)]
 pub(crate) fn prepare_bulk_undo(
     conn: &Connection,
     request: &SplitTeachBulkUndoRequest,

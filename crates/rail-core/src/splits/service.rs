@@ -26,6 +26,7 @@ mod dispatch;
 mod reward_worker;
 #[path = "service_support.rs"]
 mod support;
+pub(crate) use reward_worker::TrainingProgress;
 use support::{
     Command, ReconcileStart, activation_pause, empty_status, read, stopped, superseded, unexpected,
 };
@@ -47,9 +48,10 @@ pub fn spawn_service(
 ) -> (SplitService, SplitServiceTask) {
     let (commands, receive) = mpsc::channel(COMMANDS);
     let (status, observer) = watch::channel(empty_status());
+    let (training_tx, training) = watch::channel(TrainingProgress::default());
     let (reward_wake, reward_task) =
-        reward_worker::spawn(db.clone(), writer.clone(), clock.clone());
-    let service = SplitService::new(commands, observer);
+        reward_worker::spawn(db.clone(), writer.clone(), clock.clone(), training_tx);
+    let service = SplitService::new(commands, observer, training);
     let actor = Actor {
         db,
         writer,
@@ -186,7 +188,6 @@ impl Actor {
                 self.refresh_undo_wake().await;
                 let _ = reply.send(result);
             }
-            #[cfg(any(test, all(debug_assertions, feature = "test-gates")))]
             Command::Resume(epoch, reply) => {
                 if self.rebuild.is_some() || epoch != self.epoch.load(Ordering::SeqCst) {
                     let _ = reply.send(Err(superseded()));

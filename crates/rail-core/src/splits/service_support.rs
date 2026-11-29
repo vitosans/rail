@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
-use super::Reply;
+use super::{Reply, TrainingProgress};
 use crate::auth::jev_key::JevApiKey;
 use crate::error::ErrorClass;
 use crate::ops::splits::{SplitPauseReason, SplitServiceStatus};
@@ -25,7 +25,6 @@ pub(super) enum Command {
     Reconcile(Box<ReconcileStart>),
     Continue(u64),
     Close(Reply<()>),
-    #[cfg(any(test, all(debug_assertions, feature = "test-gates")))]
     Resume(u64, Reply<()>),
     Wake(Option<Reply<()>>),
     Shutdown(Reply<()>),
@@ -96,6 +95,7 @@ impl Drop for ReconcileWork {
 pub struct SplitService {
     pub(super) commands: mpsc::Sender<Command>,
     pub(super) status: watch::Receiver<SplitServiceStatus>,
+    pub(super) training: watch::Receiver<TrainingProgress>,
     pub(super) epoch: Arc<AtomicU64>,
     #[cfg(test)]
     pub(super) admission: Arc<AdmissionLatch>,
@@ -105,14 +105,20 @@ impl SplitService {
     pub(super) fn new(
         commands: mpsc::Sender<Command>,
         status: watch::Receiver<SplitServiceStatus>,
+        training: watch::Receiver<TrainingProgress>,
     ) -> Self {
         Self {
             commands,
             status,
+            training,
             epoch: Arc::new(AtomicU64::new(0)),
             #[cfg(test)]
             admission: Arc::default(),
         }
+    }
+
+    pub(crate) fn subscribe_training(&self) -> watch::Receiver<TrainingProgress> {
+        self.training.clone()
     }
 
     #[cfg(test)]
@@ -188,7 +194,6 @@ impl SplitService {
     }
 
     /// Refuse an old completion after a newer close/reconcile, even if the snapshot is unchanged.
-    #[cfg(any(test, all(debug_assertions, feature = "test-gates")))]
     pub(crate) async fn resume_reconcile(&self, epoch: u64) -> Result<(), OpError> {
         self.request(|reply| Command::Resume(epoch, reply)).await
     }

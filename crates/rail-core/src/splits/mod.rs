@@ -1,4 +1,4 @@
-//! Split inbox configuration, routing policy, and wire data types.
+//! Pure split-inbox domain contracts and routing policy.
 
 pub mod hosted_consent;
 pub mod input;

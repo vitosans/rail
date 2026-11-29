@@ -293,6 +293,10 @@ async fn projected_fixture(
     let db = dir.path().join("store.db");
     let mut snapshot = fixture(&db);
     snapshot.definitions[0].filter = filter.into();
+    let (writer, task) = spawn_writer(&db).unwrap();
+    initialize(&writer, &snapshot, INPUT_NOW).await;
+    let reader = Store::open_reader(&db).unwrap();
+    publish_fixture_membership(&writer, &reader, &snapshot).await;
     if abort_dirty {
         Store::open(&db)
             .unwrap()
@@ -304,10 +308,6 @@ async fn projected_fixture(
             )
             .unwrap();
     }
-    let (writer, task) = spawn_writer(&db).unwrap();
-    initialize(&writer, &snapshot, INPUT_NOW).await;
-    let reader = Store::open_reader(&db).unwrap();
-    publish_fixture_membership(&writer, &reader, &snapshot).await;
     (dir, writer, task, reader, snapshot)
 }
 
