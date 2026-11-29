@@ -232,6 +232,12 @@ impl SyncManager {
     async fn load_config(&self, ctx: &DaemonContext, fallback: bool) -> Result<Config, OpError> {
         let path = ctx.paths.config_file();
         let (stamp, parsed) = ctx.blocking(move || Ok(read_config(&path))).await?;
+        if parsed
+            .as_ref()
+            .is_ok_and(|config| config.split_inboxes.enabled)
+        {
+            ctx.splits.request_check();
+        }
         // Remembered before the parse result counts: an invalid file is warned about once,
         // not again at every check.
         *lock(&self.config_stamp) = stamp;

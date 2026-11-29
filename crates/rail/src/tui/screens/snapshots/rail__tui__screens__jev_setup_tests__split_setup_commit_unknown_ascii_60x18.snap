@@ -1,0 +1,22 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+3  REVIEW
+  SELECTED ACCOUNTS
+  reader@example.test
+  REQUEST LIMIT PER UTC DAY
+  100
+  Enter 1 to 10000 or Unlimited. Retries count. Jev fees may
+  apply.
+  TypeSafe's Jev (api.typesafe.ai) will classify mail from
+  the accounts above. You can disable hosted sorting in the
+  command palette at any time.
+  Error: Save outcome unknown. Reload before trying again.
+  [Back]
+  [Cancel]
+  [Enable split inboxes] (unavailable)
+> [Reload / Retry]
+
+
+Esc back | Tab/Enter | PgUp/PgDn

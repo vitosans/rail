@@ -294,6 +294,7 @@ mod tests {
     fn row(i: usize) -> ThreadRow {
         let n = i64::try_from(i).unwrap();
         ThreadRow {
+            split_ref: None,
             key: ThreadKey {
                 last_date: 1_760_000_000 - n,
                 thread_id: n,

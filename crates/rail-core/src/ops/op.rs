@@ -75,9 +75,32 @@ pub mod names {
     pub const SAVED_SEARCH_REMOVE: &str = "saved_search.remove";
     pub const ATTACHMENT_IMAGE: &str = "attachment.image";
     pub const IMAGE_REMOTE: &str = "image.remote";
+    pub const SPLIT_LIST: &str = "split.list";
+    pub const SPLIT_ENABLE: &str = "split.enable";
+    pub const SPLIT_CLEANUP: &str = "split.cleanup";
+    pub const SPLIT_PUT: &str = "split.put";
+    pub const SPLIT_DELETE: &str = "split.delete";
+    pub const SPLIT_REORDER: &str = "split.reorder";
+    pub const SPLIT_ROUTE: &str = "split.route";
+    pub const SPLIT_ROUTE_PREVIEW: &str = "split.route.preview";
+    pub const SPLIT_RULES_LIST: &str = "split.rules.list";
+    pub const SPLIT_RULES_RESET: &str = "split.rules.reset";
+    pub const SPLIT_TEACH_READ: &str = "split.teach.read";
+    pub const SPLIT_TEACH_APPLY: &str = "split.teach.apply";
+    pub const SPLIT_TEACH_FEEDBACK: &str = "split.teach.feedback";
+    pub const SPLIT_TEACH_UNDO: &str = "split.teach.undo";
+    pub const SPLIT_TEACH_BULK_READ: &str = "split.teach.bulk.read";
+    pub const SPLIT_TEACH_BULK_APPLY: &str = "split.teach.bulk.apply";
+    pub const SPLIT_TEACH_BULK_UNDO: &str = "split.teach.bulk.undo";
+    pub const SPLIT_UNDO: &str = "split.undo";
+    pub const SPLIT_RETRY: &str = "split.retry";
+    pub const SPLIT_SETUP_BEGIN: &str = "split.setup.begin";
+    pub const SPLIT_SETUP_VERIFY: &str = "split.setup.verify";
+    pub const SPLIT_SETUP_COMMIT: &str = "split.setup.commit";
+    pub const SPLIT_SETUP_CANCEL: &str = "split.setup.cancel";
 
     /// Every user operation, in the order of the specs' tables.
-    pub const ALL: [&str; 32] = [
+    pub const ALL: [&str; 55] = [
         STATUS,
         ACCOUNTS_LIST,
         PRESETS_LIST,
@@ -110,6 +133,29 @@ pub mod names {
         SAVED_SEARCH_REMOVE,
         ATTACHMENT_IMAGE,
         IMAGE_REMOTE,
+        SPLIT_LIST,
+        SPLIT_ENABLE,
+        SPLIT_CLEANUP,
+        SPLIT_PUT,
+        SPLIT_DELETE,
+        SPLIT_REORDER,
+        SPLIT_ROUTE,
+        SPLIT_ROUTE_PREVIEW,
+        SPLIT_RULES_LIST,
+        SPLIT_RULES_RESET,
+        SPLIT_TEACH_READ,
+        SPLIT_TEACH_APPLY,
+        SPLIT_TEACH_FEEDBACK,
+        SPLIT_TEACH_UNDO,
+        SPLIT_TEACH_BULK_READ,
+        SPLIT_TEACH_BULK_APPLY,
+        SPLIT_TEACH_BULK_UNDO,
+        SPLIT_UNDO,
+        SPLIT_RETRY,
+        SPLIT_SETUP_BEGIN,
+        SPLIT_SETUP_VERIFY,
+        SPLIT_SETUP_COMMIT,
+        SPLIT_SETUP_CANCEL,
     ];
 
     /// The daemon's own methods: the handshake and its lifecycle. Not user operations.
@@ -129,6 +175,9 @@ pub mod names {
     pub const ACTION_FAILED: &str = "action.failed";
     /// Sent, on the same watch as `sync.progress`, when snoozed threads came back to the inbox.
     pub const SNOOZE_WOKE: &str = "snooze.woke";
+    pub const SPLIT_CHANGED: &str = "split.changed";
+    pub const SPLIT_STATUS: &str = "split.status";
+    pub const SPLIT_TRAINING: &str = "split.training";
 }
 
 /// One operation: its wire name and the types it takes and returns.
@@ -157,6 +206,144 @@ operation!(
     names::STATUS,
     StatusRequest,
     StatusResponse
+);
+operation!(
+    SplitList,
+    names::SPLIT_LIST,
+    super::splits::SplitListRequest,
+    super::splits::SplitListResponse
+);
+operation!(
+    SplitEnable,
+    names::SPLIT_ENABLE,
+    super::splits::SplitEnableRequest,
+    super::splits::SplitEnableResponse
+);
+operation!(
+    SplitCleanup,
+    names::SPLIT_CLEANUP,
+    super::splits::SplitCleanupRequest,
+    super::splits::SplitCleanupResponse
+);
+operation!(
+    SplitPut,
+    names::SPLIT_PUT,
+    super::splits::SplitPutRequest,
+    super::splits::SplitPutResponse
+);
+operation!(
+    SplitDelete,
+    names::SPLIT_DELETE,
+    super::splits::SplitDeleteRequest,
+    super::splits::SplitDeleteResponse
+);
+operation!(
+    SplitReorder,
+    names::SPLIT_REORDER,
+    super::splits::SplitReorderRequest,
+    super::splits::SplitReorderResponse
+);
+operation!(
+    SplitRoute,
+    names::SPLIT_ROUTE,
+    super::splits::SplitRouteRequest,
+    super::splits::SplitRouteResponse
+);
+operation!(
+    SplitRoutePreview,
+    names::SPLIT_ROUTE_PREVIEW,
+    super::splits::SplitRoutePreviewRequest,
+    super::splits::SplitRoutePreviewResponse
+);
+operation!(
+    SplitRulesList,
+    names::SPLIT_RULES_LIST,
+    super::splits::SplitRulesListRequest,
+    super::splits::SplitRulesListResponse
+);
+operation!(
+    SplitRulesReset,
+    names::SPLIT_RULES_RESET,
+    super::splits::SplitRulesResetRequest,
+    super::splits::SplitRulesResetResponse
+);
+operation!(
+    SplitTeachRead,
+    names::SPLIT_TEACH_READ,
+    super::splits::SplitTeachReadRequest,
+    super::splits::SplitTeachReadResponse
+);
+operation!(
+    SplitTeachApply,
+    names::SPLIT_TEACH_APPLY,
+    super::splits::SplitTeachApplyRequest,
+    super::splits::SplitRouteResponse
+);
+operation!(
+    SplitTeachFeedback,
+    names::SPLIT_TEACH_FEEDBACK,
+    super::splits::SplitTeachFeedbackRequest,
+    super::splits::SplitRouteResponse
+);
+operation!(
+    SplitTeachUndo,
+    names::SPLIT_TEACH_UNDO,
+    super::splits::SplitTeachUndoRequest,
+    super::splits::SplitUndoResponse
+);
+operation!(
+    SplitTeachBulkRead,
+    names::SPLIT_TEACH_BULK_READ,
+    super::splits::SplitTeachBulkReadRequest,
+    super::splits::SplitTeachBulkReadResponse
+);
+operation!(
+    SplitTeachBulkApply,
+    names::SPLIT_TEACH_BULK_APPLY,
+    super::splits::SplitTeachBulkApplyRequest,
+    super::splits::SplitRouteResponse
+);
+operation!(
+    SplitTeachBulkUndo,
+    names::SPLIT_TEACH_BULK_UNDO,
+    super::splits::SplitTeachBulkUndoRequest,
+    super::splits::SplitUndoResponse
+);
+operation!(
+    SplitUndo,
+    names::SPLIT_UNDO,
+    super::splits::SplitUndoRequest,
+    super::splits::SplitUndoResponse
+);
+operation!(
+    SplitRetry,
+    names::SPLIT_RETRY,
+    super::splits::SplitRetryRequest,
+    super::splits::SplitRetryResponse
+);
+operation!(
+    SplitSetupBegin,
+    names::SPLIT_SETUP_BEGIN,
+    super::splits::SplitSetupBeginRequest,
+    super::splits::SplitSetupBeginResponse
+);
+operation!(
+    SplitSetupVerify,
+    names::SPLIT_SETUP_VERIFY,
+    super::splits::SplitSetupVerifyRequest,
+    super::splits::SplitSetupVerifyResponse
+);
+operation!(
+    SplitSetupCommit,
+    names::SPLIT_SETUP_COMMIT,
+    super::splits::SplitSetupCommitRequest,
+    super::splits::SplitSetupCommitResponse
+);
+operation!(
+    SplitSetupCancel,
+    names::SPLIT_SETUP_CANCEL,
+    super::splits::SplitSetupCancelRequest,
+    super::splits::SplitSetupCancelResponse
 );
 operation!(
     /// Configured accounts, token presence and `ai_send` policy.

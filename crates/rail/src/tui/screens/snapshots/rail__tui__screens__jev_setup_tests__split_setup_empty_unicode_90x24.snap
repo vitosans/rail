@@ -1,0 +1,27 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+
+ ┌ Set up split inboxes ────────────────────────────────────────────────────────────────┐
+ │1  DATA AND ACCOUNTS                                                                  │
+ │  be classified. It is off unless you turn it on.                                     │
+ │  Select the accounts this approval covers.                                           │
+ │  No accounts are configured. Add an account before enabling split inboxes.           │
+ │  TypeSafe hosts Jev at api.typesafe.ai. The key check sends your API key there.      │
+ │  Classification sends mail for the selected accounts directly to TypeSafe.           │
+ │  Jev receives up to 24 messages per conversation, including your own sent replies.   │
+ │  Each carries a timestamp, sent/received direction, From, To and Cc addresses (up to │
+ │  20 each for To and Cc), subject and snippet (up to 512 bytes each), and up to 2,048 │
+ │  bytes of plain text. This includes other people's addresses.                        │
+ │  Jev also receives your account address, model, conversation completeness, split     │
+ │  questions and any extra mail-evidence question. Attachments, HTML markup, raw       │
+ │  headers and Bcc are excluded. Excerpts can include quoted or forwarded content.     │
+ │  TypeSafe says it does not train Jev on inputs or outputs. It gives no fixed standard│
+ │  retention period. Rail cannot control what TypeSafe retains.                        │
+ │  Privacy policy: https://typesafe.ai/legal/privacy-policy                            │
+ │  Data use and retention: https://help.typesafe.ai/articles/5974925716                │
+ │› [Cancel]                                                                            │
+ │  [I agree for selected accounts] (unavailable)                                       │
+ │Tab focus  Enter choose  PgUp/PgDn scroll  Esc back/cancel                            │
+ └──────────────────────────────────────────────────────────────────────────────────────┘

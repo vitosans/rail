@@ -7,7 +7,7 @@ use rail_core::store::view::{BodyState, HtmlBody, ThreadDetail};
 
 use super::{Focus, Glyphs, MailScreen, error_line};
 use crate::tui::app::Effect;
-use crate::tui::data::{FILTER_DEBOUNCE, ReadError, Timer, timer};
+use crate::tui::data::{FILTER_DEBOUNCE, ReadError, ScopeChoice, Timer, timer};
 use crate::tui::keys::{Action, View};
 use crate::tui::modals::{
     AttachmentList, AttachmentRow, Command, Confirm, ErrorList, ErrorRow, LinkPrompt, Modal,
@@ -668,11 +668,7 @@ impl MailScreen {
             Target::RichHtml => self.toggle_rich_html(),
             Target::Images => self.toggle_images(),
             Target::RemoteImages => self.toggle_remote_images(),
-            Target::Scope(scope) => {
-                let mut effects = self.close_reader();
-                effects.extend(self.set_scope(scope));
-                effects
-            }
+            Target::Scope(scope) => self.open_palette_scope(scope),
             Target::Action(Action::GlobalQuit) => vec![Effect::Quit],
             Target::Action(action) => {
                 let mut effects = self.focus_for(action);
@@ -680,6 +676,28 @@ impl MailScreen {
                 effects
             }
         }
+    }
+
+    fn open_palette_scope(&mut self, scope: ScopeChoice) -> Vec<Effect> {
+        // A split can be renamed or removed while the palette is open.
+        let scope = if matches!(scope, ScopeChoice::Unsorted | ScopeChoice::Split { .. }) {
+            let Some(current) = self
+                .sidebar
+                .split_scopes()
+                .into_iter()
+                .find(|s| s == &scope)
+            else {
+                self.status
+                    .notify("This split is no longer visible.", self.tick);
+                return Vec::new();
+            };
+            current
+        } else {
+            scope
+        };
+        let mut effects = self.close_reader();
+        effects.extend(self.set_scope(scope));
+        effects
     }
 
     /// The message `o` waits on (tests).

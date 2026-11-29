@@ -1,0 +1,27 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+
+ ┌ Repair Jev setup ────────────────────────────────────────────────────────────────────┐
+ │2  CONNECT JEV                                                                        │
+ │  Key storage: Private file                                                           │
+ │  API KEY                                                                             │
+ │>                                                                                     │
+ │  Verify connection checks authentication only. No email or model evaluation is sent. │
+ │  A saved credential is available. Reuse is an explicit choice; it is not a fresh     │
+ │  authentication check.                                                               │
+ │  [Use saved credential]                                                              │
+ │  [Verify connection]                                                                 │
+ │  [Back]                                                                              │
+ │  [Cancel]                                                                            │
+ │  [Continue] (unavailable)                                                            │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │Tab focus  Enter choose  PgUp/PgDn scroll  Esc back/cancel                            │
+ └──────────────────────────────────────────────────────────────────────────────────────┘

@@ -78,7 +78,7 @@ pub fn describe(info: &DaemonInfo) -> String {
     let build = info
         .build
         .map_or_else(String::new, |build| format!(" (build {build})"));
-    format!(
+    let mut text = format!(
         "rail daemon running: pid {}, Rail {}{build}, protocol {}, {} pending, {} connected (including this one), socket {}",
         info.pid,
         info.version,
@@ -86,7 +86,51 @@ pub fn describe(info: &DaemonInfo) -> String {
         info.pending,
         info.clients,
         info.socket.display()
-    )
+    );
+    if !info.hosted_accounts.is_empty() {
+        let accounts: Vec<_> = info
+            .hosted_accounts
+            .iter()
+            .map(|address| crate::cmd::text::escape_field(address, usize::MAX))
+            .collect();
+        text.push_str("\nHosted sorting (TypeSafe): ");
+        text.push_str(&accounts.join(", "));
+    }
+    if let Some(job) = &info.last_split_training {
+        describe_training(&mut text, job);
+    }
+    text
+}
+
+fn describe_training(text: &mut String, job: &rail_core::ops::daemon::SplitTrainingStatus) {
+    use crate::cmd::text::escape_field;
+    use std::fmt::Write as _;
+
+    let backend = match job.backend.as_str() {
+        "cpu" => "CPU",
+        "metal" => "Metal",
+        "vulkan" => "Vulkan",
+        "dx12" => "DirectX 12",
+        name => name,
+    };
+    let _ = write!(
+        text,
+        "\nLast Teach me update used {}",
+        escape_field(backend, 32)
+    );
+    if let Some(device) = &job.device_name {
+        let _ = write!(text, " on {}", escape_field(device, 96));
+    }
+    let plural = if job.signed_examples == 1 { "" } else { "s" };
+    let _ = write!(text, " ({} signed example{plural}).", job.signed_examples);
+    match job.fallback_reason.as_deref() {
+        Some("no_hardware") => text.push_str(" Rail found no usable hardware GPU."),
+        Some("device_error") => text.push_str(" The GPU could not complete this update."),
+        Some(other) => {
+            let _ = write!(text, " CPU fallback ({}).", escape_field(other, 96));
+        }
+        None => {}
+    }
 }
 
 /// Stop a running daemon and wait until it has exited (it releases `daemon.lock` last, after
@@ -137,6 +181,7 @@ mod tests {
     #[test]
     fn describe_names_the_pid_version_load_and_socket() {
         let info = DaemonInfo {
+            hosted_accounts: Vec::new(),
             pid: 42,
             version: "0.1.0".into(),
             build: Some(1760270000),
@@ -145,6 +190,7 @@ mod tests {
             started_at: 0,
             clients: 3,
             pending: 2,
+            last_split_training: None,
         };
         assert_eq!(
             describe(&info),
@@ -155,6 +201,7 @@ mod tests {
     #[test]
     fn describe_leaves_the_build_out_when_the_daemon_sent_none() {
         let info = DaemonInfo {
+            hosted_accounts: vec!["work@example.test".into(), "home@example.test".into()],
             pid: 42,
             version: "0.1.0".into(),
             build: None,
@@ -163,8 +210,24 @@ mod tests {
             started_at: 0,
             clients: 1,
             pending: 0,
+            last_split_training: None,
         };
         assert!(describe(&info).contains("Rail 0.1.0, protocol 1"));
+        assert!(
+            describe(&info)
+                .contains("Hosted sorting (TypeSafe): work@example.test, home@example.test")
+        );
+        let mut info = info;
+        info.last_split_training = Some(rail_core::ops::daemon::SplitTrainingStatus {
+            backend: "cpu".into(),
+            device_name: None,
+            fallback_reason: None,
+            signed_examples: 1,
+        });
+        assert!(describe(&info).ends_with("Last Teach me update used CPU (1 signed example)."));
+        let job = info.last_split_training.as_mut().unwrap();
+        job.signed_examples = 2;
+        assert!(describe(&info).ends_with("used CPU (2 signed examples)."));
     }
 
     #[test]

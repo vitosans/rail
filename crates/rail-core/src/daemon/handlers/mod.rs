@@ -23,6 +23,9 @@ mod remove;
 mod saved;
 mod secrets;
 mod snooze;
+pub(crate) mod splits;
+mod splits_cleanup;
+pub(crate) mod splits_setup;
 mod status;
 mod sync;
 
@@ -67,5 +70,32 @@ pub(crate) fn registry() -> Registry {
     registry.register::<op::ImageRemote, _, _>(remote_image::image);
     registry.register::<op::SavedSearchPut, _, _>(saved::put);
     registry.register::<op::SavedSearchRemove, _, _>(saved::remove);
+    register_splits(&mut registry);
     registry
+}
+
+fn register_splits(registry: &mut Registry) {
+    registry.register::<op::SplitList, _, _>(splits::list);
+    registry.register::<op::SplitEnable, _, _>(splits::enable);
+    registry.register::<op::SplitCleanup, _, _>(splits_cleanup::cleanup);
+    registry.register::<op::SplitPut, _, _>(splits::put);
+    registry.register::<op::SplitDelete, _, _>(splits::delete);
+    registry.register::<op::SplitReorder, _, _>(splits::reorder);
+    registry.register::<op::SplitRoute, _, _>(splits::route);
+    registry.register::<op::SplitRoutePreview, _, _>(splits::preview);
+    registry.register::<op::SplitRulesList, _, _>(splits::rules_list);
+    registry.register::<op::SplitRulesReset, _, _>(splits::reset);
+    registry.register::<op::SplitTeachRead, _, _>(splits::teach_read);
+    registry.register::<op::SplitTeachApply, _, _>(splits::teach_apply);
+    registry.register::<op::SplitTeachFeedback, _, _>(splits::teach_feedback);
+    registry.register::<op::SplitTeachUndo, _, _>(splits::teach_undo);
+    registry.register::<op::SplitTeachBulkRead, _, _>(splits::teach_bulk_read);
+    registry.register::<op::SplitTeachBulkApply, _, _>(splits::teach_bulk_apply);
+    registry.register::<op::SplitTeachBulkUndo, _, _>(splits::teach_bulk_undo);
+    registry.register::<op::SplitUndo, _, _>(splits::undo);
+    registry.register::<op::SplitRetry, _, _>(splits::retry);
+    registry.register::<op::SplitSetupBegin, _, _>(splits_setup::begin);
+    registry.register::<op::SplitSetupVerify, _, _>(splits_setup::verify);
+    registry.register::<op::SplitSetupCommit, _, _>(splits_setup::commit);
+    registry.register::<op::SplitSetupCancel, _, _>(splits_setup::cancel);
 }

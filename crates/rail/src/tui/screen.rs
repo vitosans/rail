@@ -32,6 +32,11 @@ pub trait Screen {
         false
     }
 
+    /// Opt in only while the current screen handles literal terminal paste events.
+    fn bracketed_paste(&self) -> bool {
+        false
+    }
+
     /// True while the screen is finishing work nothing may interrupt. The quit keys then go
     /// to the screen, which quits (with `Effect::Quit`) once the work is done.
     fn defers_quit(&self) -> bool {

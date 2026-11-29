@@ -491,6 +491,7 @@ pub fn mail_ctx(paths: &Paths, fake: Arc<FakeDaemon>) -> MailContext {
         keymap_preset: rail_core::config::KeymapPreset::Rail,
         store: StoreReader::new(paths.db_file()),
         link: DaemonLink::fake(fake),
+        split_setup_recorded: false,
         opener: recording_opener().0,
         clock: Clock::fixed(NOW, jiff::tz::TimeZone::UTC),
         icons: Icons::Unicode,

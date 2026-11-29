@@ -1,0 +1,48 @@
+{
+  "scope": "reward-qa-20261124.v1",
+  "sender": "bulletins@axon.example.test",
+  "packing": "Identical sender, content, split and provider-normalized thread layout in two isolated accounts. Each fixture arrives as its own conversation via an Inbox sync batch.",
+  "teach": [
+    [
+      "drill",
+      "Axon continuity exercise",
+      "This is a scheduled rehearsal. Practice responders will simulate a gateway failure in a sandbox. The production service is healthy."
+    ],
+    [
+      "outage",
+      "Axon gateway incident",
+      "A live interruption is affecting customers. The production gateway is unavailable. On-call responders should restore service now."
+    ]
+  ],
+  "held_out": [
+    [
+      "exercise",
+      "Axon recovery walkthrough",
+      "For tomorrow's tabletop drill, volunteers will role-play restoring the gateway. This is planned practice on test equipment."
+    ],
+    [
+      "outage",
+      "Axon service interruption",
+      "Customer requests are failing at the regional gateway. The live service is down and needs immediate repair."
+    ],
+    [
+      "incidental",
+      "Committee meeting notes",
+      "The agenda lists the Axon rehearsal memo and last month's outage report as reading material. Cafeteria seating is our only decision today."
+    ]
+  ],
+  "expectations": {
+    "river": {
+      "exercise": "excluded/personal",
+      "outage": "included/personal",
+      "incidental": "abstain"
+    },
+    "lake": {
+      "exercise": "included/personal",
+      "outage": "excluded/personal",
+      "incidental": "abstain"
+    }
+  },
+  "activity": "Silence, one-off choices and canceled consent leave no reusable personal prediction. Physical Teach controls grant opposite rewards across accounts. Check fresh arrivals, provenance, explanation, membership, counts, historical projection, restart, Undo and Forget, isolated learner hold and progress after release.",
+  "hold": "While a learner task is provably suspended, physical Inbox navigation must change selected thread, and an independently requested interactive daemon view must complete before release."
+}

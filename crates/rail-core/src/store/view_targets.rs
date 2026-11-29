@@ -6,7 +6,10 @@
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter};
 
-use super::view::{AccountFilter, ListQuery, ThreadKey, int, mailboxes, where_clause};
+use super::view::{
+    AccountFilter, ListQuery, ThreadKey, ThreadTarget, int, mailboxes, read_thread_reference,
+    thread_reference, where_clause,
+};
 use super::{Store, StoreError};
 use crate::provider::Mailbox;
 
@@ -22,10 +25,19 @@ pub(super) fn targets_statement(
     params: &[Value],
     limit: usize,
 ) -> (String, Vec<Value>) {
+    targets_columns_statement(base, params, limit, "")
+}
+
+fn targets_columns_statement(
+    base: &str,
+    params: &[Value],
+    limit: usize,
+    identity_column: &str,
+) -> (String, Vec<Value>) {
     let mut values = params.to_vec();
     values.push(int(limit));
     let sql = format!(
-        "SELECT t.last_date, t.id, t.account_id, t.is_starred, t.unread_count > 0
+        "SELECT t.last_date, t.id, t.account_id, t.is_starred, t.unread_count > 0{identity_column}
          FROM threads t WHERE {base}
          ORDER BY t.last_date DESC, t.id DESC LIMIT ?"
     );
@@ -47,7 +59,12 @@ impl Store {
         if query.account == AccountFilter::Nobody {
             return Ok(Vec::new());
         }
-        let (base, params) = where_clause(query);
+        let _snapshot = self
+            .conn
+            .is_autocommit()
+            .then(|| self.conn.unchecked_transaction())
+            .transpose()?;
+        let (base, params) = where_clause(self, query)?;
         let (sql, values) = targets_statement(&base, &params, limit);
         let mut statement = self.conn().prepare(&sql)?;
         let rows = statement.query_map(params_from_iter(values), |row| {
@@ -59,6 +76,43 @@ impl Store {
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Bulk targets with the same captured split identity as the visible list, in one query.
+    ///
+    /// # Errors
+    /// `StoreError` when the query or a stored identity cannot be read.
+    pub fn matching_targets_with_references(
+        &self,
+        query: &ListQuery,
+        limit: usize,
+    ) -> Result<Vec<ThreadTarget>, StoreError> {
+        if query.account == AccountFilter::Nobody {
+            return Ok(Vec::new());
+        }
+        let _snapshot = self
+            .conn
+            .is_autocommit()
+            .then(|| self.conn.unchecked_transaction())
+            .transpose()?;
+        let reference = thread_reference(self.conn())?;
+        let (base, params) = where_clause(self, query)?;
+        let (sql, values) =
+            targets_columns_statement(&base, &params, limit, &format!(", {reference}"));
+        let mut statement = self.conn().prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values), |row| {
+            Ok((
+                ThreadKey {
+                    last_date: row.get(0)?,
+                    thread_id: row.get(1)?,
+                },
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                read_thread_reference(row, 5)?,
             ))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

@@ -34,6 +34,11 @@ impl MailScreen {
     /// The store changed: re-read the visible window and the sidebar once things settle, and
     /// after the refresh in flight, if any, has answered.
     pub(crate) fn dirty(&mut self) -> Vec<Effect> {
+        self.mail_requery_due = true;
+        self.schedule_requery()
+    }
+
+    pub(super) fn schedule_requery(&mut self) -> Vec<Effect> {
         if self.refreshing.is_some() {
             self.dirty_again = true;
             return Vec::new();
@@ -49,12 +54,14 @@ impl MailScreen {
     pub(super) fn requery(&mut self) -> Vec<Effect> {
         self.requery_pending = false;
         if self.refreshing.is_some() {
-            self.dirty_again = true;
-            return Vec::new();
+            return self.dirty();
         }
+        self.mail_requery_due = false;
         self.list.cancel_loading();
+        let mut effects = self.refresh_split_snapshot();
         if self.in_drafts() {
-            return vec![self.read_sidebar(), self.read_drafts_pane()];
+            effects.extend([self.read_sidebar(), self.read_drafts_pane()]);
+            return effects;
         }
         let (at, place) = self
             .navigating
@@ -69,20 +76,22 @@ impl MailScreen {
         });
         let end = self.next_seq();
         self.refreshing = Some(end);
-        vec![self.ctx.store.refresh(list, sidebar_seq, thread, end)]
+        effects.push(self.ctx.store.refresh(list, sidebar_seq, thread, end));
+        effects
     }
 
     /// The refresh in flight gave its last answer: run the next one if the store changed.
     pub(super) fn refreshed(&mut self) -> Vec<Effect> {
         self.refreshing = None;
         if std::mem::take(&mut self.dirty_again) {
-            return self.dirty();
+            return self.schedule_requery();
         }
         Vec::new()
     }
 
     pub(super) fn mail_event(&mut self, event: MailEvent) -> Vec<Effect> {
         match event {
+            MailEvent::Split(event) => self.split_event(*event),
             MailEvent::RefreshEnded { seq } if Some(seq) == self.refreshing => self.refreshed(),
             MailEvent::Listed { seq, result } => self.listed(seq, result),
             MailEvent::Sidebar { seq, result } => self.sidebar_counted(seq, result),
@@ -114,14 +123,7 @@ impl MailScreen {
                 self.attachment_event(event)
             }
             MailEvent::Daemon(event) => self.on_daemon(event),
-            MailEvent::Timer {
-                token,
-                kind: Timer::Requery,
-            } if token == self.requery_token && self.requery_pending => self.requery(),
-            MailEvent::Timer {
-                token,
-                kind: Timer::Filter,
-            } if token == self.filter_token => self.apply_filter(),
+            MailEvent::Timer { token, kind } => self.mail_timer(token, kind),
             MailEvent::Snoozes { seq, result } => self.snoozes_read(seq, result),
             MailEvent::Unsnoozed {
                 seq,
@@ -133,6 +135,21 @@ impl MailScreen {
                 self.saved_searches_changed(result, renamed)
             }
             other => self.action_event(other),
+        }
+    }
+
+    fn mail_timer(&mut self, token: u64, kind: Timer) -> Vec<Effect> {
+        match kind {
+            Timer::Requery if token == self.requery_token && self.requery_pending => {
+                if self.mail_requery_due {
+                    self.requery()
+                } else {
+                    self.requery_pending = false;
+                    self.refresh_split_snapshot()
+                }
+            }
+            Timer::Filter if token == self.filter_token => self.apply_filter(),
+            _ => self.action_event(MailEvent::Timer { token, kind }),
         }
     }
 
@@ -181,7 +198,7 @@ impl MailScreen {
         match event {
             DaemonEvent::Connected(statuses) => {
                 self.status.connected(statuses);
-                self.dirty()
+                self.split_reconnected()
             }
             DaemonEvent::Progress(status) => {
                 self.keep_standing_error(&status);
@@ -192,6 +209,7 @@ impl MailScreen {
                 tracing::warn!(code = ?error.code, "the daemon link was lost");
                 self.status.lost(&error, self.ctx.clock.now(), self.tick);
                 self.queuing_lost(&error);
+                self.split_disconnected();
                 // A fetch that outlives the connection must not stay at "fetching…".
                 if let Some(reader) = self.reader.as_mut() {
                     reader.fetch_failed(&error);
@@ -201,6 +219,12 @@ impl MailScreen {
             }
             DaemonEvent::Refreshed(Ok(())) => Vec::new(),
             DaemonEvent::Woke(woke) => self.snooze_woke(woke),
+            DaemonEvent::SplitChanged(notice) => self.split_changed(notice),
+            DaemonEvent::SplitStatus(notice) => self.split_status_changed(notice),
+            DaemonEvent::SplitTraining(active) => {
+                self.status.training_changed(active, self.tick);
+                Vec::new()
+            }
             DaemonEvent::Refreshed(Err(error)) => {
                 // The watch may be live: only `Lost` says the link is gone.
                 tracing::warn!(code = ?error.code, "sync.now failed");

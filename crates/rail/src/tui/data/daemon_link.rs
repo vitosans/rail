@@ -4,31 +4,27 @@
 //! account), reports every status, forwards each change, and reports the loss when the
 //! connection ends; `Ctrl-r` runs it again.
 
-use std::time::Duration;
-
-use rail_core::daemon::wire::Notification;
-use rail_core::daemon::{Connector, DaemonClient};
+use rail_core::daemon::Connector;
 use rail_core::error::ErrorClass;
+#[cfg(test)]
+use rail_core::ops::AccountSyncStatus;
 use rail_core::ops::op::{
     ActionApply, ActionRetry, ActionUndo, BodyFetch, DraftDiscard, DraftImport, DraftPush,
-    DraftSave, DraftSend, SyncNow, SyncStatus,
+    DraftSave, DraftSend, SyncNow,
 };
 use rail_core::ops::{
-    AccountSyncStatus, ActionApplyRequest, ActionFailed, ActionRetryRequest, ActionUndoRequest,
-    BodyFetchRequest, DraftDiscardRequest, DraftId, DraftImportRequest, DraftPushRequest,
-    DraftSaveRequest, DraftSendRequest, ErrorCode, OpError, RowToken, SyncNowRequest,
-    SyncStatusRequest, names,
+    ActionApplyRequest, ActionRetryRequest, ActionUndoRequest, BodyFetchRequest,
+    DraftDiscardRequest, DraftId, DraftImportRequest, DraftPushRequest, DraftSaveRequest,
+    DraftSendRequest, ErrorCode, OpError, RowToken, SyncNowRequest,
 };
-use tokio::sync::broadcast::{self, error::RecvError};
 
 use super::{DaemonEvent, MailEvent, job, send};
-use crate::tui::app::{Effect, TaskSink};
+use crate::tui::app::Effect;
+#[cfg(test)]
+use crate::tui::app::TaskSink;
 
 mod snooze;
-
-/// How often the watch checks whether its connection closed (the notification channel lives
-/// as long as the client, so it does not end by itself).
-const CLOSED_POLL: Duration = Duration::from_secs(1);
+mod watch;
 
 /// One `action.apply` the mail screen sends: `seq` ties the calls of one key press together
 /// (one per account per `MAX_ACTION_THREADS` threads), so their rows make one undo.
@@ -103,8 +99,8 @@ impl DaemonLink {
     pub fn watch(&self) -> Effect {
         match self.link.clone() {
             Link::Daemon(connector) => job(move |sink| async move {
-                let lost = match subscribe(&connector, &sink).await {
-                    Ok((client, mut notes)) => follow(&client, &mut notes, &sink).await,
+                let lost = match watch::subscribe(&connector, &sink).await {
+                    Ok((client, mut notes)) => watch::follow(&client, &mut notes, &sink).await,
                     Err(error) => error,
                 };
                 send(&sink, MailEvent::Daemon(DaemonEvent::Lost(lost)));
@@ -319,78 +315,6 @@ impl DaemonLink {
             #[cfg(test)]
             Link::Fake(fake) => job(move |sink| async move { fake.draft_discard(&sink, draft) }),
         }
-    }
-}
-
-/// Connect, subscribe and report every status. The receiver is taken before `sync.now`, so no
-/// progress of the woken passes is missed.
-async fn subscribe(
-    connector: &Connector,
-    sink: &TaskSink,
-) -> Result<(DaemonClient, broadcast::Receiver<Notification>), OpError> {
-    let client = connector.client().await?;
-    let notes = client.notifications();
-    let request = SyncNowRequest {
-        account: None,
-        watch: true,
-    };
-    client.call::<SyncNow>(&request).await?;
-    let statuses = client
-        .call::<SyncStatus>(&SyncStatusRequest::default())
-        .await?
-        .accounts;
-    send(sink, MailEvent::Daemon(DaemonEvent::Connected(statuses)));
-    Ok((client, notes))
-}
-
-/// Forward progress until the connection ends; why it ended.
-async fn follow(
-    client: &DaemonClient,
-    notes: &mut broadcast::Receiver<Notification>,
-    sink: &TaskSink,
-) -> OpError {
-    let mut poll = tokio::time::interval(CLOSED_POLL);
-    loop {
-        tokio::select! {
-            note = notes.recv() => match note {
-                Ok(note) if note.method == names::SYNC_PROGRESS => progress(note, sink),
-                Ok(note) if note.method == names::ACTION_FAILED => action_failed(note, sink),
-                Ok(note) if note.method == names::SNOOZE_WOKE => snooze::woke(note, sink),
-                Ok(_) => {}
-                Err(RecvError::Lagged(_)) => {
-                    // Missed some: every status again answers them all.
-                    match client.call::<SyncStatus>(&SyncStatusRequest::default()).await {
-                        Ok(all) => send(sink, MailEvent::Daemon(DaemonEvent::Connected(all.accounts))),
-                        Err(error) => return error,
-                    }
-                }
-                Err(RecvError::Closed) => return closed(),
-            },
-            _ = poll.tick() => {
-                if client.is_closed() {
-                    return closed();
-                }
-            }
-        }
-    }
-}
-
-fn progress(note: Notification, sink: &TaskSink) {
-    match serde_json::from_value::<AccountSyncStatus>(note.params) {
-        Ok(status) => send(
-            sink,
-            MailEvent::Daemon(DaemonEvent::Progress(Box::new(status))),
-        ),
-        // The daemon's own JSON; its text is not repeated, the next status corrects it.
-        Err(_) => tracing::warn!("a sync.progress notification did not parse"),
-    }
-}
-
-fn action_failed(note: Notification, sink: &TaskSink) {
-    match serde_json::from_value::<ActionFailed>(note.params) {
-        Ok(failure) => send(sink, MailEvent::ActionFailed(Box::new(failure))),
-        // The daemon's own JSON, and `detail` may hold Gmail's text: nothing is repeated.
-        Err(_) => tracing::warn!("an action.failed notification did not parse"),
     }
 }
 
