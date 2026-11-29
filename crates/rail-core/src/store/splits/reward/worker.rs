@@ -5,17 +5,13 @@ use super::{
     ThreadRef, events, extract_with_evidence, mail_evidence, personal,
 };
 use crate::ops::daemon::SplitTrainingStatus;
-#[cfg(test)]
 use crate::splits::PreparedInput;
-#[cfg(test)]
-use crate::store::splits::common::snapshot_read;
 use crate::store::splits::{
-    common::{bump_view, consented, current_input},
+    common::{bump_view, consented, current_input, snapshot_read},
     thread_ref, view,
 };
 
 /// No database connection or writer permit escapes the read snapshot.
-#[cfg(test)]
 pub(crate) struct Batch {
     account: i64,
     split: String,
@@ -32,12 +28,12 @@ pub struct Trained {
     weights: Option<Vec<u8>>,
 }
 
-#[cfg(test)]
 impl Batch {
     pub(crate) fn needs_fit(&self) -> bool {
         self.events.supported && !self.events.feedback.is_empty()
     }
 
+    #[cfg(test)]
     pub(crate) fn train(self) -> Trained {
         self.train_with_status().0
     }
@@ -68,7 +64,6 @@ impl Batch {
     }
 }
 
-#[cfg(test)]
 pub(crate) fn candidate(conn: &Connection) -> StoreResult<Option<Batch>> {
     snapshot_read(conn, |conn| {
         let current = crate::store::splits::consent::current_sql("a");
@@ -205,7 +200,6 @@ pub(crate) struct Scores {
     votes: Vec<Vote>,
 }
 
-#[cfg(test)]
 pub(crate) fn rescore(conn: &Connection, input: &PreparedInput) -> StoreResult<Option<Scores>> {
     let thread = &input.thread;
     let mut query = conn.prepare_cached(
@@ -310,7 +304,6 @@ pub struct Point {
     scores: Option<Scores>,
 }
 
-#[cfg(test)]
 pub(crate) fn pending_point(conn: &Connection) -> StoreResult<Option<Point>> {
     snapshot_read(conn, |conn| {
         let first=conn.prepare_cached("SELECT q.thread_id,q.nonce FROM split_reward_recheck q

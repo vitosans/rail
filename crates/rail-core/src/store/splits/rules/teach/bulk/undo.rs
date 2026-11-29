@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use super::*;
 
 /// The actor schedules a single wake for the current group and rechecks at startup.
-#[cfg(test)]
 pub(crate) fn bulk_undo_deadline(conn: &Connection) -> StoreResult<Option<i64>> {
     Ok(conn
         .prepare_cached("SELECT expires_at FROM split_bulk_teach_undo WHERE id=1")?
