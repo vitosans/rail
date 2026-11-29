@@ -97,6 +97,7 @@ fn private_conversation(text: &str) -> RawConversation {
 
 fn private_claim(text: &str, canonical: &CanonicalInput) -> ClaimedEvaluation {
     let request = EvaluationRequest {
+        collect_mail_evidence: false,
         model: "jev-1.14.0".into(),
         state: canonical.state.clone(),
         questions: BTreeMap::from([(

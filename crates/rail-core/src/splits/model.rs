@@ -549,6 +549,9 @@ pub struct NoulQuestion {
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvaluationRequest {
+    /// Internal dispatch hint. The transport adds the typed question only if it fits.
+    #[serde(skip)]
+    pub(crate) collect_mail_evidence: bool,
     pub model: String,
     pub state: serde_json::Value,
     pub questions: BTreeMap<String, NoulQuestion>,

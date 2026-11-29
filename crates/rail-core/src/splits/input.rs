@@ -196,6 +196,7 @@ pub fn evaluation_request_with_template(
         return Err(InputError::InvalidDefinition);
     }
     let mut request = EvaluationRequest {
+        collect_mail_evidence: false,
         model: model.into(),
         state: input.state.clone(),
         questions: BTreeMap::new(),

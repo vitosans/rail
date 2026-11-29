@@ -2,6 +2,7 @@
 
 pub mod hosted_consent;
 pub mod input;
+pub mod jev;
 mod mail_evidence;
 mod model;
 mod normalize;
@@ -17,6 +18,8 @@ pub use resolve::{remains_unsorted, resolve_split};
 
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod jev_tests;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]

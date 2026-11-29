@@ -103,6 +103,27 @@ The per-account [`ai_send`](configuration.md#ai_send-what-an-ai-agent-may-do-wit
 policy will govern sending once send tools exist. See [the honest limit](mcp.md#the-honest-limit)
 for agents with shell access.
 
+## Jev split inboxes
+
+Rail's classifier client sends the account owner's address, split questions and
+a conversation summary to Jev, TypeSafe's hosted service. The production
+destination is `https://api.typesafe.ai/v1/systemone`. The client connects
+directly and rejects redirects.
+
+The request can include up to 24 messages, including sent replies. For each
+message it includes the time, direction, From address, up to 20 To and 20 Cc
+addresses, subject and snippet (up to 512 bytes each), and up to 2,048 bytes
+of cached plain text. The JSON also includes the model, conversation
+completeness and, when requested and space permits, an additional question
+about the purpose of the newest message. The conversation state is capped at
+24 KiB and the full request at 60 KiB. Attachments, HTML markup, raw headers
+and the Bcc field are excluded. Excerpts can contain quoted or forwarded text.
+
+TypeSafe says it does not train Jev on customer inputs or outputs. Its standard
+service has no published fixed retention period. See
+[TypeSafe's privacy policy](https://typesafe.ai/legal/privacy-policy) and
+[its explanation of submitted data, retention and deletion](https://help.typesafe.ai/articles/5974925716).
+
 ## The daemon
 
 - It listens on a Unix socket in a directory only you can open (0700).
