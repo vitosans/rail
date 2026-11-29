@@ -153,10 +153,11 @@ deleting local results cannot recall content already sent. Review
 The profile keeps split definitions and questions, predictions and their
 question versions, factual answers, sender/domain rules, manual filings and
 undo history. Teach me stores labeled examples as hashed word features and
-saves the fitted model. Treat these records as mail-derived data. The daemon
-records the approved accounts, disclosure version, time and credential
-reference in `split-hosted-consent.json` in Rail's data directory. A config
-edit alone cannot authorize a new account or a new version of the disclosure.
+saves the fitted model. Treat these records as mail-derived data. After you
+approve an account, the daemon records its approval time, disclosure version and
+payload version in the optional split tables in Rail's local database. Changing
+the selected accounts in `config.toml` cannot grant consent. If the disclosure
+or the data Rail sends changes version, you must approve the account again.
 Rail exposes no MCP tool to grant hosted-sorting consent. A program with your
 full shell and filesystem access can act with your OS permissions.
 [The limit of agent permissions](mcp.md#the-honest-limit)
