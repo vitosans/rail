@@ -225,7 +225,7 @@ pub(crate) fn source_reason(
     question_version: Option<u32>,
 ) -> String {
     let reason = resolution_reason(resolution, anchor);
-    if resolution.source == ResolutionSource::Jev
+    if resolution.source == ResolutionSource::Model
         && let Some(version) = question_version
     {
         return format!("{reason} Question v{version}.");
@@ -262,10 +262,10 @@ fn resolution_reason(resolution: &SplitResolution, anchor: Option<&RoutingSender
         ResolutionSource::Personal => {
             format!("A local example for this account and split {verb} it.")
         }
-        ResolutionSource::Jev if resolution.kind == ResolutionKind::Included => {
+        ResolutionSource::Model if resolution.kind == ResolutionKind::Included => {
             "Jev matched your criterion.".into()
         }
-        ResolutionSource::Jev => "Jev did not match your criterion.".into(),
+        ResolutionSource::Model => "Jev did not match your criterion.".into(),
         ResolutionSource::None => "This conversation is ineligible for this split.".into(),
     }
 }

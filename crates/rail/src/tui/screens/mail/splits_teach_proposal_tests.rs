@@ -237,7 +237,7 @@ fn split_teach_keeps_navigation_responsive_and_only_acknowledges_saved_feedback(
     let mut ui = dialog(
         &offer,
         thread(1),
-        resolution(ResolutionKind::Included, ResolutionSource::Jev),
+        resolution(ResolutionKind::Included, ResolutionSource::Model),
     );
     let frame = screen(&ui, 90, 24, Icons::Ascii);
     assert!(frame.contains("Based on the current filing."), "{frame}");

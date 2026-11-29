@@ -13,7 +13,7 @@ use ratatui::widgets::Paragraph;
 use super::{Command, ModalOutcome, boxed};
 use crate::tui::data::ScopeChoice;
 use crate::tui::keys::Action;
-use crate::tui::text::{escape, input_row, pad, width};
+use crate::tui::text::{escape, input_row, pad, width, wrap};
 use crate::tui::theme::Theme;
 use crate::tui::widgets::text_input::TextInput;
 
@@ -84,6 +84,23 @@ pub struct PaletteEntry {
     pub search: String,
     pub key: String,
     pub target: Target,
+}
+
+impl PaletteEntry {
+    fn line(&self, cols: usize, selected: bool, theme: &Theme) -> Line<'static> {
+        let style = if selected { theme.selected } else { theme.text };
+        let key = escape(&self.key);
+        let room = cols.saturating_sub(width(&key) + 1);
+        let label = escape(&self.text);
+        if key == "(unbound)" && width(&label) > room {
+            return Line::styled(pad(&label, cols), style);
+        }
+        Line::from(vec![
+            Span::styled(pad(&label, room), style),
+            Span::raw(" "),
+            Span::styled(key, theme.muted),
+        ])
+    }
 }
 
 struct Candidate<'a> {
@@ -212,27 +229,28 @@ impl Palette {
         let cols = usize::from(inner.width);
         let (typed, column) = input_row(":", self.input.value(), self.input.cursor(), cols);
         let mut lines = vec![Line::styled(typed, theme.accent), Line::default()];
-        // A window of SHOWN rows that keeps the selection in view.
         let selected = self.selected_row();
-        let first = (selected.unwrap_or(0) + 1).saturating_sub(SHOWN);
-        for (row, entry) in self.shown().into_iter().enumerate().skip(first).take(SHOWN) {
-            let style = if Some(row) == selected {
-                theme.selected
-            } else {
-                theme.text
-            };
-            let key = escape(&entry.key);
-            let room = cols.saturating_sub(width(&key) + 1);
-            let label = escape(&entry.text);
-            if key == "(unbound)" && width(&label) > room {
-                lines.push(Line::styled(pad(&label, cols), style));
-                continue;
-            }
-            lines.push(Line::from(vec![
-                Span::styled(pad(&label, room), style),
-                Span::raw(" "),
-                Span::styled(key, theme.muted),
-            ]));
+        let entries = self.shown();
+        if selected
+            .and_then(|row| entries.get(row))
+            .is_some_and(|entry| entry.target == Target::Action(Action::SplitToggle))
+        {
+            // Leave room for the action itself, even in a short terminal.
+            let available = usize::from(inner.height).saturating_sub(lines.len() + 1);
+            let notice = wrap(crate::tui::HOSTED_SPLIT_NOTICE, cols);
+            lines.extend(
+                notice
+                    .into_iter()
+                    .take(available)
+                    .map(|s| Line::styled(s, theme.text)),
+            );
+        }
+        let visible = usize::from(inner.height)
+            .saturating_sub(lines.len())
+            .min(SHOWN);
+        let first = (selected.unwrap_or(0) + 1).saturating_sub(visible);
+        for (row, entry) in entries.into_iter().enumerate().skip(first).take(visible) {
+            lines.push(entry.line(cols, Some(row) == selected, theme));
         }
         if self.shown.is_empty() {
             lines.push(Line::styled("Nothing matches.", theme.muted));

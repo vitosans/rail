@@ -47,7 +47,6 @@ accounts=['river@example.test','lake@example.test']
 daily_request_limit=100
 [split_inboxes.setup]
 setup_version=1
-consent_version=1
 credential_backend='file'
 credential_ref='00000000-0000-4000-8000-000000000001'
 [[split_inboxes.splits]]
@@ -75,13 +74,13 @@ impl Profile {
         let paths = Paths::all_in(dir.path());
         let config_file = crate::write_config(&dir, CONFIG);
         let config = rail_core::config::load(&config_file).unwrap();
-        rail_core::splits::hosted_consent::record_fixture_consent(&paths, &config.split_inboxes)
-            .unwrap();
         let mut sync_store = Store::open(&paths.db_file()).unwrap();
         let accounts: [i64; 2] = sync_store
             .sync_accounts_from_config(&config)
             .unwrap()
             .try_into()
+            .unwrap();
+        rail_core::splits::hosted_consent::record_fixture_consent(&paths, &config.split_inboxes)
             .unwrap();
         // The independent fixture writer needs the same explicit grant as the daemon.
         let snapshot = SplitSnapshot {
@@ -96,7 +95,6 @@ impl Profile {
                 })
                 .collect(),
             consented_accounts: accounts.into(),
-            model: rail_core::config::splits::DEFAULT_MODEL.into(),
             daily_request_limit: config.split_inboxes.daily_request_limit,
             setup: config.split_inboxes.setup,
             definitions: config.split_inboxes.splits,

@@ -30,8 +30,6 @@ async fn latched_fixture() -> Fixture {
                 enabled: true,
                 hide_empty: false,
                 remove_from_unsorted: true,
-                lower: rail_core::splits::LOWER_THRESHOLD,
-                upper: rail_core::splits::UPPER_THRESHOLD,
             },
             expected_revision: fixture.list().await.revision,
         })

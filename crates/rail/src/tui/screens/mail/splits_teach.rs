@@ -295,7 +295,6 @@ impl SplitUi {
                             | RateLimited
                             | BudgetPaused
                             | InvalidResponse
-                            | UnsupportedModel
                             | ReconcilePending
                     )
                 ))

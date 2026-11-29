@@ -21,7 +21,7 @@ fn configure(dir: &tempfile::TempDir, enabled: bool) -> Paths {
     let mut text = format!(
         "[general]\nsecrets='file'\n[[accounts]]\nname='reader'\nkind='gmail'\naddress='reader@example.test'\nclient_id='synthetic'\n\
          [split_inboxes]\nenabled={enabled}\naccounts=['reader@example.test']\ndaily_request_limit=1\n\
-         [split_inboxes.setup]\nsetup_version=1\nconsent_version=1\ncredential_backend='file'\ncredential_ref='00000000-0000-4000-8000-000000000001'\n"
+         [split_inboxes.setup]\nsetup_version=1\ncredential_backend='file'\ncredential_ref='00000000-0000-4000-8000-000000000001'\n"
     );
     for n in 1..=20 {
         writeln!(text, "[[split_inboxes.splits]]\nid='10000000-0000-4000-8000-{n:012}'\nname='Group {n:02}'\nquestion='Does this belong in group {n:02}?'\nfilter=''\nenabled=true\nhide_empty=false\nremove_from_unsorted=false").unwrap();

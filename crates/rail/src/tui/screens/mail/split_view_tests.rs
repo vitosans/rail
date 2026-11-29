@@ -34,8 +34,6 @@ fn split_snapshot(state: SplitFeatureState) -> SplitListResponse {
         enabled: index != 3,
         hide_empty: true,
         remove_from_unsorted: true,
-        lower: 0.3,
-        upper: 0.7,
     })
     .collect();
     SplitListResponse {
@@ -56,7 +54,6 @@ fn split_snapshot(state: SplitFeatureState) -> SplitListResponse {
         },
         service_status: SplitServiceStatus {
             pause_reason: None,
-            model: "jev-1.14.0".into(),
             pending_count: 0,
             error_count: 0,
             requests_started_today: 0,

@@ -43,8 +43,6 @@ pub(super) fn listing(mut value: SplitListResponse) -> SplitListResponse {
             enabled: true,
             hide_empty: false,
             remove_from_unsorted: true,
-            lower: 0.3,
-            upper: 0.7,
         })
         .to_vec();
     value

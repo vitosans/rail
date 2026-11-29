@@ -142,7 +142,7 @@ async fn endpoints() -> MockServer {
             ResponseTemplate::new(200).set_body_bytes(
                 include_bytes!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../docs/jev-split-inboxes/fixtures/response.json"
+                    "/../rail-core/src/splits/fixtures/response.json"
                 ))
                 .to_vec(),
             ),
@@ -170,8 +170,6 @@ fn configure(dir: &tempfile::TempDir) {
             enabled: true,
             hide_empty: false,
             remove_from_unsorted: false,
-            lower: 0.3,
-            upper: 0.7,
         };
         revision = config_splits::commit(
             &paths.config_file(),
@@ -221,7 +219,7 @@ async fn onboard(client: &DaemonClient, paths: &Paths) {
         client.call::<op::SplitSetupVerify>(&SplitSetupVerifyRequest {
             session_id: begin.session_id,
             backend: SecretsBackend::File,
-            api_key: Some(SECRET.into()),
+            api_key: Some(rail_core::ops::Secret::new(SECRET)),
         }),
     )
     .await
@@ -235,7 +233,6 @@ async fn onboard(client: &DaemonClient, paths: &Paths) {
             session_id: begin.session_id,
             accounts,
             daily_request_limit: 100,
-            consent_version: 1,
             enable: true,
             expected_revision: list.revision,
         }),
@@ -359,7 +356,7 @@ fn check_disclosed_fields(value: &serde_json::Value) {
 
 #[cfg(debug_assertions)]
 fn check_compiled_questions(value: &serde_json::Value) {
-    assert!(value["model"] == "jev-1.14.0", "pinned model");
+    assert_eq!(value["model"], "jev-latest");
     let questions = value["questions"].as_object().expect("question map");
     assert_eq!(questions["rail_mail_evidence_v1"]["type"], "choice");
     assert!(
@@ -379,9 +376,13 @@ fn check_compiled_questions(value: &serde_json::Value) {
             "Does this concern Reply?",
         ),
     ] {
+        let compiled = template.compile(criterion);
         assert_eq!(
             questions[id],
-            serde_json::to_value(template.compile(criterion)).unwrap()
+            serde_json::json!({
+                "type": "noul",
+                "instructions": compiled.instructions
+            })
         );
     }
 }

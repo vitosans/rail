@@ -21,11 +21,11 @@ fn resolution(kind: ResolutionKind, source: ResolutionSource) -> SplitResolution
 }
 
 #[test]
-fn split_teach_displays_the_producing_question_only_for_jev_decisions() {
+fn split_teach_displays_the_producing_question_only_for_model_decisions() {
     let mut rules = rules();
     rules.resolutions.insert(
         id(1),
-        resolution(ResolutionKind::Included, ResolutionSource::Jev),
+        resolution(ResolutionKind::Included, ResolutionSource::Model),
     );
     rules.resolutions.insert(
         id(2),
@@ -52,7 +52,7 @@ fn teaching_rules() -> SplitRulesListResponse {
     let mut rules = rules();
     rules.resolutions.insert(
         id(1),
-        resolution(ResolutionKind::Included, ResolutionSource::Jev),
+        resolution(ResolutionKind::Included, ResolutionSource::Model),
     );
     rules.resolutions.insert(
         id(2),
@@ -550,7 +550,6 @@ fn split_teach_local_answer_respects_pause_cause() {
         (RateLimited, true),
         (ProviderUnavailable, true),
         (AuthFailed, true),
-        (UnsupportedModel, true),
         (ReconcilePending, true),
         (SetupRequired, false),
         (StorageFailed, false),

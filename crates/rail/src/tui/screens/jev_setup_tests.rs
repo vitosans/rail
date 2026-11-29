@@ -220,7 +220,6 @@ fn repair(credential_state: SplitCredentialState) -> JevSetupScreen {
     settings.credential_state = credential_state;
     settings.setup = Some(SplitSetupRecord {
         setup_version: 1,
-        consent_version: 1,
         credential_backend: SecretsBackend::File,
         credential_ref: CredentialRef::new(),
     });
@@ -716,7 +715,6 @@ fn split_setup_ui_pure_verify_and_commit_keep_session_and_wire_fields() {
         serde_json::json!({
             "session_id": session_id, "accounts": ["reader@example.test"],
             "daily_request_limit": 100,
-            "consent_version": rail_core::splits::hosted_consent::PAYLOAD_VERSION,
             "enable": true,
             "expected_revision": ConfigRevision::from_bytes(b"fixture")
         })

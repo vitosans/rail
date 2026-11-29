@@ -49,8 +49,7 @@ async fn split_disabled_startup_preserves_the_mail_surface() {
     }
 }
 
-/// U01/P02: the feature's first user-facing entry must exist in the real palette.
-/// This is an intentional G0 behavioral red case until shared action wiring lands.
+/// The real palette discloses the hosted transfer before the user chooses setup.
 #[tokio::test]
 async fn split_explicit_enable_is_reachable_through_the_palette() {
     let mut fixture = fixture(2).await;
@@ -58,22 +57,34 @@ async fn split_explicit_enable_is_reachable_through_the_palette() {
     for letter in "Enable split inboxes".chars() {
         press(&mut fixture, KeyCode::Char(letter)).await;
     }
-    let screen = drawn(&fixture, 150, 40);
-    assert!(
-        screen.contains("Command palette"),
-        "the real palette opened"
-    );
-    // The query line itself contains the searched label. Require a second
-    // occurrence so typing the expected text cannot satisfy this assertion.
-    assert!(
-        screen.matches("Enable split inboxes").count() >= 2,
-        "U01: the palette must offer an Enable split inboxes result: {screen}"
-    );
-    for (width, height) in [(90, 24), (150, 40)] {
+    let palette = fixture.screen.modal.as_ref().expect("the palette opened");
+    let [compact, large] = [(90, 24), (150, 40)].map(|(width, height)| {
         let screen = drawn(&fixture, width, height);
-        assert!(screen.contains("TypeSafe"), "{screen}");
-        assert!(screen.contains("email content"), "{screen}");
-        assert!(screen.contains("off by default"), "{screen}");
+        assert!(screen.contains("Command palette"), "{screen}");
+        assert!(
+            screen.matches("Enable split inboxes").count() >= 2,
+            "{screen}"
+        );
+        let rows = render_lines(width, height, |frame| {
+            palette.render(frame, frame.area(), &Theme::default());
+        });
+        rows.iter()
+            .filter_map(|row| row.split('│').nth(1))
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    assert_eq!(compact, large, "the full disclosure fits at both sizes");
+    insta::assert_snapshot!(compact, @r"
+        :Enable split inboxes
+        Split inboxes send the content of your email to TypeSafe, a
+        third-party service, to be classified. It is off unless you turn it
+        on.
+        Enable split inboxes (off by default, email content to TypeSafe)
+        ");
+    for (width, height) in [(0, 0), (0, 3), (1, 1), (1, 3), (70, 3)] {
+        let _ = drawn(&fixture, width, height);
     }
 }
 
@@ -84,7 +95,7 @@ fn qa_split_listing() -> SplitListResponse {
         "definitions":[{"id":"10000000-0000-4000-8000-000000000001",
             "name":"Billing","question":"Does this concern billing?"}],
         "counts":{"unsorted":3,"splits":{"10000000-0000-4000-8000-000000000001":1}},
-        "service_status":{"pause_reason":null,"model":"jev-1.14.0","pending_count":2,
+        "service_status":{"pause_reason":null,"pending_count":2,
             "error_count":0,"requests_started_today":1,"daily_request_limit":100,
             "next_retry_at":null,"budget_reset_at":1800000000}
     }))

@@ -32,7 +32,6 @@ accounts=['reader@example.test']
 daily_request_limit=8
 [split_inboxes.setup]
 setup_version=1
-consent_version=1
 credential_backend='file'
 credential_ref='00000000-0000-4000-8000-000000000001'
 [[split_inboxes.splits]]

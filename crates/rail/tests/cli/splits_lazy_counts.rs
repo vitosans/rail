@@ -27,10 +27,10 @@ fn seed_offline_account(paths: &rail_core::paths::Paths) {
 
     let mut store = Store::open(&paths.db_file()).unwrap();
     let config = rail_core::config::load(&paths.config_file()).unwrap();
-    rail_core::splits::hosted_consent::record_fixture_consent(paths, &config.split_inboxes)
-        .unwrap();
     let accounts = store.sync_accounts_from_config(&config).unwrap();
     assert_eq!(&accounts, &[1, 2]);
+    rail_core::splits::hosted_consent::record_fixture_consent(paths, &config.split_inboxes)
+        .unwrap();
     let mut batch = Batch::new(2);
     batch.folders = Some(vec![RemoteFolder {
         remote_id: "INBOX".into(),
@@ -121,7 +121,6 @@ enabled=true
 accounts=['me@example.com']
 [split_inboxes.setup]
 setup_version=1
-consent_version=1
 credential_backend='file'
 credential_ref='00000000-0000-4000-8000-000000000001'
 [[split_inboxes.splits]]

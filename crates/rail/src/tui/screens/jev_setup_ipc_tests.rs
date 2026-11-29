@@ -31,7 +31,7 @@ async fn split_setup_ipc_account_selection_requires_explicit_confirmation_before
     let request = SplitSetupVerifyRequest {
         session_id: screen.model().session_id().unwrap(),
         backend: rail_core::config::SecretsBackend::File,
-        api_key: Some(SECRET.into()),
+        api_key: Some(rail_core::ops::Secret::new(SECRET)),
     };
     let rejection = f
         .client()
@@ -314,7 +314,6 @@ async fn split_setup_ipc_c03_foreign_connection_cannot_verify_commit_or_cancel()
                 session_id,
                 accounts: vec!["reader@example.test".into()],
                 daily_request_limit: 100,
-                consent_version: 1,
                 enable: true,
                 expected_revision: f.list().await.revision,
             })

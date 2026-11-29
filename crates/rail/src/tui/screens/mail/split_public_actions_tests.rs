@@ -32,8 +32,6 @@ fn listing() -> SplitListResponse {
                 enabled: true,
                 hide_empty: false,
                 remove_from_unsorted: true,
-                lower: 0.3,
-                upper: 0.7,
             })
             .to_vec(),
         counts: SplitCounts {
@@ -42,7 +40,6 @@ fn listing() -> SplitListResponse {
         },
         service_status: SplitServiceStatus {
             pause_reason: None,
-            model: "jev-1.14.0".into(),
             pending_count: 2,
             error_count: 0,
             requests_started_today: 1,

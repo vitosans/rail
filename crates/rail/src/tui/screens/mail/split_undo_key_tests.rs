@@ -99,8 +99,6 @@ async fn route_ui(fixture: &mut Fixture) -> SplitUi {
         enabled: true,
         hide_empty: false,
         remove_from_unsorted: true,
-        lower: 0.3,
-        upper: 0.7,
     }];
     let mut ui = SplitUi::new(snapshot, rail_core::config::FieldKeys::Basic);
     assert!(ui.open_route(request.threads, None, None));

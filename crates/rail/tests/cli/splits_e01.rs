@@ -235,6 +235,7 @@ async fn setup_and_enable(terminal: &mut Terminal, paths: &Paths, http: &mut Htt
     let config = rail_core::config::load(&paths.config_file()).unwrap();
     assert!(config.split_inboxes.enabled && config.split_inboxes.setup.is_some());
     assert_eq!(config.split_inboxes.accounts, ["reader@example.test"]);
+    assert_consent(paths, &["reader@example.test"]);
     assert!(config.split_inboxes.splits.is_empty());
     assert_eq!(http.counts().evaluations, 0);
 }
@@ -363,4 +364,49 @@ fn assert_disabled(paths: &Paths) {
         .query_row("SELECT count(*) FROM messages", [], |row| row.get(0))
         .unwrap();
     assert_eq!(messages, 3, "ordinary seeded mail preserved");
+    let split_tables: i64 = store
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name GLOB 'split_*'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        split_tables, 0,
+        "opening or cancelling setup installs no split tables"
+    );
+}
+
+fn assert_consent(paths: &Paths, expected_accounts: &[&str]) {
+    let store = Store::open_reader(&paths.db_file()).unwrap();
+    let mut rows = store
+        .conn()
+        .prepare(
+            "SELECT a.address, s.consent_version, s.approved_at, s.payload_version
+         FROM split_accounts s JOIN accounts a ON a.id=s.account_id ORDER BY a.address",
+        )
+        .unwrap();
+    let actual = rows
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, u32>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, u32>(3)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let accounts: Vec<_> = actual
+        .iter()
+        .map(|(account, _, _, _)| account.as_str())
+        .collect();
+    assert_eq!(accounts, expected_accounts);
+    for (_, version, approved_at, payload) in actual {
+        assert_eq!(version, rail_core::splits::hosted_consent::CONSENT_VERSION);
+        assert!(approved_at > 0);
+        assert_eq!(payload, rail_core::splits::hosted_consent::PAYLOAD_VERSION);
+    }
 }

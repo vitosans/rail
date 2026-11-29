@@ -80,8 +80,6 @@ fn input() -> ResolveInput {
         probability: None,
         error: false,
         completeness: InputCompleteness::Complete,
-        lower: 0.3,
-        upper: 0.7,
     }
 }
 
@@ -112,14 +110,14 @@ fn oracle(case: &ResolveInput) -> Value {
         ("excluded", "filter", false, None)
     } else if let Some(probability) = case.probability {
         let band = [
-            (probability < case.lower, "excluded"),
-            (probability > case.upper, "included"),
+            (probability < 0.3, "excluded"),
+            (probability > 0.7, "included"),
             (true, "uncertain"),
         ];
         let kind = band.into_iter().find(|(applies, _)| *applies).unwrap().1;
         (
             kind,
-            "jev",
+            "model",
             kind == "included" && matches!(case.completeness, InputCompleteness::Complete),
             Some(probability),
         )
@@ -175,7 +173,7 @@ fn fixture_input(defaults: &Value, overrides: &Value) -> (ResolveInput, bool) {
 fn split_qa_d01_fixture_and_independent_oracle_agree() {
     let fixtures: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/jev-split-inboxes/fixtures/routing-cases.json"
+        "/../rail-core/src/splits/fixtures/routing-cases.json"
     )))
     .unwrap();
     for case in fixtures["cases"].as_array().unwrap() {
@@ -264,16 +262,17 @@ fn split_qa_d05_adjacent_float_values_do_not_round_into_decisions() {
             );
         }
     }
-    for probability in [0.0, 1.0] {
+    for (probability, expected) in [
+        (0.0, ResolutionKind::Excluded),
+        (1.0, ResolutionKind::Included),
+    ] {
         let input = ResolveInput {
-            lower: 0.0,
-            upper: 1.0,
             probability: Some(probability),
             ..input()
         };
         assert_eq!(
             resolve_split(&input).kind,
-            ResolutionKind::Uncertain,
+            expected,
             "D05 terminal endpoint"
         );
     }
@@ -289,7 +288,7 @@ fn split_qa_current_valid_probability_wins_over_a_retry_error() {
     let result = resolve_split(&input);
     assert_eq!(observed(&result), oracle(&input));
     assert_eq!(result.kind, ResolutionKind::Included);
-    assert_eq!(result.source, ResolutionSource::Jev);
+    assert_eq!(result.source, ResolutionSource::Model);
 }
 
 #[test]
@@ -455,7 +454,7 @@ fn split_qa_g1_j04_byte_cap_omissions_do_not_enter_the_hash_envelope() {
     }
 }
 
-fn split_config_text(setup: u32, consent: u32, enabled: bool) -> String {
+fn split_config_text(setup: u32, enabled: bool) -> String {
     format!(
         r#"# Synthetic QA fixture; preserve this comment.
 [[accounts]]
@@ -467,12 +466,10 @@ client_id = "synthetic-client"
 [split_inboxes]
 enabled = {enabled}
 accounts = ["reader@example.test"]
-model = "jev-1.14.0"
 daily_request_limit = 100
 
 [split_inboxes.setup]
 setup_version = {setup}
-consent_version = {consent}
 credential_backend = "file"
 credential_ref = "00000000-0000-4000-8000-000000000001"
 "#
@@ -483,9 +480,9 @@ credential_ref = "00000000-0000-4000-8000-000000000001"
 fn split_qa_g1_c04_future_setup_records_remain_loadable_without_rewriting() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("config.toml");
-    for (setup, consent) in [(2, 1), (1, 2), (u32::MAX, 1), (1, u32::MAX)] {
+    for setup in [2, u32::MAX] {
         for enabled in [false, true] {
-            let text = split_config_text(setup, consent, enabled);
+            let text = split_config_text(setup, enabled);
             std::fs::write(&path, &text).unwrap();
             let loaded = rail_core::config::load(&path);
             assert!(
@@ -494,12 +491,9 @@ fn split_qa_g1_c04_future_setup_records_remain_loadable_without_rewriting() {
             );
             let loaded = loaded.unwrap();
             let saved = loaded.split_inboxes.setup.as_ref().unwrap();
+            assert_eq!(saved.setup_version, setup);
             assert_eq!(
-                (saved.setup_version, saved.consent_version),
-                (setup, consent)
-            );
-            assert_eq!(
-                loaded.split_inboxes.activation(),
+                loaded.split_inboxes.validate_setup_settings(),
                 Err(rail_core::ops::splits::SplitPauseReason::UnsupportedSetup)
             );
             assert_eq!(
@@ -525,10 +519,16 @@ fn split_qa_g1_c01_legacy_config_load_does_not_create_split_state() {
 }
 
 fn evaluation_fixture() -> rail_core::splits::EvaluationRequest {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/jev-split-inboxes/fixtures/request.json"
-    )))
+    let definition = serde_json::from_value(json!({
+        "id": "10000000-0000-4000-8000-000000000001",
+        "name": "Billing",
+        "question": "Is this a bill?"
+    }))
+    .unwrap();
+    rail_core::splits::input::evaluation_request(
+        &canonical_input(&raw_conversation(1)).unwrap(),
+        &[definition],
+    )
     .unwrap()
 }
 
@@ -539,10 +539,7 @@ fn response_with_answer(request: &rail_core::splits::EvaluationRequest, answer: 
         .map(|id| format!("{}:{answer}", serde_json::to_string(id).unwrap()))
         .collect::<Vec<_>>()
         .join(",");
-    format!(
-        "{{\"model\":{},\"answers\":{{{answers}}}}}",
-        serde_json::to_string(&request.model).unwrap()
-    )
+    format!("{{\"model\":\"jev-1.14.0\",\"answers\":{{{answers}}}}}")
 }
 
 #[test]
@@ -687,7 +684,7 @@ fn split_qa_g1_s12_stale_preview_is_not_permission_for_a_later_write() {
 fn split_qa_g1_s07_retained_mail_cannot_restore_removed_account_identity() {
     use rail_core::splits::ConfigRevision;
     use rail_core::store::splits::{SplitStoreError, route, thread_ref};
-    let (store, original_snapshot) = g1_fixture::store();
+    let (mut store, original_snapshot) = g1_fixture::store();
     let original = g1_fixture::request(&store, &original_snapshot, &[1]);
     let old_thread = original.threads[0].clone();
     g1_fixture::commit(&store, &original, 10);
@@ -697,6 +694,7 @@ fn split_qa_g1_s07_retained_mail_cannot_restore_removed_account_identity() {
         .retain(|account| account.account_id != 1);
     removed.consented_accounts.retain(|account| *account != 1);
     removed.revision = ConfigRevision::from_bytes(b"QA removed account");
+    g1_fixture::grant(&mut store, &removed, 11);
     g1_fixture::reconcile(&store, &removed);
     assert!(thread_ref(store.conn(), 1).unwrap().is_none());
     assert_eq!(
@@ -706,6 +704,7 @@ fn split_qa_g1_s07_retained_mail_cannot_restore_removed_account_identity() {
     );
     let mut readded = original_snapshot;
     readded.revision = ConfigRevision::from_bytes(b"QA readded account");
+    g1_fixture::grant(&mut store, &readded, 12);
     g1_fixture::reconcile(&store, &readded);
     let mut stale = g1_fixture::request(&store, &readded, &[1]);
     assert_ne!(stale.threads[0].incarnation, old_thread.incarnation);

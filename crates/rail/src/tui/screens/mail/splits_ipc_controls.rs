@@ -1,7 +1,7 @@
 //! Only external evaluation, verification and time are controlled here.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -57,7 +57,6 @@ impl Evaluation {
     pub fn succeed(self, probability: f64) {
         let batch = ValidatedBatch {
             mail_evidence: None,
-            model: self.request.model,
             answers: self
                 .request
                 .questions
@@ -137,7 +136,13 @@ impl SplitEvaluator for Evaluator {
     }
 }
 
-pub(super) struct Verifier;
+pub(super) struct Verifier(AtomicBool);
+
+impl Verifier {
+    pub fn new(allow_key_check: bool) -> Self {
+        Self(AtomicBool::new(allow_key_check))
+    }
+}
 
 impl SplitCredentialVerifier for Verifier {
     fn verify<'life0, 'life1, 'async_trait>(
@@ -149,6 +154,12 @@ impl SplitCredentialVerifier for Verifier {
         'life1: 'async_trait,
         Self: 'async_trait,
     {
-        Box::pin(async { panic!("management must reuse completed setup without verification") })
+        Box::pin(async {
+            assert!(
+                self.0.swap(false, Ordering::SeqCst),
+                "only the explicit initial setup may verify a key"
+            );
+            Ok(())
+        })
     }
 }

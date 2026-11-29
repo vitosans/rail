@@ -298,8 +298,10 @@ fn retained_state(paths: &Paths) -> (Vec<String>, Vec<String>) {
     };
     let rules = read("SELECT json_array(id,account_id,split_id,scope,subject,thread_id,decision,revision,updated_at)
         FROM split_rules ORDER BY id");
-    let cache = read("SELECT json_array(thread_id,split_id,input_hash,question_hash,requested_model,returned_model,probability,computed_at)
-        FROM split_predictions WHERE thread_id=3 ORDER BY split_id");
+    let cache = read(
+        "SELECT json_array(thread_id,split_id,input_hash,question_hash,probability,computed_at)
+        FROM split_predictions WHERE thread_id=3 ORDER BY split_id",
+    );
     assert!(!rules.is_empty());
     assert_eq!(
         cache.len(),
@@ -332,9 +334,11 @@ async fn restart(
         })
         .await;
     assert_eq!(retained_state(paths), retained);
+    super::assert_consent(paths, &[]);
     reauthorize_saved(&mut restarted, http).await;
     actions::counts(&mut restarted, "2", &[("Needs reply", "1")]).await;
     assert!(!restarted.frame().contains("DATA AND ACCOUNTS"));
+    super::assert_consent(paths, &["reader@example.test"]);
     assert_eq!(
         rail_core::config::load(&paths.config_file())
             .unwrap()

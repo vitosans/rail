@@ -6,13 +6,37 @@ use rail_core::store::{Store, splits};
 use serde_json::json;
 
 pub(super) fn store() -> (Store, SplitSnapshot) {
-    let store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_in_memory().unwrap();
     let snapshot = seed(&store);
+    grant(&mut store, &snapshot, 1);
     reconcile(&store, &snapshot);
     rail_core::store::mark_split_fixture_bodies(store.conn()).unwrap();
     prepare(&store, 1);
     prepare(&store, 3);
     (store, snapshot)
+}
+
+pub(super) fn consent_write(snapshot: &SplitSnapshot, approved_at: i64) -> splits::SplitWrite {
+    use rail_core::splits::hosted_consent::{CONSENT_VERSION, PAYLOAD_VERSION};
+
+    let accounts = snapshot
+        .active_accounts
+        .iter()
+        .filter(|account| snapshot.consented_accounts.contains(&account.account_id))
+        .map(|account| account.address.clone())
+        .collect();
+    splits::SplitWrite::RecordConsent {
+        accounts,
+        consent_version: CONSENT_VERSION,
+        payload_version: PAYLOAD_VERSION,
+        approved_at,
+    }
+}
+
+pub(super) fn grant(store: &mut Store, snapshot: &SplitSnapshot, approved_at: i64) {
+    store
+        .split_write(&consent_write(snapshot, approved_at), approved_at)
+        .unwrap();
 }
 
 /// Seed mail and return configuration without initializing split runtime state.
@@ -55,8 +79,8 @@ fn snapshot() -> SplitSnapshot {
         "enabled":true,"active_accounts":[
             {"account_id":1,"address":"reader@example.test"},
             {"account_id":2,"address":"other@example.test"}],
-        "consented_accounts":[1,2],"model":"jev-1.14.0","daily_request_limit":100,
-        "setup":{"setup_version":1,"consent_version":1,"credential_backend":"file",
+        "consented_accounts":[1,2],"daily_request_limit":100,
+        "setup":{"setup_version":1,"credential_backend":"file",
             "credential_ref":"00000000-0000-4000-8000-000000000001"},
         "definitions":definitions
     }))

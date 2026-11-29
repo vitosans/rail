@@ -1,13 +1,16 @@
 //! Optional local deletion, offered only after the daemon reports that sorting is off.
 
 use rail_core::ops::OpError;
-use rail_core::ops::splits::{SplitCleanupRequest, SplitFeatureState, SplitListResponse};
+use rail_core::ops::splits::{
+    SplitCleanupRequest, SplitErrorCode, SplitFeatureState, SplitListResponse,
+};
 use rail_core::splits::ConfigRevision;
 
 use super::{MailScreen, Pending};
 use crate::tui::app::Effect;
-use crate::tui::data::splits_link::{SplitCommand, SplitReply};
+use crate::tui::data::splits_link::{SplitCommand, SplitReply, split_error_code};
 use crate::tui::modals::{Modal, SplitCleanup};
+use crate::tui::screens::mail::splits::error_message;
 
 impl MailScreen {
     pub(super) fn offer_cleanup_after_disable(&mut self, snapshot: &SplitListResponse) {
@@ -59,6 +62,8 @@ impl MailScreen {
         delete_key: bool,
         result: Result<SplitReply, OpError>,
     ) -> Vec<Effect> {
+        const UNKNOWN: &str =
+            "Cleanup was not confirmed. Check saved split settings before trying again.";
         let notice = match result {
             Ok(SplitReply::Cleanup) => {
                 if delete_key {
@@ -66,7 +71,15 @@ impl MailScreen {
                 }
                 "Selected split items deleted."
             }
-            _ => "Cleanup was not confirmed. Check saved split settings before trying again.",
+            Err(error) => match split_error_code(&error) {
+                Some(
+                    code @ (SplitErrorCode::SchemaInUse
+                    | SplitErrorCode::SchemaTooNew
+                    | SplitErrorCode::DamagedSchema),
+                ) => error_message(code),
+                _ => UNKNOWN,
+            },
+            Ok(_) => UNKNOWN,
         };
         self.status.notify(notice, self.tick);
         self.read_split_snapshot()
