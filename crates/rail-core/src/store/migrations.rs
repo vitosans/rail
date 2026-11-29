@@ -2,6 +2,12 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::StoreError;
 
+mod split_schema;
+pub use split_schema::{install_split_schema, splits_installed, uninstall_split_schema};
+
+#[cfg(test)]
+mod split_schema_tests;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("migrations/0001_init.sql")),
     (2, include_str!("migrations/0002_sync.sql")),
@@ -38,19 +44,27 @@ pub(crate) fn migrate_up_to(conn: &mut Connection, target: i64) -> Result<(), St
         if *version > target {
             break;
         }
-        // Take the write lock before reading `user_version`, so a concurrent opener
-        // waits here and then sees the version we committed instead of re-applying.
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let current: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if current > LATEST_VERSION {
-            return Err(StoreError::TooNew {
-                found: current,
-                supported: LATEST_VERSION,
-            });
-        }
-        if *version <= current {
-            continue;
-        }
+        apply_migration(conn, *version, sql, LATEST_VERSION)?;
+    }
+    Ok(())
+}
+
+fn apply_migration(
+    conn: &mut Connection,
+    version: i64,
+    sql: &str,
+    supported: i64,
+) -> Result<(), StoreError> {
+    // Lock before reading the version so concurrent openers cannot apply a migration twice.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let current: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if current > supported {
+        return Err(StoreError::TooNew {
+            found: current,
+            supported,
+        });
+    }
+    if version > current {
         tracing::info!(version, "applying store migration");
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", version)?;
