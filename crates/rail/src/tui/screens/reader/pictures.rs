@@ -11,23 +11,19 @@
 //! A reader asks for at most `MAX_PICTURES_PER_READER`, `MAX_PICTURES_IN_FLIGHT` at a time,
 //! and keeps each shrunk to `MAX_KEPT_PIXELS`, so one mail cannot fill memory.
 
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use image::{DynamicImage, ImageReader, Limits};
 use rail_core::provider::auth_results::aligned;
 use rail_core::provider::html::Image;
 use rail_core::store::view::{BodyState, MessageView};
-use ratatui::layout::Size;
-use ratatui_image::picker::{Picker, ProtocolType};
-use ratatui_image::sliced::SlicedProtocol;
-use ratatui_image::{FilterType, Resize};
+use ratatui_image::FilterType;
+use ratatui_image::picker::Picker;
 
 use super::Reader;
 use super::rich::RichBody;
-use crate::tui::classic_kitty::Bitmap;
 
 /// CSS pixels to one terminal column, as a mail client's reading pane draws them.
 const CSS_PX_PER_COL: f64 = 8.0;
@@ -90,8 +86,8 @@ pub struct DecodedPicture {
 /// Where a picture is: asked for, drawn, or not to be had (the placeholder stays).
 #[derive(Clone)]
 pub enum Picture {
-    Loading,
-    Ready(Rc<DecodedPicture>),
+    Loading(Arc<()>),
+    Ready(Arc<DecodedPicture>),
     Failed,
 }
 
@@ -250,63 +246,6 @@ pub fn fit(
 /// The pictures asked for or read, by (message id, source).
 pub type Pictures = HashMap<(i64, Source), Picture>;
 
-/// Each picture encoded for the size it was last drawn at, by (message id, source): one entry
-/// a picture, replaced when the size changes.
-pub(super) type Protocols = HashMap<(i64, Source), ((u16, u16), Rc<SlicedProtocol>)>;
-
-#[derive(Clone)]
-pub(super) enum PictureProtocol {
-    Sliced(Rc<SlicedProtocol>),
-    Classic(Arc<Bitmap>),
-}
-
-/// A single source may appear at several sizes on screen. Keep an encoding of each until
-/// its last placement scrolls away, so a redraw never has to upload unchanged pixels.
-#[derive(Default)]
-pub(super) struct ClassicCache {
-    entries: HashMap<(i64, Source, Size), (PictureProtocol, bool)>,
-}
-
-impl ClassicCache {
-    fn protocol(
-        &mut self,
-        key: (i64, Source),
-        picker: &Picker,
-        image: &DynamicImage,
-        size: Size,
-    ) -> Option<PictureProtocol> {
-        let (protocol, visible) = match self.entries.entry((key.0, key.1, size)) {
-            Entry::Occupied(found) => found.into_mut(),
-            Entry::Vacant(slot) => {
-                let cell = picker.font_size();
-                let protocol = match Bitmap::encode(image, size, (cell.width, cell.height)) {
-                    Some(bitmap) => PictureProtocol::Classic(bitmap),
-                    None => PictureProtocol::Sliced(sliced(&Picker::halfblocks(), image, size)?),
-                };
-                slot.insert((protocol, false))
-            }
-        };
-        *visible = true;
-        Some(protocol.clone())
-    }
-
-    pub(super) fn finish_frame(&mut self) {
-        self.entries
-            .retain(|_, (_, visible)| std::mem::take(visible));
-    }
-}
-
-fn sliced(picker: &Picker, image: &DynamicImage, size: Size) -> Option<Rc<SlicedProtocol>> {
-    // A mail can request a display size larger than the source image.
-    let encoded = SlicedProtocol::new_with_resize(
-        picker,
-        image.clone(),
-        size,
-        Resize::Scale(Some(FilterType::Triangle)),
-    );
-    encoded.ok().map(Rc::new)
-}
-
 /// A picture to ask the daemon for: (message id, its provider id, source).
 pub type Wanted = (i64, String, Source);
 
@@ -320,14 +259,8 @@ impl Reader {
     /// Pictures drawn by `picker` from now on, or none (`:images`).
     pub fn set_images(&mut self, picker: Option<Picker>) {
         self.picker = picker;
-        self.protocols.borrow_mut().clear();
-        self.clear_classic_pictures();
+        self.protocols = Default::default();
         self.changed();
-    }
-
-    pub(super) fn clear_classic_pictures(&mut self) {
-        self.classic.get_mut().clear();
-        self.classic_cache.get_mut().entries.clear();
     }
 
     /// Remote pictures fetched for this thread from the start (`remote_images`) or not, the
@@ -357,17 +290,61 @@ impl Reader {
             .is_some_and(|m| sender(m).is_some_and(|address| aligned(&address, &m.vouched_domains)))
     }
 
+    /// Pin the chooser to the displayed sender. A refresh can move the cursor under a modal.
+    pub(crate) fn ask_trust(&mut self) -> Option<(String, bool)> {
+        let address = self.sender_at_cursor()?;
+        let vouched = self.sender_vouched_at_cursor();
+        self.trust_prompt = Some((self.message_at_cursor()?.id, address.clone()));
+        Some((address, vouched))
+    }
+
+    pub(crate) fn confirmed_trust(&mut self) -> Option<(i64, String, bool)> {
+        let (id, address) = self.trust_prompt.take()?;
+        let message = self.detail.messages.iter().find(|m| m.id == id)?;
+        if sender(message).as_ref() != Some(&address) {
+            return None;
+        }
+        let vouched = aligned(&address, &message.vouched_domains);
+        Some((id, address, vouched))
+    }
+
+    pub(crate) fn release_message_pictures(&mut self, id: i64) {
+        self.released_pictures.insert(id);
+        self.retry_failed_remote(Some(id));
+        self.changed();
+    }
+
+    fn retry_failed_remote(&mut self, message: Option<i64>) {
+        self.pictures.retain(|(id, source), state| {
+            !(message.is_none_or(|m| m == *id)
+                && matches!(source, Source::Remote(_))
+                && matches!(state, Picture::Failed))
+        });
+    }
+
+    /// Whether the reader may fetch remote pictures from every message in this thread.
+    pub(crate) fn allows_remote_pictures_for_thread(&self) -> bool {
+        self.remote
+    }
+
     /// `:remote-images` flipped: from now on, this thread's remote pictures fetched or not.
     pub fn set_remote(&mut self, loaded: bool) {
         self.remote = loaded;
+        self.released_pictures.clear();
         self.changed();
     }
 
     /// The key: this thread's remote pictures fetched from now on. False when they already
     /// were, so nothing changed.
     pub fn load_remote(&mut self) -> bool {
+        let before = self.pictures.len();
+        self.retry_failed_remote(None);
         if self.remote {
-            return false;
+            let retry = before != self.pictures.len();
+            if retry {
+                self.changed();
+            }
+            return retry;
         }
         self.set_remote(true);
         true
@@ -383,8 +360,12 @@ impl Reader {
 
     /// While this thread has not loaded its remote pictures: the hint, and the senders whose
     /// messages need none.
-    pub(super) fn held(&self) -> Option<(&str, &HashSet<String>)> {
-        (!self.remote).then_some((self.remote_hint.as_str(), &self.trusted))
+    pub(super) fn held(&self) -> Option<super::lines::HeldPictures<'_>> {
+        (!self.remote).then_some(super::lines::HeldPictures {
+            hint: &self.remote_hint,
+            trusted: &self.trusted,
+            released: &self.released_pictures,
+        })
     }
 
     /// Each open message whose body is read, with its HTML scanned.
@@ -409,7 +390,7 @@ impl Reader {
         let loading = self
             .pictures
             .iter()
-            .filter(|((id, _), p)| matches!(p, Picture::Loading) && in_thread(id))
+            .filter(|((id, _), p)| matches!(p, Picture::Loading(_)) && in_thread(id))
             .count();
         let room = MAX_PICTURES_IN_FLIGHT
             .saturating_sub(loading)
@@ -421,7 +402,9 @@ impl Reader {
                 if wanted.len() == room {
                     return wanted;
                 }
-                let held = !self.remote && !trusts(&self.trusted, m);
+                let held = !self.remote
+                    && !self.released_pictures.contains(&m.id)
+                    && !trusts(&self.trusted, m);
                 if held && matches!(inline.source, Source::Remote(_)) {
                     continue;
                 }
@@ -434,56 +417,30 @@ impl Reader {
         wanted
     }
 
-    /// `wanted` asked for: never asked again while the reader is open.
-    pub fn mark_pictures_asked(&mut self, wanted: &[Wanted]) {
+    /// One token for the batch. A new attempt, even for the same message and URL in a
+    /// reopened reader, has a different token.
+    pub fn mark_pictures_asked(&mut self, wanted: &[Wanted]) -> Arc<()> {
+        let request = Arc::new(());
         for (id, _, source) in wanted {
             self.pictures
-                .insert((*id, source.clone()), Picture::Loading);
+                .insert((*id, source.clone()), Picture::Loading(request.clone()));
         }
+        request
     }
 
-    /// A picture read: drawn from now on, or (`None`) left as its placeholder.
+    /// The open reader requested this exact picture and still has its message.
+    pub(crate) fn awaiting_picture(&self, id: i64, source: &Source, request: &Arc<()>) -> bool {
+        self.detail.messages.iter().any(|m| m.id == id)
+            && matches!(
+                self.pictures.get(&(id, source.clone())),
+                Some(Picture::Loading(current)) if Arc::ptr_eq(current, request)
+            )
+    }
+
+    /// Store a completed fetch for the current reader.
     pub fn picture_read(&mut self, id: i64, source: Source, image: Option<DecodedPicture>) {
-        let state = image.map_or(Picture::Failed, |image| Picture::Ready(Rc::new(image)));
+        let state = image.map_or(Picture::Failed, |image| Picture::Ready(Arc::new(image)));
         self.pictures.insert((id, source), state);
         self.changed();
-    }
-
-    /// Picture `picture` of message `message` encoded for `cols` by `rows` cells, again only
-    /// when its size changes; `None` when it is not read, or images are off.
-    pub(super) fn protocol(
-        &self,
-        message: usize,
-        picture: usize,
-        cols: u16,
-        rows: u16,
-    ) -> Option<PictureProtocol> {
-        let picker = self.picker.as_ref()?;
-        let m = self.detail.messages.get(message)?;
-        let inline = self.rich_bodies.get(&m.id)?.pictures.get(picture)?;
-        let key = (m.id, inline.source.clone());
-        let Some(Picture::Ready(decoded)) = self.pictures.get(&key) else {
-            return None;
-        };
-        let size = Size::new(cols, rows);
-        if self.in_zellij_kitty && picker.protocol_type() == ProtocolType::Kitty {
-            return self
-                .classic_cache
-                .borrow_mut()
-                .protocol(key, picker, &decoded.image, size);
-        }
-        if let Some((_, found)) = self
-            .protocols
-            .borrow()
-            .get(&key)
-            .filter(|(size, _)| *size == (cols, rows))
-        {
-            return Some(PictureProtocol::Sliced(Rc::clone(found)));
-        }
-        let encoded = sliced(picker, &decoded.image, size)?;
-        self.protocols
-            .borrow_mut()
-            .insert(key, ((cols, rows), Rc::clone(&encoded)));
-        Some(PictureProtocol::Sliced(encoded))
     }
 }

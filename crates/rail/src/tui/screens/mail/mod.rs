@@ -740,7 +740,7 @@ impl Screen for MailScreen {
 
     fn update(&mut self, msg: Msg) -> Vec<Effect> {
         let focus = self.focus;
-        let effects = match msg {
+        let mut effects = match msg {
             Msg::Key(key) => self.on_key(key),
             Msg::Tick => {
                 self.tick = self.tick.wrapping_add(1);
@@ -756,6 +756,7 @@ impl Screen for MailScreen {
             Msg::Task(TaskResult::JobPanicked(message)) => self.job_panicked(&message),
             Msg::Task(_) => Vec::new(),
         };
+        effects.extend(self.encode_visible_pictures());
         if self.focus != focus {
             // A chord's first key belongs to the view it was typed in.
             self.chord.clear();

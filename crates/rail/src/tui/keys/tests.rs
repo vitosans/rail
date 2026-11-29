@@ -145,6 +145,20 @@ fn unreadable_key_names_are_refused() {
 fn events_are_normalised_like_names() {
     let shifted_o = Key::from_event(with(KeyCode::Char('O'), KeyModifiers::SHIFT));
     assert_eq!(Binding::Single(shifted_o), parse_binding("O").unwrap());
+    let base = with(KeyCode::Char('i'), KeyModifiers::SHIFT);
+    assert_eq!(Key::from_event(base), key(KeyCode::Char('I')));
+    let caps = KeyEvent {
+        state: crossterm::event::KeyEventState::CAPS_LOCK,
+        ..base
+    };
+    assert_eq!(Key::from_event(caps), key(KeyCode::Char('i')));
+    assert_eq!(
+        Key::from_event(with(
+            KeyCode::Char('i'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
+        )),
+        Key::new(KeyCode::Char('i'), KeyModifiers::CONTROL)
+    );
     let backtab = Key::from_event(with(KeyCode::BackTab, KeyModifiers::SHIFT));
     assert_eq!(Binding::Single(backtab), parse_binding("backtab").unwrap());
     let ctrl_r = Key::from_event(with(

@@ -286,7 +286,9 @@ blocks when the answer is none of those. It does not ask, and uses half blocks, 
 Start Rail in an attached tmux session to get full pictures there.
 
 In Zellij inside Kitty, Rail uses pixel images when the pane reports Kitty graphics
-support. If the pane does not advertise Kitty graphics, Rail draws colored half blocks.
+support. Pictures follow the message as you scroll and Rail places them again when you
+resize the pane. If the pane does not advertise Kitty graphics, Rail draws colored
+half blocks. Other Zellij sessions can use Sixel when the pane reports support for it.
 
 ### Remote pictures
 
@@ -296,8 +298,10 @@ one tells its sender you opened the mail.
 - The message starts with
   `Remote pictures are not shown; i loads them, I always for this sender or domain.`
 - A remote picture with alt text shows `[image: …]` in its place.
-- `i` loads the open thread's remote pictures. It loads every remote picture of the thread, a
-  tracking pixel too when the mail does not declare its size.
+- `i` allows remote pictures for the whole open thread. It can fetch a tracking pixel
+  when the mail omits its size. Once you have allowed pictures for the whole thread,
+  press `i` again to retry a failed download. The status bar shows the retry key for
+  a temporary failure when your keymap has one.
 - `remote_images = true` under `[general]`, or `:remote-images`, loads them in every thread.
 
 ### Trusting a sender or a domain
@@ -309,9 +313,9 @@ one tells its sender you opened the mail.
 | `jira@example.com  (this sender)` | That address | `"jira@example.com"` |
 | `@example.com  (everyone at this domain)` | Every address at exactly that domain, not its subdomains | `"@example.com"` |
 
-`Enter` trusts the highlighted row, loads this thread's pictures and says so (`remote pictures
-from @example.com: always`). `Esc` trusts no one. The first row is the sender, so `I` `Enter` is
-what `I` did before.
+`Enter` saves the highlighted choice and loads the selected message's pictures. Other messages
+from verified senders covered by the choice also load their pictures. Use `i` to release the
+whole thread. `Esc` closes the chooser.
 
 The domain row is offered only when the receiving server vouched for this message's domain (see
 below). Otherwise it reads `(not verified for this mail)`, and choosing it trusts nothing.

@@ -2,7 +2,7 @@
 //! rows or placeholder stand among a rich body's lines, and remote ones held back until loaded.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use image::{DynamicImage, RgbaImage};
 
@@ -25,7 +25,7 @@ const HINT: &str =
 const FONT: (u16, u16) = (8, 16);
 
 fn picture(width: u32, height: u32) -> Picture {
-    Picture::Ready(Rc::new(DecodedPicture {
+    Picture::Ready(Arc::new(DecodedPicture {
         image: DynamicImage::ImageRgba8(RgbaImage::new(width, height)),
         natural: (width, height),
     }))
@@ -199,7 +199,7 @@ fn a_large_picture_is_kept_shrunk_with_its_own_size_remembered() {
 }
 
 /// A reader in rich mode with images on whose newest message carries `n` pictures.
-fn reader_with_pictures(n: usize) -> super::Reader {
+pub(super) fn reader_with_pictures(n: usize) -> super::Reader {
     let html: String = (0..n)
         .map(|i| format!(r#"<p>{i}</p><img src="cid:p{i}@x" width="160" height="64">"#))
         .collect();
@@ -233,176 +233,38 @@ fn a_reader_asks_for_a_few_pictures_at_a_time_and_no_more_than_its_cap() {
     assert_eq!(asked, MAX_PICTURES_PER_READER);
 }
 
-#[test]
-fn a_picture_keeps_one_encoding_whatever_sizes_it_is_drawn_at() {
+#[tokio::test]
+async fn a_frame_only_requests_visible_sizes_and_reuses_their_completed_encodings() {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let mut reader = reader_with_pictures(1);
     let decoded = DecodedPicture {
         image: DynamicImage::ImageRgba8(RgbaImage::new(160, 64)),
         natural: (160, 64),
     };
     reader.picture_read(4, Source::Inline("p0@x".into()), Some(decoded));
-    for (cols, rows) in [(20, 4), (10, 2), (40, 8), (20, 4)] {
-        assert!(reader.protocol(3, 0, cols, rows).is_some());
-        assert_eq!(reader.protocols.borrow().len(), 1);
-    }
-}
-
-fn ready_kitty_reader() -> super::Reader {
-    let mut reader = reader_with_pictures(1);
-    reader.in_zellij_kitty = true;
-    reader
-        .picker
-        .as_mut()
-        .unwrap()
-        .set_protocol_type(ratatui_image::picker::ProtocolType::Kitty);
-    reader.picture_read(
-        4,
-        Source::Inline("p0@x".into()),
-        Some(DecodedPicture {
-            image: DynamicImage::new_rgba8(160, 64),
-            natural: (160, 64),
-        }),
+    reader.begin_picture_frame();
+    assert!(reader.protocol(3, 0, 20, 4).is_none());
+    assert!(reader.protocol(3, 0, 10, 2).is_none());
+    assert!(reader.protocol(3, 0, 20, 4).is_none());
+    let jobs = reader.picture_encodings_in(&SLOTS);
+    assert_eq!(jobs.len(), 2, "two visible sizes of the same source");
+    assert!(
+        reader.picture_encodings_in(&SLOTS).is_empty(),
+        "already in flight"
     );
-    reader
-}
-
-#[test]
-fn zellij_kitty_places_each_visible_picture_once_and_clips_it_while_scrolling() {
-    use crate::tui::theme::Theme;
-
-    let mut reader = ready_kitty_reader();
-    for (width, height) in [(90, 24), (150, 40), (12, 3)] {
-        let row = reader
-            .lines(width)
-            .iter()
-            .position(|line| matches!(line.kind, LineKind::Picture { row: 0, .. }))
-            .unwrap();
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
-        let mut draw_at = |reader: &mut super::Reader, scroll| {
-            reader.scroll = scroll;
-            reader.cursor = scroll;
-            terminal
-                .draw(|frame| {
-                    reader.render(frame, frame.area(), &Theme::default(), false, true);
-                })
-                .unwrap();
-        };
-        draw_at(&mut reader, row);
-        let first = reader.classic_placements();
-        assert_eq!(first.len(), 1);
-        assert!(reader.classic_placements().is_empty());
-        draw_at(&mut reader, row);
-        assert_eq!(reader.classic_placements(), first, "reuse the same bitmap");
-        draw_at(&mut reader, row + 1);
-        let clipped = reader.classic_placements();
-        assert_eq!(clipped.len(), 1);
-        assert_ne!(clipped, first);
-        draw_at(&mut reader, row);
-        let end = reader.lines(width).len();
-        draw_at(&mut reader, end);
-        assert!(
-            reader.classic_placements().is_empty(),
-            "discard the previous frame"
-        );
+    for job in jobs {
+        reader.picture_encoded(job.encode().await);
     }
-}
+    assert!(reader.protocol(3, 0, 20, 4).is_some());
+    assert!(reader.protocol(3, 0, 10, 2).is_some());
 
-#[test]
-fn only_kitty_in_zellij_uses_the_classic_picture_layer() {
-    use ratatui_image::picker::ProtocolType;
-    for (in_zellij_kitty, protocol) in [
-        (false, ProtocolType::Kitty),
-        (true, ProtocolType::Halfblocks),
-    ] {
-        let mut reader = ready_kitty_reader();
-        reader.in_zellij_kitty = in_zellij_kitty;
-        reader.picker.as_mut().unwrap().set_protocol_type(protocol);
-        assert!(matches!(
-            reader.protocol(3, 0, 20, 4),
-            Some(super::pictures::PictureProtocol::Sliced(_))
-        ));
-    }
-}
-
-#[test]
-fn repeated_source_at_two_sizes_keeps_both_visible_encodings() {
-    use crate::tui::classic_kitty::Layer;
-    use crate::tui::theme::Theme;
-
-    let mut reader = ready_kitty_reader();
-    reader.rich_read(
-        4,
-        Some(from_html(
-            r#"<img src="cid:p0@x" width="160"><img src="cid:p0@x" width="80">"#,
-        )),
-    );
-    reader.scroll = 0;
-    reader.cursor = 0;
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(90, 40)).unwrap();
-    let mut draw = |reader: &super::Reader| {
-        terminal
-            .draw(|frame| {
-                reader.render(frame, frame.area(), &Theme::default(), false, true);
-            })
-            .unwrap();
-        reader.classic_placements()
-    };
-    let first = draw(&reader);
-    assert_eq!(first.len(), 2);
-    let mut layer = Layer::default();
-    layer.draw(&mut Vec::new(), &first).unwrap();
-    let second = draw(&reader);
-    assert_eq!(second, first);
-    let mut wire = Vec::new();
-    layer.draw(&mut wire, &second).unwrap();
-    assert!(wire.is_empty());
-
-    reader.scroll = reader.lines(90).len();
-    reader.cursor = reader.scroll;
-    assert!(draw(&reader).is_empty());
-    reader.scroll = 0;
-    reader.cursor = 0;
-    let restored = draw(&reader);
-    assert_eq!(restored.len(), 2);
-    assert_ne!(restored, first, "offscreen encodings were released");
-}
-
-#[test]
-fn classic_placements_respect_an_empty_or_one_column_pane() {
-    use crate::tui::theme::Theme;
-    use ratatui::layout::Rect;
-
-    let mut reader = ready_kitty_reader();
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(8, 4)).unwrap();
-    for (width, height) in [(0, 3), (1, 0), (1, 1), (1, 3)] {
-        let area = Rect::new(2, 1, width, height);
-        let row = reader
-            .lines(width)
-            .iter()
-            .position(|line| matches!(line.kind, LineKind::Picture { row: 0, .. }))
-            .unwrap();
-        reader.cursor = row;
-        reader.scroll = row;
-        terminal
-            .draw(|frame| reader.render(frame, area, &Theme::default(), false, true))
-            .unwrap();
-        let expected = usize::from(width > 0 && height > 0);
-        assert_eq!(reader.classic_placements().len(), expected);
-    }
-}
-
-#[test]
-fn switching_to_plain_text_releases_classic_encodings() {
-    let mut reader = ready_kitty_reader();
-    let Some(super::pictures::PictureProtocol::Classic(bitmap)) = reader.protocol(3, 0, 20, 4)
-    else {
-        panic!("expected a classic bitmap");
-    };
-    let weak = std::sync::Arc::downgrade(&bitmap);
-    drop(bitmap);
-    reader.set_rich(false);
-    assert!(weak.upgrade().is_none());
+    reader.begin_picture_frame();
+    assert!(reader.protocol(3, 0, 40, 8).is_none());
+    let stale = reader.picture_encodings_in(&SLOTS).pop().unwrap();
+    reader.set_images(Some(Picker::halfblocks()));
+    reader.picture_encoded(stale.encode().await);
+    assert!(reader.protocol(3, 0, 40, 8).is_none());
+    assert_eq!(reader.picture_encodings_in(&SLOTS).len(), 1);
 }
 
 #[test]
@@ -574,6 +436,25 @@ fn the_sender_at_the_cursor_is_its_messages_first_address_in_lower_case() {
         reader.sender_at_cursor().as_deref(),
         Some("david@example.com")
     );
+}
+
+#[test]
+fn an_open_trust_chooser_rechecks_its_original_sender_and_authentication() {
+    let mut detail = four(0);
+    detail.messages[3].vouched_domains = vec!["example.com".into()];
+    let mut reader = reader_of(detail.clone(), ThreadOrder::Oldest);
+    let (address, verified) = reader.ask_trust().unwrap();
+    assert!(verified);
+    detail.messages[3].vouched_domains.clear();
+    reader.refresh(detail.clone());
+    reader.act(crate::tui::keys::Action::ReaderNext);
+    assert_eq!(reader.confirmed_trust(), Some((4, address.clone(), false)));
+
+    reader.act(crate::tui::keys::Action::ReaderTop);
+    assert_eq!(reader.ask_trust(), Some((address, false)));
+    detail.messages[3].from = vec![person(None, "different@example.org")];
+    reader.refresh(detail);
+    assert!(reader.confirmed_trust().is_none());
 }
 
 #[test]
