@@ -59,9 +59,14 @@ pub async fn wizard(paths: &Paths, kind_hint: Option<AccountKind>) -> color_eyre
         keymap.clone(),
     )
     .with_field_keys(field_keys);
-    let screen = run_app(screen, keymap, Theme::default()).await;
-    // Nothing of the wizard screen needs cleaning up: a signal may end Rail from here on.
-    finish_run().await;
+    let screen = match run_app(screen, keymap, Theme::default()).await {
+        Ok((screen, completion)) => {
+            // The wizard has no screen cleanup; default signals may resume before settle.
+            finish_run(completion).await;
+            Ok(screen)
+        }
+        Err(error) => Err(error),
+    };
     // A quit mid-login leaves nothing waiting in the daemon.
     let settled = ctx.settle().await;
     let screen = screen?;

@@ -15,6 +15,11 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **Clean terminal shutdown on Unix.** SIGINT, SIGTERM and SIGHUP let the mail or setup screen
+  finish its shutdown. Rail restores the terminal for an external editor and takes it back
+  when the editor exits or fails to start. Ctrl-C in the editor goes to the editor.
+- **Paste into setup fields.** A bracketed paste inserts text at the cursor. Pasted control
+  characters cannot submit the field, switch steps or quit Rail.
 - A late failure from a bulk action respects a selection you cleared, changed or submitted again.
 - The mail screen loads its first inbox page before counting the sidebar. Opening a
   cached conversation and reading its HTML body can proceed during a background list query.

@@ -59,8 +59,9 @@ pub async fn run(paths: &Paths, text: &str, config: &Config) -> color_eyre::Resu
     )
     .with_panic_on_key(test_hooks::mail_panic());
     // The screen is dropped (it removes the files `o` wrote) before a signal may kill Rail.
-    drop(run_app(screen, keymap, theme).await?);
-    finish_run().await;
+    let (screen, completion) = run_app(screen, keymap, theme).await?;
+    drop(screen);
+    finish_run(completion).await;
     Ok(ExitCode::SUCCESS)
 }
 

@@ -30,6 +30,10 @@ struct Recorder {
 }
 
 impl Suspend for Recorder {
+    fn set_bracketed_paste(&mut self, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+
     fn suspend(&mut self) -> io::Result<()> {
         self.log.lock().unwrap().push("suspend");
         if self.fail_suspend {
