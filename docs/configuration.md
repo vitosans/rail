@@ -302,7 +302,7 @@ grant permission to send that account's mail.
 | `enabled` | Off by default. Enabling hosted sorting requires the in-app consent step. |
 | `accounts` | Accounts selected for sorting. The initial list is empty. |
 | `daily_request_limit` | Classification attempts per UTC day, including retries. The default is 100. Use 1–10,000 for a cap, or 0 (`Unlimited` in setup). TypeSafe bills usage separately. |
-| `setup` | Rail writes `setup_version`, `consent_version`, `credential_backend` and `credential_ref` when setup completes. The API key itself is kept in the OS keyring, a 0600 file or the configured 1Password vault. |
+| `setup` | Rail records the setup format and the credential reference (`setup_version`, `credential_backend`, `credential_ref`). The daemon stores each account's consent in the local database. The API key itself is kept in the OS keyring, a 0600 file or the configured 1Password vault. |
 | `splits` | Definitions created with **Manage split inboxes**. Each has `id`, `name`, `question`, `filter`, `enabled`, `hide_empty` and `remove_from_unsorted`. An empty question with an exact filter is evaluated locally. A model match stays visible in Unsorted by default. |
 
 Rail chooses the Jev model and score thresholds. The hosted clients ignore
