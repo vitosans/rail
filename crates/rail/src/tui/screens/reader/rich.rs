@@ -7,6 +7,10 @@
 //! text, often a tracking pixel, takes no room). While a thread's remote pictures are held
 //! back, a body that has some starts with a hint naming the keys that load them.
 
+mod table;
+#[cfg(test)]
+mod table_tests;
+
 use std::collections::HashSet;
 use std::fmt;
 
@@ -14,9 +18,9 @@ use rail_core::provider::gmail::TRUNCATED_MARKER;
 use rail_core::provider::html::{Run, Style, html_styled};
 use rail_core::store::view::MAX_SHOWN_BODY_CHARS;
 
-use super::lines::{LineKind, ReaderLine, Tone, tag};
+use super::lines::{LineKind, ReaderLine, Tone, status, tag};
 use super::pictures::{self, Inline, Picture, Pictures, Source};
-use crate::tui::text::{QUOTE_FOLD_MIN, escape, fit, fold_label, wrap};
+use crate::tui::text::{QUOTE_FOLD_MIN, escape, fit, fold_label, wrap_markers};
 
 /// A message's HTML part as styled runs, cut to `MAX_SHOWN_BODY_CHARS` as the plain text is.
 #[derive(Clone, PartialEq, Eq)]
@@ -26,6 +30,8 @@ pub struct RichBody {
     pub cut: bool,
     /// Its `cid:` pictures, in order, each before run `at`.
     pub pictures: Vec<Inline>,
+    /// An unclosed hidden element suppressed text through the end of the HTML part.
+    pub(super) hidden_text_at_eof: bool,
 }
 
 /// Sizes only: the runs are mail text, which must never reach a log.
@@ -35,6 +41,7 @@ impl fmt::Debug for RichBody {
             .field("runs", &self.runs.len())
             .field("cut", &self.cut)
             .field("pictures", &self.pictures.len())
+            .field("hidden_text_at_eof", &self.hidden_text_at_eof)
             .finish()
     }
 }
@@ -64,6 +71,7 @@ pub fn from_html(html: &str) -> RichBody {
         runs,
         cut,
         pictures,
+        hidden_text_at_eof: styled.hidden_text_at_eof,
     }
 }
 
@@ -95,9 +103,9 @@ impl RichBody {
 /// One line of the body: its stretches, unescaped.
 type Segments = Vec<(String, Style)>;
 
-/// A line of the body and the stored text's line it draws (a picture inside a line splits it
-/// into two, both drawing the same stored line).
-type Line = (Segments, usize);
+/// The stored lines drawn by a rich line. Hidden HTML may contain line breaks of its own.
+type SourceRange = (usize, usize);
+type Line = (Segments, SourceRange);
 
 /// A line of the body, or picture `n` of `RichBody::pictures`.
 enum Item {
@@ -136,16 +144,34 @@ pub(super) fn lines(
         let kind = LineKind::Body { message: index };
         out.push(ReaderLine::one(kind, fit(&hint, width), Tone::Muted));
     }
-    let mut block_index = 0;
-    for block in blocks(&body.runs, shown) {
+    let layout = Layout {
+        index,
+        shown,
+        unfolded,
+        placing,
+    };
+    table::render(out, &layout, blocks(&body.runs, shown), width);
+    if body.hidden_text_at_eof {
+        status(out, index, "Hidden text omitted", Tone::Muted, width);
+    }
+}
+
+struct Layout<'a> {
+    index: usize,
+    shown: &'a [Inline],
+    unfolded: &'a HashSet<(usize, usize)>,
+    placing: Option<&'a Placing<'a>>,
+}
+
+impl Layout<'_> {
+    fn block(&self, out: &mut Vec<ReaderLine>, number: usize, block: &Block, width: usize) {
         if let Block::Picture(n) = block {
-            if let Some(placing) = placing {
-                picture(out, index, n, &body.pictures[n], placing, width);
+            if let Some(placing) = self.placing {
+                picture(out, self.index, *n, &self.shown[*n], placing, width);
             }
-            continue;
+        } else {
+            text_block(out, self.index, number, block, self.unfolded, width);
         }
-        text_block(out, index, block_index, block, unfolded, width);
-        block_index += 1;
     }
 }
 
@@ -153,7 +179,7 @@ fn text_block(
     out: &mut Vec<ReaderLine>,
     index: usize,
     block_index: usize,
-    block: Block,
+    block: &Block,
     unfolded: &HashSet<(usize, usize)>,
     width: usize,
 ) {
@@ -162,9 +188,9 @@ fn text_block(
             push_rows(
                 out,
                 LineKind::Body { message: index },
-                &segments,
+                segments,
                 width,
-                source,
+                *source,
             );
         }
         Block::Quote(rows) if unfolded.contains(&(index, block_index)) => {
@@ -173,19 +199,7 @@ fn text_block(
                 block: block_index,
             };
             for (segments, source) in rows {
-                let quoted: Segments = segments
-                    .into_iter()
-                    .map(|(text, style)| {
-                        (
-                            text,
-                            Style {
-                                quote: true,
-                                ..style
-                            },
-                        )
-                    })
-                    .collect();
-                push_rows(out, kind, &quoted, width, source);
+                push_rows(out, kind, segments, width, *source);
             }
         }
         Block::Quote(rows) => {
@@ -197,7 +211,7 @@ fn text_block(
             out.push(ReaderLine::one(kind, label, Tone::Muted));
             if let (Some((_, first)), Some((_, last))) = (rows.first(), rows.last()) {
                 let from = out.len() - 1;
-                tag(&mut out[from..], *first, last + 1);
+                tag(&mut out[from..], first.0, last.1);
             }
         }
         Block::Picture(_) => {}
@@ -288,35 +302,63 @@ fn end_quote(out: &mut Vec<Block>, quoted: &mut Vec<Line>) {
 fn split(runs: &[Run], pictures: &[Inline]) -> Vec<Item> {
     let mut items = Vec::new();
     let mut current = Segments::new();
-    let mut source = 0;
-    let mut next = 0;
-    let mut place = |items: &mut Vec<Item>, current: &mut Segments, source, before: usize| {
-        while pictures.get(next).is_some_and(|p| p.at <= before) {
+    let (mut first, mut source) = (0, 0);
+    let mut pending = pictures.iter().enumerate().peekable();
+    let mut hidden = false;
+    let mut place = |items: &mut Vec<Item>, current: &mut Segments, range, before: usize| {
+        while let Some((index, _)) = pending.next_if(|(_, p)| p.at <= before) {
             if !current.is_empty() {
-                items.push(Item::Line((std::mem::take(current), source)));
+                items.push(Item::Line((std::mem::take(current), range)));
             }
-            items.push(Item::Picture(next));
-            next += 1;
+            items.push(Item::Picture(index));
         }
     };
     for (k, run) in runs.iter().enumerate() {
-        place(&mut items, &mut current, source, k);
+        place(&mut items, &mut current, (first, source + 1), k);
         for (n, piece) in run.text.split('\n').enumerate() {
             if n > 0 {
-                items.push(Item::Line((std::mem::take(&mut current), source)));
+                if run.style.hidden {
+                    hidden = true;
+                } else if !hidden || !current.is_empty() {
+                    finish_text_line(&mut items, &mut current, (first, source + 1), run.style);
+                    hidden = false;
+                }
                 source += 1;
+                if current.is_empty() {
+                    first = source;
+                }
             }
-            if !piece.is_empty() {
+            if piece.is_empty() {
+                continue;
+            }
+            hidden = run.style.hidden;
+            if !hidden {
+                if current.is_empty() {
+                    first = source;
+                }
                 current.push((piece.to_string(), run.style));
             }
         }
     }
-    place(&mut items, &mut current, source, usize::MAX);
+    place(&mut items, &mut current, (first, source + 1), usize::MAX);
     // The last line, unless a picture already ended it.
-    if !current.is_empty() || !matches!(items.last(), Some(Item::Picture(_))) {
-        items.push(Item::Line((current, source)));
+    if !current.is_empty() || (!hidden && !matches!(items.last(), Some(Item::Picture(_)))) {
+        items.push(Item::Line((current, (first, source + 1))));
     }
     items
+}
+
+fn finish_text_line(
+    items: &mut Vec<Item>,
+    current: &mut Segments,
+    range: SourceRange,
+    style: Style,
+) {
+    // An empty line in a colored table cell still paints the cell's background.
+    if current.is_empty() && style.cell_background.is_some() {
+        current.push((String::new(), style));
+    }
+    items.push(Item::Line((std::mem::take(current), range)));
 }
 
 /// The first visible stretch is in a `blockquote`, or the text starts with `>`.
@@ -335,12 +377,16 @@ fn push_rows(
     kind: LineKind,
     segments: &Segments,
     width: usize,
-    source: usize,
+    source: SourceRange,
 ) {
     let from = out.len();
     let escaped: Vec<(String, Tone)> = segments
         .iter()
-        .map(|(text, style)| (escape(text), tone(*style)))
+        .map(|(text, style)| {
+            let mut style = *style;
+            style.quote |= matches!(kind, LineKind::Quote { .. });
+            (escape(text), tone(style))
+        })
         .collect();
     let chars: Vec<(char, Tone)> = escaped
         .iter()
@@ -348,7 +394,7 @@ fn push_rows(
         .collect();
     let line: String = escaped.iter().map(|(text, _)| text.as_str()).collect();
     let mut at = 0;
-    for row in wrap(&line, width) {
+    for row in wrap_markers(&line, width) {
         let mut parts: Vec<(String, Tone)> = Vec::new();
         for c in row.chars() {
             while chars.get(at).is_some_and(|&(found, _)| found != c) {
@@ -363,7 +409,7 @@ fn push_rows(
         }
         out.push(ReaderLine::of(kind, parts));
     }
-    tag(&mut out[from..], source, source + 1);
+    tag(&mut out[from..], source.0, source.1);
 }
 
 /// Plain text in the body's own tone, anything else in its style.

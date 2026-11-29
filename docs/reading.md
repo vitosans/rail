@@ -361,12 +361,24 @@ remote pictures over IPv4 only.
 
 ## HTML mail
 
-HTML mail is shown as Rail's own rendering of it, the same text Rail stores and searches:
+Rail renders HTML mail in rich mode by default.
 
-- its bold and headings bold, its italics italic, its quotes dimmed and its links underlined
-  (`rich_html = false` under `[general]` or `:rich-html` shows that text without the styles);
-- with its pictures, at the size it asks for;
-- with each link as a numbered marker such as `[1]`.
+- Rail preserves bold and italic text, shows headings in bold, dims quotes and underlines links.
+- Pictures and text sit side by side when they occupy neighboring table cells and the reader
+  has room. Narrow panes show those cells in reading order. In true-color terminals,
+  solid HTML backgrounds and inline colors can distinguish a banner or a linked button.
+  Rail adjusts text contrast when needed.
+- Pictures fit the available space.
+- Each link has a numbered marker such as `[1]`.
+
+Rich mode omits text inside elements with the HTML `hidden` attribute or an inline
+`display: none` style. Text hidden only by `visibility: hidden`, `font-size: 0`, `mso-hide`
+or a CSS class stays visible. If a hidden element extends to the end of the message without a
+closing tag and text was omitted there, a muted line reads `Hidden text omitted`.
+
+Rail keeps the omitted text in the plain view and in search. To read the plain text, use
+`:rich-html` or set `rich_html = false` under `[general]`. For the sender's full browser
+layout, press `o`.
 
 Pictures in HTML mail:
 
