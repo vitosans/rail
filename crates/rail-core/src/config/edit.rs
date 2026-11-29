@@ -195,7 +195,8 @@ pub fn append_account(
     Ok(out)
 }
 
-/// Remove the named account and its split selection, preserving other settings and comments.
+/// Return `text` without the named account or its split account selection. Other settings and
+/// comments stay, including split definitions and setup metadata. Validates the result.
 pub fn remove_account(text: &str, path: &Path, name: &str) -> Result<String, ConfigError> {
     let mut doc = document(text, path)?;
     let accounts = doc
