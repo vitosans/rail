@@ -71,6 +71,7 @@ impl Screen {
                 cells: vec![vec![' '; cols]; rows],
                 row: 0,
                 col: 0,
+                draw_finished: false,
             },
             state: State::Ground,
             parameters: String::new(),
@@ -141,6 +142,10 @@ impl Screen {
         }
     }
 
+    pub(super) fn drawn_text(&self) -> Option<&str> {
+        self.grid.draw_finished.then(|| self.text())
+    }
+
     pub(super) fn text(&self) -> &str {
         self.text.get_or_init(|| {
             self.grid
@@ -164,6 +169,7 @@ struct Grid {
     cells: Vec<Vec<char>>,
     row: usize,
     col: usize,
+    draw_finished: bool,
 }
 
 impl Grid {
@@ -175,6 +181,8 @@ impl Grid {
         let first = values.first().copied().unwrap_or(0);
         let amount = first.max(1);
         match command {
+            // Ratatui flushes the cell diff before showing or hiding the cursor on every draw.
+            'h' | 'l' if parameters == "?25" => self.draw_finished = true,
             'H' | 'f' => {
                 self.row = amount - 1;
                 self.col = values.get(1).copied().unwrap_or(1).max(1) - 1;
@@ -197,10 +205,12 @@ impl Grid {
     }
 
     fn clear(&mut self) {
+        self.draw_finished = false;
         self.cells.iter_mut().for_each(|row| row.fill(' '));
     }
 
     fn clear_line(&mut self, mode: usize) {
+        self.draw_finished = false;
         if let Some(row) = self.cells.get_mut(self.row) {
             let end = row.len();
             let range = match mode {
@@ -232,6 +242,7 @@ impl Grid {
         if width == 0 {
             return;
         }
+        self.draw_finished = false;
         if let Some(row) = self.cells.get_mut(self.row) {
             if let Some(cell) = row.get_mut(self.col) {
                 *cell = character;

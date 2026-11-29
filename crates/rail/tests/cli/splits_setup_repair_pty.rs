@@ -178,13 +178,14 @@ async fn verify_replacement(terminal: &mut Terminal, http: &Http) {
 async fn review_repair(terminal: &mut Terminal, original: &SplitInboxes) {
     activate(terminal, "Continue").await;
     let frame = terminal
-        .wait(
+        .wait_for_draw(
             "repair retains explicit account consent and request-limit review",
             |frame| {
                 frame.contains("3  REVIEW")
                     && frame.contains("reader@example.test")
                     && frame.contains("REQUEST LIMIT PER UTC DAY")
                     && frame.contains(&original.daily_request_limit.to_string())
+                    && ui::focused_setup_control(frame) == Some("[Enable split inboxes]")
             },
         )
         .await;
@@ -193,7 +194,8 @@ async fn review_repair(terminal: &mut Terminal, original: &SplitInboxes) {
 }
 
 async fn commit_repair(terminal: &mut Terminal) {
-    activate(terminal, "Enable split inboxes").await;
+    // Review focuses Enable. Tab would move to the limit field, where Enter only refocuses Enable.
+    terminal.keys(b"\r");
     terminal
         .wait(
             "explicit repair commit reports authoritative completion",
