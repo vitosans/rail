@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use rusqlite::{Transaction, params};
+use rusqlite::{Statement, Transaction, params};
 
 use super::StoreError;
 use crate::provider::Mailbox;
@@ -26,28 +26,31 @@ const ROLLUP: &str = "UPDATE threads SET
   WHERE id = ?1";
 
 pub(super) fn refresh(tx: &Transaction, threads: &BTreeSet<i64>) -> Result<(), StoreError> {
+    if threads.is_empty() {
+        return Ok(());
+    }
+    let mut senders = tx.prepare_cached(
+        "SELECT from_json FROM messages WHERE thread_id = ?1 ORDER BY internal_date",
+    )?;
+    let mut update = tx.prepare_cached(ROLLUP)?;
+    // Remove a mail-less thread's snooze before the provider's thread id can be reused.
+    let mut delete_snooze = tx.prepare_cached(
+        "DELETE FROM snoozes WHERE (account_id, thread_remote) IN
+           (SELECT account_id, remote_id FROM threads WHERE id = ?1 AND message_count = 0)",
+    )?;
+    let mut delete_thread =
+        tx.prepare_cached("DELETE FROM threads WHERE id = ?1 AND message_count = 0")?;
     for &thread in threads {
-        let participants = participants(tx, thread)?;
-        tx.execute(ROLLUP, params![thread, participants])?;
-        // A thread with no mail left takes its snooze with it: snoozes are keyed by the
-        // provider's thread id, which a later thread may reuse.
-        tx.execute(
-            "DELETE FROM snoozes WHERE (account_id, thread_remote) IN
-               (SELECT account_id, remote_id FROM threads WHERE id = ?1 AND message_count = 0)",
-            params![thread],
-        )?;
-        tx.execute(
-            "DELETE FROM threads WHERE id = ?1 AND message_count = 0",
-            params![thread],
-        )?;
+        let participants = participants(&mut senders, thread)?;
+        update.execute(params![thread, participants])?;
+        delete_snooze.execute([thread])?;
+        delete_thread.execute([thread])?;
     }
     Ok(())
 }
 
 /// The distinct senders of a thread in date order, at most `MAX_PARTICIPANTS`, as JSON.
-fn participants(tx: &Transaction, thread: i64) -> Result<String, StoreError> {
-    let mut stmt =
-        tx.prepare("SELECT from_json FROM messages WHERE thread_id = ?1 ORDER BY internal_date")?;
+fn participants(stmt: &mut Statement<'_>, thread: i64) -> Result<String, StoreError> {
     let mut seen: Vec<Mailbox> = Vec::new();
     for row in stmt.query_map(params![thread], |r| r.get::<_, String>(0))? {
         // Rows the writer wrote from `Mailbox` lists; an unreadable one adds no one.

@@ -4,6 +4,7 @@
 
 use rail_core::error::ErrorClass;
 use rail_core::ops::AccountSyncStatus;
+use rail_core::store::view::PageAt;
 
 use crate::tui::app::Effect;
 use crate::tui::data::{
@@ -15,6 +16,13 @@ use crate::tui::text::{escape, outside};
 use super::{MailScreen, Place, StoreState, error_line};
 
 impl MailScreen {
+    pub(super) fn initial_inbox(&mut self) -> Effect {
+        self.navigating = Some((PageAt::First, Place::Top));
+        let list = self.list_request(PageAt::First, Place::Top);
+        self.latest_sidebar = self.next_seq();
+        self.ctx.store.initial_list(list, self.latest_sidebar)
+    }
+
     /// Start background encodings for the pictures measured in the last frame.
     pub(super) fn encode_visible_pictures(&mut self) -> impl Iterator<Item = Effect> {
         self.reader

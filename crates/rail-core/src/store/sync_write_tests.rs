@@ -103,6 +103,29 @@ fn upserts_create_threads_messages_folders_and_rollups() {
 }
 
 #[test]
+fn a_failed_thread_rollup_can_be_retried_on_the_same_connection() {
+    let mut store = store();
+    let batch = upserts(vec![
+        envelope("m1", "t1", DAY_MS),
+        envelope("m2", "t2", DAY_MS),
+    ]);
+    let refuse_second_rollup = "CREATE TEMP TRIGGER refuse_rollup
+        BEFORE UPDATE OF message_count ON threads WHEN NEW.remote_id = 't2'
+        BEGIN SELECT RAISE(ABORT, 'refused rollup'); END;";
+    store.conn().execute_batch(refuse_second_rollup).unwrap();
+    assert!(store.apply(&batch, NOW).is_err());
+    assert!(ids(&store).is_empty());
+    store
+        .conn()
+        .execute_batch("DROP TRIGGER refuse_rollup")
+        .unwrap();
+    store.apply(&batch, NOW).unwrap();
+    for id in ["t1", "t2"] {
+        assert_eq!(thread(&store, id).unwrap().0, 1);
+    }
+}
+
+#[test]
 fn relabels_and_deletes_keep_rollups_right_and_drop_empty_threads() {
     let mut store = store();
     store

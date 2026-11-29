@@ -9,6 +9,9 @@ All notable changes to Rail are recorded here. The format follows
 ### Fixed
 
 - A late failure from a bulk action respects a selection you cleared, changed or submitted again.
+- The mail screen loads its first inbox page before counting the sidebar. Opening a
+  cached conversation and reading its HTML body can proceed during a background list query.
+
 - **Microsoft 365 actions can recover from stale local copies.** When Outlook reports that a
   message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
   message keeps its cached body. A complete listing can clear a missing copy that was still
