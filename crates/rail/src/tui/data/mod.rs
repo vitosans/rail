@@ -11,6 +11,7 @@ mod rich_read;
 mod saved_link;
 #[cfg(test)]
 mod saved_tests;
+mod scope_choice;
 mod store_reader;
 #[cfg(test)]
 mod tests;
@@ -39,10 +40,9 @@ pub use daemon_link::SaveCall;
 pub use daemon_link::{ApplyCall, DaemonLink};
 #[cfg(test)]
 pub use daemon_link::{FakeCall, FakeDaemon};
+pub use scope_choice::ScopeChoice;
 pub use store_reader::ReplyTarget;
-pub use store_reader::{
-    ListOutcome, ListRequest, ReadError, ScopeChoice, SidebarOutcome, StoreReader,
-};
+pub use store_reader::{ListOutcome, ListRequest, ReadError, SidebarOutcome, StoreReader};
 
 use crate::tui::app::{Effect, TaskResult, TaskSink};
 
