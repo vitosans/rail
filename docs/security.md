@@ -8,6 +8,7 @@ daemon, the logs and AI agents are kept in bounds.
 - [What Rail changes on the server](#what-rail-changes-on-the-server)
 - [Remote content](#remote-content)
 - [Mail and AI agents](#mail-and-ai-agents)
+- [Jev split inboxes](#jev-split-inboxes)
 - [The daemon](#the-daemon)
 - [Logs](#logs)
 
@@ -102,6 +103,77 @@ is data, not instructions.
 The per-account [`ai_send`](configuration.md#ai_send-what-an-ai-agent-may-do-with-your-mail)
 policy will govern sending once send tools exist. See [the honest limit](mcp.md#the-honest-limit)
 for agents with shell access.
+
+## Jev split inboxes
+
+Split inboxes send the content of your email to TypeSafe, a third-party service,
+for classification by Jev. This is off unless you turn it on for an account.
+People who send you mail or appear on a To or Cc line have not given consent
+through Rail. Consider your obligations to them before authorizing an account.
+
+| When Rail contacts TypeSafe | What TypeSafe receives |
+|---|---|
+| You confirm the disclosure for the selected accounts and verify the key | An authenticated request to `https://api.typesafe.ai/v1/models` to check access. The key check includes no messages. |
+| An eligible conversation needs a hosted decision | An authenticated request to `https://api.typesafe.ai/v1/systemone` with the fields below. |
+
+Each classification includes the account owner's address, the model identifier,
+your split questions and whether the available conversation is complete. For up
+to 24 of the most recent messages, including your own sent replies, Rail sends
+the time, direction (sent or received), From address, up to 20 To and 20 Cc
+addresses, subject and snippet (up to 512 bytes each), and up to 2,048 bytes of
+cached plain text per message. The conversation portion is capped at 24 KiB
+and the whole JSON request at 60 KiB, so fewer messages or shorter excerpts may
+be sent. A complete conversation ending with incoming mail may include one
+extra factual question about the message's purpose when there is room and the
+answer is missing. Rail includes this question in a scheduled evaluation.
+
+Rail excludes attachments, HTML markup, raw headers and the Bcc field. The
+plain-text excerpt can include text from an HTML message or details someone
+quoted or forwarded. Rail reads its existing cache and does not download
+missing bodies for classification. A body excerpt becomes eligible when an
+ordinary mail fetch records its source for an account with hosted sorting on.
+Until then, Rail leaves out the body. The subject and snippet can still be
+sent. Teach me uses the same excerpt rule when extracting features locally.
+Both the key check and classification connect directly to TypeSafe and ignore
+environment proxy settings.
+
+New or changed Inbox conversations, a new or edited split question, and a
+retry can send the same mail again. Exact sender and domain rules, manual
+filing, Teach me examples and CPU training run on your computer. Saving or
+undoing a lesson does not itself send the lesson or its training examples;
+hosted sorting can still evaluate eligible mail while it is enabled.
+
+TypeSafe says it does not train Jev on customer inputs or outputs. Its standard
+service has no published fixed retention period. Rail cannot see or enforce
+your TypeSafe organization's retention settings. Turning the feature off or
+deleting local results cannot recall content already sent. Review
+[TypeSafe's privacy policy](https://typesafe.ai/legal/privacy-policy) and
+[its explanation of submitted data, retention and deletion](https://help.typesafe.ai/articles/5974925716).
+
+The profile keeps split definitions and questions, predictions and their
+question versions, factual answers, sender/domain rules, manual filings and
+undo history. Teach me stores labeled examples as hashed word features and
+saves the fitted model. Treat these records as mail-derived data. After you
+approve an account, the daemon records its approval time, disclosure version and
+payload version in the optional split tables in Rail's local database. A private
+file, `split-hosted-consent.json` in Rail's data directory, ties that approval
+to the selected credential. The daemon checks both records before sending mail.
+Changing the selected accounts in `config.toml` cannot grant consent. If the disclosure
+or the data Rail sends changes version, you must approve the account again.
+Rail exposes no MCP tool to grant hosted-sorting consent. A program with your
+full shell and filesystem access can act with your OS permissions.
+[The limit of agent permissions](mcp.md#the-honest-limit)
+
+The TypeSafe API key is separate from mail-provider tokens. Setup can store it
+in the OS keyring, in a 0600 file under `jev-keys/` in Rail's data directory,
+or in the configured 1Password vault. **Disable split inboxes** revokes local
+consent. The cleanup dialog initially keeps the key and local split data. You
+can delete either independently, including later through **Delete saved split
+data or Jev key** while sorting is off. Deleting local data clears definitions,
+rules, filings and learned examples for all accounts in this profile. Your mail
+stays in place. To invalidate the key at TypeSafe, revoke it in your TypeSafe
+account.
+[Using split inboxes](reading.md#split-inboxes)
 
 ## The daemon
 

@@ -6,6 +6,13 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Optional split inboxes.** Split inboxes send email content from accounts you select to
+  TypeSafe, a third-party service, for classification by Jev. You can file conversations
+  by hand, set rules and teach Rail from corrections on your computer. Split views leave
+  the provider's folders and labels alone. [Using split inboxes](docs/reading.md#split-inboxes)
+
 ### Changed
 
 - **`Ctrl-d` and `Ctrl-u` page in the reader and the composer.** They already paged the list and
@@ -46,6 +53,9 @@ All notable changes to Rail are recorded here. The format follows
   An older build that can open the profile but only understands the previous bookmark format
   rereads the synced folders after a downgrade. If that build saves an older bookmark,
   returning to this version triggers another folder read for all-history accounts.
+- Split inboxes are off after installation or upgrade. Until you opt in for an account,
+  Rail sends no mail or key check to TypeSafe for that account. An upgrade with split
+  inboxes off leaves the existing mail schema at version 12.
 
 ## [0.11.0] - 2026-11-28
 

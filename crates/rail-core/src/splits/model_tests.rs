@@ -97,6 +97,7 @@ fn private_conversation(text: &str) -> RawConversation {
 
 fn private_claim(text: &str, canonical: &CanonicalInput) -> ClaimedEvaluation {
     let request = EvaluationRequest {
+        collect_mail_evidence: false,
         state: canonical.state.clone(),
         questions: BTreeMap::from([(
             "split_00000000000000000000000000000001".into(),
@@ -190,6 +191,7 @@ fn split_snapshot_keeps_active_accounts_separate_from_consent() {
         definitions: Vec::new(),
     };
     let value = serde_json::to_value(&snapshot).unwrap();
+    assert!(value.get("model").is_none());
     assert_eq!(value["active_accounts"].as_array().unwrap().len(), 2);
     assert_eq!(value["consented_accounts"], json!([1]));
     assert!(!format!("{snapshot:?}").contains("example.test"));

@@ -11,6 +11,7 @@ behaves.
 - [`[[accounts]]`](#accounts)
 - [Sync settings](#sync-settings)
 - [`ai_send`: what an AI agent may do with your mail](#ai_send-what-an-ai-agent-may-do-with-your-mail)
+- [Split inboxes and hosted classification](#split-inboxes)
 - [Tokens in 1Password](#tokens-in-1password)
 - [File locations](#file-locations)
 - [The background daemon](#the-background-daemon)
@@ -277,6 +278,36 @@ one from there exist (`draft.save`, `draft.send`, `draft.discard`, `draft.push`,
 and Rail's own terminal uses them. They are not offered over MCP: no agent tool for mail exists
 yet, so today the key is only recorded and reported (`rail doctor`, `rail_status`,
 `rail_accounts_list`).
+
+## Split inboxes
+
+Split inboxes send the content of your email to TypeSafe, a third-party service,
+for classification by Jev. This is off unless you turn it on for an account.
+TypeSafe can receive up to 24 messages per conversation, including your own sent
+replies, with From, To and Cc addresses (including other people's), subjects,
+snippets and up to 2,048 bytes of plain text per message. It also receives your
+split questions and may receive an extra question about the mail. Attachments,
+HTML, raw headers and the Bcc field are excluded.
+[Fields, retention and deletion](security.md#jev-split-inboxes)
+
+Choose **Enable split inboxes** in the palette to review the accounts and
+authorize these requests. With sorting disabled, **Jev setup settings** lets
+you edit saved accounts and the daily limit offline. Enabling sorting again
+requires fresh approval for the accounts you select. The daemon keeps that
+approval separately from `config.toml`. Adding an address to this file cannot
+grant permission to send that account's mail.
+
+| Under `[split_inboxes]` | Meaning |
+|---|---|
+| `enabled` | Off by default. Enabling hosted sorting requires the in-app consent step. |
+| `accounts` | Accounts selected for sorting. The initial list is empty. |
+| `daily_request_limit` | Classification attempts per UTC day, including retries. The default is 100. Use 1–10,000 for a cap, or 0 (`Unlimited` in setup). TypeSafe bills usage separately. |
+| `setup` | Rail records the setup format and the credential reference (`setup_version`, `credential_backend`, `credential_ref`). The daemon stores each account's consent in the local database. The API key itself is kept in the OS keyring, a 0600 file or the configured 1Password vault. |
+| `splits` | Definitions created with **Manage split inboxes**. Each has `id`, `name`, `question`, `filter`, `enabled`, `hide_empty` and `remove_from_unsorted`. An empty question with an exact filter is evaluated locally. A model match stays visible in Unsorted by default. |
+
+Rail chooses the Jev model and score thresholds. The hosted clients ignore
+environment proxy settings. See [using split inboxes](reading.md#split-inboxes)
+for the status, disable and cleanup controls.
 
 ## Tokens in 1Password
 

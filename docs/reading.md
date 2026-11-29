@@ -6,6 +6,7 @@ links and attachments, filtering and saved searches, the command palette, and th
 - [Opening the mail screen](#opening-the-mail-screen)
 - [The thread list](#the-thread-list)
 - [The sidebar](#the-sidebar)
+- [Split inboxes and hosted classification](#split-inboxes)
 - [The header](#the-header)
 - [The status bar](#the-status-bar)
 - [The reader](#the-reader)
@@ -115,6 +116,170 @@ The system folders are:
 
 Every other folder or label (up to 500 per account) is under `More folders (N)`, as a tree of its
 `/`-separated path (`Inbox/Infrastructure/Linode`), with Gmail's categories under `Categories`.
+
+### Split inboxes
+
+Split inboxes send the content of your email to TypeSafe, a third-party service,
+for classification by Jev. This is off unless you turn it on for an account.
+Up to 24 messages per conversation can leave the device, including your own
+sent replies. Jev receives subjects, snippets, up to 2,048 bytes of plain text
+per message, From, To and Cc addresses (including other people's), your split
+questions and, when applicable, an extra question about the mail. Rail excludes
+attachments, HTML, raw headers and the Bcc field. Consider whether you can send
+other people's messages to this service, especially for a work account.
+[Data, retention and deletion](security.md#jev-split-inboxes)
+
+For example, create a split with the question “Does this conversation ask me to
+pay an invoice?” Open the command palette with `:` or `F2` and choose **Enable
+split inboxes**. Every account starts unchecked. Select the accounts, review
+what will be sent to TypeSafe, then choose **I agree for selected accounts**.
+Choose where to store the API key. **Verify connection** checks the key with
+TypeSafe. At the review step, set the request limit and choose **Enable split
+inboxes** to start sorting. Keep the default of
+100 requests per UTC day, enter a different limit, or type `Unlimited` to
+allow sorting to continue without a daily cap.
+
+When the sidebar says **Jev unavailable**, open **Manage split inboxes** to see
+when Rail will retry. To check recovery, Rail sends one queued conversation
+from an approved account to TypeSafe for classification. You can keep reading,
+create a split or make local corrections in **Teach me** while Rail waits.
+
+Highlight a conversation or open a particular message. Press `:` or `F2` and
+choose **New split inbox**. Rail offers exact rules from available message
+details, including the sender, sender domain, recipient, subject and applied
+provider labels. Choose one, enter a name and save. A rule such as “sender is
+receipts@example.org” sorts locally, including when the daily Jev limit is
+exhausted. To specify a question about meaning, choose **From scratch** and
+enter the name and question. When no message details are available, you can
+still create a split from scratch.
+
+Open a custom view or **Unsorted** in the sidebar, or open the palette, type
+the split name and choose its **Split:** entry. The header names the open view.
+The number beside each split in the sidebar
+counts distinct conversations, including read ones. Unsorted disappears from split navigation
+when its total reaches zero and returns when it has a conversation again. A conversation can match
+several views. Automatic matches stay in Unsorted by default. Each split can
+opt into removing matches. If only some message text is cached, a match can still
+appear in a custom view while the conversation stays in Unsorted. Open the ordinary Inbox
+to see the underlying provider inbox, including conversations you have routed.
+
+Open **Manage split inboxes** for sorting progress and failed evaluations.
+You can save an edit while counts are updating. If another window edits the
+same split, Rail keeps what you typed, shows the updated fields, and returns
+focus to the editor. Review the fields and choose **Save** again.
+When sorting is ready, the queue is empty and there are no failures, the
+manager tells you how many enabled splits have matches. It shows **Updating
+split counts** until their counts arrive. A conversation in both VIP and
+Important appears in each split's count. During a pause, the manager shows the
+reason and any waiting or failed conversations from its latest refresh.
+While counts are loading, the sidebar shows `...`. If you reach a daily request
+limit, the manager shows how many requests you used and when Jev can resume.
+If Jev requests a temporary pause, the manager shows its retry time when available.
+After three unsuccessful attempts on the same input and questions, the manager
+counts that evaluation as failed. Select the conversation and choose **Retry
+split evaluation** to try again, or use **Teach me** to file it locally.
+
+To correct a result, highlight the conversation and choose **Teach me** from
+the palette. Searching for **Why is this here?** also finds **Teach me**.
+While Rail indexes the Inbox, Teach me checks the highlighted conversation
+directly. You can correct it as soon as its choices appear, even while the
+sidebar totals are pending. On first setup, a conversation may still need a
+local identity. Once it has one, select it again and reopen Teach me.
+You can press `Esc` at any point.
+Use `↑` or `↓` to select a split and read its explanation. Press `i` to include
+the conversation in that split or `e` to exclude it. Each answer applies to
+this conversation in the selected split. Press `u` to undo the correction
+while Teach me is open. `Esc` returns to mail, where the usual Undo command
+(`z` by default) also works.
+
+To teach Rail how to file similar mail, select the split and press `t` for **Teach
+similar mail**. Check the account and split. If Rail shows **Local suggestion:
+Include** or **Local suggestion: Exclude**, press `Enter` to accept the displayed
+action or `r` to choose the opposite. Both actions file this conversation and
+save your feedback for that account and split. You can also press `i` for
+**Teach Include** or `e` for **Teach Exclude**.
+
+To teach a group, mark 2–32 conversations in the list with `Space` (default
+keymap). Open **Teach me** from the command palette and choose a split. Scroll
+through the preview to review each marked conversation, including marks made
+on other pages. Press `i` to include every reviewed conversation or `e` to
+exclude them. Rail compares your choice with each displayed suggestion. A row
+with usable text and no displayed suggestion supplies an example without a
+reward. A row marked **File only** changes the filing. Practice suggestions
+count as feedback when you opt in with `p` and review them.
+
+One Undo restores the group’s previous filings and examples. If a conversation
+or suggestion changes before you confirm, Rail asks for a fresh review of the
+group. Learning runs locally in the background, separately for each account
+and split. During a longer fit, **Training locally** appears in the footer.
+You can keep reading and filing mail while it is visible.
+
+When the screen says **No local suggestion**, choose Include or Exclude
+explicitly. This works for pending decisions and conversations already filed by
+a rule. To file only this conversation, press `Esc` once and use `i` or `e` on
+the main Teach me screen. If the suggestion changes while the confirmation is
+open, press `Esc`, select the split and press `t` to review the new choice.
+
+When a new account and split have usable text but no filing to learn from yet,
+Rail can offer **Try a practice suggestion**. Press `p` to see the trial action.
+Press `Enter` to accept the displayed trial, `r` to file the opposite way, or
+`Esc` to leave. Opening a trial leaves the conversation untouched. A learned
+suggestion shows the local model version. A suggestion based on the current
+filing says so on screen.
+
+**Feedback saved. Local learning queued.** confirms that Rail recorded the
+feedback. You can keep reading while the learner updates on your computer's
+CPU. A message with insufficient usable text can still be filed individually.
+
+For example, teach an outage alert to **Alerts**. Rail checks other conversations
+already in that account's Inbox in the background and checks new arrivals as they
+come in. A later alert with a changed incident number can match. A newsletter
+from the same address needs its own evidence. When the match is weak or examples
+disagree, the usual split rules and Jev answer decide. Open **Teach me** on the
+second conversation to see what actually filed it.
+
+To withdraw an example later, open **Teach me** on the conversation you used,
+select its split, press `t`, then `f`. Forgetting an example preserves the
+individual filing. Stored examples are local to this profile. Each account and
+split has its own choices.
+
+When Jev makes a filing, **Teach me** shows which version of the question Rail
+sent. **Question v3** is used for new evaluations. An
+older filing can still show **Question v1**. Upgrading leaves that filing in
+place, and your explicit choice always takes precedence.
+
+| In the command palette | What it does |
+|---|---|
+| **Move to split** | Routes the conversation. Review the displayed address or exact domain before choosing a broader rule. |
+| **Remove from this split** | Excludes the conversation at the chosen scope. |
+| **Reset conversation split choices** | Clears this conversation's overrides. Sender and domain rules still apply. |
+| **Retry split evaluation** | Retries eligible classification work after a failure. |
+
+Before applying a sender or domain rule, review the affected conversation count.
+If Rail refreshes the list, wait for **Move** or **Remove** to become available.
+A delayed notification for a routing revision you already previewed keeps
+the count. Changes to routing or sorting status can require a fresh **Preview**
+before you confirm.
+
+Conversation rules take precedence over sender rules, followed by exact-domain
+rules, then automatic matching. These choices affect Rail's views. Your
+provider folders and labels keep their existing membership. Use **Undo the
+last action** (`z` by default) immediately after a manual routing change to
+restore the previous choice.
+
+Use **Manage split inboxes** or `rail daemon status` to see which accounts
+have hosted sorting active. Choose **Disable split inboxes** to stop sending
+mail to TypeSafe. In the cleanup dialog, press `Esc` to keep the key and data.
+To delete either item, press `k` to select the saved Jev key, `d` to select
+local split data for all accounts, or both. Press `y` to confirm. Local split
+data includes rules, predictions and learned examples. Deletion leaves your
+mail in place. TypeSafe handles any mail it already received.
+
+You can reopen the dialog from **Delete saved split data or Jev key** while
+sorting is off. **Jev setup settings** lets you change the saved accounts
+and request limit offline. Enabling hosted sorting again requires fresh
+approval for the accounts you select. You can reuse a saved key.
+[Configuration](configuration.md#split-inboxes) and [data sent to Jev](security.md#jev-split-inboxes)
 
 ### Opening and folding
 
