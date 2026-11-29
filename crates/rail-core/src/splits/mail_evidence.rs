@@ -17,3 +17,25 @@ pub enum MailEvidence {
     #[default]
     Unknown = 0,
 }
+
+impl MailEvidence {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::ActiveIncident,
+        Self::Drill,
+        Self::Recovery,
+        Self::Promotion,
+        Self::Publication,
+        Self::Transactional,
+        Self::Personal,
+        Self::Unknown,
+    ];
+
+    /// Stable ID shared by the SQLite cache and the compact local feature encoding.
+    pub(crate) const fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub(crate) fn from_code(code: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|value| value.code() == code)
+    }
+}
