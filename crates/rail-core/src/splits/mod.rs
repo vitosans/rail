@@ -5,6 +5,7 @@ pub mod jev;
 mod mail_evidence;
 mod model;
 mod normalize;
+pub mod personalization;
 mod resolve;
 
 pub use input::{canonical_input, definition_hash, question_hash};
