@@ -37,6 +37,11 @@ pub struct DaemonContext {
     graph_url: Option<String>,
     /// One sync engine per configured account, their writer and status board.
     pub(crate) sync: SyncManager,
+    /// One split scheduler and connection-owned setup sessions for this daemon.
+    pub(crate) splits: Arc<super::splits_runtime::SplitRuntime>,
+    pub(crate) split_sessions: Arc<super::handlers::splits_setup::Sessions>,
+    #[cfg(any(test, all(debug_assertions, feature = "test-gates")))]
+    pub(crate) split_verifier: Option<Arc<dyn super::splits_verifier::SplitCredentialVerifier>>,
     /// 1Password item ids, kept for the daemon's lifetime.
     pub(crate) op_ids: ItemIdCache,
     /// Held by every handler that writes config.toml or moves tokens, so two front ends can
@@ -110,7 +115,45 @@ impl SaveGate {
     }
 }
 
+#[cfg(all(debug_assertions, feature = "test-gates"))]
+fn split_fixture_base() -> Result<Option<String>, OpError> {
+    std::env::var_os("RAIL_TEST_JEV_URL")
+        .map(|base| {
+            base.into_string()
+                .map_err(|_| OpError::invalid_input("invalid split fixture endpoint"))
+        })
+        .transpose()
+}
+
+fn split_evaluator() -> Result<Arc<dyn crate::splits::service::SplitEvaluator>, OpError> {
+    use crate::splits::jev::ReqwestTransport;
+
+    let invalid = || OpError::internal("split evaluator could not be initialized");
+    #[cfg(all(debug_assertions, feature = "test-gates"))]
+    if let Some(base) = split_fixture_base()? {
+        let transport = ReqwestTransport::for_loopback_fixture(&base).map_err(|_| invalid())?;
+        return Ok(Arc::new(crate::splits::jev::JevClient::new(transport)));
+    }
+    let transport = ReqwestTransport::new().map_err(|_| invalid())?;
+    Ok(Arc::new(crate::splits::jev::JevClient::new(transport)))
+}
+
 impl DaemonContext {
+    pub(crate) fn split_verifier(
+        &self,
+    ) -> Result<Arc<dyn super::splits_verifier::SplitCredentialVerifier>, OpError> {
+        use super::splits_verifier::ModelsVerifier;
+        #[cfg(any(test, all(debug_assertions, feature = "test-gates")))]
+        if let Some(verifier) = &self.split_verifier {
+            return Ok(verifier.clone());
+        }
+        #[cfg(all(debug_assertions, feature = "test-gates"))]
+        if let Some(base) = split_fixture_base()? {
+            return Ok(Arc::new(ModelsVerifier::for_loopback_fixture(&base)?));
+        }
+        Ok(Arc::new(ModelsVerifier::new()?))
+    }
+
     pub fn new(paths: Paths, opener: Opener) -> Result<Self, OpError> {
         Ok(Self {
             paths,
@@ -124,6 +167,13 @@ impl DaemonContext {
             #[cfg(debug_assertions)]
             graph_url: None,
             sync: SyncManager::new(Arc::new(crate::sync::providers::provider_for)),
+            splits: Arc::new(super::splits_runtime::SplitRuntime::new(
+                Arc::new(split_evaluator),
+                Arc::new(crate::splits::service::SystemClock),
+            )),
+            split_sessions: Arc::default(),
+            #[cfg(any(test, all(debug_assertions, feature = "test-gates")))]
+            split_verifier: None,
             op_ids: ItemIdCache::default(),
             config_lock: Mutex::new(()),
             pending: PendingTable::default(),
@@ -133,6 +183,22 @@ impl DaemonContext {
             #[cfg(any(test, feature = "test-gates"))]
             begin_gate: Arc::new(BeginGate::default()),
         })
+    }
+
+    /// Replace only split evaluation, time and credential verification in synthetic tests.
+    #[cfg(any(test, all(debug_assertions, feature = "test-gates")))]
+    pub fn with_split_dependencies(
+        mut self,
+        evaluator: Arc<dyn crate::splits::service::SplitEvaluator>,
+        clock: Arc<dyn crate::splits::service::ServiceClock>,
+        verifier: Arc<dyn super::splits_verifier::SplitCredentialVerifier>,
+    ) -> Self {
+        self.splits = Arc::new(super::splits_runtime::SplitRuntime::new(
+            Arc::new(move || Ok(evaluator.clone())),
+            clock,
+        ));
+        self.split_verifier = Some(verifier);
+        self
     }
 
     /// Shorten how long a failed inline-picture body refresh is shared before a retry.
@@ -244,16 +310,33 @@ impl DaemonContext {
         work: impl FnOnce(&DaemonContext) -> Result<T, OpError> + Send + 'static,
     ) -> Result<T, OpError> {
         let ctx = self.clone();
-        self.blocking(move || {
-            let _guard = ctx
-                .config_lock
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            // The file lock shuts out TUIs editing `config.toml` too.
-            let _file = lock_config(&ctx.paths.config_file())
-                .map_err(|e| OpError::io(ErrorCode::Config, "locking the config file", &e))?;
-            work(&ctx)
+        // Own the continuation independently of the requesting connection. Once the
+        // blocking file write starts, its gate must stay closed until it finishes.
+        tokio::spawn(async move {
+            ctx.splits.close_gate().await?;
+            let editing = ctx.splits.editing.lock().await;
+            ctx.splits.close_gate().await?;
+            let writing = ctx.clone();
+            let result = ctx
+                .blocking(move || {
+                    let _guard = writing
+                        .config_lock
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let _file = lock_config(&writing.paths.config_file()).map_err(|e| {
+                        OpError::io(ErrorCode::Config, "locking the config file", &e)
+                    })?;
+                    work(&writing)
+                })
+                .await;
+            drop(editing);
+            // A committed file remains committed when applying it must be retried.
+            if let Err(error) = ctx.splits.reconcile(&ctx).await {
+                ctx.splits.report_reconcile_error(&error);
+            }
+            result
         })
         .await
+        .map_err(|_| OpError::internal("configuration write task stopped"))?
     }
 }

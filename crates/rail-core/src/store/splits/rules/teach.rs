@@ -223,7 +223,6 @@ pub(in crate::store::splits) fn teach_apply(
     apply_selected(tx, request, now, None)
 }
 
-#[cfg(test)]
 pub(crate) fn prepare_feedback(
     conn: &Connection,
     request: &SplitTeachFeedbackRequest,

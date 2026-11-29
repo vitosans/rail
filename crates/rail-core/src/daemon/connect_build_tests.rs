@@ -41,7 +41,7 @@ fn hello(paths: &Paths, build: Option<u64>, version: &str) -> Value {
 
 /// Listen on the socket and answer until `daemon.stop`, which removes the socket. Anything
 /// but the hello and the stop is an unknown method.
-async fn fake_daemon(paths: Paths, build: Option<u64>, version: String) {
+async fn fake_daemon(paths: Paths, handshake: Value) {
     create_private_dir(&paths.runtime_dir).unwrap();
     let socket = paths.socket_file();
     let listener = UnixListener::bind(&socket).unwrap();
@@ -51,11 +51,7 @@ async fn fake_daemon(paths: Paths, build: Option<u64>, version: String) {
             accepted = listener.accept() => accepted.unwrap(),
             () = stopped.notified() => break,
         };
-        let (stopped, socket, hello) = (
-            stopped.clone(),
-            socket.clone(),
-            hello(&paths, build, &version),
-        );
+        let (stopped, socket, hello) = (stopped.clone(), socket.clone(), handshake.clone());
         tokio::spawn(async move {
             let (read, mut write) = stream.into_split();
             let mut reader = BufReader::new(read);
@@ -88,7 +84,7 @@ fn connector(paths: &Paths) -> (Connector, Arc<AtomicUsize>) {
     let (count, fake) = (spawned.clone(), paths.clone());
     let spawn: SpawnFn = Arc::new(move || {
         count.fetch_add(1, Ordering::SeqCst);
-        tokio::spawn(fake_daemon(fake.clone(), Some(OURS), VERSION.to_string()));
+        tokio::spawn(fake_daemon(fake.clone(), hello(&fake, Some(OURS), VERSION)));
         Ok(())
     });
     (
@@ -104,7 +100,11 @@ async fn running(paths: &Paths, build: Option<u64>) {
 
 /// `running`, announcing `version` (another spelling of this one, say).
 async fn running_as(paths: &Paths, build: Option<u64>, version: &str) {
-    tokio::spawn(fake_daemon(paths.clone(), build, version.to_string()));
+    running_with_hello(paths, hello(paths, build, version)).await;
+}
+
+async fn running_with_hello(paths: &Paths, handshake: Value) {
+    tokio::spawn(fake_daemon(paths.clone(), handshake));
     for _ in 0..100 {
         if paths.socket_file().exists() {
             return;
@@ -112,6 +112,20 @@ async fn running_as(paths: &Paths, build: Option<u64>, version: &str) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("the fake daemon never listened");
+}
+
+#[tokio::test]
+async fn the_split_preview_daemon_is_replaced_even_with_the_same_version_and_build() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let mut preview = hello(&paths, Some(OURS), VERSION);
+    preview["protocol"] = json!(1);
+    running_with_hello(&paths, preview).await;
+
+    let (connector, spawned) = connector(&paths);
+    let client = connector.connect().await.unwrap();
+    assert_eq!(client.daemon().protocol, PROTOCOL_VERSION);
+    assert_eq!(spawned.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

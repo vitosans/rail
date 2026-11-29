@@ -10,9 +10,9 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 use crate::error::ErrorClass;
 use crate::ops::{ErrorCode, OpError};
 
-/// Bumped whenever a message changes shape. A client and daemon with different versions
-/// never talk past the hello.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// Version 2 includes the Teach feedback operations and the Question v3 evaluator.
+/// The connector replaces a v1 daemon even when the package version and build timestamp match.
+pub const PROTOCOL_VERSION: u32 = 2;
 /// The largest message, excluding its newline.
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const JSONRPC_VERSION: &str = "2.0";

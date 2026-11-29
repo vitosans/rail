@@ -11,6 +11,8 @@ mod pending;
 mod registry;
 mod remote_fetch;
 pub mod server;
+mod splits_runtime;
+mod splits_verifier;
 mod version;
 pub mod wire;
 
@@ -60,6 +62,10 @@ mod remote_image_tests;
 mod saved_tests;
 #[cfg(test)]
 mod snooze_tests;
+#[cfg(all(test, debug_assertions, feature = "test-gates"))]
+mod split_endpoint_tests;
+#[cfg(test)]
+mod splits_tests;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
@@ -75,4 +81,6 @@ pub use context::{BeginGate, SaveGate};
 pub use context::{DaemonContext, Opener};
 pub use remote_fetch::{Ipv6, RemoteFetch};
 pub use server::{IDLE_TIMEOUT, SAVE_GRACE, ServeConfig, Server, peer_allowed};
+#[cfg(any(test, feature = "test-gates"))]
+pub use splits_verifier::SplitCredentialVerifier;
 pub use wire::{MAX_FRAME_BYTES, PROTOCOL_VERSION};
