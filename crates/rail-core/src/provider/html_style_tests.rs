@@ -101,6 +101,23 @@ fn stray_end_tags_do_not_unbalance_the_styles() {
     );
 }
 
+/// The rich reader draws these runs: a spacer of `&zwnj;` between spaces (marketing mail's
+/// padding over a hero picture) leaves neither the references nor a row of spaces.
+#[test]
+fn a_spacer_of_invisible_references_leaves_no_run() {
+    let spacer = "&zwnj; ".repeat(200);
+    let html = format!("<p>Offer</p><div>{spacer}</div><p><b>Apply</b></p>");
+    assert_eq!(
+        runs(&html),
+        vec![plain("Offer\n\n"), styled("Apply", STRONG)]
+    );
+    // Between two styles, the space it stood beside stays plain, as it would without it.
+    assert_eq!(
+        runs("<b>a</b>&zwnj; <i>b</i>"),
+        vec![styled("a", STRONG), plain(" "), styled("b", EMPHASIS)]
+    );
+}
+
 #[test]
 fn the_text_is_the_body_text_rail_stores_with_controls_removed() {
     let html = "<p>a<b>b&#x202e;c</b></p><ul><li>one<li><i>two</i></ul>\

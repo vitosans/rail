@@ -366,7 +366,9 @@ HTML mail is shown as Rail's own rendering of it, the same text Rail stores and 
 - its bold and headings bold, its italics italic, its quotes dimmed and its links underlined
   (`rich_html = false` under `[general]` or `:rich-html` shows that text without the styles);
 - with its pictures, at the size it asks for;
-- with each link as a numbered marker such as `[1]`.
+- with each link as a numbered marker such as `[1]`;
+- without the references to invisible characters some mail repeats as padding (`&zwnj;`,
+  `&shy;` and other format characters), which take no room.
 
 Pictures in HTML mail:
 

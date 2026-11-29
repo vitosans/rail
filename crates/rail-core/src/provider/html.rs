@@ -16,8 +16,10 @@
 //! - comments are dropped, and so is the content of `script`, `style`, `head`, `title`,
 //!   `template` and `noscript`; `head` ends, as in a browser, at the first text or start tag
 //!   that cannot stand in it, so a missing `</head>` never hides the body;
-//! - character references are decoded: numeric ones (never to a control character other than
-//!   a line break or tab) and a small table of common names; anything else stays as written.
+//! - character references are decoded (`reference`): numeric ones and a table of names;
+//!   anything else stays as written. A reference to a format character (`&zwnj;`, `&shy;`, a
+//!   direction mark) writes nothing, since stored text keeps none, so padding made of hundreds
+//!   of them collapses with the white space around it; in an address it is percent-encoded.
 //!
 //! The text is never longer than the HTML: the shortest anchor Rail numbers, `<a href=http:>`,
 //! is 14 bytes and its marker at most `[200]`, 5 bytes.
@@ -30,19 +32,18 @@
 //! it; the text does not change.
 
 mod image;
+mod reference;
 mod styled;
 
 pub use image::{Image, MAX_ALT_CHARS, MAX_IMAGES};
 pub use styled::{Run, Style, Styled, html_styled};
 
-use crate::provider::links::{MAX_LINK_BYTES, Numbering, Rendered};
+use crate::config::is_format_char;
+use crate::provider::links::{Numbering, Rendered};
+use reference::{decode_reference, decode_value, encode_invisible};
 
 /// Bytes one tag (or `<!...>` declaration) may span before Rail treats it as closed.
 pub(crate) const MAX_TAG_BYTES: usize = 4096;
-/// The longest character reference name Rail looks up.
-const MAX_ENTITY_NAME: usize = 32;
-/// Digits of a numeric character reference (more cannot be a code point).
-const MAX_DIGITS: usize = 8;
 /// Tag name bytes compared; longer names match nothing.
 const NAME_BYTES: usize = 10;
 /// Consecutive line breaks kept.
@@ -99,76 +100,6 @@ enum HeadStep {
     /// `head` has ended; normal text resumes here.
     Leave(usize),
 }
-
-/// The character references Rail decodes by name.
-const ENTITIES: &[(&[u8], char)] = &[
-    (b"amp", '&'),
-    (b"lt", '<'),
-    (b"gt", '>'),
-    (b"quot", '"'),
-    (b"apos", '\''),
-    (b"nbsp", '\u{a0}'),
-    (b"copy", '©'),
-    (b"reg", '®'),
-    (b"trade", '™'),
-    (b"hellip", '…'),
-    (b"mdash", '—'),
-    (b"ndash", '–'),
-    (b"lsquo", '‘'),
-    (b"rsquo", '’'),
-    (b"sbquo", '‚'),
-    (b"ldquo", '“'),
-    (b"rdquo", '”'),
-    (b"bdquo", '„'),
-    (b"laquo", '«'),
-    (b"raquo", '»'),
-    (b"bull", '•'),
-    (b"middot", '·'),
-    (b"deg", '°'),
-    (b"euro", '€'),
-    (b"pound", '£'),
-    (b"yen", '¥'),
-    (b"cent", '¢'),
-    (b"sect", '§'),
-    (b"para", '¶'),
-    (b"times", '×'),
-    (b"divide", '÷'),
-    (b"plusmn", '±'),
-    (b"frac12", '½'),
-    (b"iexcl", '¡'),
-    (b"iquest", '¿'),
-    (b"aacute", 'á'),
-    (b"agrave", 'à'),
-    (b"acirc", 'â'),
-    (b"auml", 'ä'),
-    (b"aring", 'å'),
-    (b"ccedil", 'ç'),
-    (b"eacute", 'é'),
-    (b"egrave", 'è'),
-    (b"ecirc", 'ê'),
-    (b"euml", 'ë'),
-    (b"iacute", 'í'),
-    (b"icirc", 'î'),
-    (b"iuml", 'ï'),
-    (b"ntilde", 'ñ'),
-    (b"oacute", 'ó'),
-    (b"ocirc", 'ô'),
-    (b"ouml", 'ö'),
-    (b"oslash", 'ø'),
-    (b"uacute", 'ú'),
-    (b"ucirc", 'û'),
-    (b"uuml", 'ü'),
-    (b"szlig", 'ß'),
-    (b"Aacute", 'Á'),
-    (b"Agrave", 'À'),
-    (b"Auml", 'Ä'),
-    (b"Ccedil", 'Ç'),
-    (b"Eacute", 'É'),
-    (b"Egrave", 'È'),
-    (b"Ntilde", 'Ñ'),
-    (b"Ouml", 'Ö'),
-    (b"Uuml", 'Ü'),
-];
 
 /// What one scan wrote: the text, its links, and, for a styled scan, where each run starts and
 /// where each image stood in the text.
@@ -411,6 +342,7 @@ impl Scanner<'_> {
         let attributes = &self.bytes[from.min(end)..end];
         self.open = attribute(attributes, b"href")
             .and_then(decode_value)
+            .map(encode_invisible)
             .and_then(|address| self.links.number(&address));
     }
 
@@ -593,18 +525,17 @@ impl Scanner<'_> {
                 .is_none_or(|&b| ends_name(b))
     }
 
-    /// A character reference at `at`, decoded; a plain `&` when it is not one Rail decodes.
+    /// A character reference at `at`, decoded; a plain `&` when it is not one Rail decodes. A
+    /// format character writes nothing and leaves pending white space pending.
     fn reference(&mut self, at: usize) -> usize {
-        match decode_reference(self.bytes, at) {
-            Some((c, end)) => {
-                self.push_char(c);
-                end
-            }
-            None => {
-                self.visible(at, at + 1);
-                at + 1
-            }
+        let Some((c, end)) = decode_reference(self.bytes, at) else {
+            self.visible(at, at + 1);
+            return at + 1;
+        };
+        if !is_format_char(c) {
+            self.push_char(c);
         }
+        end
     }
 }
 
@@ -668,69 +599,6 @@ fn attribute_value(attributes: &[u8], at: usize) -> (&[u8], usize) {
             (&attributes[start..end], end)
         }
     }
-}
-
-/// An attribute value with its character references decoded and white space trimmed. A value
-/// over twice `MAX_LINK_BYTES` is no address Rail keeps, so it is not decoded at all.
-fn decode_value(value: &[u8]) -> Option<String> {
-    if value.len() > 2 * MAX_LINK_BYTES {
-        return None;
-    }
-    let mut out = Vec::with_capacity(value.len());
-    let mut at = 0;
-    while at < value.len() {
-        if value[at] == b'&'
-            && let Some((c, end)) = decode_reference(value, at)
-        {
-            let mut buf = [0u8; 4];
-            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
-            at = end;
-            continue;
-        }
-        out.push(value[at]);
-        at += 1;
-    }
-    Some(String::from_utf8_lossy(&out).trim().to_string())
-}
-
-/// The character and the end of the reference starting with `&` at `at`.
-fn decode_reference(bytes: &[u8], at: usize) -> Option<(char, usize)> {
-    if bytes.get(at + 1) == Some(&b'#') {
-        return decode_numeric(bytes, at + 2);
-    }
-    let start = at + 1;
-    let len = bytes[start..]
-        .iter()
-        .take(MAX_ENTITY_NAME + 1)
-        .take_while(|b| b.is_ascii_alphanumeric())
-        .count();
-    if len == 0 || len > MAX_ENTITY_NAME || bytes.get(start + len) != Some(&b';') {
-        return None;
-    }
-    let name = &bytes[start..start + len];
-    let (_, c) = ENTITIES.iter().find(|(n, _)| *n == name)?;
-    Some((*c, start + len + 1))
-}
-
-/// `&#N;` or `&#xH;` (the `;` optional), starting just past `#`.
-fn decode_numeric(bytes: &[u8], at: usize) -> Option<(char, usize)> {
-    let hex = matches!(bytes.get(at), Some(b'x' | b'X'));
-    let start = at + usize::from(hex);
-    let radix = if hex { 16 } else { 10 };
-    let len = bytes[start.min(bytes.len())..]
-        .iter()
-        .take(MAX_DIGITS + 1)
-        .take_while(|b| char::from(**b).is_digit(radix))
-        .count();
-    if len == 0 || len > MAX_DIGITS {
-        return None;
-    }
-    let digits = std::str::from_utf8(&bytes[start..start + len]).ok()?;
-    let code = u32::from_str_radix(digits, radix).ok()?;
-    let allowed = code == 0x09 || code == 0x0a || (code >= 0x20 && !(0x7f..=0x9f).contains(&code));
-    let c = char::from_u32(code).filter(|_| allowed)?;
-    let end = start + len;
-    Some((c, end + usize::from(bytes.get(end) == Some(&b';'))))
 }
 
 /// The first `needle` at or after `from`.
