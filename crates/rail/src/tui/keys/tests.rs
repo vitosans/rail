@@ -521,3 +521,31 @@ fn the_old_headers_key_h_clashes_with_snooze_in_the_reader() {
     let moved = configured("[keys]\n\"reader.headers\" = \"h\"\n\"list.snooze\" = \"z\"\n");
     assert!(moved.is_ok(), "moving snooze frees h");
 }
+
+/// `Ctrl-d` and `Ctrl-u` page in the reader and the composer by default, as they do in the
+/// list and the sidebar.
+#[test]
+fn ctrl_d_and_ctrl_u_page_in_the_reader_and_the_composer() {
+    let map = Keymap::defaults();
+    let ctrl = |c| with(KeyCode::Char(c), KeyModifiers::CONTROL);
+    for (view, down, up) in [
+        (View::Reader, Action::ReaderPageDown, Action::ReaderPageUp),
+        (
+            View::Compose,
+            Action::ComposePageDown,
+            Action::ComposePageUp,
+        ),
+    ] {
+        let views = [view, View::Global];
+        assert_eq!(
+            resolve(&map, &views, &[ctrl('d')]),
+            [Resolved::Action(down)],
+            "{view:?}"
+        );
+        assert_eq!(
+            resolve(&map, &views, &[ctrl('u')]),
+            [Resolved::Action(up)],
+            "{view:?}"
+        );
+    }
+}
