@@ -98,13 +98,11 @@ fn private_conversation(text: &str) -> RawConversation {
 fn private_claim(text: &str, canonical: &CanonicalInput) -> ClaimedEvaluation {
     let request = EvaluationRequest {
         collect_mail_evidence: false,
-        model: "jev-1.14.0".into(),
         state: canonical.state.clone(),
         questions: BTreeMap::from([(
             "split_00000000000000000000000000000001".into(),
-            NoulQuestion {
-                kind: NoulQuestionKind::Noul,
-                instructions: NoulInstructions {
+            Question {
+                instructions: QuestionInstructions {
                     task: text.into(),
                     criterion: text.into(),
                     context_rule: text.into(),
@@ -118,7 +116,6 @@ fn private_claim(text: &str, canonical: &CanonicalInput) -> ClaimedEvaluation {
         generation: RuntimeGeneration(1),
         dirty_revision: 1,
         input_hash: canonical.hash.clone(),
-        model: "jev-1.14.0".into(),
         question_template_version: 1,
         question_hashes: BTreeMap::new(),
     };
@@ -189,13 +186,38 @@ fn split_snapshot_keeps_active_accounts_separate_from_consent() {
             },
         ],
         consented_accounts: vec![1],
-        model: "jev-1.14.0".into(),
         daily_request_limit: 100,
         setup: None,
         definitions: Vec::new(),
     };
     let value = serde_json::to_value(&snapshot).unwrap();
+    assert!(value.get("model").is_none());
     assert_eq!(value["active_accounts"].as_array().unwrap().len(), 2);
     assert_eq!(value["consented_accounts"], json!([1]));
     assert!(!format!("{snapshot:?}").contains("example.test"));
+}
+
+#[test]
+fn evaluation_contracts_use_neutral_questions_and_explicit_template_versions() {
+    let canonical = CanonicalInput {
+        hash: InputHash::from_bytes(b"input"),
+        state: json!({}),
+        completeness: InputCompleteness::Complete,
+    };
+    let claimed = private_claim("criterion", &canonical);
+    let mut request = serde_json::to_value(&claimed.request).unwrap();
+    let question = &request["questions"]["split_00000000000000000000000000000001"];
+    assert_eq!(question.as_object().unwrap().len(), 1);
+    assert_eq!(question["instructions"]["criterion"], "criterion");
+    assert!(request.get("model").is_none());
+    request["model"] = json!("unsupported");
+    assert!(serde_json::from_value::<EvaluationRequest>(request).is_err());
+    let mut lease = serde_json::to_value(&claimed.lease).unwrap();
+    assert!(lease.get("model").is_none());
+    assert_eq!(lease["question_template_version"], 1);
+    lease
+        .as_object_mut()
+        .unwrap()
+        .remove("question_template_version");
+    assert!(serde_json::from_value::<LeaseToken>(lease).is_err());
 }

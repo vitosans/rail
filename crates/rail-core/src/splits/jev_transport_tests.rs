@@ -3,6 +3,34 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 
+pub(crate) fn fixture_request() -> EvaluationRequest {
+    let mut payload: Value = serde_json::from_str(include_str!("fixtures/request.json")).unwrap();
+    payload.as_object_mut().unwrap().remove("model");
+    for question in payload["questions"].as_object_mut().unwrap().values_mut() {
+        question.as_object_mut().unwrap().remove("type");
+    }
+    serde_json::from_value(payload).unwrap()
+}
+
+#[test]
+fn adapter_attaches_provider_fields_and_preserves_the_canonical_request() {
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/request.json")).unwrap();
+    let request = fixture_request();
+    let domain = serde_json::to_value(&request).unwrap();
+    assert!(domain.get("model").is_none());
+    assert!(
+        domain["questions"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|q| q.get("type").is_none())
+    );
+    assert!(serde_json::from_value::<EvaluationRequest>(fixture.clone()).is_err());
+    let (bytes, asked) = request_bytes(&request).unwrap();
+    assert!(!asked);
+    assert_eq!(bytes, canonical_json(&fixture).unwrap());
+}
+
 #[test]
 fn split_j07_production_request_has_fixed_origin_and_sensitive_auth() {
     let transport = ReqwestTransport::new().unwrap();
@@ -57,18 +85,14 @@ async fn local_response(template: ResponseTemplate) -> (MockServer, reqwest::Res
 
 #[tokio::test]
 async fn split_j04_real_reqwest_body_accepts_exact_cap_and_rejects_compression() {
-    let mut bytes =
-        include_bytes!("../../../../docs/jev-split-inboxes/fixtures/response.json").to_vec();
+    let mut bytes = include_bytes!("fixtures/response.json").to_vec();
     bytes.resize(MAX_RESPONSE_BYTES, b' ');
     let (_server, response) =
         local_response(ResponseTemplate::new(200).set_body_bytes(bytes)).await;
     validate_encoding(&response).unwrap();
     let bytes = read_response(&mut ReqwestBody(response)).await.unwrap();
     assert_eq!(bytes.len(), MAX_RESPONSE_BYTES);
-    let request = serde_json::from_str(include_str!(
-        "../../../../docs/jev-split-inboxes/fixtures/request.json"
-    ))
-    .unwrap();
+    let request = fixture_request();
     assert_eq!(
         validate_response(&bytes, &request).unwrap().answers.len(),
         2
@@ -99,11 +123,7 @@ async fn split_j04_real_reqwest_body_rejects_oversized_content_length() {
 
 #[test]
 fn split_mail_evidence_packs_one_question_without_displacing_user_splits() {
-    use crate::splits::EvaluationRequest;
-    let mut request: EvaluationRequest = serde_json::from_str(include_str!(
-        "../../../../docs/jev-split-inboxes/fixtures/request.json"
-    ))
-    .unwrap();
+    let mut request = fixture_request();
     request.collect_mail_evidence = true;
     let (bytes, asked) = request_bytes(&request).unwrap();
     let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -132,10 +152,7 @@ fn split_mail_evidence_packs_one_question_without_displacing_user_splits() {
 
 #[test]
 fn split_mail_evidence_yields_to_the_exact_wire_byte_limit() {
-    let mut request: EvaluationRequest = serde_json::from_str(include_str!(
-        "../../../../docs/jev-split-inboxes/fixtures/request.json"
-    ))
-    .unwrap();
+    let mut request = fixture_request();
     let (base, _) = request_bytes(&request).unwrap();
     request
         .questions

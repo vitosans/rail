@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::auth::jev_key::JevApiKey;
 use crate::config::SecretsBackend;
 use crate::config::splits::{UNLIMITED_DAILY_REQUESTS, validate_request_limit};
+use crate::ops::Secret;
 use crate::ops::splits::*;
-use crate::splits::hosted_consent::PAYLOAD_VERSION;
 use crate::splits::{ConfigRevision, SetupSessionId};
 
 mod model;
@@ -293,9 +293,10 @@ impl SetupWizard {
     fn begun(&mut self, response: SplitSetupBeginResponse) -> Vec<SetupEffect> {
         self.session = Some(response.session_id);
         let settings = response.current_nonsecret_settings;
-        self.supported = settings.setup.as_ref().is_none_or(|record| {
-            record.setup_version == 1 && record.consent_version <= PAYLOAD_VERSION
-        });
+        self.supported = settings
+            .setup
+            .as_ref()
+            .is_none_or(|record| record.setup_version == 1);
         self.enabled = settings.enabled;
         if self.mode == SplitSetupMode::Initial && settings.setup.is_some() {
             self.mode = if settings.enabled {
@@ -394,7 +395,7 @@ impl SetupWizard {
         self.verified = false;
         let api_key = match value {
             Some(value) => match JevApiKey::new(value) {
-                Ok(key) => Some(key.expose().to_owned()),
+                Ok(key) => Some(Secret::new(key.expose())),
                 Err(_) => {
                     self.error = Some(SetupFailure::InvalidKey);
                     return Vec::new();
@@ -501,7 +502,6 @@ impl SetupWizard {
             session_id,
             accounts: self.draft.accounts.clone(),
             daily_request_limit: limit,
-            consent_version: PAYLOAD_VERSION,
             enable: self.enables_splits(),
             expected_revision: self.revision.clone(),
         }))

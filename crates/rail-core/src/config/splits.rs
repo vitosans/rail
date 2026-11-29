@@ -1,6 +1,6 @@
 //! Split inbox configuration and optimistic, comment-preserving edits.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -11,11 +11,9 @@ use super::{AccountConfig, Config, ConfigError};
 use crate::error::ErrorClass;
 use crate::ops::splits::SplitPauseReason;
 use crate::paths::{create_private_dir, replace_private_atomic};
-use crate::splits::hosted_consent::PAYLOAD_VERSION;
 use crate::splits::{ConfigRevision, SplitDefinition, SplitId, SplitSetupRecord, normalize_sender};
 
 pub const MAX_SPLITS: usize = 20;
-pub const DEFAULT_MODEL: &str = "jev-1.14.0";
 /// Explicitly disables the local daily cap. An omitted setting keeps the finite default.
 pub const UNLIMITED_DAILY_REQUESTS: u32 = 0;
 
@@ -25,9 +23,6 @@ pub const UNLIMITED_DAILY_REQUESTS: u32 = 0;
 pub struct SplitInboxes {
     pub enabled: bool,
     pub accounts: Vec<String>,
-    // Development builds persisted a model name. Current builds always use DEFAULT_MODEL.
-    #[serde(rename = "model")]
-    pub(crate) _legacy_model: serde::de::IgnoredAny,
     pub daily_request_limit: u32,
     pub setup: Option<SplitSetupRecord>,
     pub splits: Vec<SplitDefinition>,
@@ -38,12 +33,53 @@ impl Default for SplitInboxes {
         Self {
             enabled: false,
             accounts: Vec::new(),
-            _legacy_model: serde::de::IgnoredAny,
             daily_request_limit: 100,
             setup: None,
             splits: Vec::new(),
         }
     }
+}
+
+/// Serde errors can contain private values or arbitrary field names. Report only the
+/// path formed by indices and known configuration keys.
+pub(super) fn deserialize_settings<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SplitInboxes, D::Error> {
+    serde_path_to_error::deserialize(deserializer).map_err(|error| {
+        use serde_path_to_error::Segment;
+        let mut path = String::from("split_inboxes");
+        for segment in error.path() {
+            match segment {
+                Segment::Seq { index } => path.push_str(&format!("[{index}]")),
+                Segment::Map { key } if known_key(key) => {
+                    path.push('.');
+                    path.push_str(key);
+                }
+                _ => break,
+            }
+        }
+        serde::de::Error::custom(format!("invalid configuration at {path}"))
+    })
+}
+
+fn known_key(key: &str) -> bool {
+    matches!(
+        key,
+        "enabled"
+            | "accounts"
+            | "daily_request_limit"
+            | "setup"
+            | "splits"
+            | "setup_version"
+            | "credential_backend"
+            | "credential_ref"
+            | "id"
+            | "name"
+            | "question"
+            | "filter"
+            | "hide_empty"
+            | "remove_from_unsorted"
+    )
 }
 
 impl fmt::Debug for SplitInboxes {
@@ -85,10 +121,10 @@ impl SplitInboxes {
         Ok(())
     }
 
-    /// Permission to activate from configuration, not proof of key availability or auth.
-    pub fn activation(&self) -> Result<(), SplitPauseReason> {
+    /// Check the credential locator format and account selection. The daemon owns consent.
+    pub fn validate_setup_settings(&self) -> Result<(), SplitPauseReason> {
         let setup = self.setup.as_ref().ok_or(SplitPauseReason::SetupRequired)?;
-        if setup.setup_version != 1 || setup.consent_version != PAYLOAD_VERSION {
+        if setup.setup_version != 1 {
             return Err(SplitPauseReason::UnsupportedSetup);
         }
         if self.accounts.is_empty() {
@@ -127,14 +163,6 @@ pub fn validate_definition(definition: &SplitDefinition) -> Result<(), String> {
     {
         return Err("filter: exceeds the Rail filter limits".into());
     }
-    if !definition.lower.is_finite()
-        || !definition.upper.is_finite()
-        || definition.lower < 0.0
-        || definition.lower >= definition.upper
-        || definition.upper > 1.0
-    {
-        return Err("thresholds: expected finite 0 <= lower < upper <= 1".into());
-    }
     Ok(())
 }
 
@@ -149,15 +177,28 @@ pub fn valid_local_filter(expression: &str) -> bool {
         && filter.has_condition()
 }
 
+/// Return canonical addresses that identify exactly one configured mail account.
+pub(crate) fn selectable_accounts(configured: &[AccountConfig]) -> HashSet<String> {
+    let mut unique = HashMap::new();
+    for account in configured {
+        if let Ok(sender) = normalize_sender(&account.address) {
+            unique
+                .entry(sender.address)
+                .and_modify(|single| *single = false)
+                .or_insert(true);
+        }
+    }
+    unique
+        .into_iter()
+        .filter_map(|(address, single)| single.then_some(address))
+        .collect()
+}
+
 fn validate_accounts(accounts: &[String], configured: &[AccountConfig]) -> Result<(), String> {
-    let available: HashSet<_> = configured
-        .iter()
-        .filter_map(|account| {
-            normalize_sender(&account.address)
-                .ok()
-                .map(|sender| sender.address)
-        })
-        .collect();
+    if accounts.is_empty() {
+        return Ok(());
+    }
+    let available = selectable_accounts(configured);
     let mut seen = HashSet::new();
     for (index, address) in accounts.iter().enumerate() {
         let normalized = normalize_sender(address)
@@ -171,7 +212,22 @@ fn validate_accounts(accounts: &[String], configured: &[AccountConfig]) -> Resul
     Ok(())
 }
 
-/// Nonsecret settings supplied after the caller has completed explicit consent review.
+/// Remove an account from the split selection when its mail account is removed.
+pub(super) fn remove_account(doc: &mut DocumentMut, address: &str) {
+    let Ok(normalized) = normalize_sender(address) else {
+        return;
+    };
+    if let Some(accounts) = doc
+        .get_mut("split_inboxes")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|table| table.get_mut("accounts"))
+        .and_then(Item::as_array_mut)
+    {
+        accounts.retain(|value| value.as_str() != Some(normalized.address.as_str()));
+    }
+}
+
+/// Nonsecret settings for the selected accounts.
 #[derive(Clone)]
 pub struct SetupSettings {
     pub accounts: Vec<String>,
@@ -216,9 +272,13 @@ pub enum SplitConfigError {
     NotFound,
     #[error("{0}")]
     Invalid(String),
-    #[error("configuration has invalid TOML at line {line}, column {col}")]
-    Parse { line: usize, col: usize },
-    #[error("split setup cannot activate: {0:?}")]
+    #[error("{message} at line {line}, column {col}")]
+    Parse {
+        line: usize,
+        col: usize,
+        message: String,
+    },
+    #[error("split setup settings are incomplete or unsupported: {0:?}")]
     Activation(SplitPauseReason),
     #[error("split configuration I/O failed: {0}")]
     Io(#[from] std::io::Error),
@@ -235,7 +295,19 @@ impl SplitConfigError {
 
 fn checked(text: &str, path: &Path) -> Result<Config, SplitConfigError> {
     super::parse(text, path).map_err(|error| match error {
-        ConfigError::Parse { line, col, .. } => SplitConfigError::Parse { line, col },
+        ConfigError::Parse {
+            line, col, message, ..
+        } => SplitConfigError::Parse {
+            line,
+            col,
+            // Split deserialization already redacts its diagnostic. Other TOML errors
+            // can quote private data, and never belong in an edit response.
+            message: if message.starts_with("invalid configuration at split_inboxes") {
+                message
+            } else {
+                "configuration has invalid TOML".into()
+            },
+        },
         ConfigError::Invalid { message, .. } if message.starts_with("split_inboxes.") => {
             SplitConfigError::Invalid(message)
         }
@@ -259,7 +331,7 @@ pub fn edit(
         if *enabled {
             current
                 .split_inboxes
-                .activation()
+                .validate_setup_settings()
                 .map_err(SplitConfigError::Activation)?;
         }
         if current.split_inboxes.enabled == *enabled {
@@ -303,13 +375,7 @@ fn apply_edit(
             delete_data,
         } => {
             if *delete_data {
-                for field in [
-                    "enabled",
-                    "accounts",
-                    "daily_request_limit",
-                    "model",
-                    "splits",
-                ] {
+                for field in ["enabled", "accounts", "daily_request_limit", "splits"] {
                     table.remove(field);
                 }
             }
@@ -461,8 +527,6 @@ fn put_definition(
     ] {
         set_value(entry, key, Value::from(value));
     }
-    entry.remove("lower");
-    entry.remove("upper");
     Ok(())
 }
 
@@ -509,16 +573,11 @@ fn put_setup(
     record: &SplitSetupRecord,
     settings: &SetupSettings,
 ) -> Result<(), SplitConfigError> {
-    // Editing a disabled profile can preserve an older disclosure without renewing it.
-    let keep_previous_disclosure = !settings.enable
-        && !current.enabled
-        && record.consent_version < PAYLOAD_VERSION
-        && current.setup.as_ref() == Some(record);
     if record.setup_version != 1
-        || (record.consent_version != PAYLOAD_VERSION && !keep_previous_disclosure)
-        || current.setup.as_ref().is_some_and(|setup| {
-            setup.setup_version != 1 || setup.consent_version > PAYLOAD_VERSION
-        })
+        || current
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.setup_version != 1)
     {
         return Err(SplitConfigError::Activation(
             SplitPauseReason::UnsupportedSetup,
@@ -526,14 +585,13 @@ fn put_setup(
     }
     validate_request_limit(settings.daily_request_limit).map_err(SplitConfigError::Invalid)?;
     if settings.enable && settings.accounts.is_empty() {
-        return Err(invalid("enable requires account consent"));
+        return Err(invalid("enable requires a selected account"));
     }
     let mut accounts = Array::new();
     for address in &settings.accounts {
         accounts.push(address.as_str());
     }
     set_value(table, "accounts", Value::Array(accounts));
-    table.remove("model");
     set_value(
         table,
         "daily_request_limit",
@@ -556,11 +614,6 @@ fn put_setup_record(
         setup,
         "setup_version",
         Value::from(i64::from(record.setup_version)),
-    );
-    set_value(
-        setup,
-        "consent_version",
-        Value::from(i64::from(record.consent_version)),
     );
     set_value(
         setup,

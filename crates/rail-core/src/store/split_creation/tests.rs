@@ -154,9 +154,10 @@ fn context_captures_the_same_identity_as_the_reader_and_reuses_an_open_snapshot(
     crate::store::migrations::install_split_schema(&transaction).unwrap();
     transaction
         .execute_batch(
-            "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,model,daily_request_limit)
-             VALUES(1,'fixture','hash',1,1,'model',100);
-             INSERT INTO split_accounts(account_id) VALUES(1);
+            "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,daily_request_limit)
+             VALUES(1,'fixture','hash',1,1,100);
+             INSERT INTO split_accounts(account_id,consent_version,approved_at,payload_version)
+             VALUES(1,1,1700000000,1);
              INSERT INTO split_thread_state(thread_id,incarnation)
              VALUES (1,'a81bc81b-dead-4e5d-abff-90865d1e13b1');",
         )

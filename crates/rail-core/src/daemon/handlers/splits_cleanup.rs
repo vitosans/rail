@@ -34,8 +34,7 @@ pub(super) async fn cleanup(
                 return Err(config_error(config::splits::SplitConfigError::Conflict));
             }
             ctx.split_sessions.invalidate_consent();
-            hosted_consent::revoke(&ctx.paths)
-                .map_err(|e| OpError::io(ErrorCode::Config, "revoking hosted consent", &e))?;
+            crate::daemon::splits_runtime::revoke_locked(ctx)?;
             if let Some(writer) = writer {
                 writer.remove_split_storage_blocking()?;
             }

@@ -43,7 +43,6 @@ enabled=true
 accounts=['owner@example.test']
 [split_inboxes.setup]
 setup_version=1
-consent_version=1
 credential_backend='file'
 credential_ref='{credential}'
 [[split_inboxes.splits]]

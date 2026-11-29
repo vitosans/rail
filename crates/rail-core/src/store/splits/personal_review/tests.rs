@@ -65,6 +65,20 @@ fn jobs(db: &Connection) -> Vec<(i64, String, i64, i64)> {
 }
 
 #[test]
+fn changed_disclosure_blocks_mail_reads_for_queued_review() {
+    let (mut db, snapshot) = inbox_fixture();
+    let generation = runtime(&db).unwrap().generation;
+    teach_first_thread(&mut db, snapshot);
+    assert!(next_page(&db, generation).unwrap().is_some());
+    db.execute(
+        "UPDATE split_accounts SET consent_version=consent_version+1 WHERE account_id=1",
+        [],
+    )
+    .unwrap();
+    assert!(next_page(&db, generation).unwrap().is_none());
+}
+
+#[test]
 fn existing_inbox_is_revisited_after_teaching_and_stale_pages_cannot_revive_undo() {
     let (mut db, snapshot) = inbox_fixture();
     let split = snapshot.definitions[0].id;
@@ -97,7 +111,7 @@ fn existing_inbox_is_revisited_after_teaching_and_stale_pages_cannot_revive_undo
         view::resolve_thread(&db, 4, &[]).unwrap()[&split].source,
         ResolutionSource::Personal
     );
-    assert_eq!(before, jobs(&db), "review does not change Jev work");
+    assert_eq!(before, jobs(&db), "review preserves queued evaluations");
 
     write(&mut db, |tx| rules::teach_undo(tx, &undo, 2));
     write(&mut db, |tx| apply_page(tx, &old_page));

@@ -155,8 +155,10 @@ question versions, factual answers, sender/domain rules, manual filings and
 undo history. Teach me stores labeled examples as hashed word features and
 saves the fitted model. Treat these records as mail-derived data. After you
 approve an account, the daemon records its approval time, disclosure version and
-payload version in the optional split tables in Rail's local database. Changing
-the selected accounts in `config.toml` cannot grant consent. If the disclosure
+payload version in the optional split tables in Rail's local database. A private
+file, `split-hosted-consent.json` in Rail's data directory, ties that approval
+to the selected credential. The daemon checks both records before sending mail.
+Changing the selected accounts in `config.toml` cannot grant consent. If the disclosure
 or the data Rail sends changes version, you must approve the account again.
 Rail exposes no MCP tool to grant hosted-sorting consent. A program with your
 full shell and filesystem access can act with your OS permissions.

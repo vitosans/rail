@@ -1,16 +1,14 @@
-//! Original87 cases, mechanically extracted without changing their invocation order.
+//! Differential cases for the optional covering indexes.
 
 use super::*;
 
-pub(super) const PROVENANCE: [&str; 11] = [
+pub(super) const PROVENANCE: [&str; 9] = [
     "UPDATE split_thread_state SET dirty_revision=2 WHERE thread_id=1",
     "UPDATE split_thread_state SET input_hash=NULL WHERE thread_id=1",
     "UPDATE split_memberships SET input_hash=NULL WHERE thread_id=1",
     "UPDATE split_memberships SET definition_hash='stale' WHERE thread_id=1",
     "UPDATE split_predictions SET input_hash='stale' WHERE thread_id=1",
     "UPDATE split_predictions SET question_hash='stale' WHERE thread_id=1",
-    "UPDATE split_predictions SET requested_model='stale' WHERE thread_id=1",
-    "UPDATE split_predictions SET returned_model='stale' WHERE thread_id=1",
     "UPDATE split_predictions SET probability=0.8 WHERE thread_id=1",
     "UPDATE split_memberships SET probability=NULL WHERE thread_id=1",
     "DELETE FROM split_predictions WHERE thread_id=1",
@@ -34,7 +32,7 @@ pub(super) const HEADER: [&str; 11] = [
     "UPDATE split_runtime SET ready=0",
     "UPDATE split_runtime SET ready=2",
     "DELETE FROM split_runtime",
-    "UPDATE split_runtime SET enabled=0,model=X'FF'",
+    "UPDATE split_runtime SET enabled=0,generation=X'FF'",
     "UPDATE split_runtime SET config_revision='invalid'",
     "UPDATE split_runtime SET generation=X'FF'",
     "UPDATE split_definitions SET id='invalid',enabled=0 WHERE position=0",
@@ -60,8 +58,7 @@ pub(super) fn manual_cases() {
         pair.both(&format!(
             "UPDATE split_memberships SET source='{source}';
              UPDATE split_thread_state SET dirty_revision=2,completeness='partial',input_hash=NULL;
-             UPDATE split_predictions SET input_hash=CAST(X'FF' AS TEXT),question_hash=X'FF',
-             requested_model=X'FF',returned_model=CAST(X'FF' AS TEXT);"
+             UPDATE split_predictions SET input_hash=CAST(X'FF' AS TEXT),question_hash=X'FF';"
         ));
         pair.parity(&format!("A02-{index}-dirty"));
         assert_eq!(counts(&pair.on.conn, &[1, 2]).unwrap().unsorted, Some(0));
@@ -86,7 +83,7 @@ pub(super) fn manual_cases() {
 fn add_alias(conn: &Connection, original: SplitId, raw: &str, threads: i64) {
     conn.execute(
         "INSERT INTO split_definitions SELECT ?1,name,question,filter,definition_hash,question_hash,
-         position,enabled,hide_empty,remove_from_unsorted,lower_threshold,upper_threshold
+         position,enabled,hide_empty,remove_from_unsorted
          FROM split_definitions WHERE id=?2", params![raw, original.to_string()]
     ).unwrap();
     conn.execute(
@@ -127,7 +124,7 @@ pub(super) fn alias_cases(optional: Option<OptionalSchema>) {
         }
         for conn in [&pair.off.conn, &pair.on.conn] {
             conn.execute(
-                "UPDATE split_memberships SET source='jev' WHERE split_id=?1",
+                "UPDATE split_memberships SET source='model' WHERE split_id=?1",
                 [canonical.to_uppercase()],
             )
             .unwrap();
@@ -183,7 +180,7 @@ pub(super) fn schema_cases(optional: Option<OptionalSchema>) {
             "DROP TABLE split_predictions",
             "DROP TABLE split_memberships",
             "DROP TABLE split_thread_state",
-            "ALTER TABLE split_predictions RENAME COLUMN returned_model TO missing_model",
+            "ALTER TABLE split_predictions RENAME COLUMN question_hash TO missing_hash",
         ]
         .iter()
         .enumerate()

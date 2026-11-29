@@ -1,15 +1,13 @@
 use super::*;
 use fixture::{Pair, SCOPES, expected};
 
-const PROVENANCE: [&str; 11] = [
+const PROVENANCE: [&str; 9] = [
     "UPDATE split_thread_state SET dirty_revision=2 WHERE thread_id=1",
     "UPDATE split_thread_state SET input_hash=NULL WHERE thread_id=1",
     "UPDATE split_memberships SET input_hash=NULL WHERE thread_id=1",
     "UPDATE split_memberships SET definition_hash='stale' WHERE thread_id=1",
     "UPDATE split_predictions SET input_hash='stale' WHERE thread_id=1",
     "UPDATE split_predictions SET question_hash='stale' WHERE thread_id=1",
-    "UPDATE split_predictions SET requested_model='stale' WHERE thread_id=1",
-    "UPDATE split_predictions SET returned_model='stale' WHERE thread_id=1",
     "UPDATE split_predictions SET probability=0.8 WHERE thread_id=1",
     "UPDATE split_memberships SET probability=NULL WHERE thread_id=1",
     "DELETE FROM split_predictions WHERE thread_id=1",
@@ -33,7 +31,7 @@ const HEADER: [&str; 11] = [
     "UPDATE split_runtime SET ready=0",
     "UPDATE split_runtime SET ready=2",
     "DELETE FROM split_runtime",
-    "UPDATE split_runtime SET enabled=0,model=X'FF'",
+    "UPDATE split_runtime SET enabled=0,generation=X'FF'",
     "UPDATE split_runtime SET config_revision='invalid'",
     "UPDATE split_runtime SET generation=X'FF'",
     "UPDATE split_definitions SET id='invalid',enabled=0 WHERE position=0",
@@ -123,8 +121,7 @@ fn manual() -> usize {
         pair.both(&format!(
             "UPDATE split_memberships SET source='{source}';
             UPDATE split_thread_state SET dirty_revision=2,completeness='partial',input_hash=NULL;
-            UPDATE split_predictions SET input_hash=CAST(X'FF' AS TEXT),question_hash=X'FF',
-            requested_model=X'FF',returned_model=CAST(X'FF' AS TEXT)"
+            UPDATE split_predictions SET input_hash=CAST(X'FF' AS TEXT),question_hash=X'FF'"
         ));
         n += pair.compare(&format!("manual-{source}-dirty"), |a| {
             expected(&pair.config, a, 7, 7, true)
@@ -156,7 +153,7 @@ fn manual() -> usize {
 
 fn add_alias(conn: &Connection, original: SplitId, raw: &str, threads: i64) {
     conn.execute("INSERT INTO split_definitions SELECT ?1,name,question,filter,definition_hash,question_hash,
-        position,enabled,hide_empty,remove_from_unsorted,lower_threshold,upper_threshold
+        position,enabled,hide_empty,remove_from_unsorted
         FROM split_definitions WHERE id=?2", params![raw,original.to_string()]).unwrap();
     conn.execute(
         "INSERT INTO split_memberships(thread_id,split_id,definition_hash,input_hash,kind,source,probability,removal_safe)
@@ -193,7 +190,7 @@ fn alias_pair(pair: &Pair, reverse: bool) -> usize {
         store
             .conn
             .execute(
-                "UPDATE split_memberships SET source='jev' WHERE split_id=?1",
+                "UPDATE split_memberships SET source='model' WHERE split_id=?1",
                 [canonical.to_uppercase()],
             )
             .unwrap();
@@ -281,13 +278,13 @@ fn aliases() -> usize {
 
 const OPTIONAL: [&str; 2] = [
     "CREATE INDEX split_counts_memberships_thread_cover ON split_memberships(thread_id, split_id, definition_hash, input_hash, source, probability, removal_safe) WHERE kind='included'",
-    "CREATE INDEX split_counts_predictions_thread_cover ON split_predictions(thread_id, split_id, input_hash, question_hash, requested_model, returned_model, probability)",
+    "CREATE INDEX split_counts_predictions_thread_cover ON split_predictions(thread_id, split_id, input_hash, question_hash, probability)",
 ];
 const DAMAGE: [&str; 6] = [
     "DROP TABLE split_predictions",
     "DROP TABLE split_memberships",
     "DROP TABLE split_thread_state",
-    "ALTER TABLE split_predictions RENAME COLUMN returned_model TO missing_model",
+    "ALTER TABLE split_predictions RENAME COLUMN question_hash TO missing_hash",
     "ALTER TABLE split_memberships RENAME COLUMN definition_hash TO missing_hash",
     "ALTER TABLE split_thread_state RENAME COLUMN input_hash TO missing_input",
 ];
@@ -350,7 +347,7 @@ fn required_damage(mask: usize) -> usize {
             n += pair.compare("all-id-error-before-missing-schema", |_| {
                 Err(SplitStoreError::InvalidInput)
             });
-            pair.both("UPDATE split_runtime SET model=X'FF'");
+            pair.both("UPDATE split_runtime SET generation=X'FF'");
             if !inactive.contains("DELETE FROM split_runtime") {
                 n += pair.compare("header-error-before-all-id", |_| {
                     Err(SplitStoreError::Storage(ErrorClass::Permanent))

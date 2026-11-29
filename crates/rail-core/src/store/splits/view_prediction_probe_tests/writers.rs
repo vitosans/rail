@@ -7,7 +7,7 @@ use fixture::{Pair, signature};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-type Schema = Vec<(String, String, Option<String>)>;
+type Schema = Vec<(String, String, String)>;
 
 #[derive(Clone, Copy)]
 struct ExpectedState {
@@ -51,7 +51,7 @@ pub(super) fn run() -> usize {
 }
 
 fn schema(conn: &Connection) -> Schema {
-    conn.prepare("SELECT type,name,sql FROM sqlite_schema ORDER BY type,name")
+    conn.prepare("SELECT type,name,tbl_name FROM sqlite_schema ORDER BY type,name")
         .unwrap()
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .unwrap()

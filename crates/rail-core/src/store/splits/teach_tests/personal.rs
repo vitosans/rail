@@ -22,6 +22,7 @@ fn capacity_fixture() -> (Connection, SplitSnapshot) {
         config.definitions.push(d);
     }
     config.revision = ConfigRevision::from_bytes(b"capacity");
+    grant(&db, &config.consented_accounts);
     write(&mut db, |tx| reconcile(tx, &config));
     fill_example_capacity(&mut db, &config);
     (db, config)
@@ -349,21 +350,21 @@ fn opposite_lesson_per_account_new_arrivals_decoys_and_ordinary_correction_survi
     );
 }
 
-fn seed_jev_prediction(db: &mut Connection, id: i64, split: SplitId) {
+fn seed_model_prediction(db: &mut Connection, id: i64, split: SplitId) {
     let thread = thread_ref(db, id).unwrap().unwrap();
     let input = crate::store::splits::personal::bounded_input(db, &thread)
         .unwrap()
         .unwrap();
     write(db, |tx| prepare(tx, &input));
-    db.execute("INSERT INTO split_predictions(thread_id,split_id,input_hash,question_hash,requested_model,returned_model,probability,computed_at)
-        SELECT s.thread_id,d.id,s.input_hash,d.question_hash,r.model,r.model,0.99,10
-        FROM split_thread_state s,split_definitions d,split_runtime r WHERE s.thread_id=?1 AND d.id=?2",
+    db.execute("INSERT INTO split_predictions(thread_id,split_id,input_hash,question_hash,probability,computed_at)
+        SELECT s.thread_id,d.id,s.input_hash,d.question_hash,0.99,10
+        FROM split_thread_state s,split_definitions d WHERE s.thread_id=?1 AND d.id=?2",
         params![id, split.to_string()]).unwrap();
     write(db, |tx| view::reproject(tx, &[id]));
 }
 
 #[test]
-fn teacher_undo_reveals_current_jev_fallback_and_partial_or_edited_criterion_abstains() {
+fn teacher_undo_reveals_current_model_fallback_and_partial_or_edited_criterion_abstains() {
     let (mut db, mut snapshot) = fixture();
     snapshot.definitions[0].question = "Is there an ongoing operational incident?".into();
     snapshot.revision = ConfigRevision::from_bytes(b"incidents");
@@ -372,7 +373,7 @@ fn teacher_undo_reveals_current_jev_fallback_and_partial_or_edited_criterion_abs
     contents(&db, 1, "Pager alert 140", ALERT);
     let undo = save(&mut db, &snapshot, 1, RuleDecision::Exclude, true, false);
     arrive(&mut db, 1, 8, "Pager alert 842", ALERT);
-    seed_jev_prediction(&mut db, 8, split);
+    seed_model_prediction(&mut db, 8, split);
     assert_eq!(
         view::resolve_thread(&db, 8, &[]).unwrap()[&split].source,
         ResolutionSource::Personal
@@ -381,7 +382,7 @@ fn teacher_undo_reveals_current_jev_fallback_and_partial_or_edited_criterion_abs
     write(&mut db, |tx| rules::teach_undo(tx, &undo, 21));
     assert_eq!(
         view::resolve_thread(&db, 8, &[]).unwrap()[&split].source,
-        ResolutionSource::Jev
+        ResolutionSource::Model
     );
     assert!(listed(&db, 1, Some(split)).contains(&8));
 

@@ -10,7 +10,7 @@ use crate::daemon::registry::Call;
 use crate::daemon::splits_runtime::{apply_state, feature_state, public_status, read_config};
 use crate::ops::splits::*;
 use crate::ops::{ErrorCode, OpError};
-use crate::splits::{ConfigRevision, ThreadRef};
+use crate::splits::{ConfigRevision, ThreadRef, normalize_sender};
 use crate::store::Store;
 use crate::store::splits::{self as repository, SplitWrite, SplitWriteOutcome};
 
@@ -120,7 +120,6 @@ async fn inactive_list(
         definitions: split.splits,
         service_status: SplitServiceStatus {
             pause_reason: reason,
-            model: crate::config::splits::DEFAULT_MODEL.to_owned(),
             pending_count: 0,
             error_count: 0,
             requests_started_today: 0,
@@ -184,8 +183,7 @@ pub(super) async fn enable(
             }
             // Revoke even when already disabled, including a retry after a partial write.
             ctx.split_sessions.invalidate_consent();
-            let revoked = crate::splits::hosted_consent::revoke(&ctx.paths)
-                .map_err(|error| OpError::io(ErrorCode::Store, "revoking hosted consent", &error));
+            let revoked = crate::daemon::splits_runtime::revoke_locked(ctx);
             let disabled = config::splits::commit(
                 &ctx.paths.config_file(),
                 &revision,
@@ -334,10 +332,8 @@ async fn lock_teach<'a>(
     }
     let splits = &config.split_inboxes;
     if !threads.iter().all(|thread| {
-        splits
-            .accounts
-            .iter()
-            .any(|address| address.eq_ignore_ascii_case(&thread.account_address))
+        normalize_sender(&thread.account_address)
+            .is_ok_and(|mailbox| splits.accounts.contains(&mailbox.address))
     }) {
         return Err(
             OpError::not_found("account does not participate in split inboxes")

@@ -10,6 +10,12 @@ use serde::{Deserialize, Serialize};
 pub enum SplitStoreError {
     #[error("split storage failed")]
     Storage(ErrorClass),
+    #[error("split storage was created by a newer Rail version")]
+    SchemaTooNew,
+    #[error("split storage is damaged")]
+    DamagedSchema,
+    #[error("another database object depends on split storage")]
+    SchemaInUse,
     #[error("split state changed")]
     Conflict,
     #[error("split routing is not ready")]
@@ -48,6 +54,9 @@ impl SplitStoreError {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Storage(_) => "storage_failed",
+            Self::SchemaTooNew => "schema_too_new",
+            Self::DamagedSchema => "damaged_schema",
+            Self::SchemaInUse => "schema_in_use",
             Self::Conflict | Self::StaleLease | Self::AlreadyReserved => "conflict",
             Self::NotReady => "setup_required",
             Self::InputLimited | Self::RelatedInputLimited | Self::CheckpointLimited => {
@@ -82,6 +91,19 @@ impl From<serde_json::Error> for SplitStoreError {
     }
 }
 
+impl From<crate::store::StoreError> for SplitStoreError {
+    fn from(error: crate::store::StoreError) -> Self {
+        use crate::store::StoreError;
+        match error {
+            StoreError::TooNew { .. } | StoreError::SplitSchemaTooNew { .. } => Self::SchemaTooNew,
+            StoreError::DamagedSplitSchema { .. } => Self::DamagedSchema,
+            StoreError::SplitSchemaInUse => Self::SchemaInUse,
+            StoreError::Split(error) => error,
+            other => Self::Storage(other.class()),
+        }
+    }
+}
+
 /// No account addresses, questions, or credentials are exposed in runtime status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeState {
@@ -91,7 +113,6 @@ pub struct RuntimeState {
     pub rules_revision: RulesRevision,
     pub enabled: bool,
     pub ready: bool,
-    pub model: String,
     pub daily_request_limit: u32,
 }
 
@@ -132,7 +153,6 @@ pub enum FailureKind {
     RateLimited,
     AuthFailed,
     InvalidResponse,
-    ModelMismatch,
     Permanent,
     InputLimited,
 }
@@ -144,7 +164,6 @@ impl FailureKind {
             Self::RateLimited => "rate_limited",
             Self::AuthFailed => "auth_failed",
             Self::InvalidResponse => "invalid_response",
-            Self::ModelMismatch => "model_mismatch",
             Self::Permanent => "evaluation_failed",
             Self::InputLimited => "input_limited",
         }
@@ -206,14 +225,13 @@ pub struct ReconcileProgress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchPause {
     AuthFailed,
-    ModelMismatch,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct RepairContext {
     pub revision: ConfigRevision,
     pub generation: RuntimeGeneration,
-    /// Hash of nonsecret credential reference/backend and model identity, never key bytes.
+    /// Hash of the nonsecret credential reference and backend.
     pub credential_binding_hash: DefinitionHash,
     pub pause_epoch: i64,
 }
@@ -234,7 +252,7 @@ pub struct ProviderRecoveryStatus {
 pub struct DispatchStatus {
     pub runtime: RuntimeState,
     pub pause: Option<DispatchPause>,
-    /// Active Jev Retry-After for this daemon's shared provider endpoint.
+    /// Active Retry-After for this daemon's shared provider endpoint.
     pub provider_retry_after: Option<i64>,
     pub recovery: Option<ProviderRecoveryStatus>,
     pub pending: u64,

@@ -1,32 +1,38 @@
 //! Decode thread-list rows and the optional split identity carried by list and detail queries.
 
-use super::{ThreadKey, ThreadRow, mailboxes};
+use std::sync::LazyLock;
+
+use super::{StoreError, ThreadKey, ThreadRow, mailboxes};
 
 // A definition rebuild changes memberships, not the identity of an existing thread.
 // The action's separate read transaction checks readiness and eligibility before use.
-const THREAD_REFERENCE: &str =
-    "(SELECT CASE WHEN typeof(a.address)='text' AND typeof(t.remote_id)='text'
+static THREAD_REFERENCE: LazyLock<String> = LazyLock::new(|| {
+    let current = crate::store::splits::current_sql("active");
+    format!(
+        "(SELECT CASE WHEN typeof(a.address)='text' AND typeof(t.remote_id)='text'
         AND typeof(s.incarnation)='text' THEN
         json_object('account_id',t.account_id,'account_address',a.address,
         'thread_id',t.id,'remote_thread_id',t.remote_id,'incarnation',s.incarnation) END
      FROM split_thread_state s JOIN split_accounts active ON active.account_id=t.account_id
      JOIN accounts a ON a.id=active.account_id
      JOIN split_runtime r ON r.singleton=1
-     WHERE s.thread_id=t.id AND r.enabled=1)";
+     WHERE s.thread_id=t.id AND r.enabled=1 AND {current})"
+    )
+});
 
 /// Select the columns for this read snapshot before preparing its statement.
 /// SQLite resolves table names at prepare time, including those in unused CASE arms.
 pub(in crate::store) fn thread_reference(
     conn: &rusqlite::Connection,
-) -> rusqlite::Result<&'static str> {
+) -> Result<&'static str, StoreError> {
     Ok(if split_reads_enabled(conn)? {
-        THREAD_REFERENCE
+        &THREAD_REFERENCE
     } else {
         "NULL"
     })
 }
 
-pub(super) fn split_reads_enabled(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+pub(super) fn split_reads_enabled(conn: &rusqlite::Connection) -> Result<bool, StoreError> {
     Ok(crate::store::migrations::splits_installed(conn)?
         && conn
             .prepare_cached("SELECT 1 FROM split_runtime WHERE singleton=1 AND enabled=1")?

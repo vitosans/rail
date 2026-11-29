@@ -3,17 +3,12 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use super::types::StoreResult;
 use crate::splits::{LeaseToken, MailEvidence, ThreadRef};
 
-/// The caller is on an account-scoped writer or read snapshot. Schema fixtures
-/// intentionally stop before this optional cache was introduced.
+/// The caller is on an account-scoped writer or read snapshot.
 pub(crate) fn for_thread(conn: &Connection, thread: &ThreadRef) -> StoreResult<MailEvidence> {
     Ok(cached(conn, thread)?.unwrap_or_default())
 }
 
 pub(super) fn cached(conn: &Connection, thread: &ThreadRef) -> StoreResult<Option<MailEvidence>> {
-    #[cfg(any(test, feature = "test-gates"))]
-    if crate::store::migrations::split_layout_version(conn)? < 19 {
-        return Ok(None);
-    }
     let encoded = conn
         .prepare_cached(
             "SELECT s.mail_evidence FROM split_thread_state s JOIN threads t ON t.id=s.thread_id

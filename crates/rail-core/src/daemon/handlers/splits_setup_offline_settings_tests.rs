@@ -5,7 +5,6 @@ use crate::splits::CredentialRef;
 fn saved_disabled(f: &Fixture) -> SplitSetupRecord {
     let record = SplitSetupRecord {
         setup_version: 1,
-        consent_version: hosted_consent::PAYLOAD_VERSION,
         credential_backend: SecretsBackend::File,
         credential_ref: CredentialRef::new(),
     };
@@ -66,14 +65,9 @@ async fn disabled_settings_save_without_a_key_or_verification_and_revoke_old_gra
 }
 
 #[tokio::test]
-async fn disabled_preferences_can_preserve_an_older_disclosure_without_renewing_it() {
+async fn disabled_preferences_preserve_the_key_reference_without_granting_consent() {
     let f = Fixture::new().await;
-    let mut previous = saved_disabled(&f);
-    previous.consent_version = hosted_consent::PAYLOAD_VERSION - 1;
-    let mut doc: toml_edit::DocumentMut = f.text().parse().unwrap();
-    doc["split_inboxes"]["setup"]["consent_version"] =
-        toml_edit::value(i64::from(previous.consent_version));
-    std::fs::write(f.paths.config_file(), doc.to_string()).unwrap();
+    let previous = saved_disabled(&f);
     let id = f.begin(SplitSetupMode::Settings).await.session_id;
     f.client()
         .call::<op::SplitSetupCommit>(&offline_request(&f, id, &["second@example.test"]))

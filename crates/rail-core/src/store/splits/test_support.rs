@@ -75,8 +75,6 @@ pub(super) fn definition() -> SplitDefinition {
         enabled: true,
         hide_empty: false,
         remove_from_unsorted: true,
-        lower: 0.3,
-        upper: 0.7,
     }
 }
 
@@ -95,11 +93,9 @@ pub(super) fn snapshot() -> SplitSnapshot {
             })
             .collect(),
         consented_accounts: vec![1, 2],
-        model: "jev-1.14.0".into(),
         daily_request_limit: 2,
         setup: Some(SplitSetupRecord {
             setup_version: 1,
-            consent_version: 1,
             credential_backend: SecretsBackend::File,
             credential_ref: CredentialRef::new(),
         }),
@@ -112,6 +108,7 @@ pub(super) fn fixture() -> (Connection, SplitSnapshot) {
     seed(&conn, 1, 1);
     seed(&conn, 2, 2);
     let snapshot = snapshot();
+    grant(&conn, &snapshot.consented_accounts);
     write(&mut conn, |tx| reconcile(tx, &snapshot));
     crate::store::mark_split_fixture_bodies(&conn).unwrap();
     (conn, snapshot)
@@ -125,9 +122,36 @@ pub(super) fn persisted_fixture() -> (tempfile::TempDir, Connection, SplitSnapsh
     seed(&conn, 1, 1);
     seed(&conn, 2, 2);
     let snapshot = snapshot();
+    grant(&conn, &snapshot.consented_accounts);
     write(&mut conn, |tx| reconcile(tx, &snapshot));
     crate::store::mark_split_fixture_bodies(&conn).unwrap();
     (dir, conn, snapshot)
+}
+
+pub(super) fn grant(conn: &Connection, ids: &[i64]) {
+    let accounts = ids
+        .iter()
+        .map(|id| {
+            conn.query_row("SELECT address FROM accounts WHERE id=?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let tx = conn.unchecked_transaction().unwrap();
+    if accounts.is_empty() {
+        super::consent::revoke(&tx).unwrap();
+    } else {
+        super::consent::record(
+            &tx,
+            &accounts,
+            hosted_consent::CONSENT_VERSION,
+            hosted_consent::PAYLOAD_VERSION,
+            1_700_000_000,
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
 }
 
 pub(super) fn write<T>(
@@ -183,12 +207,7 @@ pub(super) fn prepared(conn: &Connection, id: i64) -> PreparedInput {
 }
 
 pub(super) fn evaluation(snapshot: &SplitSnapshot, input: &PreparedInput) -> EvaluationRequest {
-    crate::splits::input::evaluation_request(
-        &input.canonical,
-        &snapshot.definitions,
-        &snapshot.model,
-    )
-    .unwrap()
+    crate::splits::input::evaluation_request(&input.canonical, &snapshot.definitions).unwrap()
 }
 
 pub(super) fn lease(
@@ -206,7 +225,6 @@ pub(super) fn lease(
 pub(super) fn answers(snapshot: &SplitSnapshot) -> ValidatedBatch {
     ValidatedBatch {
         mail_evidence: None,
-        model: snapshot.model.clone(),
         answers: snapshot.definitions.iter().map(|s| (s.id, 0.9)).collect(),
         usage: None,
     }

@@ -1,7 +1,7 @@
 use rusqlite::types::{Type, ValueRef};
 use rusqlite::{Connection, params};
 
-use super::common::{check_thread, snapshot_read, thread_ref};
+use super::common::{check_thread, consented, snapshot_read, thread_ref};
 use super::types::StoreResult;
 use super::{SplitStoreError, view};
 use crate::provider::{Mailbox, gmail::TRUNCATED_MARKER};
@@ -33,6 +33,9 @@ pub(super) fn checked_raw_snapshot(
     conn: &Connection,
     thread: &ThreadRef,
 ) -> StoreResult<RawConversation> {
+    if !consented(conn, thread.account_id)? {
+        return Err(SplitStoreError::NotReady);
+    }
     let (dirty,anchor_sender,anchor_domain):(i64,Option<String>,Option<String>)=conn.query_row(
         "SELECT dirty_revision,anchor_sender,anchor_domain FROM split_thread_state WHERE thread_id=?1",
         [thread.thread_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;

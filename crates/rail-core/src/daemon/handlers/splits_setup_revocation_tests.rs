@@ -1,5 +1,29 @@
 use super::*;
 
+#[tokio::test]
+async fn changed_settings_cancel_a_staged_key_probe_before_contacting_the_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(dir.path());
+    crate::paths::create_private_dir(&paths.config_dir).unwrap();
+    std::fs::write(paths.config_file(), CONFIG).unwrap();
+    let (mut ctx, _) = daemon_context(&paths);
+    let verifier = Arc::new(Verifier::default());
+    ctx.split_verifier = Some(verifier.clone());
+    let (_updates, changed) = watch::channel(0);
+    let mut probe = Probe {
+        nonce: 0,
+        revision: ConfigRevision::from_bytes(b"previous settings"),
+        mode: SplitSetupMode::Initial,
+        expires_at: Instant::now() + SESSION_LIFETIME,
+        changed,
+        previous: None,
+        epoch: ctx.splits.control_epoch(),
+    };
+    let key = JevApiKey::new(KEY).unwrap();
+    assert!(approval::verify_key(&ctx, &mut probe, &key).await.is_none());
+    assert_eq!(verifier.calls.load(Ordering::SeqCst), 0);
+}
+
 async fn rotation(f: &Fixture) -> SplitSetupCommitRequest {
     let id = f.begin_approved(SplitSetupMode::Repair).await.session_id;
     assert!(f.verify(id, Some("synthetic-replacement")).await.key_ready);
@@ -83,13 +107,49 @@ async fn split_setup_failed_enable_with_key_rotation_stays_disabled_across_resta
 }
 
 #[tokio::test]
+async fn split_setup_failed_account_grant_keeps_the_old_scope_and_key() {
+    let f = Fixture::new().await;
+    f.configured().await;
+    let id = f.begin(SplitSetupMode::Settings).await.session_id;
+    let accounts = vec![
+        "owner@example.test".to_owned(),
+        "second@example.test".to_owned(),
+    ];
+    hosted_consent::confirm(&f.paths, id, &accounts).unwrap();
+    assert!(f.verify(id, Some("synthetic-replacement")).await.key_ready);
+    let mut request = f.commit_request(id);
+    request.accounts = accounts;
+    let store = crate::store::Store::open(&f.paths.db_file()).unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "CREATE TRIGGER fail_grant BEFORE INSERT ON split_accounts
+         WHEN NEW.account_id NOT IN (SELECT account_id FROM split_accounts)
+         BEGIN SELECT RAISE(ABORT, 'synthetic grant failure'); END",
+        )
+        .unwrap();
+    assert_rotation_rejected(&f, &request).await;
+    assert!(hosted_consent::covers(&f.paths, &f.config().split_inboxes).unwrap());
+    let count: i64 = store
+        .conn()
+        .query_row("SELECT count(*) FROM split_accounts", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
 async fn split_setup_old_payload_can_renew_its_existing_key_only_after_new_confirmation() {
     let f = Fixture::new().await;
     let previous = f.configured().await;
-    let mut doc: toml_edit::DocumentMut = f.text().parse().unwrap();
-    doc["split_inboxes"]["setup"]["consent_version"] =
-        toml_edit::value(i64::from(hosted_consent::PAYLOAD_VERSION - 1));
-    std::fs::write(f.paths.config_file(), doc.to_string()).unwrap();
+    let store = crate::store::Store::open(&f.paths.db_file()).unwrap();
+    let changed = store
+        .conn()
+        .execute(
+            "UPDATE split_accounts SET payload_version=?1",
+            [hosted_consent::PAYLOAD_VERSION + 1],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
     assert!(!hosted_consent::covers(&f.paths, &f.config().split_inboxes).unwrap());
     let id = f.begin(SplitSetupMode::Repair).await.session_id;
     let denied = f
@@ -110,7 +170,13 @@ async fn split_setup_old_payload_can_renew_its_existing_key_only_after_new_confi
     let split = f.config().split_inboxes;
     let record = split.setup.as_ref().unwrap();
     assert_eq!(record.credential_ref, previous.credential_ref);
-    assert_eq!(record.consent_version, hosted_consent::PAYLOAD_VERSION);
+    let version: u32 = store
+        .conn()
+        .query_row("SELECT payload_version FROM split_accounts", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(version, hosted_consent::PAYLOAD_VERSION);
     assert!(hosted_consent::covers(&f.paths, &split).unwrap());
     assert_eq!(f.keys().len(), 1);
 }

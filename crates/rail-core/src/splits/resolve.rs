@@ -58,14 +58,6 @@ fn without_probability(kind: ResolutionKind, source: ResolutionSource) -> SplitR
 }
 
 fn resolve_automatic(input: &ResolveInput) -> SplitResolution {
-    if !input.lower.is_finite()
-        || !input.upper.is_finite()
-        || input.lower < 0.0
-        || input.lower >= input.upper
-        || input.upper > 1.0
-    {
-        return without_probability(ResolutionKind::Error, ResolutionSource::None);
-    }
     let Some(probability) = input.probability else {
         return without_probability(
             if input.error {
@@ -79,16 +71,17 @@ fn resolve_automatic(input: &ResolveInput) -> SplitResolution {
     if !probability.is_finite() || !(0.0..=1.0).contains(&probability) {
         return without_probability(ResolutionKind::Error, ResolutionSource::None);
     }
-    let kind = if probability > input.upper {
+    // Both endpoints are uncertain. Only probabilities outside the band decide membership.
+    let kind = if probability > 0.7 {
         ResolutionKind::Included
-    } else if probability < input.lower {
+    } else if probability < 0.3 {
         ResolutionKind::Excluded
     } else {
         ResolutionKind::Uncertain
     };
     SplitResolution {
         kind,
-        source: ResolutionSource::Jev,
+        source: ResolutionSource::Model,
         probability: Some(probability),
         removal_safe: kind == ResolutionKind::Included && input.completeness.is_complete(),
     }

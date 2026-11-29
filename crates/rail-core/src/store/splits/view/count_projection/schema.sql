@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS rail_count_v1_state(
  id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, token BLOB NOT NULL,
  cookie INTEGER NOT NULL, seq INTEGER NOT NULL, published INTEGER NOT NULL,
  phase TEXT NOT NULL, cursor INTEGER, global_dirty INTEGER NOT NULL,
- ledger_ok INTEGER NOT NULL, totals_ok INTEGER NOT NULL, shape BLOB NOT NULL);
+ ledger_ok INTEGER NOT NULL, totals_ok INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rail_count_v1_seal(id INTEGER PRIMARY KEY CHECK(id=1), token BLOB NOT NULL, published INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rail_count_v1_maintenance(id INTEGER PRIMARY KEY CHECK(id=1));
 CREATE TABLE IF NOT EXISTS rail_count_v1_dirty(thread INTEGER PRIMARY KEY);
@@ -27,7 +27,7 @@ CREATE TRIGGER IF NOT EXISTS rail_count_v1_header_insert BEFORE INSERT ON rail_c
  BEGIN SELECT RAISE(ABORT,'count publication requires maintenance'); END;
 CREATE TRIGGER IF NOT EXISTS rail_count_v1_header_update BEFORE UPDATE ON rail_count_v1_state
  WHEN NOT EXISTS(SELECT 1 FROM rail_count_v1_maintenance) AND (
- OLD.id IS NOT NEW.id OR OLD.version IS NOT NEW.version OR OLD.token IS NOT NEW.token OR OLD.cookie IS NOT NEW.cookie OR OLD.shape IS NOT NEW.shape OR
+ OLD.id IS NOT NEW.id OR OLD.version IS NOT NEW.version OR OLD.token IS NOT NEW.token OR OLD.cookie IS NOT NEW.cookie OR
  typeof(NEW.seq)<>'integer' OR NEW.seq<OLD.seq OR OLD.published IS NOT NEW.published OR OLD.phase IS NOT NEW.phase OR
  OLD.cursor IS NOT NEW.cursor OR NEW.global_dirty NOT IN(0,1) OR NEW.global_dirty<OLD.global_dirty OR
  NEW.ledger_ok NOT IN(0,1) OR NEW.ledger_ok>OLD.ledger_ok OR NEW.totals_ok NOT IN(0,1) OR NEW.totals_ok>OLD.totals_ok)

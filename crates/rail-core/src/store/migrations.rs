@@ -2,8 +2,12 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::StoreError;
 
-pub(crate) mod legacy;
+mod foundation;
 mod remove_splits;
+mod split_schema;
+pub(crate) use remove_splits::count_triggers;
+pub(super) use split_schema::{SplitLayout, split_layout};
+pub use split_schema::{install_split_schema, splits_installed, uninstall_split_schema};
 
 #[cfg(test)]
 mod split_schema_tests;
@@ -24,106 +28,67 @@ const MIGRATIONS: &[(i64, &str)] = &[
 ];
 
 pub const LATEST_VERSION: i64 = 12;
-const SPLIT_SCHEMA: &str = include_str!("migrations/splits/0001_initial.sql");
-// The current account provider does not prove which provider wrote a cached body.
-// Only the validated body writer records provenance; any later replacement revokes it.
-const VERIFIED_BODY_SCHEMA: &str = "
-    CREATE TABLE split_verified_bodies (
-        message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE
-    );
-    CREATE TRIGGER split_invalidate_body
-    BEFORE UPDATE OF body_text, body_html, body_fetched_at ON messages
-    WHEN EXISTS (SELECT 1 FROM split_verified_bodies WHERE message_id=OLD.id)
-    BEGIN
-        DELETE FROM split_verified_bodies WHERE message_id=OLD.id;
-    END;";
 
-fn user_version(conn: &Connection) -> rusqlite::Result<i64> {
-    conn.pragma_query_value(None, "user_version", |row| row.get(0))
+/// Either supported layout may contain grants the daemon needs to withdraw.
+pub(crate) fn has_split_storage(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(split_layout(conn)?.is_some())
 }
 
-/// A fresh mail database does not need any split tables. The split version is
-/// independent of the mail version so shipped mail readers can open both.
-pub fn splits_installed(conn: &Connection) -> rusqlite::Result<bool> {
-    Ok(split_layout_version(conn)? > LATEST_VERSION)
+/// Require the supported storage-only foundation before deleting its grants.
+pub(super) fn validate_foundation_cleanup(conn: &Connection) -> Result<(), StoreError> {
+    foundation::validate_foundation_cleanup(conn)
 }
 
-pub(crate) fn split_layout_version(conn: &Connection) -> rusqlite::Result<i64> {
-    let base = user_version(conn)?;
-    if !(0..=21).contains(&base) {
-        return Err(rusqlite::Error::InvalidQuery);
-    }
-    if base != LATEST_VERSION {
-        return Ok(base);
-    }
-    if !conn
-        .prepare_cached(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='rail_split_schema'",
-        )?
-        .exists([])?
-    {
-        return Ok(base);
-    }
-    let version = conn.query_row(
-        "SELECT min(version) FROM rail_split_schema HAVING count(*)=1",
-        [],
-        |row| row.get::<_, i64>(0),
-    )?;
-    // The first optional layout matches the final experimental layout.
-    match version {
-        1 => Ok(21),
-        _ => Err(rusqlite::Error::InvalidQuery),
-    }
+#[cfg(test)]
+pub(super) fn install_foundation_for_test(
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<(), StoreError> {
+    split_schema::install_objects(tx, SplitLayout::Foundation)
 }
 
-/// Called in the same writer transaction as the first authorized reconciliation.
-pub(crate) fn install_split_schema(conn: &Connection) -> rusqlite::Result<()> {
-    if conn.is_autocommit() {
-        return Err(rusqlite::Error::InvalidQuery);
-    }
-    match split_layout_version(conn)? {
-        LATEST_VERSION => {
-            conn.execute_batch(SPLIT_SCHEMA)?;
-            conn.execute_batch(VERIFIED_BODY_SCHEMA)
-        }
-        13..=21 => Ok(()),
-        _ => Err(rusqlite::Error::InvalidQuery),
-    }
-}
-
-/// Upgrade the mail store. Older development builds that installed split tables
-/// under the shared version are recognized separately, before normal migrations.
+/// Apply every migration newer than the database's `user_version`, each in its own transaction.
 pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
-    if (13..=21).contains(&user_version(conn)?) {
-        legacy::adopt(conn)?;
-    }
     migrate_up_to(conn, LATEST_VERSION)
 }
 
-fn supported_version(conn: &Connection) -> Result<i64, StoreError> {
-    let found = user_version(conn)?;
-    if found > LATEST_VERSION {
+/// `migrate`, stopping after version `target`. Each migration and its `user_version` bump
+/// commit together, so a reader sees one version or the next, never a half-applied one.
+pub(crate) fn migrate_up_to(conn: &mut Connection, target: i64) -> Result<(), StoreError> {
+    let current: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if current > LATEST_VERSION {
         return Err(StoreError::TooNew {
-            found,
+            found: current,
             supported: LATEST_VERSION,
         });
     }
-    Ok(found)
-}
-
-pub(crate) fn migrate_up_to(conn: &mut Connection, target: i64) -> Result<(), StoreError> {
-    if supported_version(conn)? >= target {
+    if current >= target {
         return Ok(());
     }
-    for (version, sql) in MIGRATIONS
-        .iter()
-        .take_while(|(version, _)| *version <= target)
-    {
-        // Concurrent openers recheck after taking the write lock.
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if *version <= supported_version(&tx)? {
-            continue;
+    for (version, sql) in MIGRATIONS {
+        if *version > target {
+            break;
         }
+        apply_migration(conn, *version, sql, LATEST_VERSION)?;
+    }
+    Ok(())
+}
+
+fn apply_migration(
+    conn: &mut Connection,
+    version: i64,
+    sql: &str,
+    supported: i64,
+) -> Result<(), StoreError> {
+    // Lock before reading the version so concurrent openers cannot apply a migration twice.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let current: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if current > supported {
+        return Err(StoreError::TooNew {
+            found: current,
+            supported,
+        });
+    }
+    if version > current {
         tracing::info!(version, "applying store migration");
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", version)?;

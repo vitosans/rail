@@ -10,7 +10,7 @@ const ACCOUNT: &str = "[[accounts]]\nname = 'reader'\nkind = 'gmail'\naddress = 
 fn config_text() -> String {
     format!(
         "{ACCOUNT}\n{}",
-        include_str!("../../../../docs/jev-split-inboxes/fixtures/configured.toml")
+        include_str!("../splits/fixtures/configured.toml")
     )
 }
 
@@ -42,7 +42,7 @@ fn split_c01_absent_config_is_disabled_without_rewriting() {
 fn split_c02_strict_schema_and_defaults() {
     let cfg = parse(&config_text(), Path::new("config.toml")).unwrap();
     assert_eq!(cfg.split_inboxes.splits.len(), 2);
-    assert!(cfg.split_inboxes.activation().is_ok());
+    assert!(cfg.split_inboxes.validate_setup_settings().is_ok());
     let unknown = format!("{ACCOUNT}\n[split_inboxes]\napi_key = 'MUST_NOT_BE_ACCEPTED'\n");
     assert!(
         matches!(parse(&unknown, Path::new("config.toml")), Err(crate::config::ConfigError::Parse { line, .. }) if line > 0)
@@ -91,6 +91,29 @@ fn split_c02_limits_filters_and_private_diagnostics() {
 }
 
 #[test]
+fn only_unambiguous_canonical_accounts_can_be_selected() {
+    let path = Path::new("config.toml");
+    let unicode = ACCOUNT.replace("example.test", "bücher.example");
+    let canonical = "reader@xn--bcher-kva.example";
+    let selected = format!("[split_inboxes]\naccounts = ['{canonical}']\n");
+    parse(&format!("{unicode}{selected}"), path).unwrap();
+
+    let alias = ACCOUNT
+        .replace("'reader'", "'alias'")
+        .replace("reader@example.test", canonical);
+    let both = format!("{unicode}{alias}");
+    parse(&both, path).unwrap();
+    let error = parse(&format!("{both}{selected}"), path)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("split_inboxes.accounts[0]"));
+    assert!(!error.contains(canonical));
+    let other = ACCOUNT.replace("'reader'", "'other'");
+    let unrelated = "[split_inboxes]\naccounts = ['reader@example.test']";
+    parse(&format!("{both}{other}{unrelated}"), path).unwrap();
+}
+
+#[test]
 fn filter_only_definitions_require_understood_nonempty_local_conditions() {
     let mut split = definition();
     split.question = " ".into();
@@ -131,35 +154,64 @@ fn split_c02_public_request_limit_validation() {
 }
 
 #[test]
-fn legacy_routing_controls_use_the_built_in_policy() {
+fn split_settings_reject_model_thresholds_and_consent_fields() {
     let path = Path::new("config.toml");
-    let old = format!(
-        "{ACCOUNT}\n[split_inboxes]\nmodel='jev-9.9.9'\n[[split_inboxes.splits]]\n\
-        id='10000000-0000-4000-8000-000000000001'\nname='Billing'\nquestion='Billing?'\n\
-        lower=0.02\nupper=0.98\n"
-    );
-    let section = parse(&old, path).unwrap().split_inboxes;
-    let model_omitted = old.replace("model='jev-9.9.9'\n", "");
-    assert_eq!(section, parse(&model_omitted, path).unwrap().split_inboxes);
-    let d = &section.splits[0];
-    assert_eq!((d.lower, d.upper), (0.3, 0.7));
-    assert!(!d.remove_from_unsorted);
-    let mut explicit = d.clone();
-    explicit.remove_from_unsorted = true;
-    let edited = apply(
-        &old,
-        SplitEdit::Put {
-            create: false,
-            definition: explicit,
-        },
-    );
-    let part = &parse(&edited, path).unwrap().split_inboxes.splits[0];
-    assert!(part.remove_from_unsorted);
-    assert!(
-        !edited
-            .lines()
-            .any(|line| line.starts_with("lower") || line.starts_with("upper"))
-    );
+    for (header, field) in [
+        ("[split_inboxes]", "model = 'example'"),
+        ("[[split_inboxes.splits]]", "lower = 0.2"),
+        ("[[split_inboxes.splits]]", "upper = 0.8"),
+        ("[split_inboxes.setup]", "consent_version = 1"),
+    ] {
+        let text = config_text().replacen(header, &format!("{header}\n{field}"), 1);
+        assert!(parse(&text, path).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn split_parse_diagnostics_name_the_field_without_echoing_private_input() {
+    for (field, wrong, expected_path) in [
+        (
+            "daily_request_limit = 100",
+            "daily_request_limit = 'PRIVATE'",
+            "split_inboxes.daily_request_limit",
+        ),
+        (
+            "credential_backend = \"keyring\"",
+            "credential_backend = 'PRIVATE'",
+            "split_inboxes.setup.credential_backend",
+        ),
+        (
+            "name = \"Billing\"",
+            "name = { PRIVATE = 'VALUE' }",
+            "split_inboxes.splits[0].name",
+        ),
+        (
+            "name = \"Billing\"",
+            "name = 'Billing'\nPRIVATE = 'VALUE'",
+            "split_inboxes.splits[0]",
+        ),
+        (
+            "accounts = [\"reader@example.test\"]",
+            "accounts = [false]",
+            "split_inboxes.accounts[0]",
+        ),
+    ] {
+        let text = config_text().replace(field, wrong);
+        let path = Path::new("config.toml");
+        let change = SplitEdit::SetEnabled(false);
+        for error in [
+            parse(&text, path).unwrap_err().to_string(),
+            edit(&text, path, &revision(&text), &change)
+                .unwrap_err()
+                .to_string(),
+        ] {
+            assert!(error.contains(expected_path), "{error}");
+            assert!(
+                !error.contains("PRIVATE") && !error.contains("VALUE"),
+                "{error}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -185,7 +237,7 @@ fn split_c04_future_setup_is_preserved_and_paused() {
     let cfg = parse(&text, Path::new("config.toml")).unwrap();
     assert_eq!(cfg.split_inboxes.setup.as_ref().unwrap().setup_version, 99);
     assert_eq!(
-        cfg.split_inboxes.activation(),
+        cfg.split_inboxes.validate_setup_settings(),
         Err(SplitPauseReason::UnsupportedSetup)
     );
     assert!(
@@ -198,30 +250,20 @@ fn split_c04_future_setup_is_preserved_and_paused() {
         .is_err()
     );
     assert_eq!(
-        SplitInboxes::default().activation(),
+        SplitInboxes::default().validate_setup_settings(),
         Err(SplitPauseReason::SetupRequired)
     );
 }
 
 #[test]
-fn stale_consent_requires_review_and_can_be_replaced() {
-    let old = config_text().replace("consent_version = 1", "consent_version = 0");
-    let stale = parse(&old, Path::new("config.toml")).unwrap().split_inboxes;
-    assert_eq!(stale.activation(), Err(SplitPauseReason::UnsupportedSetup));
-    let mut record = stale.setup.unwrap();
-    record.consent_version = PAYLOAD_VERSION;
-    let settings = SetupSettings {
-        accounts: stale.accounts,
-        daily_request_limit: 100,
-        enable: true,
-    };
-    let renewed = apply(&old, SplitEdit::Setup { record, settings });
-    assert!(
-        parse(&renewed, Path::new("config.toml"))
-            .unwrap()
-            .split_inboxes
-            .activation()
-            .is_ok()
+fn setup_requires_at_least_one_configured_account() {
+    let mut section = parse(&config_text(), Path::new("config.toml"))
+        .unwrap()
+        .split_inboxes;
+    section.accounts.clear();
+    assert_eq!(
+        section.validate_setup_settings(),
+        Err(SplitPauseReason::InvalidConfig)
     );
 }
 
@@ -347,10 +389,9 @@ fn split_c02_reorder_and_delete_preserve_identity_and_comments() {
 }
 
 #[test]
-fn split_c03_setup_commits_completion_and_enable_together() {
+fn split_c03_setup_writes_credentials_reference_and_settings_together() {
     let setup = SplitSetupRecord {
         setup_version: 1,
-        consent_version: 1,
         credential_backend: SecretsBackend::File,
         credential_ref: CredentialRef::new(),
     };
@@ -373,6 +414,7 @@ fn split_c03_setup_commits_completion_and_enable_together() {
     assert!(actual.split_inboxes.enabled);
     assert_eq!(actual.split_inboxes.setup, Some(setup));
     assert_eq!(actual.split_inboxes.daily_request_limit, 20);
+    assert!(!out.contains("consent"));
 }
 
 fn apply(text: &str, change: SplitEdit) -> String {
@@ -427,7 +469,6 @@ fn split_c03_inline_setup_repair_preserves_comments() {
     let text = format!("split_inboxes = {{ enabled = false }} # keep section\n{ACCOUNT}");
     let setup = SplitSetupRecord {
         setup_version: 1,
-        consent_version: 1,
         credential_backend: SecretsBackend::File,
         credential_ref: CredentialRef::new(),
     };

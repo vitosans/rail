@@ -10,6 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::config::SecretsBackend;
+use crate::ops::Secret;
 use crate::splits::{
     ApplicableRule, ConfigRevision, CredentialRef, RouteOutcome, RoutingSender, RuleDecision,
     RulesRevision, RuntimeGeneration, SetupSessionId, SplitAccount, SplitDefinition, SplitId,
@@ -51,6 +52,9 @@ pub enum SplitErrorCode {
     UndoConflict,
     UndoExpired,
     StorageFailed,
+    SchemaTooNew,
+    DamagedSchema,
+    SchemaInUse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -67,7 +71,6 @@ pub enum SplitPauseReason {
     InvalidConfig,
     UnsupportedSetup,
     ReconcilePending,
-    UnsupportedModel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -108,7 +111,6 @@ pub struct SplitCounts {
 #[serde(deny_unknown_fields)]
 pub struct SplitServiceStatus {
     pub pause_reason: Option<SplitPauseReason>,
-    pub model: String,
     pub pending_count: u64,
     pub error_count: u64,
     pub requests_started_today: u32,
@@ -217,8 +219,6 @@ impl From<FullSplitDefinition> for SplitDefinition {
             enabled: value.enabled,
             hide_empty: value.hide_empty,
             remove_from_unsorted: value.remove_from_unsorted,
-            lower: crate::splits::LOWER_THRESHOLD,
-            upper: crate::splits::UPPER_THRESHOLD,
         }
     }
 }
@@ -608,7 +608,7 @@ pub struct SplitSetupVerifyRequest {
     pub backend: SecretsBackend,
     /// Omitted only when deliberately reusing an existing valid credential in repair/settings.
     #[serde(default)]
-    pub api_key: Option<String>,
+    pub api_key: Option<Secret>,
 }
 
 impl fmt::Debug for SplitSetupVerifyRequest {
@@ -630,7 +630,6 @@ pub struct SplitSetupCommitRequest {
     pub session_id: SetupSessionId,
     pub accounts: Vec<String>,
     pub daily_request_limit: u32,
-    pub consent_version: u32,
     pub enable: bool,
     pub expected_revision: ConfigRevision,
 }

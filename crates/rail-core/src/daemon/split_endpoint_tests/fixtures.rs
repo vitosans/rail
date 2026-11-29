@@ -23,21 +23,13 @@ pub(super) enum Route {
 }
 
 pub(super) fn request() -> EvaluationRequest {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/jev-split-inboxes/fixtures/request.json"
-    )))
-    .expect("static request fixture")
+    crate::splits::jev::fixture_request()
 }
 
 pub(super) fn response_body(route: Route) -> Vec<u8> {
     match route {
         Route::Models => br#"{"models":[]}"#.to_vec(),
-        Route::Evaluate => include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../docs/jev-split-inboxes/fixtures/response.json"
-        ))
-        .to_vec(),
+        Route::Evaluate => include_bytes!("../../splits/fixtures/response.json").to_vec(),
     }
 }
 

@@ -10,15 +10,25 @@ struct Profile {
     settings: SplitInboxes,
 }
 
+fn settle_fixture(
+    paths: &Paths,
+    cleanup: impl FnOnce(&SplitSetupRecord) -> io::Result<()>,
+) -> io::Result<()> {
+    settle(paths, |write| persist_fixture(paths, write), cleanup)
+}
+
 impl Profile {
     fn new(paths: &Paths, address: &str) -> Self {
         let key = CredentialRef::new();
         let text = format!(
-            "[general]\nsecrets='file'\n[[accounts]]\nname='inbox'\nkind='gmail'\n\
-             address='{address}'\nclient_id='local'\n[split_inboxes]\n\
+            "[general]\nsecrets='file'\n{accounts}[split_inboxes]\n\
              enabled=true\naccounts=['{address}']\n[split_inboxes.setup]\n\
-             setup_version=1\nconsent_version={PAYLOAD_VERSION}\ncredential_backend='file'\n\
-             credential_ref='{key}'\n"
+             setup_version=1\ncredential_backend='file'\ncredential_ref='{key}'\n",
+            accounts = ["old", "next", "same", "new"]
+                .map(|name| format!(
+                    "[[accounts]]\nname='{name}'\nkind='gmail'\naddress='{name}@example.test'\nclient_id='local'\n"
+                ))
+                .concat(),
         );
         let settings = crate::config::parse(&text, &paths.config_file())
             .unwrap()
@@ -51,7 +61,7 @@ fn prepare_rotation(paths: &Paths) -> (Profile, Profile) {
     old.install(paths);
     record(paths, &old.approve(paths), old.setup().credential_ref).unwrap();
     let stable = fs::read(grant_path(paths)).unwrap();
-    settle(paths, |_| panic!("stable receipt cannot retire a key")).unwrap();
+    settle_fixture(paths, |_| panic!("stable receipt cannot retire a key")).unwrap();
     assert_eq!(fs::read(grant_path(paths)).unwrap(), stable);
     prepare(
         paths,
@@ -60,6 +70,7 @@ fn prepare_rotation(paths: &Paths) -> (Profile, Profile) {
         next.setup(),
         &old.revision(),
         &next.revision(),
+        |write| persist_fixture(paths, write),
     )
     .unwrap();
     (old, next)
@@ -80,11 +91,14 @@ fn restart_selects_the_matching_grant_and_retires_only_the_unused_key() {
         let restarted = Paths::all_in(directory.path());
         assert!(has_pending(&restarted).unwrap());
         let pending = fs::read(grant_path(&restarted)).unwrap();
-        assert!(covers(&restarted, &keep.settings).unwrap());
+        assert_eq!(
+            covers(&restarted, &keep.settings).unwrap(),
+            config_installed
+        );
         assert!(!covers(&restarted, &retire.settings).unwrap());
         assert_eq!(fs::read(grant_path(&restarted)).unwrap(), pending);
         let mut retired = None;
-        settle(&restarted, |key| {
+        settle_fixture(&restarted, |key| {
             retired = Some(key.clone());
             Ok(())
         })
@@ -93,7 +107,7 @@ fn restart_selects_the_matching_grant_and_retires_only_the_unused_key() {
         assert!(!has_pending(&restarted).unwrap());
         assert!(covers(&restarted, &keep.settings).unwrap());
         assert!(!covers(&restarted, &retire.settings).unwrap());
-        settle(&restarted, |_| {
+        settle_fixture(&restarted, |_| {
             panic!("settled transaction retired a second key")
         })
         .unwrap();
@@ -109,8 +123,57 @@ fn unrelated_config_revision_preserves_pending_receipt_and_authorizes_neither_sc
     let original = fs::read(grant_path(&paths)).unwrap();
     assert!(!covers(&paths, &old.settings).unwrap());
     assert!(!covers(&paths, &next.settings).unwrap());
-    assert!(settle(&paths, |_| panic!("unknown revision retired a key")).is_err());
+    assert!(settle_fixture(&paths, |_| panic!("unknown revision retired a key")).is_err());
     assert_eq!(fs::read(grant_path(&paths)).unwrap(), original);
+}
+
+#[test]
+fn rejected_store_write_preserves_the_previous_grant() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(directory.path());
+    let old = Profile::new(&paths, "old@example.test");
+    let next = Profile::new(&paths, "next@example.test");
+    old.install(&paths);
+    record(&paths, &old.approve(&paths), old.setup().credential_ref).unwrap();
+    let previous = fs::read(grant_path(&paths)).unwrap();
+    let result = prepare(
+        &paths,
+        Some(&next.approve(&paths)),
+        Some(old.setup()),
+        next.setup(),
+        &old.revision(),
+        &next.revision(),
+        |_| Err(io::Error::other("store rejected consent")),
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read(grant_path(&paths)).unwrap(), previous);
+    assert!(covers(&paths, &old.settings).unwrap());
+    assert!(!covers(&paths, &next.settings).unwrap());
+}
+
+#[test]
+fn failed_store_recovery_keeps_pending_receipt_and_keys_until_retry() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(directory.path());
+    let (old, next) = prepare_rotation(&paths);
+    let pending = fs::read(grant_path(&paths)).unwrap();
+    let result = settle(
+        &paths,
+        |_| Err(io::Error::other("store temporarily unavailable")),
+        |_| panic!("credential was retired before its grant was restored"),
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read(grant_path(&paths)).unwrap(), pending);
+    assert!(!covers(&paths, &old.settings).unwrap());
+    assert!(!covers(&paths, &next.settings).unwrap());
+    settle_fixture(&paths, |retired| {
+        assert_eq!(retired, next.setup());
+        Ok(())
+    })
+    .unwrap();
+    assert!(!has_pending(&paths).unwrap());
+    assert!(covers(&paths, &old.settings).unwrap());
+    assert!(!covers(&paths, &next.settings).unwrap());
 }
 
 #[test]
@@ -121,7 +184,7 @@ fn failed_credential_cleanup_can_resume_after_restart() {
     next.install(&paths);
     let original = fs::read(grant_path(&paths)).unwrap();
     assert!(
-        settle(&paths, |key| {
+        settle_fixture(&paths, |key| {
             assert_eq!(key, old.setup());
             Err(io::Error::other("key store temporarily unavailable"))
         })
@@ -130,7 +193,7 @@ fn failed_credential_cleanup_can_resume_after_restart() {
     assert_eq!(fs::read(grant_path(&paths)).unwrap(), original);
     let restarted = Paths::all_in(directory.path());
     let mut retired = None;
-    settle(&restarted, |key| {
+    settle_fixture(&restarted, |key| {
         retired = Some(key.clone());
         Ok(())
     })
@@ -145,6 +208,9 @@ fn first_setup_refuses_stale_revision_and_unwritable_receipt() {
     let directory = tempfile::tempdir().unwrap();
     let paths = Paths::all_in(directory.path());
     let next = Profile::new(&paths, "new@example.test");
+    let (base, _) = next.text.split_once("[split_inboxes]").unwrap();
+    write_private_atomic(&paths.config_file(), base.as_bytes()).unwrap();
+    let original = ConfigRevision::from_bytes(base.as_bytes());
     let approval = next.approve(&paths);
     let start = |expected: &ConfigRevision| {
         prepare(
@@ -154,20 +220,20 @@ fn first_setup_refuses_stale_revision_and_unwritable_receipt() {
             next.setup(),
             expected,
             &next.revision(),
+            |write| persist_fixture(&paths, write),
         )
     };
     assert!(start(&next.revision()).is_err());
     let path = grant_path(&paths);
     assert!(!path.exists());
     create_private_dir(&path).unwrap();
-    let empty = ConfigRevision::from_bytes(&[]);
-    assert!(start(&empty).is_err());
+    assert!(start(&original).is_err());
     assert!(path.is_dir());
     fs::remove_dir(path).unwrap();
-    start(&empty).unwrap();
+    start(&original).unwrap();
     assert!(!covers(&paths, &next.settings).unwrap());
     next.install(&paths);
-    settle(&paths, |_| panic!("first setup has no old key")).unwrap();
+    settle_fixture(&paths, |_| panic!("first setup has no old key")).unwrap();
     assert!(covers(&paths, &next.settings).unwrap());
 }
 
@@ -185,9 +251,10 @@ fn renewed_consent_for_identical_settings_keeps_the_existing_key() {
         profile.setup(),
         &profile.revision(),
         &profile.revision(),
+        |write| persist_fixture(&paths, write),
     )
     .unwrap();
     assert!(covers(&paths, &profile.settings).unwrap());
-    settle(&paths, |_| panic!("reauthorization retired the live key")).unwrap();
+    settle_fixture(&paths, |_| panic!("reauthorization retired the live key")).unwrap();
     assert!(covers(&paths, &profile.settings).unwrap());
 }

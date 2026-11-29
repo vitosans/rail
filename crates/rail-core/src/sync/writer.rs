@@ -133,6 +133,16 @@ impl WriterHandle {
         answer.await.map_err(|_| stopped())?
     }
 
+    /// Commit a consent change while its caller holds the configuration file lock.
+    pub(crate) fn split_blocking(&self, write: SplitWrite) -> Result<(), OpError> {
+        let (reply, answer) = oneshot::channel();
+        self.jobs
+            .blocking_send(Job::Split(Box::new(write), unix_now(), reply))
+            .map_err(|_| stopped())?;
+        answer.blocking_recv().map_err(|_| stopped())??;
+        Ok(())
+    }
+
     /// Remove the optional schema while the blocking caller holds the configuration lock.
     /// Returns after the writer has committed or rolled back the transaction.
     pub(crate) fn remove_split_storage_blocking(&self) -> Result<(), OpError> {

@@ -2,7 +2,9 @@ use crate::config::AccountConfig;
 use crate::provider::mock::envelope;
 use crate::splits::{InputHash, LeaseToken, PreparedInput, SplitSnapshot, canonical_input};
 use crate::store::Store;
-use crate::store::splits::test_support::{answers, evaluation, reserved, seed, snapshot, write};
+use crate::store::splits::test_support::{
+    answers, evaluation, grant, reserved, seed, snapshot, write,
+};
 use crate::store::splits::{
     SplitWrite, SplitWriteOutcome, claim, complete, due_threads_for_account, prepare,
     raw_conversation, reserve_request, thread_ref,
@@ -150,6 +152,7 @@ fn withdraw_and_suspend_quiesce_mail_writes_until_explicit_reactivation() {
         seed(store.conn(), 2, 2);
         let mut scope = snapshot();
         scope.consented_accounts = vec![1];
+        grant(store.conn(), &scope.consented_accounts);
         activate(&mut store, &scope);
         let before = dirty_revision(&store, 1);
         sync_message(&mut store, 1, "while active");
@@ -185,6 +188,7 @@ fn unchanged_mail_reuses_its_cached_answer_after_reauthorization() {
     seed(store.conn(), 1, 1);
     seed(store.conn(), 2, 2);
     let scope = snapshot();
+    grant(store.conn(), &scope.consented_accounts);
     activate(&mut store, &scope);
     let previous = cache_prior_answer(&mut store, &scope);
     store.split_write(&SplitWrite::Deactivate, 22).unwrap();
@@ -204,15 +208,18 @@ fn readding_an_account_revalidates_mail_changed_outside_its_grant() {
     seed(store.conn(), 1, 1);
     seed(store.conn(), 2, 2);
     let scope = snapshot();
+    grant(store.conn(), &scope.consented_accounts);
     activate(&mut store, &scope);
     let previous = cache_prior_answer(&mut store, &scope);
     let mut narrowed = scope.clone();
     narrowed.consented_accounts = vec![2];
+    grant(store.conn(), &narrowed.consented_accounts);
     narrowed.revision = crate::splits::ConfigRevision::from_bytes(b"second account only");
     activate(&mut store, &narrowed);
     let before = dirty_revision(&store, 1);
     sync_message(&mut store, 1, "updated outside account grant");
     assert_eq!(dirty_revision(&store, 1), before);
+    grant(store.conn(), &scope.consented_accounts);
     activate(&mut store, &scope);
     assert_ne!(
         claim_current_mail(&mut store, &scope, 1).input_hash,
@@ -227,6 +234,7 @@ fn check_restarted_writer(reopen_before_activation: bool) {
     seed(store.conn(), 1, 1);
     seed(store.conn(), 2, 2);
     let scope = snapshot();
+    grant(store.conn(), &scope.consented_accounts);
     activate(&mut store, &scope);
     let previous = cache_prior_answer(&mut store, &scope);
     drop(store);
@@ -253,6 +261,7 @@ fn failed_invalidation_rolls_back_mail_and_retries_on_the_next_write() {
     let mut store = Store::open(&path).unwrap();
     seed(store.conn(), 1, 1);
     seed(store.conn(), 2, 2);
+    grant(store.conn(), &[1, 2]);
     activate(&mut store, &snapshot());
     drop(store);
 

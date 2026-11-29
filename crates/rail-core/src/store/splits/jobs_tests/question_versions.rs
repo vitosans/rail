@@ -1,5 +1,4 @@
 use super::*;
-use crate::ops::splits::SplitRulesListResponse;
 use crate::splits::input::{
     BASELINE_QUESTION_TEMPLATE, QuestionTemplate, evaluation_request_with_template,
 };
@@ -13,13 +12,9 @@ fn claim_template(
 ) -> LeaseToken {
     let input = prepared(conn, thread_id);
     write(conn, |tx| prepare(tx, &input));
-    let request = evaluation_request_with_template(
-        &input.canonical,
-        &snapshot.definitions,
-        &snapshot.model,
-        template,
-    )
-    .unwrap();
+    let request =
+        evaluation_request_with_template(&input.canonical, &snapshot.definitions, template)
+            .unwrap();
     write(conn, |tx| {
         jobs::claim_with_template(tx, &input, &request, now, template)
     })
@@ -38,7 +33,6 @@ pub(super) fn complete_baseline(conn: &mut Connection, snapshot: &SplitSnapshot)
         &answers(snapshot),
         11
     )));
-    assert!(!prediction_version::installed(conn).unwrap());
     lease.thread
 }
 
@@ -60,7 +54,6 @@ pub(super) fn complete_upgrade(conn: &mut Connection, snapshot: &SplitSnapshot) 
         &answers(snapshot),
         13
     )));
-    assert!(!prediction_version::installed(conn).unwrap());
     // An authentic v2 completion records the wording in the original lease.
     assert!(write(conn, |tx| complete(
         tx,
@@ -76,7 +69,7 @@ pub(super) fn assert_versions(
     thread: &ThreadRef,
     expected_count: usize,
     expected_version: u32,
-) -> SplitRulesListResponse {
+) {
     let rules = rules_list_with_versions(conn, thread, true).unwrap();
     assert_eq!(rules.question_versions.len(), expected_count);
     assert!(
@@ -85,41 +78,4 @@ pub(super) fn assert_versions(
             .values()
             .all(|&version| version == expected_version)
     );
-    rules
-}
-
-pub(super) fn legacy_overwrite(conn: &Connection, thread: &ThreadRef, split: SplitId) {
-    // The previous executable writes these eight columns. Even two identical predictions
-    // within one second must give the overwritten split its actual producer again.
-    conn.execute("INSERT INTO split_predictions(thread_id,split_id,input_hash,question_hash,requested_model,returned_model,probability,computed_at)
-        SELECT thread_id,split_id,input_hash,question_hash,requested_model,returned_model,probability,computed_at
-        FROM split_predictions WHERE thread_id=?1 AND split_id=?2 ON CONFLICT(thread_id,split_id) DO UPDATE SET
-        input_hash=excluded.input_hash,question_hash=excluded.question_hash,requested_model=excluded.requested_model,
-        returned_model=excluded.returned_model,probability=excluded.probability,computed_at=excluded.computed_at",
-        rusqlite::params![thread.thread_id, split.to_string()]).unwrap();
-}
-
-pub(super) fn assert_unusable_triggers(
-    conn: &Connection,
-    thread: &ThreadRef,
-    after: &SplitRulesListResponse,
-) {
-    conn.execute_batch("DROP TRIGGER split_predictions_legacy_question_version")
-        .unwrap();
-    let missing = rules_list_with_versions(conn, thread, true).unwrap();
-    assert_eq!(missing.resolutions, after.resolutions);
-    assert!(missing.question_versions.is_empty());
-    assert!(prediction_version::ensure_installed(conn).is_err());
-    conn.execute_batch(
-        "CREATE TRIGGER split_predictions_legacy_question_version
-        AFTER UPDATE ON split_predictions BEGIN SELECT 1; END",
-    )
-    .unwrap();
-    assert!(
-        rules_list_with_versions(conn, thread, true)
-            .unwrap()
-            .question_versions
-            .is_empty()
-    );
-    assert!(prediction_version::ensure_installed(conn).is_err());
 }

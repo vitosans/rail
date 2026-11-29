@@ -41,7 +41,7 @@ pub(super) fn inbox_eligible_point_sql() -> String {
     )
 }
 
-// A Jev result needs current semantic provenance. Manual winners and local filter
+// A model result needs current semantic provenance. Manual winners and local filter
 // matches are maintained in the writer transaction and need no prepared message body.
 const CURRENT_INCLUDED: &str = "JOIN split_definitions d ON d.id=m.split_id
     JOIN split_thread_state s ON s.thread_id=m.thread_id
@@ -55,26 +55,29 @@ const CURRENT_INCLUDED: &str = "JOIN split_definitions d ON d.id=m.split_id
       AND pc.decision=CASE WHEN m.personal_revision>0 THEN 1 ELSE -1 END
       AND m.personal_opposition=(SELECT CASE pc.decision WHEN 1 THEN last_exclude ELSE last_include END
         FROM split_personal_scopes WHERE account_id=pc.account_id AND split_id=pc.split_id)
-      AND s.personal_input_revision=s.dirty_revision AND m.source IN ('none','jev') AND d.question_hash<>''
+      AND s.personal_input_revision=s.dirty_revision AND m.source IN ('none','model') AND d.question_hash<>''
     WHERE r.enabled=1 AND r.ready=1 AND d.enabled=1 AND m.definition_hash=d.definition_hash
       AND CASE WHEN pc.ordinal IS NOT NULL THEN m.personal_revision>0
       ELSE m.kind='included' AND (m.source IN ('conversation','sender','domain') OR
         (m.source='filter' AND d.question_hash='') OR
-        (m.source='jev' AND d.question_hash<>'' AND s.prepared_revision=s.dirty_revision
+        (m.source='model' AND d.question_hash<>'' AND s.prepared_revision=s.dirty_revision
           AND m.input_hash=s.input_hash AND p.input_hash=s.input_hash
-          AND p.question_hash=d.question_hash AND p.requested_model=r.model
-          AND p.returned_model=r.model AND p.probability=m.probability)) END";
+          AND p.question_hash=d.question_hash AND p.probability=m.probability)) END";
 
-const CONSENTED: &str = "EXISTS(SELECT 1 FROM split_accounts a WHERE a.account_id=t.account_id)";
+fn consented_sql() -> String {
+    let current = super::consent::current_sql("a");
+    format!("EXISTS(SELECT 1 FROM split_accounts a WHERE a.account_id=t.account_id AND {current})")
+}
+
 const BASE_INCLUDED: &str = "JOIN split_definitions d ON d.id=m.split_id
     JOIN split_thread_state s ON s.thread_id=m.thread_id JOIN split_runtime r ON r.singleton=1
     LEFT JOIN split_predictions p ON p.thread_id=m.thread_id AND p.split_id=m.split_id
     WHERE r.enabled=1 AND r.ready=1 AND d.enabled=1 AND m.kind='included'
       AND m.definition_hash=d.definition_hash AND (m.source IN ('conversation','sender','domain')
         OR (m.source='filter' AND d.question_hash='')
-        OR (m.source='jev' AND d.question_hash<>'' AND s.prepared_revision=s.dirty_revision
+        OR (m.source='model' AND d.question_hash<>'' AND s.prepared_revision=s.dirty_revision
           AND m.input_hash=s.input_hash AND p.input_hash=s.input_hash AND p.question_hash=d.question_hash
-          AND p.requested_model=r.model AND p.returned_model=r.model AND p.probability=m.probability))";
+          AND p.probability=m.probability))";
 const BASE_REMOVES: &str = "d.remove_from_unsorted=1 AND m.removal_safe=1
     AND (m.source IN ('conversation','sender','domain','filter') OR s.completeness='complete')";
 
@@ -103,13 +106,14 @@ fn inbox_scope_sql() -> String {
 #[must_use]
 pub fn scope_predicate(accounts: &[i64], split: Option<SplitId>) -> (String, Vec<Value>) {
     let base = inbox_scope_sql();
+    let consented = consented_sql();
     let mut values = vec![Value::Text(ids_json(accounts))];
     let predicate = match split {
         Some(split) => {
             values.push(Value::Text(split.to_string()));
             values.push(Value::Text(split.to_string()));
             format!(
-                "{base} AND {CONSENTED} AND CASE WHEN EXISTS(SELECT 1 FROM split_personal_scopes) THEN t.id IN
+                "{base} AND {consented} AND CASE WHEN EXISTS(SELECT 1 FROM split_personal_scopes) THEN t.id IN
                  (SELECT m.thread_id FROM split_memberships m
                   {CURRENT_INCLUDED} AND m.split_id=?) ELSE t.id IN
                  (SELECT m.thread_id FROM split_memberships m {BASE_INCLUDED} AND m.split_id=?) END"
@@ -117,7 +121,7 @@ pub fn scope_predicate(accounts: &[i64], split: Option<SplitId>) -> (String, Vec
         }
         // Preserve the original safe-remover index when the profile has no lessons.
         None => format!(
-            "{base} AND NOT ({CONSENTED} AND CASE WHEN EXISTS(SELECT 1 FROM split_personal_scopes)
+            "{base} AND NOT ({consented} AND CASE WHEN EXISTS(SELECT 1 FROM split_personal_scopes)
              THEN EXISTS(SELECT m.thread_id
              FROM split_memberships m {CURRENT_INCLUDED}
              AND m.thread_id=t.id AND {REMOVES}) ELSE EXISTS(SELECT m.thread_id
@@ -139,10 +143,11 @@ pub fn eligible_thread(conn: &Connection, thread_id: i64) -> Result<bool> {
 }
 
 fn eligibility_sql(ids: &str) -> String {
+    let current = super::consent::current_sql("a");
     format!(
         "SELECT t.id FROM threads t
          CROSS JOIN split_thread_state s ON s.thread_id=t.id
-         CROSS JOIN split_accounts a ON a.account_id=t.account_id
+         CROSS JOIN split_accounts a ON a.account_id=t.account_id AND {current}
          CROSS JOIN split_runtime r ON r.singleton=1
          WHERE {ids} AND r.enabled=1 AND (r.ready=1 OR NOT ?2) AND {}",
         inbox_eligible_point_sql()
@@ -210,8 +215,6 @@ struct DefinitionState {
     filter: String,
     filter_only: bool,
     enabled: bool,
-    lower: f64,
-    upper: f64,
     probability: Option<f64>,
     conversation: Option<String>,
     sender: Option<String>,
@@ -220,9 +223,11 @@ struct DefinitionState {
 }
 
 // Keep both prepared SQL shapes static: the published resolver also runs once per scan row.
-macro_rules! personal_column {
-    () => {
-        "(SELECT pc.decision FROM split_memberships m JOIN split_personal_examples pc
+macro_rules! definitions_sql {
+    ($restriction:literal) => {
+        concat!("SELECT d.id,d.filter,d.enabled,p.probability,
+      rc.decision,rs.decision,rd.decision,d.question_hash='',d.remove_from_unsorted,
+      (SELECT pc.decision FROM split_memberships m JOIN split_personal_examples pc
       ON pc.account_id=?2 AND pc.split_id=m.split_id AND pc.ordinal=abs(m.personal_revision)
       AND (m.reward_version IS NULL OR EXISTS(SELECT 1 FROM split_reward_models rm
         WHERE rm.account_id=pc.account_id AND rm.split_id=pc.split_id AND rm.active=m.reward_version))
@@ -230,18 +235,10 @@ macro_rules! personal_column {
       AND m.personal_opposition=(SELECT CASE pc.decision WHEN 1 THEN last_exclude ELSE last_include END
         FROM split_personal_scopes WHERE account_id=pc.account_id AND split_id=pc.split_id)
       JOIN split_thread_state local ON local.thread_id=m.thread_id AND local.personal_input_revision=local.dirty_revision
-      WHERE m.thread_id=?1 AND m.split_id=d.id AND m.definition_hash=d.definition_hash)"
-    };
-}
-
-macro_rules! definitions_sql {
-    ($restriction:literal, $personal:expr) => {
-        concat!("SELECT d.id,d.filter,d.enabled,d.lower_threshold,d.upper_threshold,
-    p.probability,rc.decision,rs.decision,rd.decision,d.question_hash='',d.remove_from_unsorted,",
-        $personal," FROM split_definitions d
+      WHERE m.thread_id=?1 AND m.split_id=d.id AND m.definition_hash=d.definition_hash)
+    FROM split_definitions d
     LEFT JOIN split_predictions p ON p.thread_id=?1 AND p.split_id=d.id
-        AND ?8 AND p.input_hash=?7 AND p.question_hash=d.question_hash
-        AND p.requested_model=?6 AND p.returned_model=?6
+        AND ?7 AND p.input_hash=?6 AND p.question_hash=d.question_hash
     LEFT JOIN split_rules rc ON rc.account_id=?2 AND rc.split_id=d.id
         AND rc.scope='conversation' AND rc.subject=?3 AND rc.thread_id=?1
     LEFT JOIN split_rules rs ON rs.account_id=?2 AND rs.split_id=d.id
@@ -254,29 +251,21 @@ macro_rules! definitions_sql {
 fn definitions(
     conn: &Connection,
     state: &ThreadState,
-    model: &str,
     selected_ids: Option<&str>,
 ) -> Result<Vec<DefinitionState>> {
     let current = state.prepared_revision == state.dirty_revision && state.input_hash.is_some();
-    let sql = match (selected_ids.is_some(), super::personal::legacy(conn)?) {
-        (true, false) => definitions_sql!(
-            " WHERE d.id IN (SELECT value FROM json_each(?9))",
-            personal_column!()
-        ),
-        (false, false) => definitions_sql!("", personal_column!()),
-        (true, true) => {
-            definitions_sql!(" WHERE d.id IN (SELECT value FROM json_each(?9))", "NULL")
-        }
-        (false, true) => definitions_sql!("", "NULL"),
+    let sql = if selected_ids.is_some() {
+        definitions_sql!(" WHERE d.id IN (SELECT value FROM json_each(?8))")
+    } else {
+        definitions_sql!("")
     };
     let mut statement = conn.prepare_cached(sql)?;
-    let bindings: [&dyn ToSql; 9] = [
+    let bindings: [&dyn ToSql; 8] = [
         &state.id,
         &state.account_id,
         &state.remote_id,
         &state.sender,
         &state.domain,
-        &model,
         &state.input_hash,
         &current,
         &selected_ids,
@@ -293,15 +282,13 @@ fn read_definition(row: &rusqlite::Row<'_>) -> Result<DefinitionState> {
         id: id.parse().map_err(|_| SplitStoreError::InvalidInput)?,
         filter: row.get(1)?,
         enabled: row.get(2)?,
-        lower: row.get(3)?,
-        upper: row.get(4)?,
-        probability: row.get(5)?,
-        conversation: row.get(6)?,
-        sender: row.get(7)?,
-        domain: row.get(8)?,
-        filter_only: row.get(9)?,
-        remove_from_unsorted: row.get(10)?,
-        personal: match row.get::<_, Option<i64>>(11)? {
+        probability: row.get(3)?,
+        conversation: row.get(4)?,
+        sender: row.get(5)?,
+        domain: row.get(6)?,
+        filter_only: row.get(7)?,
+        remove_from_unsorted: row.get(8)?,
+        personal: match row.get::<_, Option<i64>>(9)? {
             Some(1) => Some(RuleDecision::Include),
             Some(-1) => Some(RuleDecision::Exclude),
             _ => None,
@@ -422,7 +409,7 @@ fn resolve_thread_state(
     include_personal: bool,
 ) -> Result<BTreeMap<SplitId, SplitResolution>> {
     let error = current_error(conn, state, runtime.generation.0)?;
-    definitions(conn, state, &runtime.model, None)?
+    definitions(conn, state, None)?
         .into_iter()
         .map(|definition| {
             let resolution = resolve_definition(
@@ -482,8 +469,6 @@ fn resolve_definition(
                     reasons: BTreeSet::new(),
                 }
             },
-            lower: definition.lower,
-            upper: definition.upper,
         },
         definition.filter_only,
     ))
@@ -520,7 +505,7 @@ fn source_name(source: ResolutionSource) -> &'static str {
         ResolutionSource::Domain => "domain",
         ResolutionSource::Filter => "filter",
         ResolutionSource::Personal => "personal",
-        ResolutionSource::Jev => "jev",
+        ResolutionSource::Model => "model",
         ResolutionSource::None => "none",
     }
 }
@@ -594,7 +579,7 @@ fn project_thread(
         super::input::capture_local_anchor(tx, state.id, &mut state.sender, &mut state.domain)?;
     }
     // Write the independent base decision. A signed, versioned local decision overlays
-    // it on read, so retracting an example immediately reveals any current Jev result.
+    // it on read, so retracting an example immediately reveals any current model result.
     for (split, resolution) in resolve_thread_state(tx, &state, &[], runtime, eligible, false)? {
         write_resolution(tx, state.id, split, &resolution)?;
     }

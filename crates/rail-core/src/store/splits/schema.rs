@@ -27,7 +27,6 @@ pub fn reconcile(tx: &Transaction<'_>, snapshot: &SplitSnapshot) -> StoreResult<
 pub(super) fn validate_snapshot(conn: &Connection, snapshot: &SplitSnapshot) -> StoreResult<()> {
     if crate::config::splits::validate_request_limit(snapshot.daily_request_limit).is_err()
         || snapshot.definitions.len() > 20
-        || !crate::splits::input::pinned_model(&snapshot.model)
     {
         return Err(SplitStoreError::InvalidInput);
     }
@@ -77,15 +76,10 @@ pub(super) fn dispatch_hash(snapshot: &SplitSnapshot) -> StoreResult<String> {
         .definitions
         .iter()
         .filter(|d| d.enabled && !d.is_filter_only())
-        .map(|d| {
-            (
-                d.id,
-                crate::splits::input::question_hash(d, &snapshot.model),
-            )
-        })
+        .map(|d| (d.id, crate::splits::input::question_hash(d)))
         .collect();
     let bytes = serde_json::to_vec(&json!({"enabled":snapshot.enabled,"accounts":accounts,
-        "consent":consent,"setup":snapshot.setup,"model":snapshot.model,
+        "consent":consent,"setup":snapshot.setup,
         "limit":snapshot.daily_request_limit,"questions":questions}))?;
     Ok(DefinitionHash::from_bytes(&bytes).to_string())
 }
@@ -96,38 +90,34 @@ pub(super) fn write_runtime(
     fingerprint: &str,
     generation: i64,
 ) -> StoreResult<()> {
-    conn.execute("INSERT INTO split_runtime(singleton,config_revision,generation,enabled,ready,model,daily_request_limit,dispatch_hash)
-        VALUES(1,?1,?2,?3,0,?4,?5,?6) ON CONFLICT(singleton) DO UPDATE SET
+    conn.execute("INSERT INTO split_runtime(singleton,config_revision,generation,enabled,ready,daily_request_limit,dispatch_hash)
+        VALUES(1,?1,?2,?3,0,?4,?5) ON CONFLICT(singleton) DO UPDATE SET
         config_revision=excluded.config_revision,generation=excluded.generation,enabled=excluded.enabled,
-        ready=0,model=excluded.model,daily_request_limit=excluded.daily_request_limit,dispatch_hash=excluded.dispatch_hash",
-        params![snapshot.revision.as_str(),generation,snapshot.enabled,snapshot.model,snapshot.daily_request_limit,fingerprint])?;
+        ready=0,daily_request_limit=excluded.daily_request_limit,dispatch_hash=excluded.dispatch_hash",
+        params![snapshot.revision.as_str(),generation,snapshot.enabled,snapshot.daily_request_limit,fingerprint])?;
     Ok(())
 }
 
 pub(super) fn mirror_definitions(conn: &Connection, snapshot: &SplitSnapshot) -> StoreResult<()> {
     for (position, definition) in snapshot.definitions.iter().enumerate() {
-        // The mirror's empty question hash means there is no Jev question to answer.
-        // Existing count-index triggers already fence this column on older databases.
+        // A filter-only definition has no question to send to the classifier.
         let (criterion, question_hash) = if definition.is_filter_only() {
             ("", String::new())
         } else {
             (
                 definition.question.as_str(),
-                crate::splits::input::question_hash(definition, &snapshot.model).to_string(),
+                crate::splits::input::question_hash(definition).to_string(),
             )
         };
-        let hash = crate::splits::input::definition_hash(definition, &snapshot.model)
-            .map_err(|_| SplitStoreError::InvalidInput)?;
+        let hash = crate::splits::input::definition_hash(definition);
         conn.execute("INSERT INTO split_definitions(id,name,question,filter,definition_hash,question_hash,position,
-            enabled,hide_empty,remove_from_unsorted,lower_threshold,upper_threshold)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(id) DO UPDATE SET
+            enabled,hide_empty,remove_from_unsorted)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET
             name=excluded.name,question=excluded.question,filter=excluded.filter,definition_hash=excluded.definition_hash,
             question_hash=excluded.question_hash,position=excluded.position,enabled=excluded.enabled,
-            hide_empty=excluded.hide_empty,remove_from_unsorted=excluded.remove_from_unsorted,
-            lower_threshold=excluded.lower_threshold,upper_threshold=excluded.upper_threshold",
+            hide_empty=excluded.hide_empty,remove_from_unsorted=excluded.remove_from_unsorted",
             params![definition.id.to_string(),definition.name,criterion,definition.filter,hash.as_str(),
-                question_hash,position as i64,definition.enabled,definition.hide_empty,definition.remove_from_unsorted,
-                definition.lower,definition.upper])?;
+                question_hash,position as i64,definition.enabled,definition.hide_empty,definition.remove_from_unsorted])?;
     }
     Ok(())
 }
@@ -222,7 +212,6 @@ fn refresh_dirty_threads(
     let personal_arrivals =
         reason != DirtyReason::LocalFilter && super::personal::has_unsigned(tx)?;
     if reason != DirtyReason::LocalFilter
-        && !super::reward::legacy(tx)?
         && tx
             .prepare_cached("SELECT 1 FROM split_reward_models LIMIT 1")?
             .exists([])?
@@ -326,11 +315,7 @@ pub(super) fn refresh_job_with_eligibility(
     if !eligible {
         return suspend_job(conn, id, false);
     }
-    let pending_sql = if super::personal::legacy(conn)? {
-        "SELECT EXISTS(SELECT 1 FROM split_memberships m JOIN split_definitions d ON d.id=m.split_id
-         WHERE m.thread_id=?1 AND d.enabled=1 AND d.question_hash<>'' AND m.source='none' AND m.kind IN ('pending','error'))"
-    } else {
-        "SELECT EXISTS(SELECT 1 FROM split_memberships m JOIN split_definitions d
+    let pending_sql = "SELECT EXISTS(SELECT 1 FROM split_memberships m JOIN split_definitions d
         ON d.id=m.split_id WHERE m.thread_id=?1 AND d.enabled=1 AND d.question_hash<>'' AND m.source='none'
         AND m.kind IN ('pending','error') AND NOT EXISTS (
             SELECT 1 FROM split_personal_examples pc JOIN threads t ON t.id=m.thread_id AND t.account_id=pc.account_id
@@ -341,8 +326,7 @@ pub(super) fn refresh_job_with_eligibility(
               AND pc.decision=CASE WHEN m.personal_revision>0 THEN 1 ELSE -1 END
               AND m.personal_opposition=(SELECT CASE pc.decision WHEN 1 THEN last_exclude ELSE last_include END
                 FROM split_personal_scopes WHERE account_id=pc.account_id AND split_id=pc.split_id)
-              AND m.definition_hash=d.definition_hash))"
-    };
+              AND m.definition_hash=d.definition_hash))";
     let pending: bool = conn
         .prepare_cached(pending_sql)?
         .query_row([id], |r| r.get(0))?;

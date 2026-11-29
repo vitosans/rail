@@ -25,8 +25,11 @@ use crate::store::splits::{self as repository, DispatchPause, DispatchStatus, Sp
 use crate::sync::writer::WriterHandle;
 
 mod repair;
+mod revoke;
+pub(super) use revoke::revoke_locked;
 
 mod activation;
+mod outbound;
 #[cfg(test)]
 #[path = "split_storage_status_tests.rs"]
 mod storage_status_tests;
@@ -267,11 +270,7 @@ impl SplitRuntime {
         }
         let edit = self.editing.lock().await;
         let epoch = self.control_epoch();
-        let paths = ctx.paths.clone();
-        if let Err(error) = ctx
-            .blocking(move || super::handlers::splits_setup::recover(&paths))
-            .await
-        {
+        if let Err(error) = super::handlers::splits_setup::recover(ctx).await {
             self.deactivate(ctx, Some(SplitPauseReason::StorageFailed))
                 .await?;
             return Err(error);
@@ -457,7 +456,10 @@ impl SplitRuntime {
         let (service, task) = spawn_service(
             ctx.paths.db_file(),
             writer.clone(),
-            (self.evaluator)()?,
+            Arc::new(outbound::HostedEvaluator {
+                paths: ctx.paths.clone(),
+                inner: (self.evaluator)()?,
+            }),
             self.clock.clone(),
         );
         let mut commits = writer.subscribe_changes();
@@ -521,9 +523,7 @@ impl SplitRuntime {
         let now = self.now();
         let read = tokio::task::spawn_blocking(move || {
             let store = Store::open_reader(&db).map_err(OpError::from)?;
-            if !crate::store::migrations::splits_installed(store.conn())
-                .map_err(crate::store::StoreError::from)?
-            {
+            if !crate::store::migrations::splits_installed(store.conn())? {
                 return Ok(None);
             }
             repository::dispatch_status(store.conn(), now)
@@ -690,7 +690,6 @@ async fn snapshot(
             })
             .collect(),
         consented_accounts,
-        model: crate::config::splits::DEFAULT_MODEL.to_owned(),
         daily_request_limit: config.split_inboxes.daily_request_limit,
         setup: config.split_inboxes.setup.clone(),
         definitions: config.split_inboxes.splits.clone(),
@@ -704,7 +703,7 @@ async fn load_key(
     if !config.split_inboxes.enabled {
         return (None, None);
     }
-    if let Err(reason) = config.split_inboxes.activation() {
+    if let Err(reason) = config.split_inboxes.validate_setup_settings() {
         return (None, Some(reason));
     }
     let config = config.clone();
@@ -736,7 +735,6 @@ pub(crate) fn public_status(
         // the daemon's current reason describes why it is inactive.
         _ if !state.runtime.enabled => None,
         Some(DispatchPause::AuthFailed) => Some(SplitPauseReason::AuthFailed),
-        Some(DispatchPause::ModelMismatch) => Some(SplitPauseReason::UnsupportedModel),
         None if !state.runtime.ready => Some(SplitPauseReason::ReconcilePending),
         None if state.runtime.daily_limit_reached(state.requests_started) => {
             Some(SplitPauseReason::BudgetPaused)
@@ -747,7 +745,6 @@ pub(crate) fn public_status(
     });
     SplitServiceStatus {
         pause_reason,
-        model: state.runtime.model.clone(),
         pending_count: state.pending,
         error_count: state.errors,
         requests_started_today: state.requests_started,

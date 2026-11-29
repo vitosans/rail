@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use rusqlite::Connection;
 
-use super::{CONSENTED, Result, count_clauses, count_projection, inbox_scope_sql};
 #[cfg(test)]
 use super::{CURRENT_INCLUDED, REMOVES};
+use super::{Result, consented_sql, count_clauses, count_projection, inbox_scope_sql};
 use crate::ops::splits::SplitCounts;
 use crate::store::snoozes::HELD;
 use crate::store::splits::SplitStoreError;
@@ -178,6 +178,7 @@ pub(super) fn sparse_inbox(conn: &Connection) -> Result<bool> {
 }
 
 pub(super) fn aggregate_counts_sql(scope: &str, (included, removes): (&str, &str)) -> String {
+    let consented = consented_sql();
     // Evaluate provider eligibility once for all splits. The primary key of memberships makes
     // each (thread, split) unique; Unsorted subtracts each safely removed thread just once.
     // Aggregate with snapshot-local integer keys; return canonical split IDs after grouping.
@@ -187,7 +188,7 @@ pub(super) fn aggregate_counts_sql(scope: &str, (included, removes): (&str, &str
          ), current AS MATERIALIZED (
            SELECT m.thread_id,d.rowid AS definition_key,({removes}) AS removes
            FROM split_memberships m {included}
-           AND m.thread_id IN (SELECT t.id FROM inbox t WHERE {CONSENTED})
+           AND m.thread_id IN (SELECT t.id FROM inbox t WHERE {consented})
          )
          SELECT NULL,(SELECT count(*) FROM inbox)-
            (SELECT count(DISTINCT thread_id) FROM current WHERE removes)

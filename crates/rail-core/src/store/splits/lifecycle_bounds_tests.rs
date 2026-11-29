@@ -222,6 +222,7 @@ fn split_g2_scan_bounds_inspected_archived_prefix_before_eligible_tail() {
     conn.execute("DELETE FROM message_folders WHERE message_id<=200", [])
         .unwrap();
     let snapshot = snapshot();
+    grant(&conn, &snapshot.consented_accounts);
     let progress = write(&mut conn, |tx| begin_reconcile(tx, &snapshot));
     let progress = advance_to_scan(&mut conn, progress);
     for cursor in [100, 200] {
@@ -478,6 +479,7 @@ fn empty_split_definitions_preserve_incarnations_and_suspend_retained_jobs() {
 fn one_consented_account_with_archived_neighbor() -> (crate::store::Store, SplitId) {
     let (mut conn, mut snapshot) = fixture();
     snapshot.consented_accounts = vec![1];
+    grant(&conn, &snapshot.consented_accounts);
     snapshot.revision = ConfigRevision::from_bytes(b"one-consented-account");
     write(&mut conn, |tx| reconcile(tx, &snapshot));
     let request = request(&conn, &snapshot, &[1]);

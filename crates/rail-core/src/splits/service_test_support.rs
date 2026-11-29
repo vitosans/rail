@@ -93,7 +93,6 @@ pub(super) struct Evaluator {
 fn answers(request: &EvaluationRequest) -> ValidatedBatch {
     ValidatedBatch {
         mail_evidence: None,
-        model: request.model.clone(),
         answers: request
             .questions
             .keys()
@@ -165,6 +164,7 @@ impl Fixture {
         for thread in 1..=threads {
             seed(store.conn(), (thread - 1) % 2 + 1, thread);
         }
+        store.split_write(&consent(&[1, 2]), NOW).unwrap();
         customize(store.conn());
         crate::store::mark_split_fixture_bodies(store.conn()).unwrap();
         drop(store);
@@ -324,6 +324,18 @@ pub(super) fn key() -> JevApiKey {
     JevApiKey::new("synthetic-service-key").unwrap()
 }
 
+pub(super) fn consent(accounts: &[i64]) -> SplitWrite {
+    SplitWrite::RecordConsent {
+        accounts: accounts
+            .iter()
+            .map(|account| format!("owner{account}@example.test"))
+            .collect(),
+        consent_version: hosted_consent::CONSENT_VERSION,
+        payload_version: hosted_consent::PAYLOAD_VERSION,
+        approved_at: NOW,
+    }
+}
+
 fn snapshot(limit: u32) -> SplitSnapshot {
     let definitions = ["Billing", "Follow up"]
         .into_iter()
@@ -335,8 +347,6 @@ fn snapshot(limit: u32) -> SplitSnapshot {
             enabled: true,
             hide_empty: false,
             remove_from_unsorted: true,
-            lower: 0.3,
-            upper: 0.7,
         })
         .collect();
     SplitSnapshot {
@@ -349,11 +359,9 @@ fn snapshot(limit: u32) -> SplitSnapshot {
             })
             .collect(),
         consented_accounts: vec![1, 2],
-        model: "jev-1.14.0".into(),
         daily_request_limit: limit,
         setup: Some(SplitSetupRecord {
             setup_version: 1,
-            consent_version: 1,
             credential_backend: SecretsBackend::File,
             credential_ref: CredentialRef::new(),
         }),

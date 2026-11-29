@@ -10,9 +10,9 @@ use reqwest::header::{
 };
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Number, Value, json};
 
-use super::input::{MAX_REQUEST_BYTES, MAX_STATE_BYTES, canonical_json, pinned_model};
+use super::input::{MAX_REQUEST_BYTES, MAX_STATE_BYTES, canonical_json};
 use super::mail_evidence;
 use super::{EvaluationRequest, SplitId, TokenUsage, ValidatedBatch};
 use crate::auth::jev_key::JevApiKey;
@@ -21,12 +21,12 @@ use crate::error::ErrorClass;
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
+pub(super) const MODEL: &str = "jev-latest";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JevErrorKind {
     InvalidRequest,
     InvalidResponse,
-    ModelMismatch,
     AuthFailed,
     RateLimited,
     Unavailable,
@@ -60,7 +60,6 @@ impl JevError {
             | JevErrorKind::Timeout => ErrorClass::Transient,
             JevErrorKind::InvalidRequest
             | JevErrorKind::InvalidResponse
-            | JevErrorKind::ModelMismatch
             | JevErrorKind::AuthFailed
             | JevErrorKind::Rejected => ErrorClass::Permanent,
         }
@@ -72,7 +71,6 @@ impl fmt::Display for JevError {
         formatter.write_str(match self.kind {
             JevErrorKind::InvalidRequest => "invalid Jev evaluation request",
             JevErrorKind::InvalidResponse => "invalid Jev evaluation response",
-            JevErrorKind::ModelMismatch => "Jev returned a different model",
             JevErrorKind::AuthFailed => "Jev authentication failed",
             JevErrorKind::RateLimited => "Jev request rate limited",
             JevErrorKind::Unavailable => "Jev service unavailable",
@@ -177,12 +175,23 @@ async fn read_response(body: &mut dyn JevBody) -> Result<Vec<u8>, JevError> {
     Ok(bytes)
 }
 
+/// Base provider request, before opportunistically adding the mail-evidence question.
+pub(crate) fn evaluation_payload(request: &EvaluationRequest) -> Value {
+    let questions: Map<String, Value> = request
+        .questions
+        .iter()
+        .map(|(id, question)| {
+            (
+                id.clone(),
+                json!({"type": "noul", "instructions": question.instructions}),
+            )
+        })
+        .collect();
+    json!({"model": MODEL, "state": request.state, "questions": questions})
+}
+
 fn request_bytes(request: &EvaluationRequest) -> Result<(Vec<u8>, bool), JevError> {
-    if !pinned_model(&request.model)
-        || request.questions.is_empty()
-        || request.questions.len() > 20
-        || !request.state.is_object()
-    {
+    if request.questions.is_empty() || request.questions.len() > 20 || !request.state.is_object() {
         return Err(JevError::new(JevErrorKind::InvalidRequest));
     }
     for id in request.questions.keys() {
@@ -193,8 +202,7 @@ fn request_bytes(request: &EvaluationRequest) -> Result<(Vec<u8>, bool), JevErro
     if state.len() > MAX_STATE_BYTES {
         return Err(JevError::new(JevErrorKind::InvalidRequest));
     }
-    let mut value =
-        serde_json::to_value(request).map_err(|_| JevError::new(JevErrorKind::InvalidRequest))?;
+    let mut value = evaluation_payload(request);
     if request.collect_mail_evidence && request.questions.len() < 20 {
         let questions = value["questions"]
             .as_object_mut()
@@ -254,7 +262,14 @@ fn decode_response(
     let object = value
         .as_object()
         .ok_or(JevError::new(JevErrorKind::InvalidResponse))?;
-    validate_response_model(object, &request.model)?;
+    // The provider returns the resolved name, which can differ from the requested alias.
+    if object
+        .get("model")
+        .and_then(Value::as_str)
+        .is_none_or(|name| name.trim().is_empty())
+    {
+        return invalid_response();
+    }
     let raw_answers = object
         .get("answers")
         .and_then(Value::as_object)
@@ -282,18 +297,9 @@ fn decode_response(
         .map_err(|_| JevError::new(JevErrorKind::InvalidResponse))?;
     Ok(ValidatedBatch {
         mail_evidence: evidence,
-        model: request.model.clone(),
         answers,
         usage,
     })
-}
-
-fn validate_response_model(object: &Map<String, Value>, expected: &str) -> Result<(), JevError> {
-    match object.get("model").and_then(Value::as_str) {
-        None => invalid_response(),
-        Some(model) if model != expected => Err(JevError::new(JevErrorKind::ModelMismatch)),
-        Some(_) => Ok(()),
-    }
 }
 
 fn probability(answer: &Value) -> Result<f64, JevError> {
@@ -554,6 +560,9 @@ pub fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     crate::provider::http::parse_retry_after(value, now)
         .map(|delay| delay.min(Duration::from_secs(86400)))
 }
+
+#[cfg(test)]
+pub(crate) use transport_tests::fixture_request;
 
 #[cfg(test)]
 #[path = "jev_transport_tests.rs"]

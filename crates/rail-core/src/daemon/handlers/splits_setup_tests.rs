@@ -74,10 +74,14 @@ impl Drop for Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_config(CONFIG).await
+    }
+
+    async fn with_config(config: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::all_in(dir.path());
         crate::paths::create_private_dir(&paths.config_dir).unwrap();
-        std::fs::write(paths.config_file(), CONFIG).unwrap();
+        std::fs::write(paths.config_file(), config).unwrap();
         let (mut ctx, _) = daemon_context(&paths);
         let verifier = Arc::new(Verifier::default());
         ctx.split_verifier = Some(verifier.clone());
@@ -149,7 +153,6 @@ impl Fixture {
             session_id: id,
             accounts: vec!["owner@example.test".into()],
             daily_request_limit: 100,
-            consent_version: hosted_consent::PAYLOAD_VERSION,
             enable: true,
             expected_revision: self.revision(),
         }
@@ -185,7 +188,7 @@ fn verify_request(id: SetupSessionId, key: Option<&str>) -> SplitSetupVerifyRequ
     SplitSetupVerifyRequest {
         session_id: id,
         backend: SecretsBackend::File,
-        api_key: key.map(str::to_owned),
+        api_key: key.map(crate::ops::Secret::new),
     }
 }
 
@@ -323,7 +326,7 @@ async fn split_setup_commit_requires_verified_new_key_and_consent() {
     f.verifier.failed.store(false, Ordering::SeqCst);
     assert!(f.verify(id, Some(KEY)).await.key_ready);
     let mut request = f.commit_request(id);
-    request.consent_version = 0;
+    request.accounts.push("second@example.test".into());
     assert!(
         f.client()
             .call::<op::SplitSetupCommit>(&request)
@@ -777,3 +780,6 @@ mod offline_settings_tests;
 
 #[path = "splits_setup_revocation_tests.rs"]
 mod revocation_tests;
+
+#[path = "splits_setup_account_tests.rs"]
+mod account_tests;

@@ -111,7 +111,7 @@ uuid_id!(UndoToken);
 uuid_id!(SetupSessionId);
 
 impl SplitId {
-    /// Jev map key; display names never determine answer identity.
+    /// Stable question key, independent of the split's display name.
     #[must_use]
     pub fn question_id(self) -> String {
         format!("split_{}", self.0.simple())
@@ -253,7 +253,7 @@ pub enum ResolutionSource {
     Domain,
     Filter,
     Personal,
-    Jev,
+    Model,
     None,
 }
 
@@ -367,8 +367,6 @@ pub struct ResolveInput {
     /// Used when no current valid probability is available.
     pub error: bool,
     pub completeness: InputCompleteness,
-    pub lower: f64,
-    pub upper: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -401,20 +399,6 @@ pub struct SplitDefinition {
     pub hide_empty: bool,
     #[serde(default)]
     pub remove_from_unsorted: bool,
-    #[serde(
-        default = "default_lower",
-        deserialize_with = "read_legacy_lower",
-        skip_serializing
-    )]
-    #[schemars(skip)]
-    pub lower: f64,
-    #[serde(
-        default = "default_upper",
-        deserialize_with = "read_legacy_upper",
-        skip_serializing
-    )]
-    #[schemars(skip)]
-    pub upper: f64,
 }
 
 impl SplitDefinition {
@@ -428,31 +412,11 @@ impl SplitDefinition {
 const fn default_true() -> bool {
     true
 }
-pub const LOWER_THRESHOLD: f64 = 0.3;
-pub const UPPER_THRESHOLD: f64 = 0.7;
-
-const fn default_lower() -> f64 {
-    LOWER_THRESHOLD
-}
-const fn default_upper() -> f64 {
-    UPPER_THRESHOLD
-}
-
-// Earlier development builds wrote thresholds to TOML. Keep those configurations
-// readable while applying the same routing policy to every split.
-fn read_legacy_lower<'de, D: serde::Deserializer<'de>>(value: D) -> Result<f64, D::Error> {
-    f64::deserialize(value).map(|_| LOWER_THRESHOLD)
-}
-
-fn read_legacy_upper<'de, D: serde::Deserializer<'de>>(value: D) -> Result<f64, D::Error> {
-    f64::deserialize(value).map(|_| UPPER_THRESHOLD)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SplitSetupRecord {
     pub setup_version: u32,
-    pub consent_version: u32,
     pub credential_backend: SecretsBackend,
     pub credential_ref: CredentialRef,
 }
@@ -474,7 +438,6 @@ pub struct SplitSnapshot {
     pub active_accounts: Vec<SplitAccount>,
     /// Resolved subset of `active_accounts` allowed to send semantic input.
     pub consented_accounts: Vec<i64>,
-    pub model: String,
     pub daily_request_limit: u32,
     pub setup: Option<SplitSetupRecord>,
     pub definitions: Vec<SplitDefinition>,
@@ -507,6 +470,16 @@ pub struct RawMessage {
     pub is_draft: bool,
 }
 
+impl RawMessage {
+    /// Only a successfully fetched body can serve as complete routing evidence.
+    pub fn readable_body(&self) -> Result<&str, PartialReason> {
+        match (self.body_fetched, self.body_text.as_deref()) {
+            (true, Some(body)) if body != crate::sync::UNREADABLE_BODY => Ok(body),
+            _ => Err(PartialReason::BodyMissing),
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CanonicalInput {
@@ -524,15 +497,9 @@ pub struct PreparedInput {
     pub anchor: Option<RoutingSender>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum NoulQuestionKind {
-    Noul,
-}
-
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct NoulInstructions {
+pub struct QuestionInstructions {
     pub task: String,
     pub criterion: String,
     pub context_rule: String,
@@ -540,10 +507,8 @@ pub struct NoulInstructions {
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct NoulQuestion {
-    #[serde(rename = "type")]
-    pub kind: NoulQuestionKind,
-    pub instructions: NoulInstructions,
+pub struct Question {
+    pub instructions: QuestionInstructions,
 }
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
@@ -552,9 +517,8 @@ pub struct EvaluationRequest {
     /// Internal dispatch hint. The transport adds the typed question only if it fits.
     #[serde(skip)]
     pub(crate) collect_mail_evidence: bool,
-    pub model: String,
     pub state: serde_json::Value,
-    pub questions: BTreeMap<String, NoulQuestion>,
+    pub questions: BTreeMap<String, Question>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -567,33 +531,15 @@ pub struct LeaseToken {
     pub generation: RuntimeGeneration,
     pub dirty_revision: i64,
     pub input_hash: InputHash,
-    pub model: String,
     /// Local metadata captured when the store verifies the compiled questions.
-    #[serde(
-        default = "baseline_question_version",
-        skip_serializing_if = "is_baseline_question_version"
-    )]
     pub question_template_version: u32,
     pub question_hashes: BTreeMap<SplitId, QuestionHash>,
 }
 
-fn baseline_question_version() -> u32 {
-    super::input::BASELINE_QUESTION_TEMPLATE.version()
-}
-
-fn is_baseline_question_version(version: &u32) -> bool {
-    *version == baseline_question_version()
-}
-
 impl LeaseToken {
-    /// Bind the verified wording to the durable reservation. Legacy v1 leases already store
-    /// the bare UUID. The additional bytes for other versions disappear when the lease ends.
+    /// Bind the verified question wording to the durable reservation.
     pub(crate) fn storage_id(&self) -> String {
-        if self.question_template_version == baseline_question_version() {
-            self.lease_id.to_string()
-        } else {
-            format!("v{}:{}", self.question_template_version, self.lease_id)
-        }
+        format!("v{}:{}", self.question_template_version, self.lease_id)
     }
 }
 
@@ -612,7 +558,6 @@ pub struct ClaimedEvaluation {
 pub struct ValidatedBatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mail_evidence: Option<super::MailEvidence>,
-    pub model: String,
     pub answers: BTreeMap<SplitId, f64>,
     pub usage: Option<TokenUsage>,
 }
@@ -654,8 +599,8 @@ redacted_debug!(
     RawMessage,
     CanonicalInput,
     PreparedInput,
-    NoulInstructions,
-    NoulQuestion,
+    QuestionInstructions,
+    Question,
     EvaluationRequest,
     LeaseToken,
     ClaimedEvaluation,

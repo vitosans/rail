@@ -1,7 +1,7 @@
 //! Count the current values of a bounded set of dirty threads inside the reader's
 //! existing snapshot. Old contributions remain available until the writer replaces
 //! them and the corresponding totals together, deleting each dirty key atomically.
-use super::{CONSENTED, CURRENT_INCLUDED, page};
+use super::{CURRENT_INCLUDED, consented_sql, page};
 use rusqlite::Connection;
 use std::sync::OnceLock;
 
@@ -75,7 +75,7 @@ fn sql(included: &str, removes: &str) -> String {
             AND ({inbox}) AND NOT ({held})),
         current(raw,thread,safe) AS MATERIALIZED (SELECT d.id,m.thread_id,coalesce(({removes}),0)
             FROM inbox t CROSS JOIN split_memberships m ON m.thread_id=t.id
-            {included} AND {CONSENTED}),
+            {included} AND {consent}),
         net(raw,n) AS (SELECT raw,n FROM rail_count_v1_total WHERE account IN scope
             UNION ALL SELECT p.raw,-count(*) FROM dirty k
             CROSS JOIN rail_count_v1_positive p ON p.thread=k.thread WHERE p.account IN scope GROUP BY p.raw
@@ -86,5 +86,5 @@ fn sql(included: &str, removes: &str) -> String {
                 CROSS JOIN rail_count_v1_thread o ON o.thread=k.thread WHERE o.account IN scope),0)
             +(SELECT count(*) FROM inbox)-(SELECT count(DISTINCT thread) FROM current WHERE safe=1)
         UNION ALL SELECT d.id,g.n FROM grouped g JOIN split_definitions d ON d.id=g.raw",
-        inbox=crate::store::view::IN_INBOX,held=crate::store::snoozes::HELD_POINT)
+        consent=consented_sql(),inbox=crate::store::view::IN_INBOX,held=crate::store::snoozes::HELD_POINT)
 }

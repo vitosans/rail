@@ -37,12 +37,13 @@ pub(crate) fn next_page(
     generation: RuntimeGeneration,
 ) -> StoreResult<Option<PersonalReviewPage>> {
     snapshot_read(conn, |conn| {
+        let current = super::consent::current_sql("a");
         let cursor = conn
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT q.account_id, q.token, q.folder, q.cursor, q.until_row
             FROM split_personal_reviews q JOIN split_accounts a ON a.account_id=q.account_id
-            ORDER BY q.pages,q.account_id LIMIT 1",
-            )?
+            WHERE {current} ORDER BY q.pages,q.account_id LIMIT 1",
+            ))?
             .query_row([], |r| {
                 Ok(Cursor {
                     account: r.get(0)?,

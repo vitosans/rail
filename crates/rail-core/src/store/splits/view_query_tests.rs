@@ -135,6 +135,30 @@ fn split_query_snooze_and_consent_are_account_qualified_with_duplicate_remote_id
     assert_view(&conn, &[1, 2], None, &[1, 3]);
 }
 
+#[test]
+fn split_views_require_current_daemon_consent_for_each_account() {
+    let (mut conn, config) = fixture();
+    let split = config.definitions[0].id;
+    for thread in 1..=3 {
+        prediction(&conn, thread, split);
+    }
+    project(&mut conn, &[1, 2, 3]);
+    let mut store = Store::attached(conn);
+    assert!((0..32).any(|_| !store.count_projection_step().unwrap()));
+    for assignment in ["consent_version=99", "payload_version=99", "approved_at=0"] {
+        let db = store.conn();
+        let sql = format!("UPDATE split_accounts SET {assignment} WHERE account_id=1");
+        db.execute(&sql, []).unwrap();
+        assert!(!eligible_thread(db, 1).unwrap());
+        assert!(eligible_thread(db, 2).unwrap());
+        assert_view(db, &[1, 2], Some(split), &[2]);
+        assert_view(db, &[1, 2], None, &[1, 3]);
+        db.execute("UPDATE split_accounts SET consent_version=1,approved_at=1,payload_version=1 WHERE account_id=1", []).unwrap();
+        assert!((0..32).any(|_| !store.count_projection_step().unwrap()));
+        assert_view(store.conn(), &[1, 2], Some(split), &[1, 2, 3]);
+    }
+}
+
 fn resolution_matrix() -> (Connection, SplitSnapshot) {
     let (mut conn, config) = fixture();
     let split = config.definitions[0].id;
@@ -199,10 +223,7 @@ fn split_query_automatic_projection_requires_current_state_definition_and_predic
         "UPDATE split_definitions SET definition_hash='changed-definition'",
         "UPDATE split_predictions SET input_hash='old-input'",
         "UPDATE split_predictions SET question_hash='old-question'",
-        "UPDATE split_predictions SET requested_model='old-model'",
-        "UPDATE split_predictions SET returned_model='wrong-model'",
         "UPDATE split_predictions SET probability=0.2",
-        "UPDATE split_runtime SET model='different-model'",
     ] {
         let (mut conn, config) = fixture();
         let split = config.definitions[0].id;
@@ -497,6 +518,7 @@ fn split_query_actual_account_removal_and_readd_do_not_resurrect_cached_rules() 
     assert_view(&conn, &[1, 2], Some(split), &[1]);
     config.active_accounts.retain(|a| a.account_id != 1);
     config.consented_accounts.retain(|id| *id != 1);
+    crate::store::splits::test_support::grant(&conn, &[2]);
     config.revision = ConfigRevision::from_bytes(b"query-account-removed");
     reconcile_config(&mut conn, &config);
     assert!(thread_ref(&conn, 1).unwrap().is_none());
@@ -512,6 +534,7 @@ fn split_query_actual_account_removal_and_readd_do_not_resurrect_cached_rules() 
         address: old.account_address,
     });
     config.consented_accounts.push(1);
+    crate::store::splits::test_support::grant(&conn, &[1, 2]);
     config.revision = ConfigRevision::from_bytes(b"query-account-readded");
     reconcile_config(&mut conn, &config);
     assert_ne!(

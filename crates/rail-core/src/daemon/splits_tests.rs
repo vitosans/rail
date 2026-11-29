@@ -84,8 +84,6 @@ fn definition() -> SplitDefinition {
         enabled: true,
         hide_empty: false,
         remove_from_unsorted: true,
-        lower: 0.3,
-        upper: 0.7,
     }
 }
 
@@ -170,7 +168,7 @@ async fn split_daemon_configured_host_without_consent_stays_inactive() {
     let dir = tempfile::tempdir().unwrap();
     let text = format!(
         "{CONFIG}\n[split_inboxes]\nenabled=true\naccounts=['owner@example.test']\n\
-         [split_inboxes.setup]\nsetup_version=1\nconsent_version=1\n\
+         [split_inboxes.setup]\nsetup_version=1\n\
          credential_backend='file'\ncredential_ref='00000000-0000-4000-8000-000000000001'\n"
     );
     let (paths, client) = fixture_text(&dir, &text).await;
@@ -280,7 +278,7 @@ async fn consented_daemon(
         .unwrap();
     let text = format!(
         "{CONFIG}\n[split_inboxes]\nenabled=true\naccounts=['owner@example.test']\n\
-         [split_inboxes.setup]\nsetup_version=1\nconsent_version=1\n\
+         [split_inboxes.setup]\nsetup_version=1\n\
          credential_backend='file'\ncredential_ref='{credential}'\n"
     );
     std::fs::write(paths.config_file(), text).unwrap();
@@ -342,11 +340,11 @@ async fn split_daemon_enable_existing_setup_requires_consent_even_with_a_saved_k
     use crate::auth::jev_key::{FileJevKeyStore, JevApiKey, JevKeyStore};
     use crate::splits::hosted_consent;
 
-    for (setup_version, consent_version) in [(99, 1), (1, 99), (1, 1)] {
+    for (setup_version, has_grant) in [(99, false), (1, false), (1, true)] {
         let text = format!(
             "{CONFIG}\n[split_inboxes]\nenabled = false\naccounts = ['owner@example.test']\n\n\
              [split_inboxes.setup]\nsetup_version = {setup_version}\n\
-             consent_version = {consent_version}\ncredential_backend = 'file'\n\
+             credential_backend = 'file'\n\
              credential_ref = '00000000-0000-4000-8000-000000000001'\n"
         );
         let dir = tempfile::tempdir().unwrap();
@@ -357,7 +355,7 @@ async fn split_daemon_enable_existing_setup_requires_consent_even_with_a_saved_k
         store
             .put(&reference, &JevApiKey::new("fixture-key").unwrap())
             .unwrap();
-        if (setup_version, consent_version) == (1, 1) {
+        if has_grant {
             let session = crate::splits::SetupSessionId::new();
             let accounts = &configured.accounts;
             hosted_consent::confirm(&paths, session, accounts).unwrap();
@@ -541,7 +539,6 @@ async fn reject_unverified_commit(
                 session_id,
                 accounts: vec!["owner@example.test".into()],
                 daily_request_limit: 20,
-                consent_version: 1,
                 enable: true,
                 expected_revision,
             })

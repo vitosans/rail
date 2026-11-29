@@ -4,11 +4,6 @@ use super::*;
 
 /// The actor schedules a single wake for the current group and rechecks at startup.
 pub(crate) fn bulk_undo_deadline(conn: &Connection) -> StoreResult<Option<i64>> {
-    // Migration fixtures can reuse the current service against older SQLite layouts.
-    #[cfg(any(test, feature = "test-gates"))]
-    if crate::store::migrations::split_layout_version(conn)? < 21 {
-        return Ok(None);
-    }
     Ok(conn
         .prepare_cached("SELECT expires_at FROM split_bulk_teach_undo WHERE id=1")?
         .query_row([], |r| r.get(0))

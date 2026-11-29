@@ -8,6 +8,7 @@ use rail_core::error::ErrorClass;
 use rail_core::ops::splits::SplitRouteRequest;
 use rail_core::ops::{Action, RowToken};
 use rail_core::provider::{Body, FolderKind, RemoteFolder};
+use rail_core::splits::hosted_consent::{CONSENT_VERSION, PAYLOAD_VERSION};
 use rail_core::splits::input::evaluation_request;
 use rail_core::splits::*;
 use rail_core::store::Store;
@@ -36,11 +37,9 @@ fn fixture(db: &Path) -> SplitSnapshot {
             address: "owner@example.test".into(),
         }],
         consented_accounts: vec![1],
-        model: "jev-1.14.0".into(),
         daily_request_limit: 1,
         setup: Some(SplitSetupRecord {
             setup_version: 1,
-            consent_version: 1,
             credential_backend: SecretsBackend::File,
             credential_ref: CredentialRef::new(),
         }),
@@ -52,13 +51,24 @@ fn fixture(db: &Path) -> SplitSnapshot {
             enabled: true,
             hide_empty: false,
             remove_from_unsorted: true,
-            lower: 0.3,
-            upper: 0.7,
         }],
     }
 }
 
 async fn initialize(writer: &WriterHandle, snapshot: &SplitSnapshot, now: i64) {
+    let receipt = writer
+        .split_at(
+            SplitWrite::RecordConsent {
+                accounts: vec!["owner@example.test".into()],
+                consent_version: CONSENT_VERSION,
+                payload_version: PAYLOAD_VERSION,
+                approved_at: now,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(receipt, SplitWriteOutcome::Changed));
     let result = writer
         .split_at(
             SplitWrite::Reconcile {
@@ -175,8 +185,7 @@ async fn claim(
         canonical: canonical_input(&raw).unwrap(),
         anchor: raw.anchor,
     };
-    let request =
-        evaluation_request(&input.canonical, &snapshot.definitions, &snapshot.model).unwrap();
+    let request = evaluation_request(&input.canonical, &snapshot.definitions).unwrap();
     assert!(matches!(
         writer
             .split_at(
@@ -246,11 +255,21 @@ async fn split_writer_budget_pause_commits_and_reservations_survive_reopen() {
     drop(writer);
     assert!(task.finish(Duration::from_secs(5)).await);
     drop(reader);
-    assert_paused_reservation(&db);
+    assert_paused_reservation(&db, now);
 }
 
-fn assert_paused_reservation(db: &Path) {
+fn assert_paused_reservation(db: &Path, approved_at: i64) {
     let reopened = Store::open_reader(db).unwrap();
+    assert!(
+        splits::consent_covers(
+            reopened.conn(),
+            &["owner@example.test".into()],
+            CONSENT_VERSION,
+            PAYLOAD_VERSION,
+            approved_at,
+        )
+        .unwrap()
+    );
     assert_eq!(
         reopened
             .conn()
@@ -337,7 +356,6 @@ async fn publish_fixture_membership(
                     lease,
                     batch: ValidatedBatch {
                         mail_evidence: None,
-                        model: snapshot.model.clone(),
                         answers: [(snapshot.definitions[0].id, 0.99)].into_iter().collect(),
                         usage: None,
                     },

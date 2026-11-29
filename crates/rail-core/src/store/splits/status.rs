@@ -13,7 +13,6 @@ pub(super) fn pause(conn: &Connection) -> StoreResult<Option<DispatchPause>> {
     match value.as_deref() {
         None => Ok(None),
         Some("auth_failed") => Ok(Some(DispatchPause::AuthFailed)),
-        Some("model_mismatch") => Ok(Some(DispatchPause::ModelMismatch)),
         Some(_) => Err(SplitStoreError::InvalidInput),
     }
 }
@@ -62,12 +61,17 @@ pub fn repair_verified(tx: &Transaction<'_>, expected: &RepairContext) -> StoreR
             .pause_epoch
             .checked_add(1)
             .ok_or(SplitStoreError::InvalidInput)?;
-        let affected = tx.prepare("SELECT thread_id FROM split_jobs WHERE error_code IN ('auth_failed','model_mismatch')")?
-            .query_map([], |row| row.get(0))?.collect::<Result<Vec<i64>,_>>()?;
+        let affected = tx
+            .prepare("SELECT thread_id FROM split_jobs WHERE error_code='auth_failed'")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<i64>, _>>()?;
         tx.execute("UPDATE split_runtime SET dispatch_pause=NULL,pause_epoch=?1,generation=?2 WHERE singleton=1",params![epoch,generation])?;
         // Completed rebuild token is retired too; old Finish must not overwrite the repaired generation.
-        tx.execute("UPDATE split_jobs SET state='queued',attempts=0,next_attempt_at=0,error_code=NULL,
-            lease_id=NULL,lease_until=NULL,request_reserved=0 WHERE error_code IN ('auth_failed','model_mismatch')", [])?;
+        tx.execute(
+            "UPDATE split_jobs SET state='queued',attempts=0,next_attempt_at=0,error_code=NULL,
+            lease_id=NULL,lease_until=NULL,request_reserved=0 WHERE error_code='auth_failed'",
+            [],
+        )?;
         for ids in affected.chunks(100) {
             view::reproject(tx, ids)?;
         }
@@ -134,13 +138,15 @@ fn job_counts(
 ) -> StoreResult<(i64, i64, i64, Option<i64>)> {
     // Drive the aggregate from jobs. SQLite can otherwise probe Inbox eligibility on
     // every archived thread before testing whether that conversation even has a job.
+    let current = super::consent::current_sql("a");
     let sql = format!("SELECT
             count(CASE WHEN j.suspended=0 AND j.state<>'error' THEN 1 END),count(CASE WHEN j.suspended=0 AND j.state='error' THEN 1 END),
             count(CASE WHEN j.state='leased' AND j.lease_until>?1 AND j.generation=?2 THEN 1 END),
             min(CASE WHEN j.suspended=0 AND j.state='leased' THEN j.lease_until
                 WHEN j.suspended=0 AND j.state IN ('queued','retry','budget_paused') THEN j.next_attempt_at END)
             FROM split_jobs j CROSS JOIN threads t ON t.id=j.thread_id
-            CROSS JOIN split_accounts a ON a.account_id=t.account_id WHERE {}", view::inbox_eligible_sql());
+            CROSS JOIN split_accounts a ON a.account_id=t.account_id
+            WHERE {current} AND {}", view::inbox_eligible_sql());
     Ok(conn.query_row(&sql, params![now, generation], |row| {
         Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
     })?)

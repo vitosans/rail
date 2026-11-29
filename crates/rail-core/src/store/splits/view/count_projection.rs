@@ -16,13 +16,20 @@ mod pending;
 #[cfg(test)]
 mod reward_tests;
 
-use super::{CONSENTED, CURRENT_INCLUDED};
+use super::{CURRENT_INCLUDED, consented_sql};
 use crate::store::Store;
-pub(crate) use budget::{budget_migration_shape, budget_only_update, finish_budget_migration};
+pub(crate) use budget::budget_only_update;
 use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior};
 
-const ELIGIBLE:&str="SELECT EXISTS(SELECT 1 FROM split_runtime WHERE singleton=1 AND enabled=1 AND ready=1)
- AND EXISTS(SELECT 1 FROM split_accounts) AND NOT EXISTS(SELECT 1 FROM split_definitions WHERE enabled=1 LIMIT 1 OFFSET 20)";
+fn eligible(c: &Connection) -> Result<bool> {
+    let consent = crate::store::splits::consent::current_sql("a");
+    c.prepare_cached(&format!(
+        "SELECT EXISTS(SELECT 1 FROM split_runtime WHERE singleton=1 AND enabled=1 AND ready=1)
+         AND EXISTS(SELECT 1 FROM split_accounts a WHERE {consent})
+         AND NOT EXISTS(SELECT 1 FROM split_definitions WHERE enabled=1 LIMIT 1 OFFSET 20)"
+    ))?
+    .query_row([], |row| row.get(0))
+}
 const KNOWN:&str="SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='rail_count_v1_state')
  AND NOT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name GLOB 'rail_count_v*' AND name NOT GLOB 'rail_count_v1_*')";
 const TOTALS:&str="WITH scope AS (SELECT value FROM json_each(?)), g AS
@@ -49,16 +56,16 @@ pub(crate) fn installed(c: &Connection) -> bool {
     c.query_row(KNOWN, [], |r| r.get(0)).unwrap_or(false)
 }
 
-// SQLite's on-disk schema cookie is 32 bits. Previous v1 readers also reject
-// this epoch until their existing full restore and reset succeeds.
+// Outside SQLite's 32-bit schema cookie range, even when the cookie wraps.
 const DORMANT_COOKIE: i64 = 1_i64 << 32;
 
 fn disabled(c: &Connection) -> Result<bool> {
-    c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM split_runtime WHERE singleton=1 AND enabled=0)",
-        [],
-        |r| r.get(0),
-    )
+    let consent = crate::store::splits::consent::current_sql("a");
+    c.prepare_cached(&format!(
+        "SELECT NOT EXISTS(SELECT 1 FROM split_runtime WHERE singleton=1 AND enabled=1)
+            OR NOT EXISTS(SELECT 1 FROM split_accounts a WHERE {consent})"
+    ))?
+    .query_row([], |row| row.get(0))
 }
 
 pub(crate) fn dormant(c: &Connection) -> bool {
@@ -76,17 +83,12 @@ pub(crate) fn retire(c: &Connection) -> Result<bool> {
     if !installed(c) || dormant(c) {
         return Ok(false);
     }
-    let digest:Option<Vec<u8>>=c.query_row("SELECT shape FROM rail_count_v1_state WHERE id=1 AND version=1 AND typeof(shape)='blob' AND length(shape)=32",[],|r|r.get(0)).optional()?;
-    let Some(digest) = digest else {
-        return Ok(false);
-    };
-    // A new UNIQUE constraint makes future projection results unsafe, but does not
-    // change the verified count objects that must stop observing ordinary writes.
-    if shape(c)? != digest {
+    if !c
+        .prepare("SELECT 1 FROM rail_count_v1_state WHERE id=1 AND version=1")?
+        .exists([])?
+    {
         return Ok(false);
     }
-    let triggers:Vec<String>=c.prepare(&format!("SELECT name FROM main.sqlite_schema WHERE type='trigger' AND tbl_name IN {SOURCE_TABLES} AND name GLOB 'rail_count_v1_*' ORDER BY name"))?
-        .query_map([],|r|r.get(0))?.collect::<Result<_>>()?;
     maintenance(c, || {
         c.execute(
             "UPDATE rail_count_v1_state SET cookie=?1,phase='reset',cursor=NULL,
@@ -94,12 +96,7 @@ pub(crate) fn retire(c: &Connection) -> Result<bool> {
             [DORMANT_COOKIE],
         )?;
         c.execute("DELETE FROM rail_count_v1_seal", [])?;
-        for name in triggers {
-            c.execute_batch(&format!(
-                "DROP TRIGGER main.\"{}\"",
-                name.replace('"', "\"\"")
-            ))?;
-        }
+        detach_triggers(c, true)?;
         Ok(())
     })?;
     Ok(true)
@@ -131,7 +128,7 @@ pub(super) fn repairing_inbox(c: &Connection) -> bool {
 
 /// Called inside the same read snapshot as the canonical header and ordered split IDs.
 pub(super) fn read_sql(c: &Connection) -> Option<&'static str> {
-    if !installed(c) || !c.query_row(ELIGIBLE, [], |r| r.get::<_, bool>(0)).ok()? {
+    if !installed(c) || !eligible(c).ok()? {
         return None;
     }
     let h = state(c).ok()??;
@@ -205,88 +202,70 @@ pub(crate) fn objects(c: &Connection) -> Result<()> {
 
 const SOURCE_TABLES: &str = "('threads','messages','folders','message_folders','accounts','snoozes','snooze_messages','outbox','split_runtime','split_accounts','split_definitions','split_thread_state','split_memberships','split_predictions','split_personal_examples','split_reward_models')";
 
-fn definition_digest(c: &Connection, sql: &str) -> Result<Vec<u8>> {
-    use sha2::{Digest, Sha256};
-    let mut digest = Sha256::new();
-    let mut stmt = c.prepare(sql)?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        for i in 0..4 {
-            let value: String = row.get(i)?;
-            digest.update((value.len() as u64).to_be_bytes());
-            digest.update(value.as_bytes());
-        }
-    }
-    Ok(digest.finalize().to_vec())
-}
-
-// A UNIQUE expression, partial index or changed table constraint can cause REPLACE
-// to displace an owner our v1 BEFORE triggers cannot identify. Compare with an
-// independently migrated schema, including every source conflict and trigger.
-fn source_shape(c: &Connection) -> Result<Vec<u8>> {
-    definition_digest(c,&format!("SELECT type,name,tbl_name,sql FROM main.sqlite_schema AS s
-        WHERE tbl_name IN {SOURCE_TABLES} AND (type='table' OR
-          (type='trigger' AND name NOT GLOB 'rail_count_v1_*') OR
-          (type='index' AND sql IS NOT NULL AND EXISTS(SELECT 1 FROM pragma_index_list(s.tbl_name,'main') i WHERE i.name=s.name AND i.[unique])))
-        ORDER BY type,name"))
-}
-
+// A REPLACE can delete an existing row without firing its DELETE triggers. Only
+// admit the conflict keys for which our source fences capture displaced owners.
 fn supported_sources(c: &Connection) -> Result<bool> {
-    use crate::store::migrations;
-    use std::sync::OnceLock;
-    const FIRST: i64 = 14;
-    const LAST: i64 = 21;
-    const LAYOUTS: usize = (LAST - FIRST + 1) as usize;
-    static LEGACY: [[OnceLock<Vec<u8>>; 2]; LAYOUTS] =
-        [const { [const { OnceLock::new() }; 2] }; LAYOUTS];
-    static OPTIONAL: [OnceLock<Vec<u8>>; 2] = [const { OnceLock::new() }; 2];
-    let source_version = migrations::split_layout_version(c)?;
-    if !(FIRST..=LAST).contains(&source_version) {
+    if !c
+        .prepare(
+            "SELECT 1 FROM main.sqlite_schema WHERE type='trigger'
+        AND name='split_invalidate_body' AND tbl_name='messages'",
+        )?
+        .exists([])?
+    {
         return Ok(false);
     }
-    let versioned = source_version >= 17 && super::super::prediction_version::installed(c)?;
-    let optional = c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
-        == migrations::LATEST_VERSION;
-    let layouts = if optional {
-        &OPTIONAL
-    } else {
-        &LEGACY[(source_version - FIRST) as usize]
-    };
-    let expected = &layouts[usize::from(versioned)];
-    if expected.get().is_none() {
-        let mut reference = Connection::open_in_memory()?;
-        if optional {
-            migrations::migrate(&mut reference).map_err(|_| rusqlite::Error::InvalidQuery)?;
-            let tx = reference.transaction()?;
-            migrations::install_split_schema(&tx)?;
-            tx.commit()?;
-        } else {
-            migrations::legacy::migrate_up_to(&mut reference, source_version)
-                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let sql = format!(
+        "SELECT s.name, i.origin, i.partial,
+            (SELECT group_concat(coalesce(x.name,'!expression'), ',' ORDER BY x.seqno)
+             FROM pragma_index_xinfo(i.name,'main') x WHERE x.key),
+            (SELECT count(*) FROM pragma_index_xinfo(i.name,'main') x
+             WHERE x.key AND x.coll <> 'BINARY')
+         FROM main.sqlite_schema s CROSS JOIN pragma_index_list(s.name,'main') i
+         WHERE s.type='table' AND s.name IN {SOURCE_TABLES} AND i.[unique]"
+    );
+    let mut stmt = c.prepare(&sql)?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let table: String = row.get(0)?;
+        let origin: String = row.get(1)?;
+        let columns: String = row.get(3)?;
+        if origin == "c"
+            || row.get::<_, bool>(2)?
+            || row.get::<_, i64>(4)? != 0
+            || !known_conflict(&table, &columns)
+        {
+            return Ok(false);
         }
-        if versioned {
-            super::super::prediction_version::install_objects(&reference)?;
-        }
-        let _ = expected.set(source_shape(&reference)?);
     }
-    Ok(expected.get() == Some(&source_shape(c)?))
+    Ok(true)
 }
 
-fn shape(c: &Connection) -> Result<Vec<u8>> {
-    definition_digest(
-        c,
-        "SELECT type,name,tbl_name,sql FROM main.sqlite_schema WHERE name GLOB 'rail_count_v1_*' ORDER BY type,name",
+fn known_conflict(table: &str, columns: &str) -> bool {
+    matches!(
+        (table, columns),
+        ("threads" | "messages" | "folders", "account_id,remote_id")
+            | ("accounts", "address")
+            | ("outbox", "client_token")
+            | ("message_folders", "message_id,folder_id")
+            | ("snoozes", "account_id,thread_remote")
+            | ("snooze_messages", "snooze_id,message_remote")
+            | ("split_thread_state", "incarnation")
+            | ("split_definitions", "id")
+            | (
+                "split_predictions" | "split_memberships" | "split_personal_examples",
+                "thread_id,split_id"
+            )
+            | ("split_reward_models", "account_id,split_id")
     )
 }
 
 fn install(c: &Connection) -> Result<()> {
     objects(c)?;
-    let digest = shape(c)?;
     maintenance(c, || {
         c.execute(
             "INSERT INTO rail_count_v1_state VALUES(1,1,randomblob(16),
-            (SELECT schema_version FROM pragma_schema_version),0,0,'scan',NULL,0,1,1,?1)",
-            [&digest],
+            (SELECT schema_version FROM pragma_schema_version),0,0,'scan',NULL,0,1,1)",
+            [],
         )?;
         c.execute_batch(
             "INSERT INTO rail_count_v1_seal SELECT id,token,published FROM rail_count_v1_state",
@@ -294,43 +273,51 @@ fn install(c: &Connection) -> Result<()> {
     })
 }
 
-/// New lesson tables start empty. Extend a verified publication's source fences
-/// and certify its new shape and DDL cookie in the migration transaction.
-pub(crate) fn finish_fence_migration(c: &Connection, old_shape: &[u8], version: i64) -> Result<()> {
-    if shape(c)? != old_shape || !supported_sources(c)? {
-        return Ok(());
-    }
-    match version {
-        18 => fences::personal(c)?,
-        20 => fences::reward(c)?,
-        _ => return Err(rusqlite::Error::InvalidQuery),
-    }
-    let digest = shape(c)?;
-    maintenance(c, || {
-        c.execute("UPDATE rail_count_v1_state SET cookie=(SELECT schema_version FROM pragma_schema_version),shape=?1 WHERE id=1",
-            [&digest])?;
-        Ok(())
-    })
+fn schema_changed(c: &Connection) -> Result<bool> {
+    c.prepare(
+        "SELECT 1 FROM rail_count_v1_state WHERE id=1 AND version=1
+        AND cookie<>(SELECT schema_version FROM pragma_schema_version)",
+    )?
+    .exists([])
 }
 
-pub(crate) fn restore_before_fence_migration(c: &Connection) -> Result<()> {
-    if installed(c)
-        && let Some(digest) = stale_shape(c)?
-    {
-        restore(c, &digest)?;
+/// Names and parent tables come from the versioned installer. Compare object
+/// identity before dropping a trigger, even when a database has been extended.
+fn detach_triggers(c: &Connection, sources_only: bool) -> Result<bool> {
+    use std::sync::OnceLock;
+    static OWNED: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    if OWNED.get().is_none() {
+        let triggers = crate::store::migrations::count_triggers()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let _ = OWNED.set(triggers);
     }
-    Ok(())
+    let triggers = OWNED.get().ok_or(rusqlite::Error::InvalidQuery)?;
+    let mut lookup = c.prepare(
+        "SELECT type='trigger' AND name=?1 AND tbl_name=?2 FROM main.sqlite_schema
+         WHERE name=?1 COLLATE NOCASE",
+    )?;
+    for (name, table) in triggers {
+        if sources_only && table.starts_with("rail_count_v1_") {
+            continue;
+        }
+        match lookup
+            .query_row([name, table], |row| row.get(0))
+            .optional()?
+        {
+            Some(true) => c.execute_batch(&format!(
+                "DROP TRIGGER main.\"{}\"",
+                name.replace('"', "\"\"")
+            ))?,
+            Some(false) if !sources_only => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(true)
 }
 
-fn stale_shape(c: &Connection) -> Result<Option<Vec<u8>>> {
-    c.query_row("SELECT shape FROM rail_count_v1_state WHERE id=1 AND version=1 AND typeof(shape)='blob' AND length(shape)=32
-        AND cookie<>(SELECT schema_version FROM pragma_schema_version)",[],|r|r.get(0)).optional()
-}
-
-/// Re-create only missing v1 scaffolding using compiled DDL. A mismatch rolls back every
-/// tentative write. A missing large index is left for explicit repair rather than rebuilt
-/// on a foreground open. Source rows and unknown projection namespaces are never rewritten.
-fn restore(c: &Connection, digest: &[u8]) -> Result<bool> {
+// Rebuild missing cache scaffolding. Reads use authoritative memberships until
+// every cached contribution has been rescanned under the new schema cookie.
+fn restore(c: &Connection) -> Result<bool> {
     if !supported_sources(c)? {
         return Ok(false);
     }
@@ -352,10 +339,12 @@ fn restore(c: &Connection, digest: &[u8]) -> Result<bool> {
             return Ok(false);
         }
     }
-    objects(c)?;
-    if shape(c)? != digest {
+    // Existing triggers could have been replaced while the cookie was stale.
+    // Reinstall Rail's definitions before certifying a new count publication.
+    if !detach_triggers(c, false)? {
         return Ok(false);
     }
+    objects(c)?;
     maintenance(c, || {
         c.execute_batch("UPDATE rail_count_v1_state SET global_dirty=1,cookie=(SELECT schema_version FROM pragma_schema_version) WHERE id=1;
         INSERT INTO rail_count_v1_seal SELECT id,token,published FROM rail_count_v1_state WHERE id=1
@@ -365,7 +354,7 @@ fn restore(c: &Connection, digest: &[u8]) -> Result<bool> {
 }
 
 pub(crate) fn restore_on_open(c: &mut Connection) -> Result<()> {
-    if !installed(c) || dormant(c) || (!disabled(c)? && stale_shape(c)?.is_none()) {
+    if !installed(c) || dormant(c) || (!disabled(c)? && !schema_changed(c)?) {
         return Ok(());
     }
     c.busy_timeout(std::time::Duration::ZERO)?;
@@ -382,9 +371,7 @@ pub(crate) fn restore_on_open(c: &mut Connection) -> Result<()> {
             tx.commit()?;
             return Ok(());
         }
-        if let Some(digest) = stale_shape(&tx)?
-            && restore(&tx, &digest)?
-        {
+        if schema_changed(&tx)? && restore(&tx)? {
             if off && !retire(&tx)? {
                 return Ok(());
             }
@@ -414,7 +401,7 @@ impl Store {
     /// One optional writer transaction. A true result schedules another quantum; a false
     /// result leaves the writer asleep until foreground work or the next configuration event.
     pub(crate) fn count_projection_step(&mut self) -> Result<bool> {
-        if !self.conn.query_row(ELIGIBLE, [], |r| r.get::<_, bool>(0))? {
+        if !eligible(&self.conn)? {
             self.count_projection_enabled = false;
             if !self.count_projection_watch || dormant(&self.conn) || !disabled(&self.conn)? {
                 return Ok(false);
@@ -432,7 +419,7 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         #[cfg(any(test, feature = "test-gates"))]
         let acquired = std::time::Instant::now();
-        if !tx.query_row(ELIGIBLE, [], |r| r.get::<_, bool>(0))? {
+        if !eligible(&tx)? {
             if self.count_projection_watch && retire(&tx)? {
                 tx.commit()?;
             }
@@ -457,8 +444,8 @@ impl Store {
         }
         self.count_projection_enabled = true;
         self.count_projection_watch = true;
-        if let Some(digest) = stale_shape(&tx)? {
-            if restore(&tx, &digest)? {
+        if schema_changed(&tx)? {
+            if restore(&tx)? {
                 tx.commit()?;
                 return Ok(true);
             }
@@ -482,12 +469,7 @@ pub(crate) fn foreground(c: &Connection) {
         let Some(h) = state(c)? else {
             return Ok(());
         };
-        if h.phase == "ready"
-            && !h.global
-            && h.ledger
-            && h.totals
-            && c.query_row(ELIGIBLE, [], |r| r.get::<_, bool>(0))?
-        {
+        if h.phase == "ready" && !h.global && h.ledger && h.totals && eligible(c)? {
             page::foreground(c)?;
         }
         Ok(())

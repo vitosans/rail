@@ -13,8 +13,8 @@ pub use question_template::{
 };
 
 use super::{
-    CanonicalInput, DefinitionHash, EvaluationRequest, InputCompleteness, InputHash, NoulQuestion,
-    PartialReason, QuestionHash, RawConversation, RawMessage, SplitDefinition, normalize_sender,
+    CanonicalInput, DefinitionHash, EvaluationRequest, InputCompleteness, InputHash, PartialReason,
+    Question, QuestionHash, RawConversation, RawMessage, SplitDefinition, normalize_sender,
 };
 
 pub const MAX_STATE_BYTES: usize = 24 * 1024;
@@ -44,8 +44,6 @@ impl InputError {
 }
 
 /// Canonicalize recursively sorted keys, original array order and compact UTF-8 JSON.
-/// `Value` can represent only finite JSON numbers. Definition floats are checked before
-/// conversion to `Value`, because serde otherwise turns a nonfinite float into null.
 pub fn canonical_json(value: &Value) -> Result<Vec<u8>, InputError> {
     Ok(canonical_bytes(value))
 }
@@ -131,45 +129,25 @@ fn encode_string(text: &str, bytes: &mut Vec<u8>) {
 }
 
 #[must_use]
-pub fn compile_question(question: &str) -> NoulQuestion {
+pub fn compile_question(question: &str) -> Question {
     ACTIVE_QUESTION_TEMPLATE.compile(question)
 }
 
-/// Preserve the v1 encoding of the saved criterion and model, so a wording-only
-/// release can reuse existing probabilities, corrections and prepared work.
+/// Hash the saved criterion independently of display settings and template wording changes.
 #[must_use]
-pub fn question_hash(split: &SplitDefinition, model: &str) -> QuestionHash {
+pub fn question_hash(split: &SplitDefinition) -> QuestionHash {
     let question = BASELINE_QUESTION_TEMPLATE.compile(&split.question);
-    let envelope = json!({"question_compiler_version":1, "model":model,
+    let envelope = json!({"question_compiler_version":1,
         "instructions":question.instructions});
     QuestionHash::from_bytes(&canonical_bytes(&envelope))
 }
 
-pub fn definition_hash(split: &SplitDefinition, model: &str) -> Result<DefinitionHash, InputError> {
-    if !split.lower.is_finite()
-        || !split.upper.is_finite()
-        || !(0.0..=1.0).contains(&split.lower)
-        || !(0.0..=1.0).contains(&split.upper)
-        || split.lower >= split.upper
-    {
-        return Err(InputError::InvalidDefinition);
-    }
-    Ok(DefinitionHash::from_bytes(&canonical_bytes(&json!({
-        "question_hash":question_hash(split, model), "filter":split.filter,
-        "lower":split.lower, "upper":split.upper, "enabled":split.enabled,
+#[must_use]
+pub fn definition_hash(split: &SplitDefinition) -> DefinitionHash {
+    DefinitionHash::from_bytes(&canonical_bytes(&json!({
+        "question_hash":question_hash(split), "filter":split.filter, "enabled":split.enabled,
         "remove_from_unsorted":split.remove_from_unsorted,
-    }))))
-}
-
-pub(crate) fn pinned_model(model: &str) -> bool {
-    let Some(version) = model.strip_prefix("jev-") else {
-        return false;
-    };
-    let parts: Vec<_> = version.split('.').collect();
-    parts.len() == 3
-        && parts
-            .iter()
-            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    })))
 }
 
 /// Pack the first sorted pending questions. The caller first removes manual, filtered-out
@@ -177,27 +155,21 @@ pub(crate) fn pinned_model(model: &str) -> bool {
 pub fn evaluation_request(
     input: &CanonicalInput,
     splits: &[SplitDefinition],
-    model: &str,
 ) -> Result<EvaluationRequest, InputError> {
-    evaluation_request_with_template(input, splits, model, &ACTIVE_QUESTION_TEMPLATE)
+    evaluation_request_with_template(input, splits, &ACTIVE_QUESTION_TEMPLATE)
 }
 
 /// Pack the same wire request for a fixed study template without dispatching it.
 pub fn evaluation_request_with_template(
     input: &CanonicalInput,
     splits: &[SplitDefinition],
-    model: &str,
     template: &QuestionTemplate,
 ) -> Result<EvaluationRequest, InputError> {
-    if !pinned_model(model)
-        || splits.len() > 20
-        || canonical_bytes(&input.state).len() > MAX_STATE_BYTES
-    {
+    if splits.len() > 20 || canonical_bytes(&input.state).len() > MAX_STATE_BYTES {
         return Err(InputError::InvalidDefinition);
     }
     let mut request = EvaluationRequest {
         collect_mail_evidence: false,
-        model: model.into(),
         state: input.state.clone(),
         questions: BTreeMap::new(),
     };
@@ -219,7 +191,7 @@ pub fn evaluation_request_with_template(
         request
             .questions
             .insert(id.clone(), template.compile(&split.question));
-        let value = serde_json::to_value(&request).map_err(|_| InputError::InvalidDefinition)?;
+        let value = super::jev::evaluation_payload(&request);
         if canonical_bytes(&value).len() > MAX_REQUEST_BYTES {
             request.questions.remove(&id);
             break;
@@ -338,12 +310,10 @@ fn compile_message(message: &RawMessage, timestamp: i64, owner: &str) -> Evidenc
         PartialReason::HeadersTruncated,
         &mut reasons,
     );
-    let body = match (message.body_fetched, message.body_text.as_deref()) {
-        (true, Some(body)) if body != crate::sync::UNREADABLE_BODY => {
-            Some(compile_body(body, &mut reasons))
-        }
-        _ => {
-            reasons.insert(PartialReason::BodyMissing);
+    let body = match message.readable_body() {
+        Ok(body) => Some(compile_body(body, &mut reasons)),
+        Err(reason) => {
+            reasons.insert(reason);
             None
         }
     };

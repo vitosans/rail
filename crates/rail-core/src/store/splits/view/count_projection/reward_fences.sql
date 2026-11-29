@@ -1,5 +1,4 @@
--- Schema ownership checks compare these trigger definitions byte for byte with older databases.
--- Preserve the SQL text, including its whitespace, when editing this file.
+-- Published reward policy changes invalidate counts for the affected account.
 CREATE TRIGGER IF NOT EXISTS rail_count_v1_personal_reward_hit
          AFTER UPDATE OF reward_version ON split_memberships
          WHEN OLD.reward_version IS NOT NEW.reward_version AND EXISTS(SELECT 1 FROM split_runtime WHERE singleton=1 AND enabled=1 AND ready=1) BEGIN UPDATE rail_count_v1_state SET seq=CASE WHEN seq<9223372036854775807 THEN seq+1 ELSE seq END WHERE id=1;

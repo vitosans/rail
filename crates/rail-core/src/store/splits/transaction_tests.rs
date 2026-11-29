@@ -29,6 +29,7 @@ fn split_s01_migration_preserves_existing_mail_and_reopens_once() {
     let mut config = snapshot();
     config.active_accounts.truncate(1);
     config.consented_accounts.truncate(1);
+    grant(current.conn(), &config.consented_accounts);
     current
         .split_write(
             &SplitWrite::Reconcile {
@@ -76,10 +77,16 @@ fn failed_first_activation_rolls_back_schema_even_if_the_caller_commits() {
     )
     .unwrap();
     let tx = conn.transaction().unwrap();
-    assert!(matches!(
-        begin_reconcile(&tx, &snapshot()),
-        Err(SplitStoreError::Storage(_))
-    ));
+    assert!(
+        super::consent::record(
+            &tx,
+            &[String::from("owner1@example.test")],
+            hosted_consent::CONSENT_VERSION,
+            hosted_consent::PAYLOAD_VERSION,
+            1_700_000_000,
+        )
+        .is_err()
+    );
     tx.commit().unwrap();
     let retained: (String, i64, i64) = conn
         .query_row(
@@ -92,119 +99,6 @@ fn failed_first_activation_rolls_back_schema_even_if_the_caller_commits() {
         .unwrap();
     assert_eq!(retained, (String::from("keep"), 2, 0));
     assert!(!crate::store::migrations::splits_installed(&conn).unwrap());
-}
-
-fn legacy_truncated_mail(path: &std::path::Path) -> (Store, SplitSnapshot) {
-    use crate::provider::gmail::TRUNCATED_MARKER;
-
-    let mut conn = Store::open_at_version(path, 14).unwrap().into_connection();
-    let mut snapshot = snapshot();
-    snapshot.daily_request_limit = 3;
-    for (id, account, body) in [
-        (1, 1, format!("short\0fragment{TRUNCATED_MARKER}")),
-        (2, 2, format!("control{TRUNCATED_MARKER}\nauthored ending")),
-        (3, 1, format!("manual{TRUNCATED_MARKER}")),
-    ] {
-        seed(&conn, account, id);
-        conn.execute(
-            "UPDATE messages SET body_text=?1 WHERE id=?2",
-            rusqlite::params![body, id],
-        )
-        .unwrap();
-    }
-    write(&mut conn, |tx| reconcile(tx, &snapshot));
-    record_v14_predictions(&mut conn, &snapshot);
-    let manual = request(&conn, &snapshot, &[3]);
-    write(&mut conn, |tx| route(tx, &manual, 12));
-    conn.execute("DELETE FROM split_jobs WHERE suspended=1", [])
-        .unwrap();
-    let mut old = Store::attached(conn);
-    while old.count_projection_step().unwrap() {}
-    (old, snapshot)
-}
-
-fn record_v14_predictions(conn: &mut Connection, snapshot: &SplitSnapshot) {
-    // Seed the published v14 state using just the fields present in that schema.
-    conn.execute("INSERT INTO split_budget VALUES('1970-01-01',3)", [])
-        .unwrap();
-    for id in 1..=3 {
-        let old = lease(conn, snapshot, id, 10);
-        let tx = conn.transaction().unwrap();
-        let recorded = tx.execute(
-            "INSERT INTO split_predictions(thread_id,split_id,input_hash,question_hash,requested_model,returned_model,probability,computed_at)
-             SELECT ?1,id,?2,question_hash,?3,?3,0.9,11 FROM split_definitions WHERE enabled=1",
-            rusqlite::params![id, old.lease.input_hash.as_str(), &snapshot.model],
-        ).unwrap();
-        assert_eq!(recorded, 2);
-        tx.execute("DELETE FROM split_jobs WHERE thread_id=?1", [id])
-            .unwrap();
-        view::reproject(&tx, &[id]).unwrap();
-        tx.commit().unwrap();
-    }
-}
-
-#[test]
-fn split_upgrade_withdraws_truncated_removal_without_new_requests() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("legacy.sqlite");
-    let (old, snapshot) = legacy_truncated_mail(&path);
-    assert_eq!(view::counts(old.conn(), &[1, 2]).unwrap().unsorted, Some(0));
-    let prior_revision = runtime(old.conn()).unwrap().view_revision;
-    let prior_input = prepared(old.conn(), 1).canonical.hash;
-    drop(old);
-
-    let mut current = Store::open(&path).unwrap();
-    let conn = current.conn();
-    assert_eq!(view::counts(conn, &[1, 2]).unwrap().unsorted, Some(1));
-    for (id, source, removal_safe) in [
-        (1, ResolutionSource::Jev, false),
-        (2, ResolutionSource::Jev, true),
-        (3, ResolutionSource::Conversation, true),
-    ] {
-        let explanation = rules_list(conn, &thread_ref(conn, id).unwrap().unwrap()).unwrap();
-        let result = &explanation.resolutions[&snapshot.definitions[1].id];
-        assert_eq!((result.source, result.removal_safe), (source, removal_safe));
-        assert_eq!(result.kind, ResolutionKind::Included);
-    }
-    assert!(runtime(conn).unwrap().view_revision > prior_revision);
-    assert_truncated_migration_ledger(conn, &prior_input);
-    let expected = dump(conn);
-    while current.count_projection_step().unwrap() {}
-    assert_eq!(
-        view::counts(current.conn(), &[1, 2]).unwrap().unsorted,
-        Some(1)
-    );
-    drop(current);
-    assert_eq!(dump(Store::open(&path).unwrap().conn()), expected);
-}
-
-fn assert_truncated_migration_ledger(conn: &Connection, prior_input: &InputHash) {
-    let legacy: (String, String, String) = conn
-        .query_row("SELECT input_hash,completeness,partial_reasons_json FROM split_thread_state WHERE thread_id=1", [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap();
-    assert_eq!(
-        legacy,
-        (
-            prior_input.as_str().into(),
-            "partial".into(),
-            r#"["body_truncated"]"#.into()
-        )
-    );
-    for (sql, expected) in [
-        ("SELECT count(*) FROM split_jobs", 0),
-        ("SELECT requests_started FROM split_budget", 3),
-        ("SELECT count(*) FROM split_predictions", 6),
-        (
-            "SELECT count(*) FROM split_memberships WHERE thread_id=1 AND removal_safe=1",
-            0,
-        ),
-    ] {
-        assert_eq!(
-            conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(),
-            expected
-        );
-    }
 }
 
 #[test]
@@ -257,6 +151,7 @@ fn split_s04_restart_undo_restores_exact_previous_rules_with_fresh_revisions() {
     seed(&conn, 1, 1);
     seed(&conn, 2, 2);
     let snapshot = snapshot();
+    grant(&conn, &snapshot.consented_accounts);
     write(&mut conn, |tx| reconcile(tx, &snapshot));
     let req = request(&conn, &snapshot, &[1]);
     let moved = write(&mut conn, |tx| route(tx, &req, 10));
@@ -312,6 +207,7 @@ fn revoke_classified_account(conn: &mut Connection, snapshot: &mut SplitSnapshot
     write(conn, |tx| route(tx, &req, 10));
     snapshot.consented_accounts = vec![2];
     snapshot.revision = ConfigRevision::from_bytes(b"unconsented");
+    grant(conn, &snapshot.consented_accounts);
     write(conn, |tx| reconcile(tx, snapshot));
 }
 
@@ -336,6 +232,7 @@ fn split_s07_retained_account_removal_cleans_identity_but_revoked_consent_keeps_
     snapshot.consented_accounts.push(1);
     snapshot.revision = ConfigRevision::from_bytes(b"consented-again");
     seed(&conn, 1, 3);
+    grant(&conn, &snapshot.consented_accounts);
     write(&mut conn, |tx| reconcile(tx, &snapshot));
     let pending = lease(&mut conn, &snapshot, 3, 20);
     reserved(write(&mut conn, |tx| {
@@ -344,6 +241,7 @@ fn split_s07_retained_account_removal_cleans_identity_but_revoked_consent_keeps_
     snapshot.active_accounts.retain(|a| a.account_id != 1);
     snapshot.consented_accounts.retain(|a| *a != 1);
     snapshot.revision = ConfigRevision::from_bytes(b"removed");
+    grant(&conn, &snapshot.consented_accounts);
     write(&mut conn, |tx| reconcile(tx, &snapshot));
     assert_removed_account_state(&conn);
     assert_eq!(count(&conn, rules), 0);
@@ -359,6 +257,7 @@ fn split_s07_retained_account_removal_cleans_identity_but_revoked_consent_keeps_
     });
     snapshot.consented_accounts.push(1);
     snapshot.revision = ConfigRevision::from_bytes(b"readded");
+    grant(&conn, &snapshot.consented_accounts);
     write(&mut conn, |tx| reconcile(tx, &snapshot));
     assert_lease_rejected_after_readd(&mut conn, &snapshot, &pending.lease);
     assert_ne!(

@@ -1,7 +1,7 @@
 //! A retained projection can miss ordinary writes between grants. The singleton records
 //! whether its checkpoint is reusable, or a bounded scan must recheck the prepared inputs.
 
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use super::types::StoreResult;
 
@@ -10,21 +10,21 @@ const TRACKED: i64 = 1;
 const REVALIDATING: i64 = 2;
 
 fn tracking(conn: &Connection) -> rusqlite::Result<Option<i64>> {
-    // Historical test fixtures predate the optional schema and its marker.
+    // Ordinary mail readers can also encounter the storage-only foundation.
     if !conn
         .prepare_cached(
-            "SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='rail_split_schema'",
+            "SELECT 1 FROM pragma_table_info('rail_split_schema','main') WHERE name='product_layout'",
         )?
         .exists([])?
     {
         return Ok(None);
     }
     conn.query_row(
-        "SELECT tracking FROM rail_split_schema WHERE version=1",
+        "SELECT tracking FROM rail_split_schema WHERE version=1 AND product_layout=1",
         [],
         |row| row.get(0),
     )
-    .map(Some)
+    .optional()
 }
 
 pub(crate) fn mail_tracking_observed(conn: &Connection) -> rusqlite::Result<bool> {
@@ -35,7 +35,7 @@ pub(crate) fn mail_tracking_observed(conn: &Connection) -> rusqlite::Result<bool
 pub(crate) fn invalidate_mail_tracking(conn: &Connection) -> rusqlite::Result<()> {
     if mail_tracking_observed(conn)? {
         conn.execute(
-            "UPDATE rail_split_schema SET tracking=?1,recheck_accounts=NULL WHERE version=1",
+            "UPDATE rail_split_schema SET tracking=?1,recheck_accounts=NULL WHERE version=1 AND product_layout=1",
             [UNTRACKED],
         )?;
     }
@@ -56,7 +56,7 @@ pub(super) fn resume_mail_tracking(tx: &Transaction<'_>) -> StoreResult<()> {
             start_revalidation(tx, None)?;
         } else {
             tx.execute(
-                "UPDATE rail_split_schema SET tracking=?1 WHERE version=1",
+                "UPDATE rail_split_schema SET tracking=?1 WHERE version=1 AND product_layout=1",
                 [TRACKED],
             )?;
         }
@@ -81,7 +81,7 @@ pub(super) fn include_new_accounts(tx: &Transaction<'_>, accounts: &[i64]) -> St
             "SELECT CASE WHEN tracking=?1 AND recheck_accounts IS NULL THEN NULL
              ELSE (SELECT json_group_array(value) FROM (
                 SELECT value FROM json_each(recheck_accounts) UNION SELECT value FROM json_each(?2)
-             )) END FROM rail_split_schema WHERE version=1",
+             )) END FROM rail_split_schema WHERE version=1 AND product_layout=1",
             rusqlite::params![REVALIDATING, added],
             |row| row.get(0),
         )?;
@@ -93,7 +93,7 @@ pub(super) fn include_new_accounts(tx: &Transaction<'_>, accounts: &[i64]) -> St
 fn start_revalidation(tx: &Transaction<'_>, scope: Option<&str>) -> StoreResult<()> {
     super::lifecycle::suspend_projection(tx)?;
     tx.execute(
-        "UPDATE rail_split_schema SET tracking=?1,recheck_accounts=?2 WHERE version=1",
+        "UPDATE rail_split_schema SET tracking=?1,recheck_accounts=?2 WHERE version=1 AND product_layout=1",
         rusqlite::params![REVALIDATING, scope],
     )?;
     Ok(())
@@ -112,7 +112,7 @@ pub(super) fn restart_if_invalidated(tx: &Transaction<'_>) -> StoreResult<bool> 
         [],
     )?;
     tx.execute(
-        "UPDATE rail_split_schema SET tracking=?1,recheck_accounts=NULL WHERE version=1",
+        "UPDATE rail_split_schema SET tracking=?1,recheck_accounts=NULL WHERE version=1 AND product_layout=1",
         [REVALIDATING],
     )?;
     super::common::bump_view(tx)?;
@@ -124,7 +124,7 @@ pub(super) fn finish(conn: &Connection, ready: bool) -> rusqlite::Result<()> {
         let next = if ready { TRACKED } else { UNTRACKED };
         if previous != next {
             conn.execute(
-                "UPDATE rail_split_schema SET tracking=?1,recheck_accounts=NULL WHERE version=1",
+                "UPDATE rail_split_schema SET tracking=?1,recheck_accounts=NULL WHERE version=1 AND product_layout=1",
                 [next],
             )?;
         }

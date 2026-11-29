@@ -1,35 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, Result, Transaction, params};
 
-use super::{State, installed, maintenance, shape, state, supported_sources};
-
-/// Used by migrations whose DDL preserves all count inputs and source triggers.
-pub(crate) fn budget_migration_shape(c: &Connection) -> Result<Option<Vec<u8>>> {
-    if !installed(c) || state(c)?.is_none() || !supported_sources(c)? {
-        return Ok(None);
-    }
-    let stored: Option<Vec<u8>> = c
-        .query_row(
-            "SELECT shape FROM rail_count_v1_state WHERE id=1 AND typeof(shape)='blob' AND length(shape)=32",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let actual = shape(c)?;
-    Ok(stored.filter(|digest| *digest == actual))
-}
-
-pub(crate) fn finish_budget_migration(c: &Connection, old_shape: &[u8]) -> Result<()> {
-    if supported_sources(c)? && shape(c)? == old_shape {
-        maintenance(c, || {
-            c.execute(
-                "UPDATE rail_count_v1_state SET cookie=(SELECT schema_version FROM pragma_schema_version) WHERE id=1",
-                [],
-            )?;
-            Ok(())
-        })?;
-    }
-    Ok(())
-}
+use super::{State, installed, maintenance, state};
 
 struct CountProgress {
     state: State,
@@ -37,7 +8,6 @@ struct CountProgress {
     seq: i64,
     published: i64,
     generation: i64,
-    model: String,
 }
 
 fn count_progress(c: &Connection) -> Result<Option<CountProgress>> {
@@ -48,12 +18,20 @@ fn count_progress(c: &Connection) -> Result<Option<CountProgress>> {
         return Ok(None);
     };
     c.query_row(
-        "SELECT h.token,h.seq,h.published,r.generation,r.model FROM rail_count_v1_state h,split_runtime r
+        "SELECT h.token,h.seq,h.published,r.generation FROM rail_count_v1_state h,split_runtime r
          WHERE h.id=1 AND r.singleton=1 AND r.enabled=1 AND r.ready=1 AND h.seq<?1",
         [i64::MAX - 2],
-        |r| Ok(CountProgress { state, token: r.get(0)?, seq: r.get(1)?, published: r.get(2)?,
-            generation: r.get(3)?, model: r.get(4)? }),
-    ).optional()
+        |r| {
+            Ok(CountProgress {
+                state,
+                token: r.get(0)?,
+                seq: r.get(1)?,
+                published: r.get(2)?,
+                generation: r.get(3)?,
+            })
+        },
+    )
+    .optional()
 }
 
 fn preserve_progress(c: &Connection, old: &CountProgress) -> Result<()> {
@@ -66,9 +44,9 @@ fn preserve_progress(c: &Connection, old: &CountProgress) -> Result<()> {
              WHERE id=1 AND seq=?1+2 AND published=?2 AND token=?3 AND phase=?4 AND cursor IS ?5
                AND global_dirty=1 AND ledger_ok=1 AND totals_ok=1 AND cookie=(SELECT schema_version FROM pragma_schema_version)
                AND EXISTS(SELECT 1 FROM rail_count_v1_seal WHERE id=1 AND token=?3 AND published=?2)
-               AND EXISTS(SELECT 1 FROM split_runtime WHERE singleton=1 AND enabled=1 AND ready=1 AND generation=?6 AND model=?7)
+               AND EXISTS(SELECT 1 FROM split_runtime WHERE singleton=1 AND enabled=1 AND ready=1 AND generation=?6)
              RETURNING published",
-            params![old.seq, old.published, old.token, old.state.phase, old.state.cursor, old.generation, old.model],
+            params![old.seq, old.published, old.token, old.state.phase, old.state.cursor, old.generation],
             |r| r.get(0),
         ).optional()?;
         if let Some(published) = published

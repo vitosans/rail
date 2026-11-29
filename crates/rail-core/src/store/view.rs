@@ -409,7 +409,7 @@ pub(super) fn rows_statement(
     params: &[Value],
     keyset: Option<(&str, ThreadKey)>,
     descending: bool,
-) -> rusqlite::Result<(String, Vec<Value>)> {
+) -> Result<(String, Vec<Value>), StoreError> {
     let reference = thread_reference(store.conn())?;
     let order = if descending { "DESC" } else { "ASC" };
     let mut values = params.to_vec();

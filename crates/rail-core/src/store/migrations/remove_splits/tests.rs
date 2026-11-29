@@ -1,3 +1,4 @@
+use super::super::{install_split_schema, splits_installed, uninstall_split_schema};
 use super::*;
 use rusqlite::OptionalExtension;
 
@@ -6,12 +7,11 @@ fn installed_store() -> Store {
     let tx = store.conn.transaction().unwrap();
     install_split_schema(&tx).unwrap();
     count_projection::objects(&tx).unwrap();
-    prediction_version::install_objects(&tx).unwrap();
     tx.execute_batch(
         "INSERT INTO accounts(id,name,kind,address) VALUES (1,'A','gmail','a@example.test');
          INSERT INTO threads(id,account_id,remote_id) VALUES (1,1,'mail');
-         INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,model)
-           VALUES(1,'revision','dispatch','model');
+         INSERT INTO split_runtime(singleton,config_revision,dispatch_hash)
+           VALUES(1,'revision','dispatch');
          CREATE TABLE split_not_owned_by_rail(value TEXT);
          INSERT INTO split_not_owned_by_rail VALUES('keep');",
     )
@@ -85,7 +85,7 @@ fn active_classification_and_external_dependents_prevent_destructive_cleanup() {
 }
 
 #[test]
-fn a_changed_index_rolls_back_earlier_trigger_removals() {
+fn a_changed_index_preserves_earlier_triggers() {
     let mut store = installed_store();
     store
         .conn()
@@ -106,6 +106,31 @@ fn a_changed_index_rolls_back_earlier_trigger_removals() {
         .unwrap();
     assert!(trigger_preserved);
     assert!(super::super::splits_installed(store.conn()).unwrap());
+}
+
+#[test]
+fn identifier_quoting_and_formatting_do_not_change_ownership() {
+    let mut store = installed_store();
+    store
+        .conn()
+        .execute_batch(
+            "DROP INDEX split_memberships_by_view;
+             CREATE INDEX [split_memberships_by_view] ON [split_memberships]
+             ( [split_id] ASC , [kind] ASC , [thread_id] ASC );",
+        )
+        .unwrap();
+    store.remove_split_storage().unwrap();
+    assert!(!splits_installed(store.conn()).unwrap());
+}
+
+#[test]
+fn caller_can_roll_back_uninstallation() {
+    let mut store = installed_store();
+    let tx = store.conn.transaction().unwrap();
+    uninstall_split_schema(&tx).unwrap();
+    assert!(!splits_installed(&tx).unwrap());
+    tx.rollback().unwrap();
+    assert!(splits_installed(store.conn()).unwrap());
 }
 
 #[test]
@@ -139,7 +164,10 @@ fn a_missing_marker_cannot_report_success_while_data_remains() {
         .conn()
         .execute("DROP TABLE rail_split_schema", [])
         .unwrap();
-    assert!(store.remove_split_storage().is_err());
+    assert!(matches!(
+        store.remove_split_storage(),
+        Err(StoreError::DamagedSplitSchema { .. })
+    ));
     let retained: i64 = store
         .conn()
         .query_row("SELECT count(*) FROM split_runtime", [], |row| row.get(0))

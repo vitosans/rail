@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 use super::InputError;
-use crate::splits::{NoulInstructions, NoulQuestion, NoulQuestionKind};
+use crate::splits::{Question, QuestionInstructions};
 
 /// The only two wording fields a release or an offline study can supply.
 /// The criterion always comes from the saved split.
@@ -17,7 +17,7 @@ pub struct QuestionTemplate {
 
 const EVALUATE_CRITERION: &str = "Evaluate the current conversation against the user's criterion.";
 
-/// Immutable compiler wording used to reproduce existing criterion/model cache keys.
+/// Immutable compiler wording used to reproduce saved criterion cache keys.
 pub const BASELINE_QUESTION_TEMPLATE: QuestionTemplate = QuestionTemplate {
     version: 1,
     task: Cow::Borrowed(EVALUATE_CRITERION),
@@ -73,10 +73,9 @@ impl QuestionTemplate {
     }
 
     #[must_use]
-    pub fn compile(&self, criterion: &str) -> NoulQuestion {
-        NoulQuestion {
-            kind: NoulQuestionKind::Noul,
-            instructions: NoulInstructions {
+    pub fn compile(&self, criterion: &str) -> Question {
+        Question {
+            instructions: QuestionInstructions {
                 task: self.task.to_string(),
                 criterion: criterion.trim().into(),
                 context_rule: self.context_rule.to_string(),

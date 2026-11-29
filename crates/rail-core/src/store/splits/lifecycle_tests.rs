@@ -404,6 +404,7 @@ fn split_g2_retirement_survives_superseding_readd_and_cleanup_is_bounded() {
     let original = snapshot.clone();
     snapshot.active_accounts.retain(|a| a.account_id != 1);
     snapshot.consented_accounts.retain(|a| *a != 1);
+    grant(&conn, &snapshot.consented_accounts);
     snapshot.revision = ConfigRevision::from_bytes(b"retire-before-complete");
     let progress = begin(&mut conn, &snapshot);
     let before = scalar(&conn, "SELECT count(*) FROM split_rules");
@@ -415,6 +416,7 @@ fn split_g2_retirement_survives_superseding_readd_and_cleanup_is_bounded() {
     );
     let mut original = original;
     original.revision = ConfigRevision::from_bytes(b"readd-before-cleanup");
+    grant(&conn, &original.consented_accounts);
     let progress = begin(&mut conn, &original);
     finish(&mut conn, progress);
     assert_eq!(scalar(&conn, "SELECT count(*) FROM split_rules"), 0);

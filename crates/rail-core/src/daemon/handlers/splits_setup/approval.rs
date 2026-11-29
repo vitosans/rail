@@ -11,7 +11,7 @@ pub(super) async fn approve_probe(
     let paths = call.ctx.paths.clone();
     let caller = call.caller.clone();
     let sessions = call.ctx.split_sessions.clone();
-    let configured: Vec<_> = config.accounts.iter().map(|a| a.address.clone()).collect();
+    let selectable = crate::config::splits::selectable_accounts(&config.accounts);
     call.ctx
         .blocking(move || {
             let mut rows = lock(&sessions.rows);
@@ -25,11 +25,11 @@ pub(super) async fn approve_probe(
                 session.approval = Some(approved);
             }
             let approval = session.approval.as_ref().ok_or_else(consent_required)?;
-            if approval.accounts().iter().any(|address| {
-                !configured
-                    .iter()
-                    .any(|entry| entry.eq_ignore_ascii_case(address))
-            }) {
+            if approval
+                .accounts()
+                .iter()
+                .any(|address| !selectable.contains(address))
+            {
                 return Err(consent_required());
             }
             Ok(())
@@ -38,17 +38,27 @@ pub(super) async fn approve_probe(
 }
 
 pub(super) async fn verify_key(
-    call: &Call,
+    ctx: &crate::daemon::DaemonContext,
     probe: &mut Probe,
     key: &JevApiKey,
 ) -> Option<SplitAuthStatus> {
-    let Ok(verifier) = call.ctx.split_verifier() else {
+    // Credential storage may block after the user approves. Recheck the exact
+    // configuration before constructing a client or sending their key.
+    match super::read_config(ctx).await {
+        Ok((_, revision)) if revision != probe.revision => return None,
+        Err(_) => return Some(SplitAuthStatus::Unavailable),
+        Ok(_) => {}
+    }
+    if ctx.splits.control_epoch() != probe.epoch || probe.changed.has_changed().unwrap_or(true) {
+        return None;
+    }
+    let Ok(verifier) = ctx.split_verifier() else {
         return Some(SplitAuthStatus::Unavailable);
     };
     tokio::select! {
         biased;
         _ = probe.changed.changed() => None,
-        _ = call.ctx.splits.epoch_changed(probe.epoch) => None,
+        _ = ctx.splits.epoch_changed(probe.epoch) => None,
         _ = tokio::time::sleep_until(probe.expires_at.into()) => None,
         result = verifier.verify(key) => Some(match result {
             Ok(()) => SplitAuthStatus::Authenticated,

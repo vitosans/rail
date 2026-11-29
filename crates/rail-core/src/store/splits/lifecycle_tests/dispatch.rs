@@ -1,49 +1,46 @@
 use super::*;
 
 #[test]
-fn split_g2_auth_model_pause_survives_reload_toggle_restart_and_requires_current_repair() {
-    for (kind, expected) in [
-        (FailureKind::AuthFailed, DispatchPause::AuthFailed),
-        (FailureKind::ModelMismatch, DispatchPause::ModelMismatch),
-    ] {
-        let (dir, mut conn, mut snapshot) = persisted_fixture();
-        let second = trigger_dispatch_pause(&mut conn, &snapshot, kind, expected);
-        for enabled in [true, false, true] {
-            snapshot.enabled = enabled;
-            snapshot.revision = ConfigRevision::from_bytes(format!("toggle-{enabled}").as_bytes());
-            write(&mut conn, |tx| reconcile(tx, &snapshot));
-            assert_eq!(dispatch_status(&conn, 12).unwrap().pause, Some(expected));
-            assert!(due_threads(&conn, 100, 100).unwrap().is_empty());
-        }
-        drop(conn);
-        let mut conn = crate::store::Store::open(&dir.path().join("db"))
-            .unwrap()
-            .into_connection();
-        let stale_context = repair_context(&conn).unwrap();
-        snapshot.setup.as_mut().unwrap().credential_ref = CredentialRef::new();
-        snapshot.revision = ConfigRevision::from_bytes(b"new-binding");
+fn split_g2_auth_pause_survives_reload_toggle_restart_and_requires_current_repair() {
+    let kind = FailureKind::AuthFailed;
+    let expected = DispatchPause::AuthFailed;
+    let (dir, mut conn, mut snapshot) = persisted_fixture();
+    let second = trigger_dispatch_pause(&mut conn, &snapshot, kind, expected);
+    for enabled in [true, false, true] {
+        snapshot.enabled = enabled;
+        snapshot.revision = ConfigRevision::from_bytes(format!("toggle-{enabled}").as_bytes());
         write(&mut conn, |tx| reconcile(tx, &snapshot));
         assert_eq!(dispatch_status(&conn, 12).unwrap().pause, Some(expected));
-        assert!(!write(&mut conn, |tx| repair_verified(tx, &stale_context)));
-        let verified = repair_context(&conn).unwrap();
-        let generation = runtime(&conn).unwrap().generation;
-        assert!(write(&mut conn, |tx| repair_verified(tx, &verified)));
-        assert_ne!(runtime(&conn).unwrap().generation, generation);
-        assert!(dispatch_status(&conn, 12).unwrap().pause.is_none());
-        assert!(!write(&mut conn, |tx| repair_verified(tx, &verified)));
-        assert!(!write(&mut conn, |tx| fail(
-            tx,
-            &second.lease,
-            kind,
-            None,
-            12
-        )));
-        assert_eq!(
-            scalar(&conn, "SELECT requests_started FROM split_budget"),
-            2
-        );
-        assert!(!due_threads(&conn, 100, 100).unwrap().is_empty());
+        assert!(due_threads(&conn, 100, 100).unwrap().is_empty());
     }
+    drop(conn);
+    let mut conn = crate::store::Store::open(&dir.path().join("db"))
+        .unwrap()
+        .into_connection();
+    let stale_context = repair_context(&conn).unwrap();
+    snapshot.setup.as_mut().unwrap().credential_ref = CredentialRef::new();
+    snapshot.revision = ConfigRevision::from_bytes(b"new-binding");
+    write(&mut conn, |tx| reconcile(tx, &snapshot));
+    assert_eq!(dispatch_status(&conn, 12).unwrap().pause, Some(expected));
+    assert!(!write(&mut conn, |tx| repair_verified(tx, &stale_context)));
+    let verified = repair_context(&conn).unwrap();
+    let generation = runtime(&conn).unwrap().generation;
+    assert!(write(&mut conn, |tx| repair_verified(tx, &verified)));
+    assert_ne!(runtime(&conn).unwrap().generation, generation);
+    assert!(dispatch_status(&conn, 12).unwrap().pause.is_none());
+    assert!(!write(&mut conn, |tx| repair_verified(tx, &verified)));
+    assert!(!write(&mut conn, |tx| fail(
+        tx,
+        &second.lease,
+        kind,
+        None,
+        12
+    )));
+    assert_eq!(
+        scalar(&conn, "SELECT requests_started FROM split_budget"),
+        2
+    );
+    assert!(!due_threads(&conn, 100, 100).unwrap().is_empty());
 }
 
 fn trigger_dispatch_pause(
@@ -122,6 +119,7 @@ fn split_g2_per_account_candidates_do_not_starve_accounts_beyond_global_page() {
         snapshot.consented_accounts.push(id);
     }
     snapshot.revision = ConfigRevision::from_bytes(b"many-accounts");
+    grant(&conn, &snapshot.consented_accounts);
     write(&mut conn, |tx| reconcile(tx, &snapshot));
     assert_eq!(due_threads(&conn, 10, 100).unwrap().len(), 100);
     let tail = due_threads_for_account(&conn, 130, 10, 100).unwrap();
@@ -133,64 +131,6 @@ fn split_g2_per_account_candidates_do_not_starve_accounts_beyond_global_page() {
             .unwrap()
             .is_empty()
     );
-}
-
-#[test]
-fn split_g2_migration_retains_existing_auth_pause_budget_and_mail() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("upgrade.sqlite");
-    seed_paused_v13(&path);
-    let current = crate::store::Store::open(&path).unwrap();
-    assert_eq!(
-        current.schema_version().unwrap(),
-        crate::store::migrations::LATEST_VERSION
-    );
-    assert_eq!(
-        current
-            .conn()
-            .query_row(
-                "SELECT dispatch_pause,pause_epoch FROM split_runtime",
-                [],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            )
-            .unwrap(),
-        ("auth_failed".into(), 1)
-    );
-    assert_eq!(
-        scalar(current.conn(), "SELECT requests_started FROM split_budget"),
-        1
-    );
-    assert_eq!(
-        scalar(
-            current.conn(),
-            "SELECT count(*) FROM messages WHERE body_text='body'"
-        ),
-        1
-    );
-    let before = dump(current.conn());
-    drop(current);
-    assert_eq!(
-        dump(crate::store::Store::open(&path).unwrap().conn()),
-        before
-    );
-}
-
-fn seed_paused_v13(path: &std::path::Path) {
-    let old = crate::store::Store::open_at_version(path, 13).unwrap();
-    seed(old.conn(), 1, 1);
-    old.conn().execute("INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,generation,enabled,ready,model,daily_request_limit)
-        VALUES(1,?1,?2,7,1,0,'jev-1.14.0',10)", rusqlite::params![ConfigRevision::from_bytes(b"upgrade").as_str(),DefinitionHash::from_bytes(b"dispatch").as_str()]).unwrap();
-    old.conn()
-        .execute(
-            "INSERT INTO split_thread_state(thread_id,incarnation) VALUES(1,?1)",
-            [uuid::Uuid::new_v4().to_string()],
-        )
-        .unwrap();
-    old.conn().execute("INSERT INTO split_jobs(thread_id,state,generation,error_code,attempts) VALUES(1,'error',7,'auth_failed',1)", []).unwrap();
-    old.conn()
-        .execute("INSERT INTO split_budget VALUES('2026-11-13',1)", [])
-        .unwrap();
-    drop(old);
 }
 
 #[test]

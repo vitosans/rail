@@ -66,8 +66,6 @@ const SOURCES: &[Source] = &[
             "split_id",
             "input_hash",
             "question_hash",
-            "requested_model",
-            "returned_model",
             "probability",
         ],
         owners: "SELECT ROW.thread_id",
@@ -87,7 +85,7 @@ const SOURCES: &[Source] = &[
     },
     Source {
         table: "split_accounts",
-        columns: &[],
+        columns: &["consent_version", "approved_at", "payload_version"],
         owners: "",
         displaced: "",
     },
@@ -105,7 +103,7 @@ const SOURCES: &[Source] = &[
     },
     Source {
         table: "split_runtime",
-        columns: &["enabled", "ready", "model", "generation", "config_revision"],
+        columns: &["enabled", "ready", "generation", "config_revision"],
         owners: "",
         displaced: "",
     },
@@ -137,17 +135,8 @@ fn enqueue(query: &str, side: &str) -> String {
 }
 
 pub(super) fn install(conn: &Connection) -> Result<()> {
-    if conn
-        .prepare_cached(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='split_personal_scopes'",
-        )?
-        .exists([])?
-    {
-        personal(conn)?;
-    }
-    if crate::store::migrations::split_layout_version(conn)? >= 20 {
-        reward(conn)?;
-    }
+    personal(conn)?;
+    reward(conn)?;
     for src in SOURCES {
         let enabled = if src.table == "split_runtime" {
             "1"

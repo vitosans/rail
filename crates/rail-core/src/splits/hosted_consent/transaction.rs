@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{Approval, Grant, grant, grant_path, invalid, read, remove, write};
 use crate::paths::Paths;
 use crate::splits::{ConfigRevision, SplitSetupRecord};
+use crate::store::splits::SplitWrite;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -76,8 +77,8 @@ pub(super) fn current_grant(paths: &Paths) -> io::Result<Option<Grant>> {
     }
 }
 
-/// Hold the config write lock, validate the candidate settings and settle any prior
-/// transaction before recording the new one. No configuration or key is changed here.
+/// Hold the config write lock. Journal both sides before the per-account writer
+/// transaction, so a process stop before the config rename can restore the old grant.
 pub(crate) fn prepare(
     paths: &Paths,
     approval: Option<&Approval>,
@@ -85,18 +86,24 @@ pub(crate) fn prepare(
     next: &SplitSetupRecord,
     expected: &ConfigRevision,
     target: &ConfigRevision,
+    persist: impl FnOnce(SplitWrite) -> io::Result<()>,
 ) -> io::Result<()> {
     if config_revision(paths)? != *expected {
         return Err(invalid());
     }
     let path = grant_path(paths);
-    let before = match read::<Receipt>(&path)? {
+    let original = match read::<Receipt>(&path)? {
         Some(Receipt::Stable(grant)) => Some(grant),
         Some(Receipt::Pending(_)) => return Err(invalid()),
         None => None,
     };
+    // A stale file alone must never grant database access during a rollback.
+    let before = match &original {
+        Some(grant) if grant.recorded(paths)? => Some(grant.clone()),
+        _ => None,
+    };
     let after = approval
-        .map(|a| grant(a, next.credential_ref))
+        .map(|approval| grant(paths, approval, next))
         .transpose()?;
     let pending = Pending {
         expected: expected.clone(),
@@ -106,13 +113,33 @@ pub(crate) fn prepare(
         previous: previous.cloned(),
         next: next.clone(),
     };
-    write(&path, &pending)
+    write(&path, &pending)?;
+    let candidate = command(pending.after.as_ref());
+    if let Err(error) = persist(candidate) {
+        // A failed SQLite transaction leaves the old rows intact.
+        publish(paths, original.as_ref())?;
+        return Err(error);
+    }
+    Ok(())
 }
 
-/// Hold the config write lock through credential cleanup and receipt replacement.
-/// Repeated recovery is safe when cleanup already ran and the final write failed.
+fn command(grant: Option<&Grant>) -> SplitWrite {
+    grant.map_or(SplitWrite::RevokeConsent, Grant::write)
+}
+
+fn publish(paths: &Paths, grant: Option<&Grant>) -> io::Result<()> {
+    let path = grant_path(paths);
+    match grant {
+        Some(grant) => write(&path, grant),
+        None => remove(&path),
+    }
+}
+
+/// Hold the config write lock until the matching database rows, key and receipt
+/// are settled. If any of those steps fails, a later recovery can retry it.
 pub(crate) fn settle(
     paths: &Paths,
+    persist: impl FnOnce(SplitWrite) -> io::Result<()>,
     cleanup: impl FnOnce(&SplitSetupRecord) -> io::Result<()>,
 ) -> io::Result<()> {
     let path = grant_path(paths);
@@ -122,11 +149,11 @@ pub(crate) fn settle(
     let (selected, unused_key) = update
         .select(&config_revision(paths)?)
         .ok_or_else(invalid)?;
+    if !matches!(selected.as_ref(), Some(grant) if grant.recorded(paths)?) {
+        persist(command(selected.as_ref()))?;
+    }
     if let Some(key) = unused_key {
         cleanup(&key)?;
     }
-    match selected {
-        Some(grant) => write(&path, &grant),
-        None => remove(&path),
-    }
+    publish(paths, selected.as_ref())
 }
