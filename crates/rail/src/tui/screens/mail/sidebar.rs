@@ -24,6 +24,8 @@ pub struct Sidebar {
     accounts: Vec<TreeAccount>,
     /// The saved searches' names, in config order: kept so a fold can rebuild without them.
     saved: Vec<String>,
+    /// Current split rows, already filtered by enabled/hide-empty/current selection.
+    splits: Vec<SidebarRow>,
     outcome: Option<SidebarOutcome>,
     /// The last read failed: the old rows stay, under a note.
     failed: bool,
@@ -93,11 +95,32 @@ impl Sidebar {
         let Some(outcome) = &self.outcome else {
             return;
         };
-        let all = sidebar_tree::build(&self.accounts, &self.saved, outcome, &self.folds);
+        let mut all = sidebar_tree::build(&self.accounts, &self.saved, outcome, &self.folds);
+        let at = all
+            .iter()
+            .position(|row| row.key == RowKey::Heading(sidebar_tree::ACCOUNTS))
+            .unwrap_or(all.len());
+        all.splice(at..at, self.splits.clone());
         let rows = sidebar_tree::visible(&all, &self.folds);
         self.cursor = sidebar_tree::refind(&self.rows, self.cursor.as_ref(), &rows);
         self.all = all;
         self.rows = rows;
+    }
+
+    pub(super) fn set_split_rows(&mut self, rows: Vec<SidebarRow>) {
+        self.splits = rows;
+        self.relayout();
+    }
+
+    /// Split visibility and order are known even before account folder counts arrive.
+    pub(super) fn split_rows(&self) -> impl Iterator<Item = &SidebarRow> {
+        self.splits
+            .iter()
+            .filter(|row| matches!(row.key, RowKey::Split(_)))
+    }
+
+    pub(super) fn split_scopes(&self) -> Vec<ScopeChoice> {
+        self.split_rows().filter_map(SidebarRow::scope).collect()
     }
 
     /// The shown row drawn as `scope`'s: the last one with it (an account's Inbox row while the
@@ -237,7 +260,13 @@ impl Sidebar {
             self.cursor = Some(self.rows[shown].key.clone());
             return;
         }
-        let Some(row) = self.all.iter().rev().find(|r| r.is_row_of(scope)) else {
+        let Some(row) = self
+            .all
+            .iter()
+            .rev()
+            .chain(&self.splits)
+            .find(|r| r.is_row_of(scope))
+        else {
             return;
         };
         let (key, parents) = (row.key.clone(), row.parents.clone());
@@ -296,9 +325,12 @@ impl Sidebar {
                 .iter()
                 .find(|f| f.folder_id == *folder_id)
                 .map_or(0, |f| f.unread),
-            ScopeChoice::Sent | ScopeChoice::Trash | ScopeChoice::Drafts | ScopeChoice::Snoozed => {
-                0
-            }
+            ScopeChoice::Sent
+            | ScopeChoice::Trash
+            | ScopeChoice::Drafts
+            | ScopeChoice::Snoozed
+            | ScopeChoice::Unsorted
+            | ScopeChoice::Split { .. } => 0,
             // Positional, in config order; empty while the counts are off.
             ScopeChoice::Saved { index, .. } => counts.saved.get(*index).copied().unwrap_or(0),
         }

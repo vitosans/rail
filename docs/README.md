@@ -7,6 +7,7 @@ then [Account setup](accounts.md).
 |---|---|
 | [Account setup](accounts.md) | The setup wizard, registering a Gmail or Microsoft 365 app, admin consent, what Microsoft 365 accounts do differently, and organisation presets. |
 | [Reading mail](reading.md) | The mail screen: thread list, sidebar, header, reader, pictures, links, attachments, filtering, saved searches, the palette and themes. |
+| [Split inboxes and Teach me](reading.md#split-inboxes) | Choose which accounts may send mail to TypeSafe's hosted classifier, review a filing or teach Rail from corrections. |
 | [Doing things to mail](actions.md) | Archive, trash, star, read, labels and moving, selections, undo, how actions reach the server, and snooze. |
 | [Writing mail](writing.md) | New messages, replies and forwards: the editor, the review, sending with undo, drafts and limits. |
 | [Keys](keys.md) | Key names, changing keys with `[keys]`, the `rail`, `vim`, `mutt`, `emacs`, `gmail` and `outlook` presets, and every action with its default keys. |

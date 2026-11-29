@@ -12,11 +12,11 @@ const DANA: &str = "Dana Reyes";
 /// A starred thread with an attachment, from Dana Reyes.
 fn thread(subject: &str, messages: u32, unread: u32) -> ThreadRow {
     ThreadRow {
+        split_ref: None,
         key: ThreadKey {
             last_date: 1_760_100_000,
             thread_id: 7,
         },
-        split_ref: None,
         account_id: 1,
         subject: subject.into(),
         participants: vec![Mailbox {

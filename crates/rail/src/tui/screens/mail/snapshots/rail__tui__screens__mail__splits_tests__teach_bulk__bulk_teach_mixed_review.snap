@@ -1,0 +1,35 @@
+---
+source: crates/rail/src/tui/screens/mail/splits_teach_bulk_tests.rs
+expression: "paint(&ui, 80, 34)"
+---
+
+
+
+
+                ┌ Teach selected conversations ─────────────────┐
+                │ Split: Needs reply                            │
+                │ #1  Reviewed subject 1                        │
+                │ Account: reader@example.test                  │
+                │ Local suggestion: Include                     │
+                │ Local model v4                                │
+                │ #2  Reviewed subject 2                        │
+                │ Account: reader@example.test                  │
+                │ Local suggestion: Exclude                     │
+                │ Based on the current filing.                  │
+                │ #3  Reviewed subject 3                        │
+                │ Account: reader@example.test                  │
+                │ No local suggestion. Unsigned example.        │
+                │ #4  Reviewed subject 4                        │
+                │ Account: reader@example.test                  │
+                │ No local suggestion. Unsigned example.        │
+                │ #5  Reviewed subject 5                        │
+                │ Account: reader@example.test                  │
+                │ No local suggestion. Unsigned example.        │
+                │ #6  Reviewed subject 6                        │
+                │ Account: reader@example.test                  │
+                │ File only. No learning for this conversation. │
+                │ Reviewed 6/6                                  │
+                │ i Include all   e Exclude all                 │
+                │ Up/Down Rows  s Change split  Esc Close       │
+                │ p Show practice suggestions                   │
+                └───────────────────────────────────────────────┘

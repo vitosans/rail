@@ -1,0 +1,21 @@
+---
+source: crates/rail/src/tui/screens/mail/splits_teach_tests.rs
+expression: frame
+---
+
+
+
+
+
+
+
+
+            ┌ Teach similar mail ────────────────────────────────────────────┐
+            │ Account: reader@example.test                                   │
+            │ Split: Needs reply                                             │
+            │ No local suggestion.                                           │
+            │ Teach similar mail in this Inbox, now and as new mail arrives. │
+            │ Criterion: Is a reply requested?                               │
+            │ i Teach Include   e Teach Exclude                              │
+            │ Esc Back                                                       │
+            └────────────────────────────────────────────────────────────────┘

@@ -92,8 +92,8 @@ On Microsoft 365, see [Microsoft 365](#microsoft-365).
 `Space` selects the thread under the cursor (a `▸` replaces its dot, `>` with `icons = "ascii"`)
 and moves down. The header counts the selection (`3 selected`).
 
-- Submitting a bulk action clears the marks on the threads it acts on. Canceling a picker keeps
-  the marks.
+- Submitting a bulk action clears the marks on the threads it acts on, including **Teach me** and split moves. The next action uses the cursor unless you mark more threads. Canceling the picker keeps the selection.
+- If an action is refused, Rail restores the affected marks for retry while you still have the same selection. Editing, clearing or resubmitting the marks takes precedence over a late failure.
 - `Esc` clears it.
 - The selection stays while you change the filter or the mailbox.
 - In the reader, the keys act on the open thread, not on the selection, which stays as it was

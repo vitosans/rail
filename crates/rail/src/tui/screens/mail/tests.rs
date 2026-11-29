@@ -40,6 +40,8 @@ mod replaced;
 mod saved;
 mod sidebar;
 mod snooze;
+#[path = "splits_acceptance_tests.rs"]
+mod splits_acceptance_tests;
 mod state;
 mod themes;
 mod unified;
@@ -155,6 +157,27 @@ async fn store_changed(f: &mut Fixture) {
 
 fn writer(f: &Fixture) -> Store {
     Store::open(&f.paths.db_file()).unwrap()
+}
+
+#[tokio::test]
+async fn initial_inbox_job_publishes_the_page_before_sidebar_totals() {
+    let f = fixture(3).await;
+    let mut screen = MailScreen::new(mail_ctx(&f.paths, f.fake.clone()), work_and_home());
+    let mut ordered = false;
+    for effect in screen.start() {
+        let results = run_job(effect).await;
+        ordered |= matches!(
+            results.as_slice(),
+            [
+                TaskResult::Mail(MailEvent::Listed { result: Ok(_), .. }),
+                TaskResult::Mail(MailEvent::Sidebar { result: Ok(_), .. })
+            ]
+        );
+    }
+    assert!(
+        ordered,
+        "one startup job sends the usable Inbox before sidebar counts"
+    );
 }
 
 #[tokio::test]
@@ -375,6 +398,16 @@ async fn a_requery_during_a_scope_change_does_not_override_it() {
     assert_eq!(f.screen.scope, ScopeChoice::Account(1));
     assert_eq!(f.screen.list.rows().len(), 2, "the new scope's rows");
     assert_eq!(f.screen.list.selected_index(), 0, "at the top");
+}
+
+#[tokio::test]
+async fn end_pressed_while_the_next_scope_loads_uses_the_new_scopes_oldest_thread() {
+    let mut f = fixture(3).await;
+    let first = f.screen.set_scope(ScopeChoice::Account(0));
+    let end = f.screen.update(Msg::Key(key(KeyCode::End)));
+    settle(&mut f.screen, end).await;
+    settle(&mut f.screen, first).await;
+    assert_eq!(selected(&f).as_deref(), Some("subject wm0"));
 }
 
 #[tokio::test]

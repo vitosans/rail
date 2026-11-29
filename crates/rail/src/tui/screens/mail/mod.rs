@@ -33,6 +33,7 @@ mod palette;
 mod reading;
 mod rich_html_toggle;
 mod saved;
+mod screen;
 mod search_counts_toggle;
 mod selection;
 mod sidebar;
@@ -45,6 +46,13 @@ mod sidebar_view;
 mod snooze_flow;
 #[cfg(test)]
 mod snooze_tests;
+mod split_flow;
+mod split_public_actions;
+mod split_setup_flow;
+mod split_sidebar;
+pub(crate) mod splits;
+#[cfg(test)]
+mod splits_tests;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -67,7 +75,6 @@ use rail_core::ops::OpError;
 use rail_core::paths::Paths;
 use rail_core::store::filter::{Filter, parse};
 use rail_core::store::view::PageAt;
-use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use unicode_segmentation::UnicodeSegmentation;
@@ -85,14 +92,13 @@ pub(crate) use themes::{Saved, write_general};
 pub use view::Glyphs;
 pub(crate) use view::visible_offset;
 
-use crate::tui::app::{Effect, Msg, TaskResult};
+use crate::tui::app::Effect;
 use crate::tui::clock::Clock;
-use crate::tui::data::{DaemonLink, ListRequest, MailEvent, ScopeChoice, StoreReader};
+use crate::tui::data::{DaemonLink, ListRequest, ScopeChoice, StoreReader};
 use crate::tui::effects::Opener;
 use crate::tui::keys::{Action, Chord, Keymap, Resolved, View};
-use crate::tui::modals::{FilterLine, Help, Modal, Palette};
-use crate::tui::open::{OpenFiles, OpenedAttachments, older_than, sweep_dir};
-use crate::tui::screen::Screen;
+use crate::tui::modals::{FilterLine, Help, Modal};
+use crate::tui::open::{OpenFiles, OpenedAttachments};
 use crate::tui::screens::compose::Composer;
 use crate::tui::screens::reader::Reader;
 use crate::tui::theme::Theme;
@@ -165,6 +171,8 @@ pub struct MailContext {
     pub saved_searches: Vec<SavedSearch>,
     /// `general.saved_search_counts`: the unread count beside each saved search.
     pub saved_search_counts: bool,
+    /// Nonsecret startup availability; the daemon remains setup authority.
+    pub split_setup_recorded: bool,
 }
 
 /// One configured account, in `config.toml`'s order.
@@ -265,6 +273,7 @@ pub struct MailScreen {
     /// The open thread, drawn in the pane or full screen.
     reader: Option<Reader>,
     modal: Option<Modal>,
+    split: split_flow::SplitState,
     pub(crate) actions: actions::ActionState,
     /// What the three bulk-select keys keep between presses.
     pub(crate) bulk: bulk::BulkState,
@@ -302,6 +311,8 @@ pub struct MailScreen {
     requery_token: u64,
     /// A re-query timer is armed.
     requery_pending: bool,
+    /// A debounced change requires mail rows and sidebar counts as well as split status.
+    mail_requery_due: bool,
     /// The running refresh's sequence number: one refresh at a time, ended by its `RefreshEnded`.
     refreshing: Option<u64>,
     /// The store changed while a refresh ran: run once more when it ends.
@@ -352,6 +363,7 @@ impl MailScreen {
             navigating: None,
             reader: None,
             modal: None,
+            split: split_flow::SplitState::default(),
             actions: actions::ActionState::default(),
             bulk: bulk::BulkState::default(),
             themes,
@@ -373,6 +385,7 @@ impl MailScreen {
             latest_sidebar: 0,
             requery_token: 0,
             requery_pending: false,
+            mail_requery_due: false,
             refreshing: None,
             dirty_again: false,
             chord: Chord::default(),
@@ -486,7 +499,10 @@ impl MailScreen {
     /// scope is re-keyed by name first, so every way of opening one — a sidebar row, a
     /// palette entry, FR-17's re-find — lands on the search it named or on All inboxes.
     fn set_scope(&mut self, scope: ScopeChoice) -> Vec<Effect> {
-        let scope = self.resolve_saved_scope(scope);
+        let scope = match scope {
+            ScopeChoice::Unsorted => self.split_inbox_fallback(),
+            other => self.resolve_saved_scope(other),
+        };
         self.sidebar.point_at(&scope);
         self.scope = scope;
         self.list.cancel_loading();
@@ -511,6 +527,33 @@ impl MailScreen {
         if self.panic_on_key {
             panic!("rail test panic in the mail screen");
         }
+        if matches!(
+            self.split.intent,
+            Some(split_flow::Intent::TeachBulk { .. })
+        ) {
+            if key.code == crossterm::event::KeyCode::Esc
+                && key.kind != crossterm::event::KeyEventKind::Release
+            {
+                self.split.intent = None;
+                self.status
+                    .dismiss("Loading split choices for the selected conversations… Esc cancels.");
+            }
+            return Vec::new();
+        }
+        if self.split.opening_teach.is_some() {
+            if key.code == crossterm::event::KeyCode::Esc
+                && key.kind != crossterm::event::KeyEventKind::Release
+            {
+                self.cancel_opening_teach();
+            }
+            return Vec::new();
+        }
+        if self.split.setup.is_some() {
+            return self.split_setup_key(key);
+        }
+        if self.split.manager.is_some() {
+            return self.split_manager_key(key);
+        }
         if let Some(modal) = self.modal.as_mut() {
             modal.use_field_keys(self.ctx.field_keys);
             let outcome = modal.key(key);
@@ -527,6 +570,15 @@ impl MailScreen {
     }
 
     pub(crate) fn act(&mut self, action: Action) -> Vec<Effect> {
+        let effects = self.dispatch_action(action);
+        self.yield_split_capture_to_ui();
+        effects
+    }
+
+    fn dispatch_action(&mut self, action: Action) -> Vec<Effect> {
+        if let Some(effects) = self.split_action(action) {
+            return effects;
+        }
         if !matches!(action, Action::ListExtendDown | Action::ListExtendUp) {
             // Any other key ends a Shift range; what it selected stays selected.
             self.bulk.extending = None;
@@ -538,7 +590,7 @@ impl MailScreen {
             // The shell quits on its own key; this is `q` read after a chord's first key.
             Action::GlobalQuit => return vec![Effect::Quit],
             Action::GlobalPalette => {
-                self.modal = Some(Modal::Palette(Palette::new(self.palette_entries())));
+                self.modal = Some(Modal::Palette(self.command_palette()));
                 return Vec::new();
             }
             Action::GlobalHelp => {
@@ -621,6 +673,8 @@ impl MailScreen {
             Action::ListUp => self.list.move_by(-1, height),
             Action::ListPageDown => self.page(true, top, height),
             Action::ListPageUp => self.page(false, top, height),
+            Action::ListTop if self.navigating.is_some() => Some(PageAt::First),
+            Action::ListBottom if self.navigating.is_some() => Some(PageAt::Last),
             Action::ListTop => self.list.top(height),
             Action::ListBottom => self.list.bottom(height),
             _ => None,
@@ -707,89 +761,5 @@ impl MailScreen {
         self.filter = parse(&self.filter_text);
         self.list.cancel_loading();
         vec![self.read_list(PageAt::First, Place::Top)]
-    }
-}
-
-impl Screen for MailScreen {
-    fn start(&mut self) -> Vec<Effect> {
-        match self.open_files.sweep(std::time::SystemTime::now()) {
-            Ok(0) => {}
-            Ok(removed) => tracing::info!(removed, "removed message files a previous session left"),
-            Err(error) => {
-                tracing::warn!(error = %error, "could not clean the opened-messages directory");
-            }
-        }
-        let cutoff = older_than(std::time::SystemTime::now(), COMPOSE_STALE_AFTER);
-        match sweep_dir(&self.ctx.paths.compose_dir(), cutoff, Some("eml")) {
-            Ok(0) => {}
-            Ok(removed) => tracing::info!(removed, "removed compose files a previous session left"),
-            Err(error) => {
-                tracing::warn!(kind = ?error.kind(), "could not clean the compose directory");
-            }
-        }
-        if self.ctx.depth == ColorDepth::Ansi && self.themes.current.scheme.is_some() {
-            self.status.notify(themes::NEEDS_TRUECOLOR, self.tick);
-        }
-        self.load_last_snooze();
-        vec![self.ctx.link.watch(), self.initial_inbox()]
-    }
-
-    fn update(&mut self, msg: Msg) -> Vec<Effect> {
-        let focus = self.focus;
-        let mut effects = match msg {
-            Msg::Key(key) => self.on_key(key),
-            Msg::Tick => {
-                self.tick = self.tick.wrapping_add(1);
-                self.status.tick(self.tick);
-                self.opened_attachments.expire(self.tick);
-                self.keymap_trial_tick()
-            }
-            Msg::Resize(..) | Msg::Paste(_) => Vec::new(),
-            Msg::Task(TaskResult::Mail(event)) => self.mail_event(event),
-            Msg::Task(TaskResult::EditorDone(result)) => {
-                self.mail_event(MailEvent::EditorDone(result))
-            }
-            Msg::Task(TaskResult::JobPanicked(message)) => self.job_panicked(&message),
-            Msg::Task(_) => Vec::new(),
-        };
-        effects.extend(self.encode_visible_pictures());
-        if self.focus != focus {
-            // A chord's first key belongs to the view it was typed in.
-            self.chord.clear();
-        }
-        effects
-    }
-
-    fn view(&self, frame: &mut Frame, theme: &Theme) {
-        self.render(frame, theme);
-    }
-
-    fn classic_placements(&self) -> Vec<crate::tui::classic_kitty::Placement> {
-        self.reader
-            .as_ref()
-            .filter(|_| self.compose.is_none() && self.modal.is_none())
-            .map(Reader::classic_placements)
-            .unwrap_or_default()
-    }
-
-    fn captures_text(&self) -> bool {
-        match &self.modal {
-            Some(modal) => modal.captures_text(),
-            None => self.compose.as_ref().is_some_and(Composer::captures_text),
-        }
-    }
-
-    /// The active view's own keys and a waiting chord are the screen's; the global quit key
-    /// is the shell's unless the view binds it (`q` closes the reader).
-    fn claims_key(&self, key: KeyEvent) -> bool {
-        if self.modal.is_some() || self.chord.is_pending() || self.captures_text() {
-            return true;
-        }
-        let mut chord = self.chord;
-        let [view, _] = self.views();
-        !matches!(
-            self.ctx.keymap.resolve(&[view], &mut chord, key),
-            Resolved::Unbound
-        )
     }
 }

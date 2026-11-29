@@ -1,0 +1,27 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+
+ ┌ Set up split inboxes ────────────────────────────────────────────────────────────────┐
+ │3  REVIEW                                                                             │
+ │  SELECTED ACCOUNTS                                                                   │
+ │  reader@example.test                                                                 │
+ │  REQUEST LIMIT PER UTC DAY                                                           │
+ │  100                                                                                 │
+ │  Enter 1 to 10000 or Unlimited. Retries count. Jev fees may apply.                   │
+ │  TypeSafe's Jev (api.typesafe.ai) will classify mail from the accounts above. You can│
+ │  disable hosted sorting in the command palette at any time.                          │
+ │  [Back]                                                                              │
+ │  [Cancel]                                                                            │
+ │> [Enable split inboxes]                                                              │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │Tab focus  Enter choose  PgUp/PgDn scroll  Esc back/cancel                            │
+ └──────────────────────────────────────────────────────────────────────────────────────┘
