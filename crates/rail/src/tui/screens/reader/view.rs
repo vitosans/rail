@@ -3,7 +3,6 @@
 //! line highlighted, and (where the terminal supports them) the link markers as OSC 8
 //! hyperlinks.
 
-use std::collections::HashSet;
 use std::num::NonZeroU16;
 
 use ratatui::Frame;
@@ -14,14 +13,22 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui_image::sliced::{SignedPosition, SlicedImage};
 
+use super::lines::RowPicture;
 use super::picture_protocols::PictureProtocol;
 use super::{LineKind, Reader, ReaderLine, Tone};
 use crate::tui::screens::mail::visible_offset;
-use crate::tui::text::{markers, osc8, safe_link};
+use crate::tui::text::{markers, osc8, safe_link, width};
 use crate::tui::theme::Theme;
+use crate::tui::theme::choice::ColorDepth;
+
+mod colors;
+use colors::{rgb, sender_colors};
+
+#[cfg(test)]
+mod picture_tests;
 
 /// A segment's style in `tone`; `badge` is the account's colour.
-fn style(tone: Tone, theme: &Theme, badge: Color) -> Style {
+fn style(tone: Tone, theme: &Theme, badge: Color, depth: ColorDepth) -> Style {
     match tone {
         Tone::Plain => theme.text,
         Tone::Strong => theme.text.add_modifier(Modifier::BOLD),
@@ -31,13 +38,13 @@ fn style(tone: Tone, theme: &Theme, badge: Color) -> Style {
         Tone::Accent => theme.accent.add_modifier(Modifier::BOLD),
         Tone::Badge => Style::new().fg(Color::Black).bg(badge),
         Tone::Number => number(theme),
-        Tone::Rich(look) => rich(look, theme),
+        Tone::Rich(look) => rich(look, theme, depth),
     }
 }
 
 /// An HTML body's stretch: quoted text as a plain body's quotes, then bold, italic and
 /// underlined (a link) on top.
-fn rich(look: rail_core::provider::html::Style, theme: &Theme) -> Style {
+fn rich(look: rail_core::provider::html::Style, theme: &Theme, depth: ColorDepth) -> Style {
     let mut style = if look.quote {
         theme.muted.add_modifier(Modifier::ITALIC)
     } else {
@@ -52,7 +59,7 @@ fn rich(look: rail_core::provider::html::Style, theme: &Theme) -> Style {
             style = style.add_modifier(modifier);
         }
     }
-    style
+    sender_colors(style, theme, look, depth)
 }
 
 /// A card number's box: the theme's text colour on its border colour (a grey box in the
@@ -67,21 +74,76 @@ fn number(theme: &Theme) -> Style {
 
 /// `line` as drawn: each segment in its tone's style, or, on the cursor row, every segment and
 /// the row itself in `theme.selected`.
-fn styled(line: &ReaderLine, theme: &Theme, badge: Color, cursor: bool) -> Line<'static> {
+fn styled(
+    line: &ReaderLine,
+    theme: &Theme,
+    badge: Color,
+    cursor: bool,
+    depth: ColorDepth,
+) -> Line<'static> {
+    let mut column = 0;
     let spans: Vec<Span<'static>> = line
         .segments()
         .iter()
         .map(|(text, tone)| {
             let style = if cursor {
                 theme.selected
+            } else if depth == ColorDepth::TrueColor && !line.fills.is_empty() {
+                let background = line.fills.iter().find_map(|&(x, cols, color)| {
+                    (usize::from(x)..usize::from(x) + usize::from(cols))
+                        .contains(&column)
+                        .then_some(color)
+                });
+                column += width(text);
+                cell_style(text, *tone, theme, badge, background)
             } else {
-                style(*tone, theme, badge)
+                style(*tone, theme, badge, depth)
             };
             Span::styled(text.clone(), style)
         })
         .collect();
     let row = if cursor { theme.selected } else { Style::new() };
     Line::from(spans).style(row)
+}
+
+/// Padding can cross several cell backgrounds and the gutter. Its spaces let each fill show
+/// through. Placeholders and other reader-supplied text use legible ink on the cell colour.
+fn cell_style(
+    text: &str,
+    tone: Tone,
+    theme: &Theme,
+    badge: Color,
+    background: Option<[u8; 3]>,
+) -> Style {
+    if tone == Tone::Plain && text.bytes().all(|byte| byte == b' ') {
+        return Style::new();
+    }
+    if let Tone::Rich(mut look) = tone {
+        look.background = look.background.or(background);
+        return rich(look, theme, ColorDepth::TrueColor);
+    }
+    let base = style(tone, theme, badge, ColorDepth::TrueColor);
+    let look = rail_core::provider::html::Style {
+        background,
+        ..rail_core::provider::html::Style::PLAIN
+    };
+    sender_colors(base, theme, look, ColorDepth::TrueColor)
+}
+
+/// Paint the part of each cell extending beyond its text without storing padding in body lines.
+fn paint_fills(buffer: &mut Buffer, area: Rect, row: u16, line: &ReaderLine) {
+    for &(x, width, color) in &line.fills {
+        let width = width.min(area.width.saturating_sub(x));
+        if width > 0 {
+            let rect = Rect::new(
+                area.x.saturating_add(x),
+                area.y.saturating_add(row),
+                width,
+                1,
+            );
+            buffer.set_style(rect, Style::new().bg(rgb(color)));
+        }
+    }
 }
 
 impl Reader {
@@ -94,23 +156,33 @@ impl Reader {
         theme: &Theme,
         hyperlinks: bool,
         focused: bool,
+        depth: ColorDepth,
     ) {
         self.size.set((area.width, area.height));
         let lines = self.lines(area.width);
         let height = usize::from(area.height);
         let scroll = visible_offset(self.scroll, self.cursor, height);
         let badge = self.account.color(theme);
-        let shown: Vec<Line> = lines
+        let visible = &lines[scroll.min(lines.len())..];
+        let shown: Vec<Line> = visible
             .iter()
-            .enumerate()
-            .skip(scroll)
             .take(height)
-            .map(|(index, line)| styled(line, theme, badge, focused && index == self.cursor))
+            .enumerate()
+            .map(|(row, line)| {
+                let cursor = focused && row + scroll == self.cursor;
+                if cursor && !line.fills.is_empty() {
+                    let rect = Rect::new(area.x, area.y.saturating_add(row as u16), area.width, 1);
+                    frame.buffer_mut().set_style(rect, theme.selected);
+                } else if depth == ColorDepth::TrueColor {
+                    paint_fills(frame.buffer_mut(), area, row as u16, line);
+                }
+                styled(line, theme, badge, cursor, depth)
+            })
             .collect();
         frame.render_widget(Paragraph::new(shown), area);
         self.draw_pictures(frame, area, &lines, scroll);
         if hyperlinks {
-            self.link_cells(frame.buffer_mut(), area, &lines[scroll.min(lines.len())..]);
+            self.link_cells(frame.buffer_mut(), area, visible);
         }
     }
 
@@ -118,38 +190,53 @@ impl Reader {
     /// the area when its top has scrolled away, so only its visible slices are drawn.
     fn draw_pictures(&self, frame: &mut Frame, area: Rect, lines: &[ReaderLine], scroll: usize) {
         self.begin_picture_frame();
-        let mut drawn = HashSet::new();
-        let visible = lines
-            .iter()
-            .enumerate()
-            .skip(scroll)
-            .take(usize::from(area.height));
-        for (index, line) in visible {
-            let LineKind::Picture {
-                message,
-                picture,
-                row,
-                cols,
-                rows,
-            } = line.kind
-            else {
+        let visible = lines.iter().skip(scroll).take(usize::from(area.height));
+        for (screen_row, line) in visible.enumerate() {
+            let Some(message) = line.kind.message() else {
                 continue;
             };
-            if !drawn.insert((message, picture)) {
-                continue;
+            for image in line.pictures() {
+                self.draw_picture(frame, area, screen_row as u16, message, image);
             }
-            let Some(encoded) = self.protocol(message, picture, cols, rows) else {
-                continue;
-            };
-            let top = i64::try_from(index - scroll).unwrap_or(i64::MAX) - i64::from(row);
-            let Ok(y) = i16::try_from(top) else {
-                continue;
-            };
-            match encoded {
-                PictureProtocol::Classic(bitmap) => self.place_classic_picture(bitmap, area, y),
-                PictureProtocol::Sliced(protocol) => frame
-                    .render_widget(SlicedImage::new(protocol, SignedPosition { x: 0, y }), area),
-            }
+        }
+    }
+
+    fn draw_picture(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        screen_row: u16,
+        message: usize,
+        image: RowPicture,
+    ) {
+        // Render once, on the first visible row of each picture. A scroll can expose its middle.
+        if (image.row != 0 && screen_row != 0) || image.x >= area.width {
+            return;
+        }
+        let viewport = Rect::new(
+            area.x.saturating_add(image.x),
+            area.y.saturating_add(screen_row),
+            image.cols.min(area.width - image.x),
+            image
+                .rows
+                .saturating_sub(image.row)
+                .min(area.height - screen_row),
+        );
+        if viewport.is_empty() {
+            return;
+        }
+        let Some(encoded) = self.protocol(message, image.picture, image.cols, image.rows) else {
+            return;
+        };
+        let Ok(row) = i16::try_from(image.row) else {
+            return;
+        };
+        match encoded {
+            PictureProtocol::Classic(bitmap) => self.place_classic_picture(bitmap, viewport, -row),
+            PictureProtocol::Sliced(protocol) => frame.render_widget(
+                SlicedImage::new(protocol, SignedPosition { x: 0, y: -row }),
+                viewport,
+            ),
         }
     }
 
@@ -222,7 +309,13 @@ mod tests {
             Tone::Number,
         ];
         let segments: Vec<(&str, Tone)> = tones.iter().map(|&tone| ("x", tone)).collect();
-        let drawn = styled(&line(&segments), &theme, Color::Yellow, false);
+        let drawn = styled(
+            &line(&segments),
+            &theme,
+            Color::Yellow,
+            false,
+            ColorDepth::TrueColor,
+        );
         let styles: Vec<Style> = drawn.spans.iter().map(|s| s.style).collect();
         assert_eq!(
             styles,
@@ -238,7 +331,13 @@ mod tests {
             ]
         );
         assert_eq!(drawn.style, Style::new(), "no row style off the cursor");
-        let cursor = styled(&line(&segments), &theme, Color::Yellow, true);
+        let cursor = styled(
+            &line(&segments),
+            &theme,
+            Color::Yellow,
+            true,
+            ColorDepth::TrueColor,
+        );
         assert!(cursor.spans.iter().all(|s| s.style == theme.selected));
         assert_eq!(cursor.style, theme.selected);
         let text: String = cursor.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -255,7 +354,12 @@ mod tests {
             ..Look::PLAIN
         };
         assert_eq!(
-            style(Tone::Rich(strong_link), &theme, Color::Yellow),
+            style(
+                Tone::Rich(strong_link),
+                &theme,
+                Color::Yellow,
+                ColorDepth::TrueColor
+            ),
             theme
                 .text
                 .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
@@ -266,9 +370,122 @@ mod tests {
             ..Look::PLAIN
         };
         assert_eq!(
-            style(Tone::Rich(quoted), &theme, Color::Yellow),
+            style(
+                Tone::Rich(quoted),
+                &theme,
+                Color::Yellow,
+                ColorDepth::TrueColor
+            ),
             theme.muted.add_modifier(Modifier::ITALIC)
         );
+    }
+
+    #[test]
+    fn sender_colors_keep_readable_pairs_and_correct_low_contrast_on_both_backgrounds() {
+        use rail_core::provider::html::Style as Look;
+        let sender = |foreground, background| Look {
+            foreground,
+            background: Some(background),
+            link: true,
+            ..Look::PLAIN
+        };
+        let theme = Theme::default();
+        let depth = ColorDepth::TrueColor;
+        for (look, expected_fg, expected_bg) in [
+            (sender(Some([17, 34, 51]), [255; 3]), [17, 34, 51], [255; 3]),
+            (sender(Some([239; 3]), [255; 3]), [0; 3], [255; 3]),
+            (sender(Some([32; 3]), [8; 3]), [255; 3], [8; 3]),
+            (sender(None, [222, 204, 0]), [0; 3], [222, 204, 0]),
+        ] {
+            let expected = Style::new()
+                .fg(rgb(expected_fg))
+                .bg(rgb(expected_bg))
+                .add_modifier(Modifier::UNDERLINED);
+            assert_eq!(rich(look, &theme, depth), expected);
+            let row = line(&[("Read more", Tone::Rich(look))]);
+            let selected = styled(&row, &theme, Color::Yellow, true, depth);
+            assert_eq!(selected.spans[0].style, theme.selected);
+            assert_eq!(
+                rich(look, &theme, ColorDepth::Ansi),
+                theme.text.add_modifier(Modifier::UNDERLINED)
+            );
+        }
+    }
+
+    #[test]
+    fn a_foreground_only_stretch_uses_the_known_theme_background() {
+        use rail_core::provider::html::Style as Look;
+        let look = Look {
+            foreground: Some([0, 30, 60]),
+            ..Look::PLAIN
+        };
+        let theme = Theme {
+            text: Style::new().fg(rgb([32; 3])).bg(rgb([255; 3])),
+            background: Some(rgb([255; 3])),
+            ..Theme::default()
+        };
+        assert_eq!(
+            rich(look, &theme, ColorDepth::TrueColor),
+            theme.text.fg(rgb([0, 30, 60]))
+        );
+        let default = Theme::default();
+        assert_eq!(rich(look, &default, ColorDepth::TrueColor), default.text);
+    }
+
+    fn dracula() -> Theme {
+        use crate::tui::theme::{choice::ThemeChoice, scheme::scheme};
+        Theme::from_choice(
+            ThemeChoice {
+                scheme: scheme("Dracula"),
+                ..ThemeChoice::default()
+            },
+            ColorDepth::TrueColor,
+        )
+    }
+
+    #[test]
+    fn themed_table_padding_and_picture_placeholders_keep_the_cell_background() {
+        use crate::tui::screens::reader::{pictures_tests::reader_with_pictures, rich::from_html};
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut reader = reader_with_pictures(1);
+        let html = r##"<table><tr><td bgcolor="#232023"><span style="background-color:#ff6600">Buy</span></td><td bgcolor="#6272a4"><img src="cid:p0@x" alt="Map"></td></tr></table>"##;
+        reader.rich_read(4, Some(from_html(html)));
+        let theme = dracula();
+        let depth = ColorDepth::TrueColor;
+        for (cols, rows) in [(90, 24), (150, 40)] {
+            let lines = reader.lines(cols);
+            let row = lines
+                .iter()
+                .position(|line| line.text().contains("Buy"))
+                .unwrap();
+            let right = lines[row].text().find("[image: Map]").unwrap() as u16;
+            drop(lines);
+            reader.scroll = row;
+            reader.cursor = row;
+            let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+            let render = |frame: &mut Frame, focused| {
+                let area = frame.area();
+                frame.buffer_mut().set_style(area, theme.text);
+                reader.render(frame, area, &theme, false, focused, depth);
+            };
+            let frame = terminal.draw(|frame| render(frame, false)).unwrap();
+            assert_eq!(frame.buffer[(0, 0)].bg, rgb([255, 102, 0]), "CTA");
+            assert_eq!(frame.buffer[(3, 0)].bg, rgb([35, 32, 35]), "cell padding");
+            assert_eq!(
+                Some(frame.buffer[(right - 1, 0)].bg),
+                theme.background,
+                "gutter"
+            );
+            assert_eq!(
+                frame.buffer[(right, 0)].bg,
+                rgb([98, 114, 164]),
+                "placeholder"
+            );
+            assert_ne!(Some(frame.buffer[(right, 0)].fg), theme.muted.fg);
+            let selected = terminal.draw(|frame| render(frame, true)).unwrap();
+            assert!((0..cols).all(|x| Some(selected.buffer[(x, 0)].bg) == theme.selected.bg));
+        }
     }
 
     #[test]

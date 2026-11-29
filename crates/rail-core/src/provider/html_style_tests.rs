@@ -132,6 +132,178 @@ fn the_text_is_the_body_text_rail_stores_with_controls_removed() {
 }
 
 #[test]
+fn adjacent_cells_and_nested_paint_have_separate_runs() {
+    let html = "<table><tr><td>left</td><td bgcolor='#abcdef'>right\
+                <a style='background:#123;color:white' href='https://e.com'>go</a>\
+                </td></tr></table>";
+    let styled = html_styled(html);
+    let look = |text: &str| styled.runs.iter().find(|r| r.text == text).unwrap().style;
+    assert_eq!(look("left").cell, Some((1, 0)));
+    assert_eq!(look("right").cell, Some((1, 1)));
+    assert_eq!(look("right").background, Some([0xab, 0xcd, 0xef]));
+    let button = look("go[1]");
+    assert_eq!(button.cell, look("right").cell);
+    assert_eq!(button.cell_background, look("right").background);
+    assert_eq!(button.background, Some([0x11, 0x22, 0x33]));
+    assert_eq!(button.foreground, Some([255; 3]));
+    assert_eq!(styled.links, ["https://e.com"]);
+}
+
+#[test]
+fn nested_tables_restore_the_outer_row_and_implicit_cells_end_at_their_sibling() {
+    let html = "<table><tr><td bgcolor=navy>before<table><tr><th>map<td><img src=cid:map>\
+                </table>after<th><img src=cid:avatar></th></table><table><tr><td>last</table>";
+    let rich = html_styled(html);
+    for (word, cell) in [
+        ("before", (1, 0)),
+        ("map", (2, 0)),
+        ("after", (1, 0)),
+        ("last", (3, 0)),
+    ] {
+        let run = rich.runs.iter().find(|r| r.text == word).unwrap();
+        assert_eq!(run.style.cell, Some(cell));
+    }
+    assert_eq!(rich.images.len(), 2);
+    assert_eq!(rich.images[0].cell, Some((2, 1)));
+    assert_eq!(rich.images[0].cell_background, Some([0, 0, 128]));
+    assert_eq!(rich.images[1].cell, Some((1, 1)));
+    assert_eq!(rich.images[1].cell_background, None);
+    assert_eq!(
+        rich.runs
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<String>(),
+        html_text(html)
+    );
+}
+
+#[test]
+fn singleton_wrappers_inherit_the_column_that_has_a_sibling() {
+    let html = "<table><tr><td><table><tr><td bgcolor=navy><table><tr><td>logo\
+                <img src=cid:x></td></tr></table></td></tr></table></td>\
+                <td>caption</td></tr></table>";
+    let rich = html_styled(html);
+    let logo = rich.runs.iter().find(|r| r.text == "logo").unwrap();
+    let caption = rich.runs.iter().find(|r| r.text == "caption").unwrap();
+    assert_eq!(logo.style.cell, Some((1, 0)));
+    assert_eq!(caption.style.cell, Some((1, 1)));
+    assert_eq!(rich.images[0].cell, logo.style.cell);
+    assert_eq!(rich.images[0].cell_background, Some([0, 0, 128]));
+}
+
+#[test]
+fn hidden_preheaders_keep_plain_text_and_numbers_without_exposing_their_images() {
+    let html = "<head hidden bgcolor=red><title>title</title></head>\
+                <span style='display:none'><b>preview</b><a href='https://hidden.test'>x</a>\
+                <img src=cid:tracking></span><img hidden src=cid:hidden><div hidden>again</div>\
+                <p><a href='https://shown.test'>read</a><img src=cid:visible></p>";
+    let rich = html_styled(html);
+    let joined: String = rich.runs.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(joined, html_text(html));
+    assert!(joined.contains("previewx[1]"));
+    let visible: String = rich
+        .runs
+        .iter()
+        .filter(|r| !r.style.hidden)
+        .map(|r| r.text.as_str())
+        .collect();
+    assert_eq!(visible.trim(), "read[2]");
+    assert!(rich.runs.iter().all(|r| r.style.background.is_none()));
+    assert_eq!(rich.links, ["https://hidden.test", "https://shown.test"]);
+    assert_eq!(rich.images.len(), 1);
+    assert_eq!(rich.images[0].src, "cid:visible");
+}
+
+#[test]
+fn optional_paragraph_and_list_end_tags_do_not_hide_visible_siblings() {
+    let html = "<p hidden>preview<div>body</div><ul><li hidden>old<ul><li>nested</li></ul>\
+                <li>new</ul>";
+    let rich = html_styled(html);
+    let visible: String = rich
+        .runs
+        .iter()
+        .filter(|r| !r.style.hidden)
+        .map(|r| r.text.as_str())
+        .collect();
+    assert!(visible.contains("body"));
+    assert!(visible.contains("new"));
+    assert!(!visible.contains("old"));
+    assert!(!visible.contains("nested"));
+}
+
+fn assert_paragraph_visibility(html: &str) {
+    let rich = html_styled(html);
+    let visible: String = rich
+        .runs
+        .iter()
+        .filter(|r| !r.style.hidden)
+        .map(|r| r.text.as_str())
+        .collect();
+    assert_eq!(visible.trim(), "Visible");
+    let plain = html_text(html);
+    let joined: String = rich.runs.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(joined, plain);
+    assert!(plain.contains("preview"));
+}
+
+#[test]
+fn paragraph_end_closes_hidden_descendants() {
+    assert_paragraph_visibility("<p><span hidden>preview</p>Visible");
+}
+
+#[test]
+fn paragraph_start_closes_hidden_descendants_of_its_sibling() {
+    assert_paragraph_visibility("<p class=lead><span hidden>preview<p>Visible</p>");
+}
+
+#[test]
+fn paragraph_end_preserves_a_hidden_ancestor() {
+    assert_paragraph_visibility("<div hidden><p>preview</p><p>more</p></div><p>Visible</p>");
+}
+
+#[test]
+fn excess_columns_are_unassigned_and_stray_cell_closes_stop_at_inner_tables() {
+    let html = format!(
+        "<table><tr><td>outer<table></td></table>still{}<td>tail</table>",
+        "<td>x".repeat(255)
+    );
+    let rich = html_styled(&html);
+    let look = |word: &str| {
+        rich.runs
+            .iter()
+            .find(|r| r.text.contains(word))
+            .unwrap()
+            .style
+    };
+    assert_eq!(look("outer").cell, Some((1, 0)));
+    assert_eq!(look("still").cell, Some((1, 0)));
+    assert_eq!(look("tail").cell, None);
+}
+
+#[test]
+fn overflow_falls_back_to_text_and_restores_visibility_and_outer_paint() {
+    let html = format!(
+        "<table><tr><td bgcolor=red>{}<span hidden>preview<img src=cid:hidden></span>\
+         visible{}restored</td></tr></table>",
+        "<div>".repeat(80),
+        "</div>".repeat(80),
+    );
+    let rich = html_styled(&html);
+    let look = |word| {
+        rich.runs
+            .iter()
+            .find(|r| r.text.contains(word))
+            .unwrap()
+            .style
+    };
+    assert!(look("preview").hidden);
+    assert!(rich.images.is_empty());
+    assert!(!look("visible").hidden);
+    assert_eq!(look("visible").cell, None);
+    assert_eq!(look("restored").cell_background, Some([255, 0, 0]));
+}
+
+#[test]
 fn deep_style_nesting_stays_linear_and_short() {
     let mut html = String::new();
     while html.len() < 10 * 1024 * 1024 {

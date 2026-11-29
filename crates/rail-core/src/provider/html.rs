@@ -1,7 +1,7 @@
 //! HTML bodies as plain text, by Rail's own scanner. A browser parser builds a tree, and on
 //! hostile mail its cost can grow faster than the mail (deep nesting, thousands of distinct
 //! attributes, huge list numbers, indentation repeated on every line); this scanner builds
-//! nothing. It reads each byte a constant number of times, keeps no stack and no lists,
+//! no tree. It reads each byte a bounded number of times,
 //! fetches nothing and runs nothing:
 //!
 //! - text is copied, white space collapsed to one space;
@@ -26,12 +26,14 @@
 //!
 //! For the reader, `html_styled` gives the same text in runs of one style each: strong
 //! (`b`, `strong`, `h1`-`h6`), emphasised (`i`, `em`), quoted (`blockquote`) and linked (a
-//! numbered link's text and marker). Each style is a saturating count of open tags, not a
-//! stack, so stray or missing end tags cost nothing; line breaks carry no style. Beside the
-//! runs it lists the `<img>` tags it met (`image`), each standing before the run that follows
-//! it; the text does not change.
+//! numbered link's text and marker). Emphasis uses saturating counts of open tags. Only the
+//! styled scan tracks presentation cells, hidden elements and solid colors in a capped stack.
+//! Line breaks retain visibility and the enclosing cell's solid paint. Beside the runs it
+//! lists the `<img>` tags it met (`image`), each standing before the run that follows it.
 
 mod image;
+mod layout;
+mod paint;
 mod reference;
 mod styled;
 
@@ -108,6 +110,7 @@ struct Scanned {
     links: Vec<String>,
     starts: Vec<(usize, Style)>,
     images: Vec<(usize, Image)>,
+    hidden_text_at_eof: bool,
 }
 
 /// `html` as plain text with link markers, and the addresses they stand for.
@@ -129,11 +132,13 @@ fn scan(html: &str, styled: bool) -> Scanned {
         links: Numbering::default(),
         open: None,
         counts: Counts::default(),
+        layout: layout::Layout::default(),
         starts: styled.then(Vec::new),
         split: false,
         images: Vec::new(),
     };
     scanner.run();
+    let hidden_text_at_eof = scanner.layout.hidden_text_at_eof(&scanner.out);
     scanner.close_link();
     while scanner.out.last() == Some(&b'\n') {
         scanner.out.pop();
@@ -141,11 +146,15 @@ fn scan(html: &str, styled: bool) -> Scanned {
     let len = scanner.out.len();
     let mut starts = scanner.starts.unwrap_or_default();
     starts.retain(|&(start, _)| start < len);
+    scanner
+        .layout
+        .collapse_wrappers(&mut starts, &mut scanner.images);
     Scanned {
         out: scanner.out,
         links: scanner.links.into_links(),
         starts,
         images: scanner.images,
+        hidden_text_at_eof,
     }
 }
 
@@ -165,6 +174,7 @@ fn ends_name(b: u8) -> bool {
 }
 
 /// The first `NAME_BYTES` bytes of a tag name, lower-cased; `None` when it is longer.
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Name {
     bytes: [u8; NAME_BYTES],
     len: usize,
@@ -221,6 +231,7 @@ struct Scanner<'a> {
     /// The number of the `<a>` still open, whose marker goes after its text.
     open: Option<usize>,
     counts: Counts,
+    layout: layout::Layout,
     /// Where each run of one style starts in `out`; `None` when only the text is wanted.
     starts: Option<Vec<(usize, Style)>>,
     /// An image was met since the last run started: the next run starts afresh.
@@ -268,6 +279,7 @@ impl Scanner<'_> {
             emphasis: self.counts.emphasis > 0,
             link: self.open.is_some(),
             quote: self.counts.quote > 0,
+            ..self.layout.style()
         }
     }
 
@@ -287,7 +299,12 @@ impl Scanner<'_> {
         if self.starts.is_none() || self.images.len() >= MAX_IMAGES {
             return;
         }
-        if let Some(image) = image::read(&self.bytes[from.min(end)..end]) {
+        let attributes = &self.bytes[from.min(end)..end];
+        let style = self.layout.style();
+        if !style.hidden
+            && !paint::properties(attributes).2
+            && let Some(image) = image::read(attributes, style)
+        {
             self.images.push((self.out.len(), image));
             self.split = true;
         }
@@ -302,12 +319,7 @@ impl Scanner<'_> {
                 .as_ref()
                 .and_then(|s| s.last())
                 .map_or(Style::PLAIN, |&(_, last)| last);
-            self.mark(Style {
-                strong: before.strong && style.strong,
-                emphasis: before.emphasis && style.emphasis,
-                link: before.link && style.link,
-                quote: before.quote && style.quote,
-            });
+            self.mark(before.shared(style));
             self.out.push(b' ');
         }
         self.space = false;
@@ -329,7 +341,7 @@ impl Scanner<'_> {
     fn newline(&mut self) {
         self.space = false;
         if !self.out.is_empty() && self.newlines < MAX_NEWLINES {
-            self.mark(Style::PLAIN);
+            self.mark(self.layout.line_break());
             self.out.push(b'\n');
             self.newlines += 1;
         }
@@ -385,7 +397,11 @@ impl Scanner<'_> {
             } else {
                 self.open_link(after_name, end);
             }
+            self.layout_tag(&name, closing, after_name, end);
             return end;
+        }
+        if !closing {
+            self.layout_tag(&name, false, after_name, end);
         }
         self.counts.tag(&name, closing);
         if name.is_in(BLOCK) {
@@ -393,10 +409,24 @@ impl Scanner<'_> {
         } else if name.is_in(CELL) {
             self.space = true;
         }
+        if closing {
+            self.layout_tag(&name, true, after_name, end);
+        }
         match name.get() {
             Some(b"head") if !closing => self.skip_head(end),
             Some(hidden) if !closing && HIDDEN.contains(&hidden) => self.skip_hidden(end, hidden),
             _ => end,
+        }
+    }
+
+    fn layout_tag(&mut self, name: &Name, closing: bool, from: usize, end: usize) {
+        if self.starts.is_some() {
+            self.layout.tag(
+                name,
+                closing,
+                &self.bytes[from.min(end)..end],
+                self.out.len(),
+            );
         }
     }
 
@@ -543,6 +573,14 @@ impl Scanner<'_> {
 /// name to the end of the tag), as written. Quotes of other attributes are honoured, so
 /// `title="href=x"` is not an `href`.
 fn attribute<'a>(attributes: &'a [u8], wanted: &[u8]) -> Option<&'a [u8]> {
+    lookup_attribute(attributes, wanted, false)
+}
+
+fn lookup_attribute<'a>(
+    attributes: &'a [u8],
+    wanted: &[u8],
+    accept_bare: bool,
+) -> Option<&'a [u8]> {
     let mut at = 0;
     while at < attributes.len() {
         while attributes
@@ -563,6 +601,9 @@ fn attribute<'a>(attributes: &'a [u8], wanted: &[u8]) -> Option<&'a [u8]> {
             at += 1;
         }
         if attributes.get(at) != Some(&b'=') {
+            if accept_bare && name.eq_ignore_ascii_case(wanted) {
+                return Some(&[]);
+            }
             at += usize::from(name.is_empty());
             continue;
         }

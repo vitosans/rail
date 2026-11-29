@@ -292,7 +292,7 @@ impl Reader {
         let (first, _) = line.source()?;
         let row = lines[..self.cursor]
             .iter()
-            .filter(|l| l.kind.message() == Some(message) && l.source() == line.source())
+            .filter(|l| l.kind.message() == Some(message) && l.draws_source(first))
             .count();
         Some((message, first, row))
     }
@@ -303,11 +303,7 @@ impl Reader {
         let lines = self.current();
         let drawing: Vec<usize> = (0..lines.len())
             .filter(|&at| lines[at].kind.message() == Some(message))
-            .filter(|&at| {
-                lines[at]
-                    .source()
-                    .is_some_and(|(a, b)| a <= first && first < b)
-            })
+            .filter(|&at| lines[at].draws_source(first))
             .collect();
         drawing.get(row).or(drawing.last()).copied()
     }
