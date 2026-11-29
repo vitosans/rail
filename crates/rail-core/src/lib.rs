@@ -13,6 +13,7 @@ pub mod onboarding;
 pub mod ops;
 pub mod paths;
 pub mod provider;
+pub mod splits;
 pub mod store;
 pub mod sync;
 
