@@ -244,7 +244,12 @@ that does not by itself mean Rail is broken.
 - Every user operation is an operation in `rail-core::ops` that the daemon runs; the TUI, the flag
   commands and `rail mcp` only send requests. No capability exists only in one front end.
 - Store migrations are embedded and numbered; never edit a shipped migration's statements, add a
-  new one instead.
+  new one instead. The runner turns foreign-key enforcement off around each migration and checks
+  every reference before it commits, so a migration can rebuild a table the SQLite way (create
+  the new shape, copy, drop the old one, rename) without the drop deleting the rows that point
+  at it. Create the new table under a new name and rename it last; renaming the old table away
+  first rewrites the references to follow it. A rebuild drops the table's indexes and triggers,
+  so the migration recreates them.
 - The interface is opinionated, and wherever a choice is cheap it is offered. Rail picks one way
   to draw things (24-hour times, the key hints in the bar, the reader's order of messages) and
   ships that as the default, with a `[general]` key and a palette command for the other way

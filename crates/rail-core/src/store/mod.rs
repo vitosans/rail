@@ -96,6 +96,14 @@ pub enum StoreError {
         "the store is at schema version {found}, not {expected}; start the daemon so it can set the store up"
     )]
     NotSetUp { found: i64, expected: i64 },
+    #[error(
+        "store migration {version} would leave {table} rows pointing at missing {parent} rows; the store was left at its previous version"
+    )]
+    BrokenReference {
+        version: i64,
+        table: String,
+        parent: String,
+    },
 }
 
 impl StoreError {
@@ -116,7 +124,8 @@ impl StoreError {
             Self::Sqlite(_)
             | Self::CreateDir { .. }
             | Self::TooNew { .. }
-            | Self::NotSetUp { .. } => ErrorClass::Permanent,
+            | Self::NotSetUp { .. }
+            | Self::BrokenReference { .. } => ErrorClass::Permanent,
         }
     }
 }
