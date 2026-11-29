@@ -265,16 +265,15 @@ async fn a_slow_provider_build_blocks_neither_requests_nor_shutdown() {
     };
     let searched = tokio::time::timeout(quick, crate::sync::search::run(&ctx, request)).await;
     assert!(searched.expect("search did not wait").is_ok());
-    tokio::time::timeout(quick * 5, ctx.sync.shutdown(Duration::from_secs(5)))
-        .await
-        .expect("shutdown did not wait for the slow build");
+    let stopped = tokio::time::timeout(quick, ctx.sync.shutdown(quick * 5)).await;
+    gate.release();
+    stopped.expect("shutdown did not wait for the slow build");
     let work = ctx.sync.board().get("me@example.com").unwrap();
     assert_eq!(work.phase, SyncPhase::Stopped, "the engine was stopped");
     assert!(
         ctx.sync.writer(&ctx).await.is_err(),
         "no writer after shutdown"
     );
-    gate.release();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
         ctx.sync.search_plan(None).await.0.is_empty(),
