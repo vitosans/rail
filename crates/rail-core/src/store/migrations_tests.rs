@@ -102,6 +102,53 @@ fn a_migration_that_breaks_a_reference_is_rolled_back() {
 }
 
 #[test]
+fn a_rebuilt_parent_still_cascades_to_its_children() {
+    let mut conn = store_with_a_message();
+    let rebuild = rebuild_threads(&conn);
+    let list = with_extra(&rebuild);
+    migrations::apply(&mut conn, &list, i64::MAX).unwrap();
+
+    conn.execute("DELETE FROM threads WHERE id = 1", [])
+        .unwrap();
+    assert_eq!(
+        count(&conn, "messages"),
+        0,
+        "messages still reference threads"
+    );
+}
+
+#[test]
+fn an_orphan_from_before_the_migration_does_not_block_it() {
+    let mut conn = store_with_a_message();
+    conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
+    conn.execute(
+        "INSERT INTO messages (id, account_id, thread_id, remote_id) VALUES (2, 1, 99, 'm2')",
+        [],
+    )
+    .unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    let list = with_extra("ALTER TABLE threads ADD COLUMN spare TEXT;");
+    migrations::apply(&mut conn, &list, i64::MAX).unwrap();
+
+    assert_eq!(
+        pragma(&conn, "user_version"),
+        migrations::LATEST_VERSION + 1
+    );
+    assert_eq!(count(&conn, "messages"), 2, "the old orphan is left alone");
+}
+
+#[test]
+fn a_migration_that_fails_leaves_the_version_and_enforcement_as_they_were() {
+    let mut conn = store_with_a_message();
+    let list = with_extra("ALTER TABLE no_such_table ADD COLUMN x TEXT;");
+    let err = migrations::apply(&mut conn, &list, i64::MAX).unwrap_err();
+
+    assert!(matches!(err, StoreError::Sqlite(_)), "{err:?}");
+    assert_eq!(pragma(&conn, "user_version"), migrations::LATEST_VERSION);
+    assert_eq!(pragma(&conn, "foreign_keys"), 1);
+}
+
+#[test]
 fn a_connection_without_enforcement_keeps_it_off() {
     let mut conn = Connection::open_in_memory().unwrap();
     conn.pragma_update(None, "foreign_keys", "OFF").unwrap();

@@ -247,7 +247,9 @@ that does not by itself mean Rail is broken.
   new one instead. The runner turns foreign-key enforcement off around each migration and checks
   every reference before it commits, so a migration can rebuild a table the SQLite way (create
   the new shape, copy, drop the old one, rename) without the drop deleting the rows that point
-  at it. A rebuild drops the table's indexes and triggers, so the migration recreates them.
+  at it. Create the new table under a new name and rename it last; renaming the old table away
+  first rewrites the references to follow it. A rebuild drops the table's indexes and triggers,
+  so the migration recreates them.
 - The interface is opinionated, and wherever a choice is cheap it is offered. Rail picks one way
   to draw things (24-hour times, the key hints in the bar, the reader's order of messages) and
   ships that as the default, with a `[general]` key and a palette command for the other way

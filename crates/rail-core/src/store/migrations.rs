@@ -1,4 +1,6 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use std::collections::HashSet;
+
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::StoreError;
 
@@ -34,8 +36,10 @@ pub(crate) fn migrate_up_to(conn: &mut Connection, target: i64) -> Result<(), St
 /// changes: foreign-key enforcement is turned off before each transaction, because the pragma
 /// is ignored inside one, so a migration can rebuild a parent table (create, copy, drop,
 /// rename) without the drop cascading into its children. Before committing, the runner checks
-/// that every reference still resolves; if one does not, the migration is rolled back. The
-/// connection's enforcement setting is restored afterwards, whether or not the run succeeded.
+/// that the migration left no new reference pointing at a missing row; if it did, the migration
+/// is rolled back. Violations already in the database before the migration (an old orphan row)
+/// are logged, not blamed on it. The connection's enforcement setting is restored afterwards,
+/// whether or not the run succeeded.
 pub(super) fn apply(
     conn: &mut Connection,
     migrations: &[(i64, &str)],
@@ -57,11 +61,13 @@ pub(super) fn apply(
         conn.pragma_update(None, "foreign_keys", "OFF")?;
     }
     let applied = apply_each(conn, migrations, target, latest);
-    if enforced {
-        let restored = conn.pragma_update(None, "foreign_keys", "ON");
-        applied?;
-        restored?;
-        return Ok(());
+    if enforced && let Err(error) = conn.pragma_update(None, "foreign_keys", "ON") {
+        // After a failed migration the caller drops this connection; its error is the one
+        // worth reporting.
+        if applied.is_ok() {
+            return Err(error.into());
+        }
+        tracing::warn!(%error, "could not turn foreign keys back on after a failed migration");
     }
     applied
 }
@@ -90,32 +96,50 @@ fn apply_each(
             continue;
         }
         tracing::info!(version, "applying store migration");
+        let before = broken_references(&tx)?;
+        if !before.is_empty() {
+            tracing::warn!(
+                version,
+                count = before.len(),
+                "the store already has rows pointing at missing rows; migrating anyway"
+            );
+        }
         tx.execute_batch(sql)?;
-        check_references(&tx, *version)?;
+        refuse_new_breaks(&tx, *version, &before)?;
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
     }
     Ok(())
 }
 
-/// The first row a migration left pointing at a missing parent row, as an error. Returning it
-/// drops the transaction, which rolls the migration back.
-fn check_references(tx: &Transaction<'_>, version: i64) -> Result<(), StoreError> {
-    let broken: Option<(String, String)> = tx
-        .query_row(
-            "SELECT \"table\", parent FROM pragma_foreign_key_check LIMIT 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    match broken {
-        Some((table, parent)) => Err(StoreError::BrokenReference {
-            version,
-            table,
-            parent,
-        }),
-        None => Ok(()),
-    }
+/// One row `pragma_foreign_key_check` reports: the child table, its rowid (NULL for a
+/// `WITHOUT ROWID` table), the parent table and the constraint's index.
+type BrokenReference = (String, Option<i64>, String, i64);
+
+fn broken_references(tx: &Transaction<'_>) -> Result<HashSet<BrokenReference>, StoreError> {
+    let mut stmt =
+        tx.prepare("SELECT \"table\", rowid, parent, fkid FROM pragma_foreign_key_check")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The first reference the migration broke, as an error. Returning it drops the transaction,
+/// which rolls the migration back.
+fn refuse_new_breaks(
+    tx: &Transaction<'_>,
+    version: i64,
+    before: &HashSet<BrokenReference>,
+) -> Result<(), StoreError> {
+    let after = broken_references(tx)?;
+    let Some((table, rowid, parent, _)) = after.into_iter().find(|v| !before.contains(v)) else {
+        return Ok(());
+    };
+    tracing::warn!(version, %table, ?rowid, %parent, "migration left a dangling reference");
+    Err(StoreError::BrokenReference {
+        version,
+        table,
+        parent,
+    })
 }
 
 #[cfg(test)]
