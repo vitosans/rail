@@ -1,6 +1,9 @@
 //! The mail screen drawn: the header, the sidebar, the list and the hint bar, at 90 columns
 //! (no sidebar, stacked) and 150 (sidebar, split), with Unicode glyphs and with ASCII.
 
+#[path = "split_view_tests.rs"]
+mod split_view_tests;
+
 use std::sync::Arc;
 
 use rail_core::config::Icons;

@@ -1,0 +1,14 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+SETUP SAVED
+  Split inboxes are ready
+  [Create a split]
+> [Start reading]
+
+
+
+
+
+Esc back | Tab/Enter | PgUp/PgDn

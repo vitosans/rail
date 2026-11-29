@@ -11,6 +11,9 @@ pub mod palette;
 pub mod picker;
 pub mod prompt;
 mod scroll;
+mod split_cleanup;
+#[cfg(test)]
+mod split_cleanup_tests;
 #[cfg(test)]
 mod tests;
 
@@ -32,12 +35,18 @@ pub use palette::{Palette, PaletteEntry, Target};
 pub use picker::PICKER_WIDTH;
 pub use picker::{AccentAnswer, Picker, PickerItem, PickerKind, TrustChoice};
 pub use prompt::TextPrompt;
+pub use split_cleanup::SplitCleanup;
 
 use crate::tui::theme::Theme;
 
 /// What a modal asks the screen to do once it closes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    CleanSplits {
+        expected_revision: rail_core::splits::ConfigRevision,
+        delete_key: bool,
+        delete_data: bool,
+    },
     OpenLink(Url),
     /// Show the address of link `number` (of `links`) for confirmation.
     ChooseLink {
@@ -130,6 +139,7 @@ pub enum ModalOutcome {
 }
 
 pub enum Modal {
+    SplitCleanup(SplitCleanup),
     Confirm(Confirm),
     LinkNumber(LinkPrompt),
     Attachments(AttachmentList),
@@ -145,6 +155,7 @@ pub enum Modal {
 impl Modal {
     pub fn key(&mut self, key: KeyEvent) -> ModalOutcome {
         match self {
+            Self::SplitCleanup(cleanup) => cleanup.key(key),
             Self::Confirm(confirm) => confirm.key(key),
             Self::LinkNumber(prompt) => prompt.key(key),
             Self::Attachments(list) => list.key(key),
@@ -165,7 +176,8 @@ impl Modal {
             Self::Palette(palette) => palette.use_field_keys(keys),
             Self::Picker(picker) => picker.use_field_keys(keys),
             Self::Prompt(prompt) => prompt.use_field_keys(keys),
-            Self::Confirm(_)
+            Self::SplitCleanup(_)
+            | Self::Confirm(_)
             | Self::LinkNumber(_)
             | Self::Attachments(_)
             | Self::Help(_)
@@ -187,6 +199,7 @@ impl Modal {
 
     pub fn render(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
         match self {
+            Self::SplitCleanup(cleanup) => cleanup.render(frame, area, theme),
             Self::Confirm(confirm) => confirm.render(frame, area, theme),
             Self::LinkNumber(prompt) => prompt.render(frame, area, theme),
             Self::Attachments(list) => list.render(frame, area, theme),

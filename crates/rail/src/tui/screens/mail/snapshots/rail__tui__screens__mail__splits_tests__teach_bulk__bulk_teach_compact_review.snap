@@ -1,0 +1,12 @@
+---
+source: crates/rail/src/tui/screens/mail/splits_teach_bulk_tests.rs
+expression: "paint(&ui, 40, 10)"
+---
+Split: Needs reply
+#1  Reviewed subject 1
+Account: reader@example.test
+Local suggestion: Include
+Local model v4
+Reviewed 1/6
+Up/Down Rows  s Change split  Esc Close
+p Show practice suggestions

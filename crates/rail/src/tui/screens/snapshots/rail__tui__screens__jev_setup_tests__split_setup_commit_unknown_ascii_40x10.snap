@@ -1,0 +1,14 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+3  REVIEW
+  You can disable hosted sorting in the
+  command palette at any time.
+  Error: Save outcome unknown. Reload
+  before trying again.
+  [Back]
+  [Cancel]
+  [Enable split inboxes] (unavailable)
+> [Reload / Retry]
+Esc back | Tab/Enter | PgUp/PgDn

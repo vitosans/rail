@@ -294,11 +294,11 @@ mod tests {
     fn row(i: usize) -> ThreadRow {
         let n = i64::try_from(i).unwrap();
         ThreadRow {
+            split_ref: None,
             key: ThreadKey {
                 last_date: 1_760_000_000 - n,
                 thread_id: n,
             },
-            split_ref: None,
             account_id: 1,
             subject: format!("t{i}"),
             participants: Vec::new(),

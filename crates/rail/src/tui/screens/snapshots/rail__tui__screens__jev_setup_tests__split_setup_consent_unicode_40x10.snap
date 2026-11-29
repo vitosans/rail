@@ -1,0 +1,14 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+1  DATA AND ACCOUNTS
+  Split inboxes send the content of your
+  email to TypeSafe, a third-party
+  service, to be classified. It is off
+  unless you turn it on.
+  Select the accounts this approval
+  covers.
+› [ ] reader@example.test
+  [ ] 用 戶 é@example.test
+Esc back | Tab/Enter | PgUp/PgDn

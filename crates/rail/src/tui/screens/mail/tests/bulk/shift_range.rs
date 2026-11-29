@@ -160,6 +160,7 @@ async fn a_full_selection_says_so_and_stops_growing() {
                 account_id: 1,
                 starred: false,
                 unread: false,
+                split_ref: None,
             };
             (id, picked)
         })
@@ -184,6 +185,7 @@ async fn a_v_range_into_a_full_selection_says_so() {
                 account_id: 1,
                 starred: false,
                 unread: false,
+                split_ref: None,
             };
             (id, picked)
         })

@@ -1,0 +1,14 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+1  DATA AND ACCOUNTS
+  control what TypeSafe retains.
+  Privacy policy:
+  https://typesafe.ai/legal/privacy-poli
+  cy
+  Data use and retention:
+  https://help.typesafe.ai/articles/5974
+  925716
+> [Cancel]
+Esc back | Tab/Enter | PgUp/PgDn

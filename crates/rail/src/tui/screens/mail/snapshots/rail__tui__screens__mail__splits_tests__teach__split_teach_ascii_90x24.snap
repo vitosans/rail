@@ -1,0 +1,22 @@
+---
+source: crates/rail/src/tui/screens/mail/splits_teach_tests.rs
+expression: frame
+---
+
+
+
+
+
+
+                       ┌ Teach me ────────────────────────────────┐
+                       │ Only this conversation: April receipt    │
+                       │ Account: reader@example.test             │
+                       │   Included  Billing                      │
+                       │   Jev matched your criterion.            │
+                       │ > Pending   Needs reply                  │
+                       │   Waiting for classification.            │
+                       │   Criterion: Is a reply requested?       │
+                       │ i Include once   e Exclude once   u Undo │
+                       │ t Teach similar mail                     │
+                       │ Up/Down Select   r Rules   Esc Close     │
+                       └──────────────────────────────────────────┘
