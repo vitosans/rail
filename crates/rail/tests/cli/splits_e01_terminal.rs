@@ -263,6 +263,14 @@ impl Terminal {
         self.frame()
     }
 
+    pub async fn wait_for_draw(&mut self, label: &str, predicate: impl Fn(&str) -> bool) -> String {
+        self.wait_until(label, |terminal| {
+            terminal.screen.drawn_text().is_some_and(&predicate)
+        })
+        .await;
+        self.frame()
+    }
+
     /// A checkpoint from the private editor whose parent is this exact Rail child.
     pub async fn wait_editor_checkpoint(&mut self, checkpoint: &str) {
         let parent = self.rail_pid().expect("owned Rail child").to_string();

@@ -99,33 +99,55 @@ pub(super) async fn approve_reader(terminal: &mut Terminal, http: &Http) {
     );
 }
 
-fn focused_setup_control(frame: &str) -> &str {
-    frame
-        .lines()
-        .find_map(|line| {
-            line.split_once("› ")
-                .or_else(|| line.split_once("> "))
-                .map(|(_, label)| label.split('│').next().unwrap_or_default().trim_end())
-        })
-        .unwrap_or("")
+pub(super) fn focused_setup_control(frame: &str) -> Option<&str> {
+    frame.lines().find_map(|line| {
+        line.split_once("› ")
+            .or_else(|| line.split_once("> "))
+            .map(|(_, label)| label.split('│').next().unwrap_or_default().trim_end())
+    })
 }
 
 pub(super) async fn activate_setup(terminal: &mut Terminal, label: &str) {
     let desired = format!("[{label}]");
+    let mut previous = None;
     for _ in 0..16 {
-        let previous = focused_setup_control(&terminal.frame()).to_owned();
-        if previous == desired {
+        let frame = terminal
+            .wait_for_draw("next visible setup control focused", |frame| {
+                focused_setup_control(frame).is_some_and(|focus| Some(focus) != previous.as_deref())
+            })
+            .await;
+        let focus = focused_setup_control(&frame).expect("focused setup control");
+        if focus == desired {
             terminal.keys(b"\r");
             return;
         }
+        previous = Some(focus.to_owned());
         terminal.keys(b"\t");
-        terminal
-            .wait("next visible setup control focused", |frame| {
-                focused_setup_control(frame) != previous
-            })
-            .await;
     }
     panic!("setup control {label:?} was not focusable");
+}
+
+#[test]
+fn setup_focus_waits_for_a_complete_draw_and_recognizes_empty_fields() {
+    use super::super::e01_screen::Screen;
+
+    let mut screen = Screen::new(48, 2);
+    let mut bytes = Vec::new();
+    for (chunk, focus) in [
+        ("│  [Cancel]     │\x1b[?25l", None),
+        ("\x1b[1;1H│›            │\x1b[?25h\x1b[1;4H", Some("")),
+        ("\x1b[1;1H│  \x1b[2;1H│› [Enable", None),
+        (" split inboxes]  │\x1b[?25", None),
+        ("l", Some("[Enable split inboxes]")),
+        (
+            "\x1b[2;1H│> [Cancel]            │\x1b[?25l",
+            Some("[Cancel]"),
+        ),
+    ] {
+        bytes.extend_from_slice(chunk.as_bytes());
+        screen.update(&bytes);
+        assert_eq!(screen.drawn_text().and_then(focused_setup_control), focus);
+    }
 }
 
 pub(super) async fn create(terminal: &mut Terminal, name: &str, question: &str) {
