@@ -17,6 +17,13 @@ use crate::provider::links::MAX_LINKS;
 use crate::provider::{FolderKind, Mailbox};
 use crate::sync::UNREADABLE_BODY;
 
+mod inbox;
+mod rows;
+use inbox::list_scope;
+pub(super) use inbox::sparse_inbox_condition;
+use rows::thread_row;
+pub(super) use rows::{read_thread_reference, thread_reference};
+
 pub use super::view_labels::{LabelChoices, LabelOption};
 pub use super::view_sidebar::{AccountCounts, FolderCount, SidebarCounts, UnifiedCounts};
 
@@ -36,6 +43,13 @@ pub enum Scope {
     Unified { accounts: Vec<i64> },
     /// One account's inbox.
     Inbox { account_id: i64 },
+    /// Current included conversations for one enabled split, across configured accounts.
+    Split {
+        accounts: Vec<i64>,
+        split_id: crate::splits::SplitId,
+    },
+    /// Eligible inbox conversations without a current removal-safe split membership.
+    Unsorted { accounts: Vec<i64> },
     /// One folder (Gmail label) of one account.
     Folder { account_id: i64, folder_id: i64 },
     /// Threads with a starred message in any of these accounts, in any folder.
@@ -83,6 +97,9 @@ pub struct ThreadKey {
     pub thread_id: i64,
 }
 
+/// A bulk selection's key, account, flags and identity, without message content.
+pub type ThreadTarget = (ThreadKey, i64, bool, bool, Option<crate::splits::ThreadRef>);
+
 /// Which page to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageAt {
@@ -102,6 +119,8 @@ pub enum PageAt {
 #[derive(Clone, PartialEq, Eq)]
 pub struct ThreadRow {
     pub key: ThreadKey,
+    /// Incarnation captured with this visible row; absent before split publication.
+    pub split_ref: Option<crate::splits::ThreadRef>,
     pub account_id: i64,
     pub subject: String,
     pub participants: Vec<Mailbox>,
@@ -134,6 +153,8 @@ pub struct ThreadPage {
 #[derive(Clone, PartialEq, Eq)]
 pub struct ThreadDetail {
     pub thread_id: i64,
+    /// Exact conversation identity captured in the same snapshot as the messages.
+    pub split_ref: Option<crate::splits::ThreadRef>,
     pub account_id: i64,
     pub subject: String,
     /// Oldest first.
@@ -285,31 +306,13 @@ pub(super) fn mailboxes(json: &str) -> Vec<Mailbox> {
     serde_json::from_str(json).unwrap_or_default()
 }
 
-fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadRow> {
-    let participants: String = r.get(4)?;
-    Ok(ThreadRow {
-        key: ThreadKey {
-            thread_id: r.get(0)?,
-            last_date: r.get(1)?,
-        },
-        account_id: r.get(2)?,
-        subject: r.get(3)?,
-        participants: mailboxes(&participants),
-        message_count: u32::try_from(r.get::<_, i64>(5)?).unwrap_or(u32::MAX),
-        unread_count: u32::try_from(r.get::<_, i64>(6)?).unwrap_or(u32::MAX),
-        starred: r.get(7)?,
-        has_attachments: r.get(8)?,
-    })
-}
-
 /// The scope, account and filter conditions over threads `t`, with their parameters in order.
-pub(super) fn where_clause(query: &ListQuery) -> (String, Vec<Value>) {
-    let (scope, mut params) = scope_condition(&query.scope);
+pub(super) fn where_clause(
+    store: &Store,
+    query: &ListQuery,
+) -> Result<(String, Vec<Value>), StoreError> {
+    let (scope, mut params) = list_scope(store, query)?;
     let mut conds = vec![scope];
-    if let AccountFilter::Only(id) = query.account {
-        conds.push("t.account_id = ?".to_string());
-        params.push(Value::Integer(id));
-    }
     // The saved filter is its own condition, pushed before the live one, so the two intersect
     // instead of one replacing the other.
     if let Some((sql, values)) = query
@@ -324,14 +327,25 @@ pub(super) fn where_clause(query: &ListQuery) -> (String, Vec<Value>) {
         conds.push(sql);
         params.extend(values);
     }
-    (conds.join(" AND "), params)
+    Ok((conds.join(" AND "), params))
+}
+
+fn kind_condition(ids: &str, kind: FolderKind) -> (String, Vec<Value>) {
+    (
+        format!("+t.account_id IN (SELECT value FROM json_each(?)) AND {IN_KIND}"),
+        vec![
+            Value::Text(ids.to_owned()),
+            Value::Text(kind.as_str().to_owned()),
+            Value::Text(ids.to_owned()),
+        ],
+    )
 }
 
 /// A scope's condition over threads `t` and its parameters. The merged scopes write
 /// `+t.account_id` so SQLite walks the date index rather than the account's.
-fn scope_condition(scope: &Scope) -> (String, Vec<Value>) {
+fn scope_condition(store: &Store, scope: &Scope) -> Result<(String, Vec<Value>), StoreError> {
     let accounts = "+t.account_id IN (SELECT value FROM json_each(?))";
-    match scope {
+    Ok(match scope {
         Scope::Unified { accounts: ids } => (
             format!("{accounts} AND {IN_INBOX}"),
             vec![Value::Text(ids_json(ids))],
@@ -340,6 +354,18 @@ fn scope_condition(scope: &Scope) -> (String, Vec<Value>) {
             format!("t.account_id = ? AND {IN_INBOX}"),
             vec![Value::Integer(*account_id)],
         ),
+        Scope::Split { .. } if !rows::split_reads_enabled(store.conn())? => ("0".into(), vec![]),
+        Scope::Unsorted { accounts: ids } if !rows::split_reads_enabled(store.conn())? => (
+            format!(
+                "{accounts} AND {}",
+                super::splits::view::inbox_eligible_sql()
+            ),
+            vec![Value::Text(ids_json(ids))],
+        ),
+        Scope::Split { accounts, split_id } => {
+            super::splits::view::scope_predicate(accounts, Some(*split_id))
+        }
+        Scope::Unsorted { accounts } => super::splits::view::scope_predicate(accounts, None),
         Scope::Folder {
             account_id,
             folder_id,
@@ -355,21 +381,14 @@ fn scope_condition(scope: &Scope) -> (String, Vec<Value>) {
         Scope::Kind {
             accounts: ids,
             kind,
-        } => (
-            format!("{accounts} AND {IN_KIND}"),
-            vec![
-                Value::Text(ids_json(ids)),
-                Value::Text(kind.as_str().to_string()),
-                Value::Text(ids_json(ids)),
-            ],
-        ),
+        } => kind_condition(&ids_json(ids), *kind),
         Scope::Snoozed { accounts: ids } => (
             format!("{accounts} AND {HELD}"),
             vec![Value::Text(ids_json(ids))],
         ),
         // No folder join at all: any folder of these accounts.
         Scope::All { accounts: ids } => (accounts.to_string(), vec![Value::Text(ids_json(ids))]),
-    }
+    })
 }
 
 /// How a `PageAt` reads: the keyset condition, its key, and the direction.
@@ -385,11 +404,13 @@ pub(super) fn direction(at: PageAt) -> (Option<(&'static str, ThreadKey)>, bool)
 
 /// The page's `SELECT` over the `where_clause` text `base`, and its parameters in order.
 pub(super) fn rows_statement(
+    store: &Store,
     base: &str,
     params: &[Value],
     keyset: Option<(&str, ThreadKey)>,
     descending: bool,
-) -> (String, Vec<Value>) {
+) -> rusqlite::Result<(String, Vec<Value>)> {
+    let reference = thread_reference(store.conn())?;
     let order = if descending { "DESC" } else { "ASC" };
     let mut values = params.to_vec();
     let mut condition = base.to_string();
@@ -399,10 +420,10 @@ pub(super) fn rows_statement(
     }
     values.push(int(PAGE + 1));
     let sql = format!(
-        "SELECT {THREAD_COLUMNS} FROM threads t WHERE {condition}
+        "SELECT {THREAD_COLUMNS}, {reference} FROM threads t WHERE {condition}
          ORDER BY t.last_date {order}, t.id {order} LIMIT ?"
     );
-    (sql, values)
+    Ok((sql, values))
 }
 
 impl Store {
@@ -411,7 +432,12 @@ impl Store {
         if query.account == AccountFilter::Nobody {
             return Ok(ThreadPage::default());
         }
-        let (base, params) = where_clause(query);
+        let snapshot = self
+            .conn
+            .is_autocommit()
+            .then(|| self.conn.unchecked_transaction())
+            .transpose()?;
+        let (base, params) = where_clause(self, query)?;
         let (keyset, descending) = direction(at);
         let mut rows = self.thread_rows(&base, &params, keyset, descending)?;
         let more = rows.len() > PAGE;
@@ -443,6 +469,9 @@ impl Store {
                 newer: more,
             }
         };
+        if let Some(snapshot) = snapshot {
+            snapshot.commit()?;
+        }
         Ok(page)
     }
 
@@ -453,7 +482,7 @@ impl Store {
         keyset: Option<(&str, ThreadKey)>,
         descending: bool,
     ) -> Result<Vec<ThreadRow>, StoreError> {
-        let (sql, values) = rows_statement(base, params, keyset, descending);
+        let (sql, values) = rows_statement(self, base, params, keyset, descending)?;
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(values), thread_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -480,21 +509,31 @@ impl Store {
     /// The thread's messages (the newest `MAX_THREAD_MESSAGES`, oldest first) with their
     /// bodies, links and attachments; `None` when there is no such thread.
     pub fn thread_detail(&self, thread_id: i64) -> Result<Option<ThreadDetail>, StoreError> {
+        let _snapshot = self
+            .conn
+            .is_autocommit()
+            .then(|| self.conn.unchecked_transaction())
+            .transpose()?;
+        let reference = thread_reference(self.conn())?;
         let head = self
             .conn
             .query_row(
-                "SELECT account_id, subject, message_count FROM threads WHERE id = ?1",
+                &format!(
+                    "SELECT t.account_id, t.subject, t.message_count, {reference}
+                    FROM threads t WHERE t.id = ?1"
+                ),
                 params![thread_id],
                 |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, i64>(2)?,
+                        read_thread_reference(r, 3)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((account_id, subject, total)) = head else {
+        let Some((account_id, subject, total, split_ref)) = head else {
             return Ok(None);
         };
         let mut messages = self.thread_messages(thread_id)?;
@@ -505,6 +544,7 @@ impl Store {
             .saturating_sub(messages.len());
         Ok(Some(ThreadDetail {
             thread_id,
+            split_ref,
             account_id,
             subject,
             messages,

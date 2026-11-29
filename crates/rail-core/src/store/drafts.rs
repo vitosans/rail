@@ -561,9 +561,14 @@ impl Store {
     /// Delete the draft and its outbox rows.
     pub fn draft_delete(&mut self, id: DraftId) -> Result<(), StoreError> {
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM outbox WHERE draft_id = ?1", [id])?;
+        let before = self.unobserved_mail.before(&tx);
+        let removed = tx.execute("DELETE FROM outbox WHERE draft_id = ?1", [id])?;
         tx.execute("DELETE FROM drafts WHERE id = ?1", [id])?;
-        tx.commit()?;
+        if self.count_projection_enabled {
+            super::splits::view::count_projection::foreground(&tx);
+        }
+        self.unobserved_mail
+            .commit(tx, before.filter(|_| removed > 0))?;
         Ok(())
     }
 

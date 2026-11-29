@@ -168,8 +168,8 @@ fn sent_and_trash_match_by_kind_whatever_the_provider_calls_them() {
 fn a_kind_scope_reads_from_the_folder_side() {
     let store = two_kinds();
     let q = query(kind(vec![1, 2], FolderKind::Trash), "");
-    let (base, params) = where_clause(&q);
-    let (sql, values) = rows_statement(&base, &params, None, true);
+    let (base, params) = where_clause(&store, &q).unwrap();
+    let (sql, values) = rows_statement(&store, &base, &params, None, true).unwrap();
     let mut stmt = store
         .conn()
         .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))

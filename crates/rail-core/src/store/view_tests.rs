@@ -674,9 +674,9 @@ fn the_bottom_of_thousands_of_threads_is_quick() {
 
 /// The plan lines SQLite gives the page statement of `query` at `at`.
 fn plan(store: &Store, query: &ListQuery, at: PageAt) -> String {
-    let (base, params) = where_clause(query);
+    let (base, params) = where_clause(store, query).unwrap();
     let (keyset, descending) = direction(at);
-    let (sql, values) = rows_statement(&base, &params, keyset, descending);
+    let (sql, values) = rows_statement(store, &base, &params, keyset, descending).unwrap();
     let mut stmt = store
         .conn()
         .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
@@ -689,10 +689,12 @@ fn plan(store: &Store, query: &ListQuery, at: PageAt) -> String {
     rows.map(Result::unwrap).collect::<Vec<_>>().join("\n")
 }
 
+mod inbox_plans;
+
 #[test]
-fn the_unified_list_walks_the_date_index_and_never_sorts() {
+fn dense_inboxes_walk_the_date_index() {
     let mut store = empty();
-    put(&mut store, 1, threads("w", 50));
+    put(&mut store, 1, threads("w", 500));
     let key = ThreadKey {
         last_date: BASE_MS / 1000,
         thread_id: 10,

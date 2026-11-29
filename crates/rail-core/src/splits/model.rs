@@ -585,6 +585,18 @@ fn is_baseline_question_version(version: &u32) -> bool {
     *version == baseline_question_version()
 }
 
+impl LeaseToken {
+    /// Bind the verified wording to the durable reservation. Legacy v1 leases already store
+    /// the bare UUID. The additional bytes for other versions disappear when the lease ends.
+    pub(crate) fn storage_id(&self) -> String {
+        if self.question_template_version == baseline_question_version() {
+            self.lease_id.to_string()
+        } else {
+            format!("v{}:{}", self.question_template_version, self.lease_id)
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClaimedEvaluation {

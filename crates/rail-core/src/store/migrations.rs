@@ -1,6 +1,9 @@
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, TransactionBehavior};
 
 use super::StoreError;
+
+pub(crate) mod legacy;
+mod remove_splits;
 
 #[cfg(test)]
 mod split_schema_tests;
@@ -21,11 +24,9 @@ const MIGRATIONS: &[(i64, &str)] = &[
 ];
 
 pub const LATEST_VERSION: i64 = 12;
-
 const SPLIT_SCHEMA: &str = include_str!("migrations/splits/0001_initial.sql");
-
-// A body cached by an older client has no MIME part provenance. Even an older
-// writer must invalidate the marker when it replaces a previously verified body.
+// The current account provider does not prove which provider wrote a cached body.
+// Only the validated body writer records provenance; any later replacement revokes it.
 const VERIFIED_BODY_SCHEMA: &str = "
     CREATE TABLE split_verified_bodies (
         message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE
@@ -37,72 +38,90 @@ const VERIFIED_BODY_SCHEMA: &str = "
         DELETE FROM split_verified_bodies WHERE message_id=OLD.id;
     END;";
 
-/// Whether this mail database has the supported optional split-inbox schema.
+fn user_version(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+/// A fresh mail database does not need any split tables. The split version is
+/// independent of the mail version so shipped mail readers can open both.
 pub fn splits_installed(conn: &Connection) -> rusqlite::Result<bool> {
+    Ok(split_layout_version(conn)? > LATEST_VERSION)
+}
+
+pub(crate) fn split_layout_version(conn: &Connection) -> rusqlite::Result<i64> {
+    let base = user_version(conn)?;
+    if !(0..=21).contains(&base) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    if base != LATEST_VERSION {
+        return Ok(base);
+    }
     if !conn
         .prepare_cached(
-            "SELECT 1 FROM main.sqlite_schema
-             WHERE type='table' AND name='rail_split_schema'",
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='rail_split_schema'",
         )?
         .exists([])?
     {
-        return Ok(false);
+        return Ok(base);
     }
-    let version: i64 = conn.query_row(
-        "SELECT min(version) FROM main.rail_split_schema HAVING count(*)=1",
+    let version = conn.query_row(
+        "SELECT min(version) FROM rail_split_schema HAVING count(*)=1",
         [],
-        |row| row.get(0),
+        |row| row.get::<_, i64>(0),
     )?;
+    // The first optional layout matches the final experimental layout.
     match version {
-        1 => Ok(true),
+        1 => Ok(21),
         _ => Err(rusqlite::Error::InvalidQuery),
     }
 }
 
-/// Install the optional layout in the same transaction as the first authorized
-/// split reconciliation. The shipped core mail schema version stays unchanged.
-pub fn install_split_schema(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    let mail_version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if mail_version != LATEST_VERSION {
+/// Called in the same writer transaction as the first authorized reconciliation.
+pub(crate) fn install_split_schema(conn: &Connection) -> rusqlite::Result<()> {
+    if conn.is_autocommit() {
         return Err(rusqlite::Error::InvalidQuery);
     }
-    if !splits_installed(tx)? {
-        tx.execute_batch(SPLIT_SCHEMA)?;
-        tx.execute_batch(VERIFIED_BODY_SCHEMA)?;
+    match split_layout_version(conn)? {
+        LATEST_VERSION => {
+            conn.execute_batch(SPLIT_SCHEMA)?;
+            conn.execute_batch(VERIFIED_BODY_SCHEMA)
+        }
+        13..=21 => Ok(()),
+        _ => Err(rusqlite::Error::InvalidQuery),
     }
-    Ok(())
 }
 
-/// Apply every migration newer than the database's `user_version`, each in its own transaction.
+/// Upgrade the mail store. Older development builds that installed split tables
+/// under the shared version are recognized separately, before normal migrations.
 pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
+    if (13..=21).contains(&user_version(conn)?) {
+        legacy::adopt(conn)?;
+    }
     migrate_up_to(conn, LATEST_VERSION)
 }
 
-/// `migrate`, stopping after version `target`. Each migration and its `user_version` bump
-/// commit together, so a reader sees one version or the next, never a half-applied one.
-pub(crate) fn migrate_up_to(conn: &mut Connection, target: i64) -> Result<(), StoreError> {
-    let current: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if current > LATEST_VERSION {
+fn supported_version(conn: &Connection) -> Result<i64, StoreError> {
+    let found = user_version(conn)?;
+    if found > LATEST_VERSION {
         return Err(StoreError::TooNew {
-            found: current,
+            found,
             supported: LATEST_VERSION,
         });
     }
-    for (version, sql) in MIGRATIONS {
-        if *version > target {
-            break;
-        }
-        // Take the write lock before reading `user_version`, so a concurrent opener
-        // waits here and then sees the version we committed instead of re-applying.
+    Ok(found)
+}
+
+pub(crate) fn migrate_up_to(conn: &mut Connection, target: i64) -> Result<(), StoreError> {
+    if supported_version(conn)? >= target {
+        return Ok(());
+    }
+    for (version, sql) in MIGRATIONS
+        .iter()
+        .take_while(|(version, _)| *version <= target)
+    {
+        // Concurrent openers recheck after taking the write lock.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let current: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if current > LATEST_VERSION {
-            return Err(StoreError::TooNew {
-                found: current,
-                supported: LATEST_VERSION,
-            });
-        }
-        if *version <= current {
+        if *version <= supported_version(&tx)? {
             continue;
         }
         tracing::info!(version, "applying store migration");

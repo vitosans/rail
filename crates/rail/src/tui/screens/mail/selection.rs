@@ -103,6 +103,7 @@ mod tests {
                 last_date: id,
                 thread_id: id,
             },
+            split_ref: None,
             account_id: account,
             subject: String::new(),
             participants: Vec::new(),

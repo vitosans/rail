@@ -98,6 +98,48 @@ fn target_ids(store: &Store, query: &ListQuery, limit: usize) -> Vec<i64> {
 }
 
 #[test]
+fn ordinary_mail_and_stale_scopes_read_a_store_without_splits() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_at_version(&dir.path().join("mail.sqlite"), 12).unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "INSERT INTO accounts(id,name,kind,address) VALUES(1,'work','gmail','a@example.test');
+         INSERT INTO folders(id,account_id,remote_id,name,kind) VALUES(1,1,'in','Inbox','inbox');
+         INSERT INTO threads(id,account_id,remote_id) VALUES(1,1,'thread');
+         INSERT INTO messages(id,account_id,thread_id,remote_id) VALUES(1,1,1,'msg');
+         INSERT INTO message_folders(message_id,folder_id) VALUES(1,1);",
+        )
+        .unwrap();
+
+    let account = query(Scope::Inbox { account_id: 1 });
+    let row = &drawn(&store, &account)[0];
+    assert!(row.split_ref.is_none());
+    assert!(store.thread_detail(1).unwrap().unwrap().split_ref.is_none());
+    let bulk = store
+        .matching_targets_with_references(&account, 10)
+        .unwrap();
+    assert_eq!(bulk.len(), 1);
+    assert_eq!((bulk[0].0, &bulk[0].4), (row.key, &None));
+    assert!(
+        store
+            .split_creation_context(1, None)
+            .unwrap()
+            .unwrap()
+            .split_ref
+            .is_none()
+    );
+
+    let unsorted = query(Scope::Unsorted { accounts: vec![1] });
+    assert_eq!(target_ids(&store, &unsorted, 10), vec![1]);
+    let stale_split = query(Scope::Split {
+        accounts: vec![1],
+        split_id: crate::splits::SplitId::new(),
+    });
+    assert!(drawn(&store, &stale_split).is_empty());
+}
+
+#[test]
 fn matching_targets_returns_keys_and_flags_only() {
     let mut store = empty();
     // Flags that differ per thread, so a wrong projection order cannot pass by accident.
@@ -137,7 +179,7 @@ fn matching_targets_returns_keys_and_flags_only() {
 
     // The privacy assertion is on the projection: a `subject:` term legitimately puts
     // `m.subject` in the WHERE, so only the columns read are pinned.
-    let (base, values) = where_clause(&query);
+    let (base, values) = where_clause(&store, &query).unwrap();
     let (sql, _) = targets_statement(&base, &values, 10);
     let projection = sql
         .split("FROM threads t")

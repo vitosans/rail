@@ -359,7 +359,8 @@ fn fail_for_good(store: &mut super::Store, id: i64) {
 }
 
 /// Spec §3: a failed row stays until the server's state of one of its threads arrives; a
-/// body fetched for the reader is not that, and other threads' rows stay.
+/// body fetched for the reader or folder catalogue refresh is not that, and other
+/// threads' rows stay even when their folders are refreshed in the same batch.
 #[test]
 fn a_sync_of_the_thread_clears_its_failed_row() {
     use crate::sync::batch::Batch;
@@ -376,7 +377,18 @@ fn a_sync_of_the_thread_clears_its_failed_row() {
     };
     assert_eq!(store.apply(&body, NOW).unwrap().failed_cleared, 0);
     assert_eq!(depth(&store, 1), (0, 2, 0), "a body is not a sync");
+    let folders = Batch {
+        folders: Some(super::apply_local_tests::folders()),
+        ..Batch::new(1)
+    };
+    assert_eq!(store.apply(&folders, NOW).unwrap().failed_cleared, 0);
+    assert_eq!(
+        depth(&store, 1),
+        (0, 2, 0),
+        "a folder catalogue contains no thread state"
+    );
     let synced = Batch {
+        folders: Some(super::apply_local_tests::folders()),
         upserts: vec![crate::provider::mock::envelope("m1", "t1", 1_000)],
         ..Batch::new(1)
     };

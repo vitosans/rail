@@ -39,6 +39,8 @@ mod snoozes_single_tests;
 mod snoozes_tests;
 #[cfg(test)]
 mod snoozes_view_tests;
+pub mod split_creation;
+pub mod splits;
 pub mod sync_read;
 mod sync_write;
 #[cfg(test)]
@@ -78,6 +80,18 @@ use rusqlite::{Connection, ErrorCode, OpenFlags};
 use crate::error::ErrorClass;
 use crate::paths::{create_private_dir, create_private_file, restrict_to_owner};
 
+/// Model a verified fetch for the synthetic bodies of a fully consented fixture.
+/// Call after installing the test split schema and populating the mail cache.
+#[cfg(any(test, feature = "test-gates"))]
+pub fn mark_split_fixture_bodies(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO split_verified_bodies(message_id)
+         SELECT id FROM messages WHERE body_fetched_at IS NOT NULL AND body_text IS NOT NULL
+         ON CONFLICT(message_id) DO NOTHING",
+        [],
+    )
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("cannot create {}: {source}", .path.display())]
@@ -88,6 +102,8 @@ pub enum StoreError {
     },
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    #[error("{0}")]
+    Split(#[from] splits::SplitStoreError),
     #[error(
         "database schema version {found} is newer than this build supports ({supported}); upgrade rail"
     )]
@@ -104,6 +120,7 @@ impl StoreError {
     /// than this build included.
     pub fn class(&self) -> ErrorClass {
         match self {
+            Self::Split(error) => error.class(),
             Self::Sqlite(e)
                 if matches!(
                     e.sqlite_error_code(),
@@ -127,6 +144,36 @@ pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Store {
     conn: Connection,
+    unobserved_mail: UnobservedMail,
+    /// The writer's current, committed grant. A persisted schema cannot authorize sync.
+    pub(crate) splits_active: bool,
+    pub(crate) split_semantic_accounts: std::collections::BTreeSet<i64>,
+    pub(crate) count_projection_enabled: bool,
+    pub(crate) count_projection_watch: bool,
+}
+
+/// A reopened writer can receive ordinary mail before the daemon verifies its grant.
+/// The first committed change invalidates a retained index. Subsequent writes stay on
+/// the stock path, including across restarts while the index is already invalid.
+#[derive(Default)]
+struct UnobservedMail(std::cell::Cell<bool>);
+
+impl UnobservedMail {
+    fn before(&self, conn: &Connection) -> Option<u64> {
+        self.0.get().then(|| conn.total_changes())
+    }
+
+    fn commit(&self, tx: rusqlite::Transaction<'_>, before: Option<u64>) -> rusqlite::Result<()> {
+        let changed = before.is_some_and(|count| count != tx.total_changes());
+        if changed {
+            splits::invalidate_mail_tracking(&tx)?;
+        }
+        tx.commit()?;
+        if changed {
+            self.0.set(false);
+        }
+        Ok(())
+    }
 }
 
 impl Store {
@@ -153,6 +200,15 @@ impl Store {
         Self::init(Connection::open_in_memory()?)
     }
 
+    /// Initialize an opt-in fixture before tests seed its split rows directly.
+    #[cfg(any(test, feature = "test-gates"))]
+    pub fn install_split_schema_for_test(&mut self) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        migrations::install_split_schema(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// A store at `path` migrated only up to `version`, as an older build left it, with no
     /// version check. For upgrade tests here and in the binary's crate; never in a build that
     /// ships (the `test-gates` feature).
@@ -161,8 +217,8 @@ impl Store {
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        migrations::migrate_up_to(&mut conn, version)?;
-        Ok(Self { conn })
+        migrations::legacy::migrate_up_to(&mut conn, version)?;
+        Ok(Self::inactive(conn))
     }
 
     /// A connection that can only read, for the sync engine and search. The database must
@@ -182,7 +238,7 @@ impl Store {
                 expected: migrations::LATEST_VERSION,
             });
         }
-        Ok(Self { conn })
+        Ok(Self::inactive(conn))
     }
 
     fn init(mut conn: Connection) -> Result<Self, StoreError> {
@@ -191,11 +247,119 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         migrations::migrate(&mut conn)?;
-        Ok(Self { conn })
+        if splits::view::count_projection::installed(&conn) {
+            splits::view::count_projection::restore_on_open(&mut conn)?;
+        }
+        let observed = splits::mail_tracking_observed(&conn)?;
+        let store = Self::inactive(conn);
+        store.unobserved_mail.0.set(observed);
+        Ok(store)
+    }
+
+    fn inactive(conn: Connection) -> Self {
+        Self {
+            conn,
+            unobserved_mail: UnobservedMail::default(),
+            splits_active: false,
+            split_semantic_accounts: Default::default(),
+            count_projection_enabled: false,
+            count_projection_watch: false,
+        }
+    }
+
+    #[cfg(test)]
+    fn attached(conn: Connection) -> Self {
+        let mut store = Self::inactive(conn);
+        if migrations::splits_installed(&store.conn).unwrap() {
+            store.splits_active = store
+                .conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM split_runtime WHERE enabled = 1)",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if store.splits_active {
+                store.split_semantic_accounts = store
+                    .conn
+                    .prepare("SELECT account_id FROM split_accounts")
+                    .unwrap()
+                    .query_map([], |row| row.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                store.count_projection_watch =
+                    splits::view::count_projection::installed(&store.conn);
+                store.count_projection_enabled = store.count_projection_watch
+                    && !splits::view::count_projection::dormant(&store.conn);
+            }
+        }
+        store
     }
 
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    fn set_split_accounts(&mut self, accounts: Option<&[i64]>) {
+        self.splits_active = accounts.is_some();
+        self.split_semantic_accounts = accounts.unwrap_or_default().iter().copied().collect();
+        self.unobserved_mail.0.set(false);
+        self.count_projection_enabled = false;
+        if !self.splits_active {
+            self.count_projection_watch = false;
+        }
+    }
+
+    /// Apply one split command on the existing writer connection in one transaction.
+    /// Successful budget pauses commit their state; errors roll back the whole command.
+    pub fn split_write(
+        &mut self,
+        write: &splits::SplitWrite,
+        now: i64,
+    ) -> Result<splits::SplitWriteOutcome, splits::SplitStoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        #[cfg(any(test, feature = "test-gates"))]
+        let count_acquired = std::time::Instant::now();
+        let snapshot = match write {
+            splits::SplitWrite::StartReconcile { snapshot }
+            | splits::SplitWrite::BeginReconcile { snapshot }
+            | splits::SplitWrite::Reconcile { snapshot } => Some(snapshot),
+            _ => None,
+        };
+        if !self.splits_active && snapshot.is_some_and(|snapshot| snapshot.enabled) {
+            splits::resume_mail_tracking(&tx)?;
+        }
+        let outcome = splits::apply(&tx, write, now)?;
+        let disabling = matches!(write, splits::SplitWrite::Deactivate)
+            || snapshot.is_some_and(|snapshot| !snapshot.enabled)
+            || matches!(&outcome,splits::SplitWriteOutcome::Finished(Some(state)) if !state.enabled);
+        let suspended = matches!(write, splits::SplitWrite::SuspendProjection);
+        if disabling || suspended {
+            splits::view::count_projection::retire(&tx)?;
+        } else if self.splits_active && self.count_projection_enabled {
+            splits::view::count_projection::foreground(&tx);
+        }
+        tx.commit()?;
+        #[cfg(any(test, feature = "test-gates"))]
+        splits::view::count_projection::timed(
+            match write {
+                splits::SplitWrite::StartReconcile { .. }
+                | splits::SplitWrite::BeginReconcile { .. } => "begin",
+                splits::SplitWrite::ReconcilePage { .. } => "reconcile_page",
+                splits::SplitWrite::FinishReconcile { .. } => "finish",
+                _ => "split",
+            },
+            count_acquired,
+        );
+        if disabling || suspended {
+            self.set_split_accounts(None);
+        } else if let Some(snapshot) = snapshot {
+            self.set_split_accounts(Some(&snapshot.consented_accounts));
+        }
+        Ok(outcome)
     }
 
     /// Hand the connection back; used by tests and by the Phase 2 writer actor.
