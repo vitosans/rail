@@ -5,10 +5,6 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
-#[cfg(unix)]
-use std::sync::Mutex;
-#[cfg(unix)]
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crossterm::event::{Event as TermEvent, EventStream, KeyEventKind};
@@ -21,7 +17,9 @@ use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
 use super::app::{App, Effect, Job, Msg, Osc52, TaggedResult, TaskResult, TaskSink, update, view};
-use super::handover::{Hand, Hands, Input, Suspend};
+#[cfg(test)]
+use super::handover::Handover;
+use super::handover::{Hand, Hands, Input, Suspend, interrupts};
 use super::keys::Keymap;
 use super::screen::Screen;
 use super::terminal;
@@ -33,15 +31,24 @@ pub const TICK: Duration = Duration::from_millis(250);
 /// The message a panicking job reports when its payload is not a string.
 const PANIC_FALLBACK: &str = "task panicked";
 
-/// Run `screen` full-screen with `keymap` until it quits, restore the terminal, and hand the
-/// screen back. SIGHUP and SIGTERM stay graceful (they quit the loop, nothing else) until the
-/// caller has dropped whatever cleans up after the screen and calls `finish_run`;
-/// a failed run resumes them itself, after the screen is dropped.
-pub async fn run_app<S: Screen>(screen: S, keymap: Arc<Keymap>, theme: Theme) -> io::Result<S> {
-    let mut tui = terminal::enter()?;
-    let mut app = App::new(screen, Box::new(Osc52))
+/// Retain this run's signal ownership until its caller's screen cleanup finishes.
+#[must_use = "finish this run only after its screen cleanup"]
+pub struct Completion(interrupts::Run);
+
+/// Run full-screen, restore the terminal, and return the screen with its cleanup token.
+/// SIGHUP, SIGINT and SIGTERM stay graceful until this run's token is consumed.
+pub async fn run_app<S: Screen>(
+    screen: S,
+    keymap: Arc<Keymap>,
+    theme: Theme,
+) -> io::Result<(S, Completion)> {
+    let completion = Completion(interrupts::Run::begin()?);
+    // Own the screen before terminal entry; move it after the terminal guard for cancellation.
+    let pending_app = App::new(screen, Box::new(Osc52))
         .with_keymap(keymap)
         .with_theme(theme);
+    let mut tui = terminal::enter()?;
+    let mut app = pending_app;
     let result = run_loop(
         &mut tui.terminal,
         &mut app,
@@ -51,10 +58,9 @@ pub async fn run_app<S: Screen>(screen: S, keymap: Arc<Keymap>, theme: Theme) ->
     .await;
     drop(tui);
     match result {
-        Ok(()) => Ok(app.screen),
+        Ok(()) => Ok((app.screen, completion)),
         Err(e) => {
             drop(app);
-            resume_default_signals();
             Err(e)
         }
     }
@@ -76,8 +82,11 @@ where
     F: FnMut() -> E,
     X: Suspend,
 {
-    let result = drive_loop(terminal, app, make, suspend).await;
-    result.and(suspend.draw_classic(&[]))
+    let ownership = interrupts::Run::begin()?;
+    let result = drive_loop(terminal, app, make, suspend, &ownership).await;
+    let cleared = suspend.draw_classic(&[]);
+    let restored = suspend.set_bracketed_paste(false);
+    result.and(cleared).and(restored)
 }
 
 async fn drive_loop<E: Stream<Item = io::Result<TermEvent>> + Unpin>(
@@ -85,6 +94,7 @@ async fn drive_loop<E: Stream<Item = io::Result<TermEvent>> + Unpin>(
     app: &mut App<impl Screen>,
     make: impl FnMut() -> E,
     suspend: &mut impl Suspend,
+    ownership: &interrupts::Run,
 ) -> io::Result<()> {
     let mut input = Input::new(make);
     let (sink, mut results) = mpsc::unbounded_channel();
@@ -99,6 +109,10 @@ async fn drive_loop<E: Stream<Item = io::Result<TermEvent>> + Unpin>(
     start_screen(app, &mut tasks, &mut hands);
     redraw(terminal, app, hands.suspend)?;
     while !app.quit {
+        if ownership.should_quit() {
+            app.quit = true;
+            break;
+        }
         let msg = tokio::select! {
             event = hands.input.next() => match event {
                 Some(Ok(event)) => match to_msg(event) {
@@ -113,10 +127,7 @@ async fn drive_loop<E: Stream<Item = io::Result<TermEvent>> + Unpin>(
                 None => continue,
             },
             _ = tick.tick() => Msg::Tick,
-            () = signals.recv() => {
-                app.quit = true;
-                continue;
-            }
+            () = signals.recv() => continue,
         };
         dispatch(msg, app, &mut tasks, &mut hands);
         redraw(terminal, app, hands.suspend)?;
@@ -134,86 +145,46 @@ fn start_screen(app: &mut App<impl Screen>, tasks: &mut Tasks, hand: &mut impl H
     }
 }
 
-/// SIGHUP (the terminal window closed) and SIGTERM. Either ends the loop as `q` does, so the
-/// screen is dropped (and the files `o` wrote removed) and the terminal restored. Tokio never
-/// removes its handlers, so the signals' default action is re-armed by
-/// `finish_run`, called once the terminal is restored and the screen is dropped;
-/// from then on (the wizard's settle, the final report) they end the process as they would
-/// any program. Until then a signal is recorded and the cleanup finishes.
+/// Signal notifications wake the loop. Counted run owners, independent of these listeners,
+/// keep default actions disabled through terminal and screen cleanup.
 #[cfg(unix)]
 struct QuitSignals {
     hangup: tokio::signal::unix::Signal,
+    interrupt: tokio::signal::unix::Signal,
     terminate: tokio::signal::unix::Signal,
 }
 
 #[cfg(unix)]
 impl QuitSignals {
     fn new() -> io::Result<Self> {
-        Self::listening(default_action_flag()?.as_ref())
-    }
-
-    /// Listen, and hold `default_action` false so the signals are not deadly meanwhile.
-    fn listening(default_action: &AtomicBool) -> io::Result<Self> {
         use tokio::signal::unix::{SignalKind, signal};
-        default_action.store(false, Ordering::SeqCst);
         Ok(Self {
             hangup: signal(SignalKind::hangup())?,
+            interrupt: signal(SignalKind::interrupt())?,
             terminate: signal(SignalKind::terminate())?,
         })
     }
 
     async fn recv(&mut self) {
         tokio::select! {
-            _ = self.hangup.recv() => {}
-            _ = self.terminate.recv() => {}
+            _ = self.hangup.recv() => {},
+            _ = self.terminate.recv() => {},
+            _ = self.interrupt.recv() => {},
         }
     }
 }
 
-/// The end of a run, once the terminal is restored and the screen dropped: SIGHUP and SIGTERM
-/// take their default action again. In debug builds a test hook then waits, so a binary test
+/// Release this run after its terminal and screen cleanup. Defaults resume only once every
+/// run has released its ownership. In debug builds a test hook then waits, so a binary test
 /// can signal Rail while it is past its run loop (as during the wizard's settle).
-pub async fn finish_run() {
-    resume_default_signals();
+pub async fn finish_run(completion: Completion) {
+    drop(completion.0);
     if let Some(linger) = crate::test_hooks::linger_after_loop() {
+        #[cfg(debug_assertions)]
+        eprintln!("RAIL_TEST_AFTER_FINISH_RUN");
         tokio::time::sleep(linger).await;
     }
 }
-
-/// Let SIGHUP and SIGTERM take their default action (terminate) again. Call it after the run
-/// loop's terminal is restored and its screen dropped; nothing is listening any more.
-#[cfg(unix)]
-pub fn resume_default_signals() {
-    match default_action_flag() {
-        Ok(flag) => flag.store(true, Ordering::SeqCst),
-        Err(e) => tracing::warn!(error = %e, "could not restore the signals' default action"),
-    }
-}
-
-/// The process-wide flag that, while true, makes SIGHUP and SIGTERM take their default action
-/// (terminate). Registered once; a run loop holds it false while it listens. One loop runs at
-/// a time in the binary; parallel unit-test loops only flip it in a process nobody signals.
-#[cfg(unix)]
-fn default_action_flag() -> io::Result<Arc<AtomicBool>> {
-    use signal_hook::consts::{SIGHUP, SIGTERM};
-    static FLAG: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
-    let mut slot = FLAG
-        .lock()
-        .map_err(|_| io::Error::other("the signal flag lock is poisoned"))?;
-    if let Some(flag) = slot.as_ref() {
-        return Ok(flag.clone());
-    }
-    let flag = Arc::new(AtomicBool::new(false));
-    for signal in [SIGHUP, SIGTERM] {
-        signal_hook::flag::register_conditional_default(signal, flag.clone())?;
-    }
-    *slot = Some(flag.clone());
-    Ok(flag)
-}
-
-/// No such signals here: nothing to resume.
-#[cfg(not(unix))]
-pub fn resume_default_signals() {}
 
 /// No such signals here: never fires.
 #[cfg(not(unix))]
@@ -226,13 +197,14 @@ impl QuitSignals {
     }
 
     async fn recv(&mut self) {
-        std::future::pending::<()>().await;
+        std::future::pending::<()>().await
     }
 }
 
 fn to_msg(event: TermEvent) -> Option<Msg> {
     match event {
         TermEvent::Key(key) if key.kind != KeyEventKind::Release => Some(Msg::Key(key)),
+        TermEvent::Paste(text) => Some(Msg::Paste(text.into())),
         TermEvent::Resize(width, height) => Some(Msg::Resize(width, height)),
         _ => None,
     }
@@ -295,6 +267,7 @@ pub(super) fn redraw<B: Backend, S: Screen>(
             .resize(Rect::from(size))
             .map_err(|e| io::Error::other(e.to_string()))?;
     }
+    suspend.set_bracketed_paste(app.screen.bracketed_paste())?;
     draw(terminal, app)?;
     if resized {
         suspend.invalidate_classic();
@@ -395,6 +368,10 @@ async fn supervise(mut work: AbortOnDrop, sink: TaskSink) {
 }
 
 #[cfg(test)]
+#[path = "paste_tests.rs"]
+mod paste_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
@@ -408,6 +385,17 @@ mod tests {
     use crate::tui::app::TaskResult;
     use crate::tui::test_util::{Hello, RecordingClipboard, ctrl, key, once};
     use ratatui::style::Color;
+
+    #[test]
+    fn paste_event_is_delivered_with_opaque_diagnostics() {
+        let marker = "synthetic-private-paste";
+        let msg =
+            to_msg(TermEvent::Paste(marker.into())).expect("terminal paste reaches the screen");
+        assert!(
+            !format!("{msg:?}").contains(marker),
+            "paste diagnostics are content-free"
+        );
+    }
 
     #[test]
     fn a_theme_effect_replaces_the_apps_theme() {
@@ -442,17 +430,20 @@ mod tests {
         assert_eq!(app.keymap, keymap);
     }
 
-    /// Dropping the listeners (when `run_loop` returns) must not make the signals deadly: the
-    /// terminal is not restored yet and the screen not dropped. Only
-    /// `resume_default_signals` does that, after both.
+    /// Listener destruction cannot release the separate terminal/screen cleanup owner.
     #[cfg(unix)]
     #[tokio::test]
     async fn dropping_the_listeners_leaves_the_default_action_off() {
-        let flag = AtomicBool::new(true);
-        let signals = QuitSignals::listening(&flag).unwrap();
+        let (ownership, flag) = interrupts::Run::isolated();
+        let signals = QuitSignals::new().unwrap();
         assert!(!flag.load(Ordering::SeqCst), "listening arms the default");
         drop(signals);
         assert!(!flag.load(Ordering::SeqCst), "the drop armed the default");
+        drop(ownership);
+        assert!(
+            flag.load(Ordering::SeqCst),
+            "final owner restores the default"
+        );
     }
 
     fn keys(keys: Vec<KeyEvent>) -> impl Stream<Item = io::Result<TermEvent>> + Unpin {

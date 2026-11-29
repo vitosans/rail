@@ -83,8 +83,10 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   Failed bulk requests restore their marks for retry until you edit or resubmit the selection.
   Leaving the reader dismisses its label, move or snooze picker and keeps the list marks.
 - **Writing in your own editor**, with a ten second undo send and drafts that sync to the
-  account's Drafts.
+  account's Drafts. On Unix, SIGINT, SIGTERM and SIGHUP close the mail or setup screen
+  cleanly. Rail restores the terminal for your editor, which handles Ctrl-C while it is open.
 - **Gmail and Microsoft 365**, including organisation presets and Microsoft admin consent.
+  In setup fields, bracketed paste inserts text at the cursor and ignores control characters.
 - **Tokens kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI
   agent.
