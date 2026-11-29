@@ -1,5 +1,9 @@
-//! The store, read for the mail screen on blocking tasks through one read-only connection,
-//! opened when first needed and opened again after any error.
+//! Read-only connections for the mail screen. A conversation can open while the list or
+//! sidebar is busy. Each connection opens on first use and reopens after a read error.
+
+#[cfg(test)]
+mod read_priority_tests;
+mod refresh;
 
 use std::path::PathBuf;
 #[cfg(test)]
@@ -18,7 +22,7 @@ use rail_core::store::{Store, StoreError};
 /// How many address matches the recipient prompt shows at most.
 const SUGGESTION_LIMIT: usize = 8;
 
-use super::{MailEvent, job, refresh_job, send};
+use super::{MailEvent, job, send};
 use crate::tui::app::Effect;
 
 /// Why a read gave no answer.
@@ -169,6 +173,7 @@ pub enum ReplyTarget {
 pub struct StoreReader {
     db: PathBuf,
     conn: Arc<Mutex<Option<Store>>>,
+    detail_conn: Arc<Mutex<Option<Store>>>,
     /// The newest list read's sequence number: an older one skips its query.
     latest_list: Arc<AtomicU64>,
     /// The newest select-all read's sequence number: an older one skips its query. Its own
@@ -184,6 +189,7 @@ impl StoreReader {
         Self {
             db,
             conn: Arc::default(),
+            detail_conn: Arc::default(),
             latest_list: Arc::default(),
             latest_match: Arc::default(),
             #[cfg(test)]
@@ -202,18 +208,26 @@ impl StoreReader {
         &self,
         read: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, ReadError> {
-        self.read_unless_stale(None, read).await
+        self.read_on(&self.conn, None, read).await
+    }
+
+    pub(super) async fn read_detail<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, ReadError> {
+        self.read_on(&self.detail_conn, None, read).await
     }
 
     /// `read`, unless `gate` is given and a newer read of the same kind was asked for by the
     /// time the connection is free: then it answers `Stale` without querying. The repeated
     /// reads (the list, a select-all) each carry their own counter.
-    async fn read_unless_stale<T: Send + 'static>(
+    async fn read_on<T: Send + 'static>(
         &self,
+        slot: &Arc<Mutex<Option<Store>>>,
         gate: Option<(Arc<AtomicU64>, u64)>,
         read: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, ReadError> {
-        let (db, slot) = (self.db.clone(), self.conn.clone());
+        let (db, slot) = (self.db.clone(), Arc::clone(slot));
         #[cfg(test)]
         let queries = self.queries.clone();
         tokio::task::spawn_blocking(move || {
@@ -254,14 +268,14 @@ impl StoreReader {
         let seq = request.seq;
         let gate = Some((self.latest_list.clone(), seq));
         let result = self
-            .read_unless_stale(gate, move |store| list(store, &request))
+            .read_on(&self.conn, gate, move |store| list(store, &request))
             .await;
         MailEvent::Listed { seq, result }
     }
 
     /// The threads `request` matches, at most `limit`, for a select-all; `Stale` when a newer
     /// select-all was asked for meanwhile. Gated because every `* a` runs a `LIMIT limit` scan
-    /// on the one read connection the list, the sidebar and the reader share, and an answer a
+    /// on the connection the list and sidebar share, and an answer a
     /// newer press has superseded is thrown away at the screen anyway.
     pub fn matching_targets(&self, request: ListRequest, limit: usize) -> Effect {
         Self::newest(&self.latest_match, request.seq);
@@ -270,7 +284,9 @@ impl StoreReader {
             let seq = request.seq;
             let gate = Some((reader.latest_match.clone(), seq));
             let result = reader
-                .read_unless_stale(gate, move |store| matching(store, &request, limit))
+                .read_on(&reader.conn, gate, move |store| {
+                    matching(store, &request, limit)
+                })
                 .await;
             send(&sink, MailEvent::Matched { seq, result });
         })
@@ -316,40 +332,10 @@ impl StoreReader {
         })
     }
 
-    /// After a store change: the list read, the sidebar counts and, with `thread` (its
-    /// sequence number and id), the open thread, in one job and in that order; then
-    /// `RefreshEnded { seq: end }`, also when the job panics.
-    pub fn refresh(
-        &self,
-        list: ListRequest,
-        sidebar_seq: u64,
-        thread: Option<(u64, i64)>,
-        end: u64,
-    ) -> Effect {
-        Self::newest(&self.latest_list, list.seq);
-        let reader = self.clone();
-        refresh_job(end, move |sink| async move {
-            let (addresses, names) = (list.addresses.clone(), list.names.clone());
-            let (saved, utc_offset) = (list.saved_all.clone(), list.utc_offset);
-            send(&sink, reader.read_list(list).await);
-            let result = reader
-                .read(move |store| sidebar(store, &addresses, &names, &saved, utc_offset))
-                .await;
-            send(
-                &sink,
-                MailEvent::Sidebar {
-                    seq: sidebar_seq,
-                    result,
-                },
-            );
-            if let Some((seq, thread_id)) = thread {
-                send(&sink, reader.read_thread(seq, thread_id).await);
-            }
-        })
-    }
-
     async fn read_thread(&self, seq: u64, thread_id: i64) -> MailEvent {
-        let result = self.read(move |store| store.thread_detail(thread_id)).await;
+        let result = self
+            .read_detail(move |store| store.thread_detail(thread_id))
+            .await;
         MailEvent::Thread {
             seq,
             thread_id,
@@ -368,7 +354,7 @@ impl StoreReader {
         let reader = self.clone();
         job(move |sink| async move {
             let result = reader
-                .read(move |store| store.message_html(message_id))
+                .read_detail(move |store| store.message_html(message_id))
                 .await;
             send(&sink, MailEvent::Html { message_id, result });
         })
