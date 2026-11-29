@@ -14,10 +14,10 @@ use crate::store::splits::{common::current_input, mail_evidence, personal};
 mod examples;
 mod undo;
 pub use undo::BulkUndoAdmission;
-pub(crate) use undo::expire_bulk_undo;
-pub(in crate::store::splits) use undo::teach_bulk_undo;
 #[cfg(test)]
-pub(crate) use undo::{bulk_undo_deadline, prepare_bulk_undo};
+pub(crate) use undo::prepare_bulk_undo;
+pub(in crate::store::splits) use undo::teach_bulk_undo;
+pub(crate) use undo::{bulk_undo_deadline, expire_bulk_undo};
 
 fn digest(value: &impl Serialize) -> StoreResult<ConfigRevision> {
     Ok(ConfigRevision::from_bytes(&serde_json::to_vec(value)?))

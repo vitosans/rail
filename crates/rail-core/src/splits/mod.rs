@@ -8,6 +8,7 @@ mod model;
 mod normalize;
 pub mod personalization;
 mod resolve;
+pub mod service;
 pub mod setup;
 
 pub use input::{canonical_input, definition_hash, question_hash};
@@ -28,5 +29,9 @@ mod model_tests;
 mod normalize_tests;
 #[cfg(test)]
 mod resolve_tests;
+#[cfg(test)]
+mod service_test_support;
+#[cfg(test)]
+mod service_tests;
 #[cfg(test)]
 mod setup_tests;

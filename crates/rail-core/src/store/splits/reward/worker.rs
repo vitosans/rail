@@ -1,21 +1,17 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-#[cfg(test)]
-use super::{BanditModel, Events, Policy, SplitStoreError, events, extract_with_evidence};
-use super::{MailEvidence, RuleDecision, StoreResult, ThreadRef, legacy, mail_evidence, personal};
-#[cfg(test)]
+use super::{
+    BanditModel, Events, MailEvidence, Policy, RuleDecision, SplitStoreError, StoreResult,
+    ThreadRef, events, extract_with_evidence, legacy, mail_evidence, personal,
+};
 use crate::ops::daemon::SplitTrainingStatus;
-#[cfg(test)]
 use crate::splits::PreparedInput;
-#[cfg(test)]
-use crate::store::splits::common::snapshot_read;
 use crate::store::splits::{
-    common::{bump_view, consented, current_input},
+    common::{bump_view, consented, current_input, snapshot_read},
     thread_ref, view,
 };
 
 /// No database connection or writer permit escapes the read snapshot.
-#[cfg(test)]
 pub(crate) struct Batch {
     account: i64,
     split: String,
@@ -32,12 +28,12 @@ pub struct Trained {
     weights: Option<Vec<u8>>,
 }
 
-#[cfg(test)]
 impl Batch {
     pub(crate) fn needs_fit(&self) -> bool {
         self.events.supported && !self.events.feedback.is_empty()
     }
 
+    #[cfg(test)]
     pub(crate) fn train(self) -> Trained {
         self.train_with_status().0
     }
@@ -68,7 +64,6 @@ impl Batch {
     }
 }
 
-#[cfg(test)]
 pub(crate) fn candidate(conn: &Connection) -> StoreResult<Option<Batch>> {
     if legacy(conn)? {
         return Ok(None);
@@ -208,7 +203,6 @@ pub(crate) struct Scores {
     votes: Vec<Vote>,
 }
 
-#[cfg(test)]
 pub(crate) fn rescore(conn: &Connection, input: &PreparedInput) -> StoreResult<Option<Scores>> {
     if legacy(conn)? {
         return Ok(None);
@@ -316,7 +310,6 @@ pub struct Point {
     scores: Option<Scores>,
 }
 
-#[cfg(test)]
 pub(crate) fn pending_point(conn: &Connection) -> StoreResult<Option<Point>> {
     if legacy(conn)? {
         return Ok(None);

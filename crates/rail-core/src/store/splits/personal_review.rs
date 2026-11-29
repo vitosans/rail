@@ -1,21 +1,15 @@
 //! Revisit existing Inbox mail locally after an explicit lesson. A durable cursor
 //! walks folder membership, so archive size does not determine the work per turn.
 
-#[cfg(test)]
 use std::collections::BTreeSet;
 
-#[cfg(test)]
-use rusqlite::{Connection, OptionalExtension};
-use rusqlite::{Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-#[cfg(test)]
-use super::common::snapshot_read;
-use super::common::{atomic, bump_view, consented, current_input};
+use super::common::{atomic, bump_view, consented, current_input, snapshot_read};
 use super::types::StoreResult;
 use super::{personal, reward, runtime, thread_ref, view};
 use crate::splits::{PreparedInput, RuntimeGeneration};
 
-#[cfg(test)]
 const PAGE: u16 = 4;
 
 #[cfg(test)]
@@ -27,7 +21,6 @@ struct Cursor {
     token: Vec<u8>,
     folder: i64,
     row: i64,
-    #[cfg(test)]
     until: i64,
 }
 
@@ -39,7 +32,6 @@ pub struct PersonalReviewPage {
     inputs: Vec<(PreparedInput, Option<reward::Scores>)>,
 }
 
-#[cfg(test)]
 pub(crate) fn next_page(
     conn: &Connection,
     generation: RuntimeGeneration,
@@ -86,7 +78,6 @@ pub(crate) fn next_page(
     })
 }
 
-#[cfg(test)]
 fn read_folder(conn: &Connection, page: &mut PersonalReviewPage, folder: i64) -> StoreResult<()> {
     let start = if page.cursor.folder == folder {
         page.cursor.row

@@ -19,10 +19,9 @@ use crate::splits::{
 mod worker;
 pub use worker::{Point, Trained};
 pub(crate) use worker::{
-    Scores, apply_point, apply_scores, evidence_available, finish_overflow, publish,
+    Scores, apply_point, apply_scores, candidate, evidence_available, finish_overflow,
+    pending_point, publish, rescore,
 };
-#[cfg(test)]
-pub(crate) use worker::{candidate, pending_point, rescore};
 
 #[derive(Clone)]
 pub(super) struct Captured {
@@ -45,6 +44,18 @@ struct Events {
     feedback: Vec<BanditFeedback>,
     ordinals: Vec<i64>,
     supported: bool,
+}
+
+pub(crate) fn has_work(conn: &Connection) -> StoreResult<bool> {
+    if legacy(conn)? {
+        return Ok(false);
+    }
+    Ok(conn
+        .prepare_cached(
+            "SELECT 1 WHERE EXISTS(SELECT 1 FROM split_reward_models WHERE wanted<>active)
+        OR EXISTS(SELECT 1 FROM split_reward_recheck)",
+        )?
+        .exists([])?)
 }
 
 fn events(

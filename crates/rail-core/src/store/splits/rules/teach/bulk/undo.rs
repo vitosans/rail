@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use super::*;
 
 /// The actor schedules a single wake for the current group and rechecks at startup.
-#[cfg(test)]
 pub(crate) fn bulk_undo_deadline(conn: &Connection) -> StoreResult<Option<i64>> {
     // Migration fixtures can reuse the current service against older SQLite layouts.
     #[cfg(any(test, feature = "test-gates"))]

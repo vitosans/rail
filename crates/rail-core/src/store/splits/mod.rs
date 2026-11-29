@@ -28,12 +28,10 @@ pub use lifecycle::{begin_reconcile, finish_reconcile, reconcile_page};
 pub(crate) use mail_tracking::{
     invalidate_mail_tracking, mail_tracking_observed, resume_mail_tracking,
 };
-pub(crate) use rules::expire_bulk_undo;
 pub use rules::{BulkAdmission, BulkUndoAdmission, teach_bulk_read};
+pub(crate) use rules::{bulk_undo_deadline, expire_bulk_undo};
 #[cfg(test)]
-pub(crate) use rules::{
-    bulk_undo_deadline, prepare_bulk_feedback, prepare_bulk_undo, prepare_feedback,
-};
+pub(crate) use rules::{prepare_bulk_feedback, prepare_bulk_undo, prepare_feedback};
 pub use rules::{
     preview_route, reset_rules, route, rules_list, rules_list_with_versions, teach_read, undo,
 };

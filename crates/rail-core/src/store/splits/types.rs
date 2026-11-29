@@ -246,7 +246,6 @@ pub struct DispatchStatus {
     pub budget_reset_at: i64,
 }
 
-#[cfg(test)]
 impl DispatchStatus {
     pub(crate) fn public_retry_at(&self) -> Option<i64> {
         if self.provider_retry_after.is_none() && self.recovery.as_ref().is_some_and(|r| r.checking)
