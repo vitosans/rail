@@ -168,7 +168,7 @@ pub(crate) fn walk(payload: &Part) -> Walked {
 /// readable) alternative of a `multipart/alternative`; the first readable part of any other
 /// multipart. Attachments and forwarded messages are never the body.
 fn choose(part: &Part, depth: usize) -> Option<(&Part, Kind)> {
-    if depth > MAX_PART_DEPTH || !part.filename.is_empty() {
+    if depth > MAX_PART_DEPTH || !part.filename.is_empty() || !inline_disposition(part) {
         return None;
     }
     let mime = part.mime_type.to_ascii_lowercase();
@@ -186,6 +186,25 @@ fn choose(part: &Part, depth: usize) -> Option<(&Part, Kind)> {
         m if m.starts_with("multipart/") => part.parts.iter().find_map(|p| choose(p, depth + 1)),
         _ => None,
     }
+}
+
+/// RFC 2183 allows an attachment without a filename. A disposition the reader
+/// does not recognize is handled as an attachment, including on a multipart.
+fn inline_disposition(part: &Part) -> bool {
+    part.headers
+        .iter()
+        .filter(|h| h.name.eq_ignore_ascii_case("content-disposition"))
+        .all(|h| {
+            let field = format!("{}\n", h.value);
+            mail_parser::parsers::MessageStream::new(field.as_bytes())
+                .parse_content_type()
+                .as_content_type()
+                .is_some_and(|disposition| {
+                    disposition.is_inline()
+                        && disposition.subtype().is_none()
+                        && !disposition.has_attribute("filename")
+                })
+        })
 }
 
 /// Every part with a file name, outside forwarded messages, at most `MAX_ATTACHMENTS`.

@@ -12,6 +12,8 @@ mod saved_link;
 #[cfg(test)]
 mod saved_tests;
 mod scope_choice;
+pub(crate) mod split_jobs;
+pub(crate) mod splits_link;
 mod store_reader;
 #[cfg(test)]
 mod tests;
@@ -34,15 +36,16 @@ use rail_core::provider::Mailbox;
 use rail_core::store::AddressEntry;
 use rail_core::store::drafts::{Draft, ReplySource};
 use rail_core::store::drafts_folder::DraftsRow;
-use rail_core::store::view::{HtmlBody, LabelChoices, ThreadDetail, ThreadKey};
+use rail_core::store::view::{HtmlBody, LabelChoices, ThreadDetail};
 
 pub use daemon_link::SaveCall;
 pub use daemon_link::{ApplyCall, DaemonLink};
 #[cfg(test)]
 pub use daemon_link::{FakeCall, FakeDaemon};
-pub use scope_choice::ScopeChoice;
 pub use store_reader::ReplyTarget;
-pub use store_reader::{ListOutcome, ListRequest, ReadError, SidebarOutcome, StoreReader};
+pub use store_reader::{
+    ListOutcome, ListRequest, ReadError, ScopeChoice, SidebarOutcome, StoreReader,
+};
 
 use crate::tui::app::{Effect, TaskResult, TaskSink};
 
@@ -50,6 +53,9 @@ use crate::tui::app::{Effect, TaskResult, TaskSink};
 pub const REQUERY_DEBOUNCE: Duration = Duration::from_millis(100);
 /// How long typing in the filter line must pause before the list is filtered.
 pub const FILTER_DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// A bulk read's key, account, flags, and conversation identity from one store snapshot.
+pub type MatchedThread = rail_core::store::view::ThreadTarget;
 
 /// What a debounce timer was for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +76,12 @@ pub enum DaemonEvent {
     Refreshed(Result<(), OpError>),
     /// A snooze put threads back in the inbox (`snooze.woke`).
     Woke(SnoozeWoke),
+    /// Split membership or configuration invalidated the current view.
+    SplitChanged(rail_core::ops::splits::SplitChangedNotice),
+    /// Split service readiness or pending/error counts changed.
+    SplitStatus(rail_core::ops::splits::SplitStatusNotice),
+    /// The local feedback trainer started or finished a fit.
+    SplitTraining(bool),
 }
 
 /// Why an `Enter` on an attachment became a save, carried with the save so its line says so.
@@ -89,6 +101,7 @@ pub enum PictureFailure {
 
 /// One answer to the mail screen.
 pub enum MailEvent {
+    Split(Box<split_jobs::SplitEvent>),
     Listed {
         seq: u64,
         result: Result<ListOutcome, ReadError>,
@@ -249,7 +262,7 @@ pub enum MailEvent {
     /// `Store::matching_targets` answered for the select-all with this `seq`.
     Matched {
         seq: u64,
-        result: Result<Vec<(ThreadKey, i64, bool, bool)>, ReadError>,
+        result: Result<Vec<MatchedThread>, ReadError>,
     },
     /// `Store::newest_sender` answered for the select-by-sender with this `seq`.
     Sender {
@@ -329,6 +342,7 @@ pub enum MailEvent {
 impl fmt::Debug for MailEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Split(_) => f.write_str("Split(..)"),
             Self::Listed { seq, result } => f
                 .debug_struct("Listed")
                 .field("seq", seq)
@@ -440,6 +454,9 @@ impl fmt::Debug for MailEvent {
                     DaemonEvent::Lost(_) => "Lost",
                     DaemonEvent::Refreshed(_) => "Refreshed",
                     DaemonEvent::Woke(_) => "Woke",
+                    DaemonEvent::SplitChanged(_) => "SplitChanged",
+                    DaemonEvent::SplitStatus(_) => "SplitStatus",
+                    DaemonEvent::SplitTraining(_) => "SplitTraining",
                 };
                 write!(f, "Daemon({name})")
             }

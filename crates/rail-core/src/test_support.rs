@@ -245,7 +245,9 @@ case "$1 $2" in
       [ -e "$f" ] || continue
       id=$(basename "$f" .json)
       title=$(sed 's/.*"title":"\([^"]*\)".*/\1/' "$f")
-      printf '%s{"id":"%s","title":"%s"}' "$sep" "$id" "$title"; sep=','
+      tags=$(sed -n 's/.*"tags":\(\[[^]]*\]\).*/\1/p' "$f")
+      [ -n "$tags" ] || tags='[]'
+      printf '%s{"id":"%s","title":"%s","tags":%s}' "$sep" "$id" "$title" "$tags"; sep=','
     done
     printf ']\n' ;;
   "item create")

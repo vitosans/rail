@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use rail_core::ops::{Action as MailAction, MAX_UNDO_ROWS, RowToken};
 use rail_core::provider::Mailbox;
 use rail_core::store::filter::Filter;
-use rail_core::store::view::ThreadKey;
 
 use super::header::thousands;
 use super::selection::Picked;
@@ -195,7 +194,7 @@ impl MailScreen {
         Vec::new()
     }
 
-    /// Submitting from the list ends pending selection reads and range gestures.
+    /// Retire pending selection reads and range gestures when submitting a list action.
     pub(super) fn begin_list_action(&mut self) -> bool {
         if self.focus == Focus::Reader {
             return false;
@@ -279,7 +278,7 @@ impl MailScreen {
     pub(super) fn matched(
         &mut self,
         seq: u64,
-        result: Result<Vec<(ThreadKey, i64, bool, bool)>, ReadError>,
+        result: Result<Vec<crate::tui::data::MatchedThread>, ReadError>,
     ) -> Vec<Effect> {
         if seq != self.bulk.latest_match || !self.still_shown(self.bulk.match_shown.as_ref()) {
             return Vec::new();
@@ -300,13 +299,14 @@ impl MailScreen {
         let over_the_cap = answer.len() > MAX_SELECTION;
         let targets: Vec<(i64, Picked)> = answer
             .into_iter()
-            .map(|(key, account_id, starred, unread)| {
+            .map(|(key, account_id, starred, unread, split_ref)| {
                 (
                     key.thread_id,
                     Picked {
                         account_id,
                         starred,
                         unread,
+                        split_ref,
                     },
                 )
             })

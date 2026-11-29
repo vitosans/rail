@@ -66,6 +66,18 @@ fn ids(store: &Store) -> Vec<String> {
 }
 
 #[test]
+fn ordinary_sync_does_not_read_split_state_before_activation() {
+    let mut store = store();
+    store
+        .conn()
+        .execute_batch("CREATE TEMP VIEW split_runtime AS SELECT * FROM unexpected_split_read")
+        .unwrap();
+    let batch = upserts(vec![envelope("m1", "t1", DAY_MS)]);
+    assert_eq!(store.apply(&batch, NOW).unwrap().upserted, 1);
+    assert_eq!(ids(&store), ["m1"]);
+}
+
+#[test]
 fn upserts_create_threads_messages_folders_and_rollups() {
     let mut store = store();
     let mut second = envelope("m2", "t1", 20 * DAY_MS);

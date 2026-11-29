@@ -66,6 +66,8 @@ pub enum RowKind {
     },
     /// A saved search, at its position in `config.toml`; `label` is its name.
     Saved { index: usize },
+    /// Unsorted (`None`) or an enabled custom split, keyed by stable identity.
+    Split(Option<rail_core::splits::SplitId>),
 }
 
 /// A row's identity across rebuilds: the cursor and the fold state are kept by it. Accounts are
@@ -81,6 +83,7 @@ pub enum RowKey {
     More(String),
     /// A saved search by its name, so the cursor keeps its row across a rebuild.
     Saved(String),
+    Split(Option<rail_core::splits::SplitId>),
     /// A folder by its store id: a renamed label keeps its row.
     Folder {
         account: String,
@@ -151,6 +154,11 @@ impl SidebarRow {
                 index: *index,
                 name: self.label.clone(),
             }),
+            RowKind::Split(None) => Some(ScopeChoice::Unsorted),
+            RowKind::Split(Some(id)) => Some(ScopeChoice::Split {
+                id: *id,
+                name: self.label.clone(),
+            }),
             RowKind::Heading(_) | RowKind::Rule | RowKind::More { .. } => None,
         }
     }
@@ -169,9 +177,11 @@ impl SidebarRow {
             RowKind::Folder { account, .. }
             | RowKind::More { account, .. }
             | RowKind::Parent { account, .. } => Some(*account),
-            RowKind::Heading(_) | RowKind::Rule | RowKind::Unified(_) | RowKind::Saved { .. } => {
-                None
-            }
+            RowKind::Heading(_)
+            | RowKind::Rule
+            | RowKind::Unified(_)
+            | RowKind::Saved { .. }
+            | RowKind::Split(_) => None,
         }
     }
 

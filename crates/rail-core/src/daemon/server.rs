@@ -147,6 +147,7 @@ impl ServerState {
 
     pub(crate) fn info(&self, ctx: &DaemonContext) -> DaemonInfo {
         DaemonInfo {
+            hosted_accounts: ctx.splits.hosted_accounts(),
             pid: std::process::id(),
             version: self.config.version.clone(),
             build: Some(self.config.build),
@@ -155,6 +156,7 @@ impl ServerState {
             started_at: self.started_at,
             clients: self.clients.load(Ordering::SeqCst),
             pending: ctx.pending_count(),
+            last_split_training: ctx.splits.last_training(),
         }
     }
 
@@ -257,6 +259,7 @@ impl Server {
         let mut stop = std::pin::pin!(stop);
         self.ctx.sync.count_accounts(&self.ctx.paths);
         SyncManager::reconcile_in_background(self.ctx.clone());
+        super::splits_runtime::SplitRuntime::tick(&self.ctx);
         // Start-up housekeeping: the files of imported drafts no draft names any more.
         tokio::spawn(super::handlers::draft_files::sweep_at_start(
             self.ctx.clone(),
@@ -287,7 +290,10 @@ impl Server {
                     }
                 },
                 () = self.state.shutdown.notified() => break,
-                _ = config_tick.tick() => SyncManager::tick(&self.ctx),
+                _ = config_tick.tick() => {
+                    SyncManager::tick(&self.ctx);
+                    super::splits_runtime::SplitRuntime::tick(&self.ctx);
+                },
                 _ = idle_tick.tick() => {
                     if self.state.idle_expired(&self.ctx) {
                         tracing::info!("no clients and nothing pending; exiting");
@@ -338,11 +344,13 @@ impl Server {
         drop(self.listener);
         self.ctx.pending.stop_new();
         self.ctx.pending.cancel_waiting();
-        // The sync writer and the saves of logins write different things: they finish side
-        // by side, inside one grace.
+        self.ctx.split_sessions.stop_new();
+        self.ctx.splits.stop_new().await;
+        // Split setup saves finish before the writer, sharing the existing total grace
+        // with login saves and sync shutdown.
         tokio::join!(
-            self.ctx.sync.shutdown(SAVE_GRACE),
-            self.ctx.pending.wait_for_saves(SAVE_GRACE)
+            Self::finish_split_writes(&self.ctx, deadline),
+            self.ctx.pending.wait_for_saves(left(CLOSE_GRACE))
         );
         self.ctx
             .pending
@@ -365,6 +373,23 @@ impl Server {
         tracing::info!("daemon stopped");
         removed
     }
+
+    async fn finish_split_writes(ctx: &Arc<DaemonContext>, deadline: Instant) {
+        let left = || {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .saturating_sub(CLOSE_GRACE)
+        };
+        if tokio::time::timeout(left(), ctx.split_sessions.wait_saves())
+            .await
+            .is_err()
+        {
+            tracing::warn!("split setup writes exceeded the shutdown grace");
+        }
+        let _ = tokio::time::timeout(left(), handlers::splits_setup::cleanup(ctx)).await;
+        ctx.splits.shutdown().await;
+        ctx.sync.shutdown(left()).await;
+    }
 }
 
 fn already_running(socket: &Path) -> OpError {
@@ -381,8 +406,7 @@ fn already_running(socket: &Path) -> OpError {
 const LOCK_RETRIES: u32 = 20;
 const LOCK_RETRY_DELAY: Duration = Duration::from_millis(25);
 
-/// Take `daemon.lock` without blocking the thread. By path: `file.try_lock()` would resolve to
-/// std's `File::try_lock`, newer than our MSRV.
+/// Take `daemon.lock` without blocking the thread.
 async fn take_lifetime_lock(paths: &Paths, socket: &Path) -> Result<File, OpError> {
     let io = |e: std::io::Error| OpError::io(ErrorCode::Daemon, "locking the daemon", &e);
     let file = open_lock_file(&paths.runtime_dir, &paths.daemon_lock_file()).map_err(io)?;

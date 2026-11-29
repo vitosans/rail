@@ -1,0 +1,14 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+3  REVIEW
+  count. Jev fees may apply.
+  TypeSafe's Jev (api.typesafe.ai) will
+  classify mail from the accounts above.
+  You can disable hosted sorting in the
+  command palette at any time.
+  [Back]
+  [Cancel]
+> [Enable split inboxes]
+Esc back | Tab/Enter | PgUp/PgDn

@@ -234,6 +234,12 @@ impl WizardScreen {
         }
     }
 
+    fn text_field(&self) -> Option<Field> {
+        self.focused_field()
+            .filter(|view| view.checkbox.is_none())
+            .map(|view| view.field)
+    }
+
     /// The instructions panel's text width and visible height.
     fn panel_size(&self) -> (u16, u16) {
         match self.panel.get() {
@@ -379,13 +385,13 @@ impl WizardScreen {
             }
             Some(Action::WizardToggle) if checkbox => vec![Input::ToggleAdmin],
             _ if checkbox => Vec::new(),
-            _ => self.edit(field, key),
+            _ => self.edit(field, |input| input.handle_key(key)),
         }
     }
 
-    fn edit(&mut self, field: Field, key: KeyEvent) -> Vec<Input> {
+    fn edit(&mut self, field: Field, change: impl FnOnce(&mut TextInput) -> bool) -> Vec<Input> {
         let input = self.inputs.entry(field).or_default();
-        if input.handle_key(key) {
+        if change(input) {
             vec![Input::Edit(field, input.value().to_string())]
         } else {
             Vec::new()
@@ -413,6 +419,13 @@ impl Screen for WizardScreen {
                 self.tick = self.tick.wrapping_add(1);
                 Vec::new()
             }
+            Msg::Paste(text) => {
+                let Some(field) = self.text_field() else {
+                    return Vec::new();
+                };
+                let inputs = self.edit(field, |input| input.paste(text.as_str()));
+                self.handle_inputs(inputs)
+            }
             Msg::Resize(..) => Vec::new(),
             Msg::Task(TaskResult::Wizard(event)) => self.apply_event(event),
             Msg::Task(TaskResult::Mail(_) | TaskResult::EditorDone(_)) => Vec::new(),
@@ -429,8 +442,11 @@ impl Screen for WizardScreen {
     }
 
     fn captures_text(&self) -> bool {
-        self.focused_field()
-            .is_some_and(|view| view.checkbox.is_none())
+        self.text_field().is_some()
+    }
+
+    fn bracketed_paste(&self) -> bool {
+        self.captures_text()
     }
 
     fn defers_quit(&self) -> bool {

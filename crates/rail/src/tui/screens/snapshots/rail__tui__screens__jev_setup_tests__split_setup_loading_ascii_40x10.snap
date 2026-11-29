@@ -1,0 +1,14 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+JEV SETUP
+  Loading setup...
+  Loading current settings...
+> [Cancel]
+
+
+
+
+
+Esc back | Tab/Enter | PgUp/PgDn

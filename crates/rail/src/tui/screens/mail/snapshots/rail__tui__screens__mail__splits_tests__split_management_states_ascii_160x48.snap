@@ -1,0 +1,197 @@
+---
+source: crates/rail/src/tui/screens/mail/splits_tests.rs
+expression: combined
+---
+manage
+
+
+
+
+
+
+                                  ┌ Manage splits ───────────────────────────────────────────────────────────────────────────┐
+                                  │2 conversations left to sort.                                                             │
+                                  │   Name                     Status    Unsorted  Count                                     │
+                                  │> 請 求 書  é                   Enabled   Remove        1                                    │
+                                  │  Needs reply                Enabled   Remove      ...                                    │
+                                  │  New                                                                                     │
+                                  │  Edit                                                                                    │
+                                  │  Disable                                                                                 │
+                                  │  Move up (unavailable)                                                                   │
+                                  │  Move down                                                                               │
+                                  │  Delete                                                                                  │
+                                  │  Close                                                                                   │
+                                  │Tab: actions   Enter: choose   Esc: close                                                 │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  └──────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+editor
+
+
+
+
+
+
+                                  ┌ Edit split ──────────────────────────────────────────────────────────────────────────────┐
+                                  │Name                                                                                      │
+                                  │> 請 求 書  é                                                                                │
+                                  │What belongs here?                                                                        │
+                                  │  Invoices and receipts                                                                   │
+                                  │Jev reads the current conversation, including sent replies. Cached text may be partial.   │
+                                  │Relative dates are not periodically reevaluated.                                          │
+                                  │  Advanced: collapsed                                                                     │
+                                  │  Save                                                                                    │
+                                  │  Cancel                                                                                  │
+                                  │Tab: fields   Enter: newline in criterion   Save: Enter                                   │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  └──────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+route
+
+
+
+
+
+
+                                  ┌ Move to split ───────────────────────────────────────────────────────────────────────────┐
+                                  │From: 請 求 書  é                                                                            │
+                                  │Find destination                                                                          │
+                                  │>                                                                                         │
+                                  │[ ] Needs reply                                                                           │
+                                  │  Apply to: This conversation                                                             │
+                                  │Other split choices stay as they are.                                                     │
+                                  │  Cancel                                                                                  │
+                                  │  Move (unavailable)                                                                      │
+                                  │Tab: scope/actions   Enter: choose   Esc: back                                            │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  └──────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+rules
+
+
+
+
+
+
+                                  ┌ Why is this here? ───────────────────────────────────────────────────────────────────────┐
+                                  │No split classifications are available.                                                   │
+                                  │> Reset conversation choices                                                              │
+                                  │Reset keeps sender and domain rules.                                                      │
+                                  │  Close                                                                                   │
+                                  │Tab: choices   Enter: clear named scope   Esc: back                                       │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  │                                                                                          │
+                                  └──────────────────────────────────────────────────────────────────────────────────────────┘

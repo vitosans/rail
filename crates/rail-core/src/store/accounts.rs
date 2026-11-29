@@ -35,10 +35,11 @@ impl Store {
 
     /// Insert or update by address. Addresses are stored lowercase.
     pub fn upsert_account(&self, account: &AccountConfig) -> Result<i64, StoreError> {
-        upsert(&self.conn, account)
+        self.write_account_config(|conn| upsert(conn, account))
     }
 
     /// Synchronize one bounded config page through the daemon's existing writer.
+    /// Account names participate in split filters, so changed names withdraw publication.
     pub(crate) fn sync_account_rows(
         &mut self,
         accounts: &[AccountConfig],
@@ -46,11 +47,29 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let before = self.unobserved_mail.before(&tx);
         let mut ids = Vec::with_capacity(accounts.len());
         for account in accounts {
+            let changed = self.splits_active
+                && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM accounts WHERE address=?1
+                 AND (name IS NOT ?2 OR kind IS NOT ?3))",
+                    params![
+                        account.address.to_ascii_lowercase(),
+                        account.name,
+                        account.kind.as_str()
+                    ],
+                    |row| row.get::<_, bool>(0),
+                )?;
             ids.push(upsert(&tx, account)?);
+            if changed {
+                tx.execute("UPDATE split_runtime SET ready=0 WHERE singleton=1", [])?;
+            }
         }
-        tx.commit()?;
+        if self.count_projection_enabled {
+            super::splits::view::count_projection::foreground(&tx);
+        }
+        self.unobserved_mail.commit(tx, before)?;
         Ok(ids)
     }
 
@@ -79,11 +98,23 @@ impl Store {
     /// Make the store reflect every account in config. Rows for accounts no longer in
     /// config are left alone: Rail never deletes mail implicitly.
     pub fn sync_accounts_from_config(&self, config: &Config) -> Result<Vec<i64>, StoreError> {
-        config
-            .accounts
-            .iter()
-            .map(|a| self.upsert_account(a))
-            .collect()
+        self.write_account_config(|conn| config.accounts.iter().map(|a| upsert(conn, a)).collect())
+    }
+
+    /// Login and account setup can use a separate connection while the writer is running.
+    /// Fence a retained index in the same transaction as the whole configuration change.
+    fn write_account_config<T>(
+        &self,
+        write: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let before = tx.total_changes();
+        let value = write(&tx)?;
+        if tx.total_changes() != before {
+            super::splits::invalidate_mail_tracking(&tx)?;
+        }
+        tx.commit()?;
+        Ok(value)
     }
 }
 
@@ -92,7 +123,9 @@ fn upsert(conn: &Connection, account: &AccountConfig) -> Result<i64, StoreError>
     conn.execute(
         "INSERT INTO accounts (name, kind, address, color) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(address) DO UPDATE SET
-               name = excluded.name, kind = excluded.kind, color = excluded.color",
+               name = excluded.name, kind = excluded.kind, color = excluded.color
+             WHERE accounts.name IS NOT excluded.name OR accounts.kind IS NOT excluded.kind
+                OR accounts.color IS NOT excluded.color",
         params![account.name, account.kind.as_str(), address, account.color],
     )?;
     let id = conn.query_row(

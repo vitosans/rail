@@ -30,7 +30,7 @@ use crate::paths::{Paths, canonical_dir, create_private_dir};
 /// finds the archive a first try made; a snooze already held only takes the time again),
 /// `snooze.clear` (a thread back already is left alone), `action.undo`, `action.retry` and
 /// `draft.discard`.
-const RETRY_SAFE: [&str; 24] = [
+const RETRY_SAFE: [&str; 29] = [
     names::STATUS,
     names::ACCOUNTS_LIST,
     names::PRESETS_LIST,
@@ -56,6 +56,11 @@ const RETRY_SAFE: [&str; 24] = [
     // Reads that cache: fetching the same picture again changes nothing.
     names::ATTACHMENT_IMAGE,
     names::IMAGE_REMOTE,
+    names::SPLIT_LIST,
+    names::SPLIT_ROUTE_PREVIEW,
+    names::SPLIT_RULES_LIST,
+    names::SPLIT_TEACH_READ,
+    names::SPLIT_TEACH_BULK_READ,
 ];
 
 /// True when `operation` may be sent again on a fresh connection.
@@ -526,7 +531,6 @@ pub(crate) fn open_lock_file(dir: &Path, path: &Path) -> std::io::Result<File> {
 
 fn lock_file(dir: &Path, path: &Path) -> std::io::Result<File> {
     let file = open_lock_file(dir, path)?;
-    // By path: `file.lock()` would resolve to `std::fs::File::lock`, newer than our MSRV.
     fs4::FileExt::lock(&file)?;
     Ok(file)
 }

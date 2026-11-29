@@ -89,6 +89,31 @@ fn typing_edits_the_draft_and_q_is_text_in_a_field() {
     );
 }
 
+#[test]
+fn bracketed_paste_edits_one_field_at_its_cursor_without_running_commands() {
+    let mut app = App::new(wizard_screen(), Box::new(RecordingClipboard::default()));
+    assert!(!app.screen.bracketed_paste());
+    for code in [
+        KeyCode::Down,
+        KeyCode::Enter,
+        KeyCode::Enter,
+        KeyCode::Enter,
+    ] {
+        update(&mut app, Msg::Key(key(code)));
+    }
+    assert!(app.screen.bracketed_paste());
+    type_text(&mut app.screen, "a@");
+    press(&mut app.screen, KeyCode::Left);
+    update(
+        &mut app,
+        Msg::Paste("éq\r\n\t\u{1b}\u{3}".to_owned().into()),
+    );
+    assert_eq!(app.screen.wizard.draft().address, "aéq@");
+    assert_eq!(app.screen.inputs[&Field::Address].cursor(), 3);
+    assert_eq!(app.screen.wizard.step(), Step::Details);
+    assert!(!app.quit);
+}
+
 /// `general.field_keys` reaches the wizard's fields: `Ctrl-w` removes a word with the
 /// readline keys and nothing with the basic ones.
 #[test]
@@ -157,6 +182,9 @@ fn space_toggles_the_administrator_box() {
         press(&mut screen, KeyCode::Tab);
     }
     assert!(!screen.captures_text(), "the checkbox takes no text");
+    assert!(!screen.bracketed_paste());
+    screen.update(Msg::Paste(" ".to_owned().into()));
+    assert!(!screen.wizard.draft().admin);
     press(&mut screen, KeyCode::Char(' '));
     assert!(screen.wizard.draft().admin);
 }

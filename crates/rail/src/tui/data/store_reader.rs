@@ -1,5 +1,5 @@
-//! Read-only connections for the mail screen. A conversation can open while the list or
-//! sidebar is busy. Each connection opens on first use and reopens after a read error.
+//! Mail-screen reads run on blocking tasks. Message bodies have a dedicated read-only
+//! connection so list and sidebar queries cannot delay opening a cached conversation.
 
 #[cfg(test)]
 mod read_priority_tests;
@@ -14,15 +14,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rail_core::ops::{DraftId, OpError};
 use rail_core::provider::FolderKind;
 use rail_core::store::filter::Filter;
-use rail_core::store::view::{
-    AccountFilter, ListQuery, PageAt, Scope, SidebarCounts, ThreadKey, ThreadPage,
-};
+use rail_core::store::view::{AccountFilter, ListQuery, PageAt, Scope, SidebarCounts, ThreadPage};
 use rail_core::store::{Store, StoreError};
 
 /// How many address matches the recipient prompt shows at most.
 const SUGGESTION_LIMIT: usize = 8;
 
-use super::{MailEvent, ScopeChoice, job, send};
+use super::{MailEvent, MatchedThread, job, send};
 use crate::tui::app::Effect;
 
 /// Why a read gave no answer.
@@ -34,6 +32,8 @@ pub enum ReadError {
     /// A newer list read was asked for before this one reached the store: it never ran.
     Stale,
 }
+
+pub use super::scope_choice::ScopeChoice;
 
 /// One list read: the scope and filter, the configured accounts (addresses and names, in
 /// order) to resolve them against, and where to read.
@@ -179,7 +179,7 @@ impl StoreReader {
 
     /// The threads `request` matches, at most `limit`, for a select-all; `Stale` when a newer
     /// select-all was asked for meanwhile. Gated because every `* a` runs a `LIMIT limit` scan
-    /// on the connection the list and sidebar share, and an answer a
+    /// on the connection shared by the list and sidebar, and an answer a
     /// newer press has superseded is thrown away at the screen anyway.
     pub fn matching_targets(&self, request: ListRequest, limit: usize) -> Effect {
         Self::newest(&self.latest_match, request.seq);
@@ -430,6 +430,11 @@ fn store_scope(scope: &ScopeChoice, account_ids: &[Option<i64>]) -> Option<Scope
     };
     match scope {
         ScopeChoice::Unified => Some(Scope::Unified { accounts: all() }),
+        ScopeChoice::Unsorted => Some(Scope::Unsorted { accounts: all() }),
+        ScopeChoice::Split { id, .. } => Some(Scope::Split {
+            accounts: all(),
+            split_id: *id,
+        }),
         ScopeChoice::Starred => Some(Scope::Starred { accounts: all() }),
         ScopeChoice::Snoozed => Some(Scope::Snoozed { accounts: all() }),
         ScopeChoice::Sent => kind(FolderKind::Sent),
@@ -532,18 +537,19 @@ fn list(store: &Store, request: &ListRequest) -> Result<ListOutcome, StoreError>
     })
 }
 
-/// The threads `request` matches, at most `limit`, newest first: keys and flags only. Built on
+/// The threads `request` matches, at most `limit`: keys, flags and immutable identities. Built on
 /// the same `ListQuery` the list reads, so a select-all takes exactly the rows the list draws.
 fn matching(
     store: &Store,
     request: &ListRequest,
     limit: usize,
-) -> Result<Vec<(ThreadKey, i64, bool, bool)>, StoreError> {
+) -> Result<Vec<MatchedThread>, StoreError> {
+    let _snapshot = store.conn().unchecked_transaction()?;
     let account_ids = store.account_ids(&request.addresses)?;
-    match list_query(request, &account_ids) {
-        Some(query) => store.matching_targets(&query, limit),
-        None => Ok(Vec::new()),
-    }
+    let Some(query) = list_query(request, &account_ids) else {
+        return Ok(Vec::new());
+    };
+    store.matching_targets_with_references(&query, limit)
 }
 
 #[cfg(test)]
