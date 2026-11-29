@@ -15,6 +15,14 @@ use crate::tui::text::{escape, outside};
 use super::{MailScreen, Place, StoreState, error_line};
 
 impl MailScreen {
+    /// Start background encodings for the pictures measured in the last frame.
+    pub(super) fn encode_visible_pictures(&mut self) -> impl Iterator<Item = Effect> {
+        self.reader
+            .iter_mut()
+            .flat_map(|reader| reader.picture_encodings())
+            .map(|work| work.job())
+    }
+
     /// The store changed: re-read the visible window and the sidebar once things settle, and
     /// after the refresh in flight, if any, has answered.
     pub(crate) fn dirty(&mut self) -> Vec<Effect> {
@@ -85,8 +93,15 @@ impl MailScreen {
             MailEvent::Picture {
                 message_id,
                 source,
+                request,
                 image,
-            } => self.picture_read(message_id, source, image),
+            } => self.picture_read(message_id, source, &request, image),
+            MailEvent::PictureEncoded(answer) => {
+                if let Some(reader) = &mut self.reader {
+                    reader.picture_encoded(*answer);
+                }
+                Vec::new()
+            }
             event @ (MailEvent::AttachmentSaved { .. } | MailEvent::AttachmentOpened { .. }) => {
                 self.attachment_event(event)
             }

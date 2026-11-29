@@ -199,7 +199,14 @@ pub(super) struct State<'a> {
     pub pictures: Option<(&'a Pictures, (u16, u16))>,
     /// While the thread's remote pictures are held back: the hint, and the senders whose
     /// messages need none.
-    pub remote_held: Option<(&'a str, &'a HashSet<String>)>,
+    pub remote_held: Option<HeldPictures<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct HeldPictures<'a> {
+    pub hint: &'a str,
+    pub trusted: &'a HashSet<String>,
+    pub released: &'a HashSet<i64>,
 }
 
 fn line(kind: LineKind, text: String, tone: Tone) -> ReaderLine {
@@ -321,8 +328,10 @@ fn body(out: &mut Vec<ReaderLine>, index: usize, m: &MessageView, state: &State<
                         message_id: m.id,
                         remote_hint: state
                             .remote_held
-                            .filter(|(_, trusted)| !trusts(trusted, m))
-                            .map(|(hint, _)| hint),
+                            .filter(|held| {
+                                !held.released.contains(&m.id) && !trusts(held.trusted, m)
+                            })
+                            .map(|held| held.hint),
                     });
                     rich::lines(out, index, body, state.unfolded, width, placing.as_ref());
                     body.cut

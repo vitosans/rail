@@ -168,11 +168,13 @@ fn hint_for(error: &ThemeError) -> &'static str {
 /// picture query through to an outer terminal that is not there (`tmux_has_client`). Each of
 /// those gets half blocks.
 fn picker() -> Option<Picker> {
-    if test_hooks::no_image_query() {
-        return None;
-    }
     let halfblocks = Picker::halfblocks;
+    let in_zellij = std::env::var_os("ZELLIJ").is_some();
+    let in_kitty = std::env::var_os("KITTY_WINDOW_ID").is_some();
     let in_tmux = std::env::var_os("TMUX").is_some();
+    if test_hooks::no_image_query() || (in_zellij && in_kitty && in_tmux) {
+        return Some(halfblocks());
+    }
     if !asks_terminal(std::env::var("TERM").ok().as_deref())
         || !answers_queries()
         || (in_tmux && !tmux_has_client(tmux_clients_attached().as_deref()))
@@ -180,18 +182,38 @@ fn picker() -> Option<Picker> {
         return Some(halfblocks());
     }
     let mut picker = Picker::from_query_stdio().unwrap_or_else(|_| halfblocks());
-    if crate::tui::classic_kitty::in_zellij_kitty() {
-        picker.set_protocol_type(zellij_kitty_protocol(picker.capabilities()));
-    }
+    let protocol = reader_picture_protocol(
+        picker.protocol_type(),
+        in_zellij,
+        in_kitty,
+        picker.capabilities(),
+    );
+    picker.set_protocol_type(protocol);
     Some(picker)
 }
 
-fn zellij_kitty_protocol(capabilities: &[Capability]) -> ProtocolType {
-    // Kitty cannot display Sixel, even when Zellij advertises it.
-    if capabilities.contains(&Capability::Kitty) {
-        ProtocolType::Kitty
+/// Inside Kitty, Zellij must accept classic image placements. Kitty cannot display
+/// Sixel, even if the pane advertises it. Other outer terminals retain their fallback.
+fn reader_picture_protocol(
+    detected: ProtocolType,
+    in_zellij: bool,
+    in_kitty: bool,
+    capabilities: &[Capability],
+) -> ProtocolType {
+    if in_zellij && in_kitty {
+        if capabilities.contains(&Capability::Kitty) {
+            ProtocolType::Kitty
+        } else {
+            ProtocolType::Halfblocks
+        }
+    } else if in_zellij && detected == ProtocolType::Kitty {
+        if capabilities.contains(&Capability::Sixel) {
+            ProtocolType::Sixel
+        } else {
+            ProtocolType::Halfblocks
+        }
     } else {
-        ProtocolType::Halfblocks
+        detected
     }
 }
 
@@ -237,16 +259,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zellij_in_kitty_requires_a_positive_kitty_query_for_pixel_images() {
+    fn reader_pictures_use_a_visible_protocol_in_zellij() {
+        use ProtocolType::{Halfblocks, Iterm2, Kitty, Sixel};
+
+        let both = [Capability::Kitty, Capability::Sixel];
+        assert_eq!(reader_picture_protocol(Kitty, true, true, &both), Kitty);
         assert_eq!(
-            zellij_kitty_protocol(&[Capability::Kitty, Capability::Sixel]),
-            ProtocolType::Kitty
+            reader_picture_protocol(Sixel, true, true, &[Capability::Sixel]),
+            Halfblocks
         );
+        assert_eq!(reader_picture_protocol(Kitty, true, true, &[]), Halfblocks);
+        assert_eq!(reader_picture_protocol(Kitty, true, false, &both), Sixel);
         assert_eq!(
-            zellij_kitty_protocol(&[Capability::Sixel]),
-            ProtocolType::Halfblocks
+            reader_picture_protocol(Kitty, true, false, &[Capability::Kitty]),
+            Halfblocks
         );
-        assert_eq!(zellij_kitty_protocol(&[]), ProtocolType::Halfblocks);
+        assert_eq!(reader_picture_protocol(Kitty, false, true, &both), Kitty);
+        for detected in [Halfblocks, Iterm2, Sixel] {
+            assert_eq!(
+                reader_picture_protocol(detected, true, false, &both),
+                detected
+            );
+        }
     }
 
     /// #155: a tmux session with no client passes the picture query to nobody, so it gets half
