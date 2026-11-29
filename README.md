@@ -189,8 +189,9 @@ rail daemon install        # keep syncing after you log out and back in
 2. **`rail sync`** fills the local store. Newest mail arrives first, but a first sync of a large
    mailbox takes hours; set [`history_days`](docs/configuration.md#sync-settings) to sync only
    recent mail.
-3. **`rail`** opens the mail screen. Press `?` for the keys of the view you are in, or `:` for the
-   command palette. See [Reading mail](docs/reading.md).
+3. **`rail`** opens the mail screen. The first inbox page appears before Rail finishes
+   counting the sidebar. You can open a cached conversation while those counts run.
+   Press `?` for the keys of the current view, or `:` for the command palette. See [Reading mail](docs/reading.md).
 4. **`rail daemon install`** starts the daemon at login. Without it, the daemon starts on demand.
 
 Every command and flag is in [Commands](docs/commands.md).

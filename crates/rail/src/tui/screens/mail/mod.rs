@@ -731,11 +731,7 @@ impl Screen for MailScreen {
             self.status.notify(themes::NEEDS_TRUECOLOR, self.tick);
         }
         self.load_last_snooze();
-        vec![
-            self.ctx.link.watch(),
-            self.read_list(PageAt::First, Place::Top),
-            self.read_sidebar(),
-        ]
+        vec![self.ctx.link.watch(), self.initial_inbox()]
     }
 
     fn update(&mut self, msg: Msg) -> Vec<Effect> {

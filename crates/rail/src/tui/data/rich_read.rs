@@ -15,7 +15,7 @@ impl StoreReader {
         let reader = self.clone();
         job(move |sink| async move {
             let result = reader
-                .read(move |store| store.message_html(message_id))
+                .read_detail(move |store| store.message_html(message_id))
                 .await
                 .map(|html| match html {
                     Some(HtmlBody::Html(html)) => Some(from_html(&html)),
