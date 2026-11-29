@@ -7,6 +7,7 @@ error codes are at the end.
 - [Logins and tokens](#logins-and-tokens)
 - [The daemon](#the-daemon)
 - [Sync](#sync)
+- [Split inboxes](#split-inboxes)
 - [Microsoft 365](#microsoft-365)
 - [A folder cannot be synced](#a-folder-cannot-be-synced)
 - [Drafts and writing](#drafts-and-writing)
@@ -51,6 +52,20 @@ More on the daemon: [The background daemon](configuration.md#the-background-daem
 | A first sync is taking hours | Expected for a large mailbox; set `history_days` to sync only recent mail. `rail doctor` and `rail_sync_status` show progress. |
 
 See [Sync settings](configuration.md#sync-settings).
+
+## Split inboxes
+
+| What you see | What to do |
+| --- | --- |
+| A conversation stays in **Unsorted** | Automatic matches stay in Unsorted by default, including messages already visible in a split. To check a filing, select it and choose **Teach me** in the palette. The ordinary Inbox still shows the conversation. |
+| The next alert did not follow my correction | Open **Teach me** on the original alert and select its split. Press `t` to see whether it has a saved example. Use **Teach Include** or **Teach Exclude** to teach similar conversations. Open **Teach me** on the second alert to see which rule, example or Jev answer decided it. Matching uses the message content as well as the scope of the split. |
+| Jev evaluation pauses because its key is unavailable | Choose **Repair Jev setup** in the palette. Restore access to the selected credential and review the accounts allowed to send mail to Jev. |
+| Rail reaches the daily request limit | **Manage split inboxes** shows the reset time in your local time zone. To resume sooner, raise the limit above today's usage or enter `Unlimited` in **Jev setup settings**. |
+| Jev requested a pause | **Manage split inboxes** shows the provider's retry time when available. This pause also applies when the daily request limit is `Unlimited`. |
+| The sidebar says **Jev unavailable** after a timeout | Open **Manage split inboxes** for the retry time. Rail tests recovery by sending one queued conversation from an approved account to TypeSafe for classification. Rail remembers the wait across restarts. |
+| One conversation needs another evaluation | Select it and choose **Retry split evaluation** when available. The daily limit and account consent still apply. |
+
+For the setup steps and the data a request can include, see [Reading split inboxes](reading.md#split-inboxes) and [Jev privacy](security.md#jev-split-inboxes).
 
 ## Microsoft 365
 

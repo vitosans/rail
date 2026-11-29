@@ -320,6 +320,19 @@ action's own description.
 | `global.palette` | global | `:` `f2` | Open the command palette. | `F2` stays whatever `[keys]` says. |
 | `global.help` | global | `?` | Show the keys for this view. |  |
 | `global.undo` | global | `z` | Undo the last action. |  |
+| `split_toggle` | global | (none) | Enable split inboxes (off by default, email content to TypeSafe). | The palette offers Disable while enabled. |
+| `split_setup` | global | (none) | Jev setup settings. | Available after setup; repair when paused. |
+| `split_manage` | global | (none) | Manage split inboxes. | Available after setup. |
+| `split_cleanup` | global | (none) | Delete saved split data or Jev key. | With hosted sorting off, press `k` to select the key or `d` to select all accounts’ split data. Press `y` to delete the selected items or `Esc` to keep everything. |
+| `split_create` | global | (none) | New split inbox. | With split inboxes enabled, use details from one selected message or start from scratch. |
+| `split_edit` | global | (none) | Edit this split inbox. | Available in an enabled custom split. |
+| `split_next` | global | (none) | Next split inbox. | Cycles through visible split rows. |
+| `split_previous` | global | (none) | Previous split inbox. | Cycles through visible split rows. |
+| `split_move` | global | (none) | Move to split. | List or reader; at most 100 eligible conversations. |
+| `split_remove` | global | (none) | Remove from this split. | List or reader in a custom split. |
+| `split_explain` | global | (none) | Teach me. | Also searchable as **Why is this here?**. Select a split with Up/Down. Press `i` or `e` to file this conversation. Press `t` then `i` or `e` to teach an example for similar mail, or `t` then `f` to forget a saved example. Press `u` for Undo, `r` for routing rules or Esc to return. |
+| `split_reset` | global | (none) | Reset conversation split choices. | Review one conversation's rules before resetting. |
+| `split_retry` | global | (none) | Retry split evaluation. | Queues one conversation when the service permits it. |
 | `list.open` | list | `enter` | Open the thread. |  |
 | `list.filter` | list | `/` | Filter the list as you type. |  |
 | `list.save_search` | list | `S` | Save the filter as a search. |  |
