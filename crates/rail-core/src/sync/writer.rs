@@ -9,6 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::batch::{Batch, BatchOutcome};
 use crate::auth::unix_now;
+use crate::config::AccountConfig;
 use crate::error::ErrorClass;
 use crate::ops::{ErrorCode, OpError};
 use crate::store::Store;
@@ -18,6 +19,10 @@ use crate::store::outbox::{OutboxOutcome, OutboxWrite};
 pub const WRITER_QUEUE: usize = 4;
 
 enum Job {
+    Accounts(
+        Vec<AccountConfig>,
+        oneshot::Sender<Result<Vec<i64>, OpError>>,
+    ),
     Batch(Box<Batch>, oneshot::Sender<Result<BatchOutcome, OpError>>),
     /// A write, stamped with the caller's time when it has one.
     Outbox(
@@ -48,6 +53,21 @@ fn stopped() -> OpError {
 }
 
 impl WriterHandle {
+    /// Synchronize at most one hundred account rows, using the same writer as mail.
+    pub async fn sync_accounts(&self, accounts: Vec<AccountConfig>) -> Result<Vec<i64>, OpError> {
+        if accounts.len() > 100 {
+            return Err(OpError::invalid_input(
+                "account synchronization page is too large",
+            ));
+        }
+        let (reply, answer) = oneshot::channel();
+        self.jobs
+            .send(Job::Accounts(accounts, reply))
+            .await
+            .map_err(|_| stopped())?;
+        answer.await.map_err(|_| stopped())?
+    }
+
     /// True once the writer thread is gone (it panicked, or it ended): every write fails.
     pub fn is_closed(&self) -> bool {
         self.jobs.is_closed()
@@ -102,6 +122,9 @@ impl WriterTask {
 /// Commit one job and answer its sender.
 fn run_job(store: &mut Store, job: Job) {
     match job {
+        Job::Accounts(accounts, reply) => {
+            let _ = reply.send(store.sync_account_rows(&accounts).map_err(OpError::from));
+        }
         Job::Batch(batch, reply) => {
             #[cfg(test)]
             if batch.panic_writer {
