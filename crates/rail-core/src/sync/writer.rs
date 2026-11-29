@@ -41,6 +41,7 @@ enum Job {
         i64,
         oneshot::Sender<Result<SplitWriteOutcome, OpError>>,
     ),
+    RemoveSplitStorage(oneshot::Sender<Result<(), OpError>>),
 }
 
 /// Where batches go. Cheap to clone; the writer ends once every handle is dropped.
@@ -179,6 +180,13 @@ fn run_job(store: &mut Store, job: Job, changed: &watch::Sender<u64>) {
     match job {
         Job::Accounts(accounts, reply) => {
             let _ = reply.send(store.sync_account_rows(&accounts).map_err(OpError::from));
+        }
+        Job::RemoveSplitStorage(reply) => {
+            let result = store.remove_split_storage().map_err(OpError::from);
+            if result.is_ok() {
+                changed.send_modify(|revision| *revision = revision.wrapping_add(1));
+            }
+            let _ = reply.send(result);
         }
         Job::Batch(batch, reply) => {
             #[cfg(test)]
@@ -442,6 +450,33 @@ mod tests {
             ));
             assert!(work.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn split_cleanup_replies_after_the_schema_is_gone_and_the_writer_still_accepts_mail() {
+        use crate::store::migrations::{install_split_schema, splits_installed};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("rail.db");
+        account(&db);
+        {
+            let store = Store::open(&db).unwrap();
+            let tx = store.conn().unchecked_transaction().unwrap();
+            install_split_schema(&tx).unwrap();
+            tx.commit().unwrap();
+        }
+        let (writer, task) = spawn_writer(&db).unwrap();
+        writer.write(page(0, 1)).await.unwrap();
+        let cleanup = writer.clone();
+        tokio::task::spawn_blocking(move || cleanup.remove_split_storage_blocking())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!splits_installed(Store::open_reader(&db).unwrap().conn()).unwrap());
+        writer.write(page(1, 1)).await.unwrap();
+        assert_eq!(count(&db), 2);
+        drop(writer);
+        assert!(task.finish(WAIT).await);
     }
 
     /// Spec §8: readers on their own connections see a batch whole or not at all.

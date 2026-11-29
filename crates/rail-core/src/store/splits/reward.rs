@@ -269,7 +269,6 @@ impl Selected {
         }))
     }
 
-    #[cfg(test)]
     pub(super) fn admit(
         self,
         conn: &Connection,

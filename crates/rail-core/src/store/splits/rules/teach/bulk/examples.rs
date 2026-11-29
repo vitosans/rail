@@ -61,7 +61,6 @@ impl Delta {
         Ok(())
     }
 
-    #[cfg(test)]
     pub(super) fn reconstruct(&self, conn: &Connection) -> StoreResult<Vec<Restored>> {
         if self.inserted.len() > MAX_TEACH_BULK_THREADS
             || self.removed.len() > MAX_TEACH_BULK_THREADS
