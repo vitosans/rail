@@ -52,11 +52,18 @@ const RANK_STOPPED: u8 = 3;
 const RANK_BROKEN: u8 = 4;
 
 #[derive(Debug)]
+enum NoticeKind {
+    Message,
+    Selection,
+    Error,
+}
+
+#[derive(Debug)]
 pub struct StatusBar {
     statuses: Vec<AccountSyncStatus>,
     pub daemon: DaemonState,
-    /// The notice, the tick it expires at, and whether it is an error.
-    notice: Option<(String, usize, bool)>,
+    /// The notice, its expiry tick, and what produced it.
+    notice: Option<(String, usize, NoticeKind)>,
     errors: VecDeque<ErrorEntry>,
     /// Accounts whose login hint was shown this session.
     hinted: HashSet<String>,
@@ -130,12 +137,22 @@ impl StatusBar {
     }
 
     pub fn notify(&mut self, text: impl Into<String>, tick: usize) {
-        self.notice = Some((text.into(), tick + NOTICE_TICKS, false));
+        self.notify_for(text, tick, NOTICE_TICKS);
+    }
+
+    pub(super) fn selection_notice(&mut self, text: impl Into<String>, tick: usize) {
+        self.notice = Some((text.into(), tick + NOTICE_TICKS, NoticeKind::Selection));
+    }
+
+    pub(super) fn dismiss_selection(&mut self) {
+        if matches!(self.notice, Some((_, _, NoticeKind::Selection))) {
+            self.notice = None;
+        }
     }
 
     /// Show `text` (already escaped) and keep it for `:errors`. The caller logs the code.
     pub fn error(&mut self, text: String, now: i64, tick: usize) {
-        self.notice = Some((text.clone(), tick + NOTICE_TICKS, true));
+        self.notice = Some((text.clone(), tick + NOTICE_TICKS, NoticeKind::Error));
         self.errors.push_back(ErrorEntry {
             at: now,
             text,
@@ -148,7 +165,7 @@ impl StatusBar {
 
     /// A notice that stays `ticks` ticks.
     pub fn notify_for(&mut self, text: impl Into<String>, tick: usize, ticks: usize) {
-        self.notice = Some((text.into(), tick + ticks, false));
+        self.notice = Some((text.into(), tick + ticks, NoticeKind::Message));
     }
 
     /// Drop the notice when it reads `text`; any other notice stays.
@@ -210,7 +227,7 @@ impl StatusBar {
     }
 
     pub fn notice_is_error(&self) -> bool {
-        self.notice.as_ref().is_some_and(|(_, _, error)| *error)
+        matches!(self.notice, Some((_, _, NoticeKind::Error)))
     }
 
     pub fn errors(&self) -> impl DoubleEndedIterator<Item = &ErrorEntry> {
@@ -412,6 +429,23 @@ mod tests {
         let mut bar = StatusBar::default();
         bar.connected(statuses);
         bar
+    }
+
+    #[test]
+    fn dismissing_a_selection_notice_preserves_the_current_message_or_error() {
+        let mut bar = StatusBar::default();
+        bar.selection_notice("3 selected", 0);
+        bar.dismiss_selection();
+        assert_eq!(bar.notice(), None);
+
+        bar.notify("archived 3", 1);
+        bar.dismiss_selection();
+        assert_eq!(bar.notice(), Some("archived 3"));
+
+        bar.error("action failed".into(), NOW, 2);
+        bar.dismiss_selection();
+        assert_eq!(bar.notice(), Some("action failed"));
+        assert!(bar.notice_is_error());
     }
 
     fn summary_of(bar: &StatusBar) -> Summary {

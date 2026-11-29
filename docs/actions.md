@@ -92,7 +92,8 @@ On Microsoft 365, see [Microsoft 365](#microsoft-365).
 `Space` selects the thread under the cursor (a `▸` replaces its dot, `>` with `icons = "ascii"`)
 and moves down. The header counts the selection (`3 selected`).
 
-- With a selection, an action applies to every selected thread, then the selection clears.
+- Submitting a bulk action clears the marks on the threads it acts on. Canceling a picker keeps
+  the marks.
 - `Esc` clears it.
 - The selection stays while you change the filter or the mailbox.
 - In the reader, the keys act on the open thread, not on the selection, which stays as it was
@@ -159,8 +160,9 @@ A bulk action goes out as one request per 200 threads per account.
 
 - One `z` takes the whole set back, reporting `undone` once.
 - An undo that could take only part of it back says `undone in part: some were already sent`.
-- When one of the requests fails, its threads come back to the selection and its error stays on
-  the status bar while the others answer.
+- When one of the requests fails, Rail restores its marks for retry if you have kept the same
+  selection. Editing, clearing or resubmitting the marks takes precedence over a late failure.
+  The error stays on the status bar while the other requests answer.
 
 ## Undo
 
@@ -177,8 +179,8 @@ After an action the status bar says what happened, in place of the key hints, fo
 - Only the most recent action can be undone.
 - Marking a thread read by opening it has no undo.
 - `z` works anywhere in the mail screen.
-- An earlier action whose answer comes after a newer one still shows its error if it failed (its
-  selected threads come back to the selection), and is still undone if `z` was pressed for it.
+- An earlier action whose answer comes after a newer one still shows its error if it failed,
+  and is still undone if `z` was pressed for it.
   That undo says only `too late to undo` when it came too late.
 
 ## How actions reach the server
@@ -327,8 +329,8 @@ A selection is snoozed as one.
   (`Snoozed 118 until Mon 08:00 · z undoes · 2 not in the inbox`).
 - Only a snooze with none to take is refused (`Only a thread in the inbox can be snoozed.`).
 - `Return to inbox now` counts what came back as its requests answer
-  (`returned 250 to the inbox`), and a request that fails says why and gives its threads back to
-  the selection.
+  (`returned 250 to the inbox`). A failed request says why and restores its marks unless you
+  have since changed the selection.
 
 ### Coming back
 

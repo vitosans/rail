@@ -77,6 +77,8 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   inside Kitty when the pane supports Kitty graphics.
 - **Fast to drive.** Filter as you type, saved searches, a command palette, selections and bulk
   actions with undo, snooze, and keys you can change (with `vim`, `mutt`, `emacs`, `gmail` and `outlook` presets).
+  Failed bulk requests restore their marks for retry until you edit or resubmit the selection.
+  Leaving the reader dismisses its label, move or snooze picker and keeps the list marks.
 - **Writing in your own editor**, with a ten second undo send and drafts that sync to the
   account's Drafts.
 - **Gmail and Microsoft 365**, including organisation presets and Microsoft admin consent.

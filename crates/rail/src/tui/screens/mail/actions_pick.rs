@@ -25,6 +25,15 @@ pub(crate) struct Picking {
 }
 
 impl MailScreen {
+    /// A label, move or snooze choice belongs to the view that requested it.
+    pub(super) fn retire_action_picker(&mut self) {
+        if let Some(request) = self.actions.picking.take()
+            && matches!(&self.modal, Some(Modal::Picker(picker)) if picker.kind() == request.mode)
+        {
+            self.modal = None;
+        }
+    }
+
     pub(super) fn open_picker(
         &mut self,
         mode: PickerKind,
