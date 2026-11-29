@@ -57,8 +57,7 @@ fn sync_settings_apply_overrides_and_the_clamp() {
         let settings = SyncSettings::for_account(&config.general, &config.accounts[0]);
         assert_eq!(
             (settings.history_days, settings.body_cache_days),
-            (history, body),
-            "{general:?} / {account:?}"
+            (history, body)
         );
         assert_eq!(settings.poll_interval, Duration::from_secs(60));
     }
@@ -100,7 +99,7 @@ fn a_window_before_1970_is_the_whole_mailbox() {
 fn account_overrides_debug_print() {
     let config = with_account("", "history_days = 3");
     let debug = format!("{:?}", config.accounts[0]);
-    assert!(debug.contains("history_days: Some(3)"), "{debug}");
+    assert!(debug.contains("history_days: Some(3)"));
 }
 
 /// Parked item 3: bidi overrides and zero-width characters are Unicode format (Cf)
@@ -127,9 +126,12 @@ fn account_debug_hides_the_client_secret() {
         ..crate::test_support::sample_account()
     };
     let debug = format!("{account:?}");
-    assert!(!debug.contains("GOCSPX-very-secret"), "{debug}");
-    assert!(debug.contains("<redacted>"), "{debug}");
-    assert!(debug.contains("me@example.com"), "{debug}");
+    assert!(
+        !debug.contains("GOCSPX-very-secret"),
+        "client secret appeared in Debug output"
+    );
+    assert!(debug.contains("<redacted>"));
+    assert!(debug.contains("me@example.com"));
 }
 
 #[test]

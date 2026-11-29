@@ -32,7 +32,7 @@ fn append_preserves_comments_and_adds_a_table() {
     assert_eq!(config.accounts[1].kind, AccountKind::M365);
     assert_eq!(config.accounts[1].tenant.as_deref(), Some("common"));
     assert_eq!(config.accounts[1].color.as_deref(), Some("magenta"));
-    assert_eq!(config.accounts[1].client_secret, None);
+    assert!(config.accounts[1].client_secret.is_none());
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn set_secrets_keeps_comments_and_writes_the_onepassword_table() {
         Some(&op),
     )
     .unwrap();
-    assert!(out.contains("# the good one"), "{out}");
+    assert!(out.contains("# the good one"));
     let config = parse(&out, Path::new("c.toml")).unwrap();
     assert_eq!(config.general.secrets, SecretsBackend::OnePassword);
     assert_eq!(config.general.editor.as_deref(), Some("nvim"));
@@ -94,7 +94,10 @@ fn set_secrets_updates_a_commented_onepassword_table_in_place() {
     )
     .unwrap();
     for kept in ["# which vault", "# trailing", "# keep me", "/usr/bin/op"] {
-        assert!(out.contains(kept), "{kept} lost:\n{out}");
+        assert!(
+            out.contains(kept),
+            "missing expected fixture fragment {kept:?}"
+        );
     }
     let config = parse(&out, Path::new("c.toml")).unwrap();
     assert_eq!(config.onepassword, Some(op));
@@ -103,23 +106,23 @@ fn set_secrets_updates_a_commented_onepassword_table_in_place() {
 #[test]
 fn set_secrets_creates_the_general_table_and_refuses_1password_without_a_vault() {
     let out = set_secrets("", Path::new("c.toml"), SecretsBackend::File, None).unwrap();
-    assert!(out.contains("secrets = \"file\""), "{out}");
+    assert!(out.contains("secrets = \"file\""));
     let err = set_secrets("", Path::new("c.toml"), SecretsBackend::OnePassword, None);
-    assert!(matches!(err, Err(ConfigError::Invalid { .. })), "{err:?}");
+    assert!(matches!(err, Err(ConfigError::Invalid { .. })));
 }
 
 #[test]
 fn append_writes_sync_overrides_only_when_set() {
     let plain = append_account("", Path::new("c.toml"), &account("a", "a@x.com")).unwrap();
-    assert!(!plain.contains("history_days"), "{plain}");
+    assert!(!plain.contains("history_days"));
     let tuned = AccountConfig {
         history_days: Some(2),
         body_cache_days: Some(1),
         ..account("b", "b@x.com")
     };
     let out = append_account("", Path::new("c.toml"), &tuned).unwrap();
-    assert!(out.contains("history_days = 2"), "{out}");
-    assert!(out.contains("body_cache_days = 1"), "{out}");
+    assert!(out.contains("history_days = 2"));
+    assert!(out.contains("body_cache_days = 1"));
     let config = parse(&out, Path::new("c.toml")).unwrap();
     assert_eq!(config.accounts[0].history_days, Some(2));
 }
@@ -127,7 +130,7 @@ fn append_writes_sync_overrides_only_when_set() {
 #[test]
 fn append_writes_from_name_only_when_set() {
     let unset = append_account("", Path::new("c.toml"), &account("a", "a@x.com")).unwrap();
-    assert!(!unset.contains("from_name"), "{unset}");
+    assert!(!unset.contains("from_name"));
     let named = AccountConfig {
         from_name: Some("Dana Reyes".into()),
         ..account("b", "b@x.com")
@@ -140,13 +143,13 @@ fn append_writes_from_name_only_when_set() {
 #[test]
 fn append_writes_ai_send_only_when_set() {
     let unset = append_account("", Path::new("c.toml"), &account("a", "a@x.com")).unwrap();
-    assert!(!unset.contains("ai_send"), "{unset}");
+    assert!(!unset.contains("ai_send"));
     let drafts = AccountConfig {
         ai_send: Some(crate::config::AiSend::Drafts),
         ..account("b", "b@x.com")
     };
     let out = append_account("", Path::new("c.toml"), &drafts).unwrap();
-    assert!(out.contains("ai_send = \"drafts\""), "{out}");
+    assert!(out.contains("ai_send = \"drafts\""));
     let config = parse(&out, Path::new("c.toml")).unwrap();
     assert_eq!(config.accounts[0].ai_send(), crate::config::AiSend::Drafts);
 }
@@ -160,8 +163,8 @@ fn remove_account_keeps_comments_and_the_other_accounts() {
     )
     .unwrap();
     let out = remove_account(&two, Path::new("c.toml"), "work").unwrap();
-    assert!(out.contains("# my rail config"), "{out}");
-    assert!(out.contains("# the good one"), "{out}");
+    assert!(out.contains("# my rail config"));
+    assert!(out.contains("# the good one"));
     let config = parse(&out, Path::new("c.toml")).unwrap();
     let names: Vec<_> = config.accounts.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(names, ["corp"]);
