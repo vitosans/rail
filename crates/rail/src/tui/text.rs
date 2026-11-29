@@ -149,6 +149,16 @@ pub fn expand_tabs(line: &str) -> String {
 /// break, so no row is empty or only spaces unless the line is. A grapheme wider than `cols`
 /// gets a row of its own.
 pub fn wrap(row: &str, cols: usize) -> Vec<String> {
+    wrap_line(row, cols, false)
+}
+
+/// Rich reader text wraps like ordinary text, keeping a numbered link marker together
+/// whenever it fits. A marker can appear directly after a word longer than the column.
+pub fn wrap_markers(row: &str, cols: usize) -> Vec<String> {
+    wrap_line(row, cols, true)
+}
+
+fn wrap_line(row: &str, cols: usize, keep_markers: bool) -> Vec<String> {
     let cols = cols.max(1);
     let rest = row.trim_start_matches(' ');
     let indent = (row.len() - rest.len()).min(cols - 1);
@@ -176,28 +186,55 @@ pub fn wrap(row: &str, cols: usize) -> Vec<String> {
                 rows.push(std::mem::take(&mut current));
                 used = 0;
             }
-            // Here `current` is empty or only the indentation.
-            let mut content = false;
-            for grapheme in piece.graphemes(true) {
-                let gw = width(grapheme);
-                if used + gw > cols && used > 0 {
-                    // Indentation alone is dropped, never emitted as a row of spaces.
-                    let flushed = std::mem::take(&mut current);
-                    if content {
-                        rows.push(flushed);
-                    }
-                    used = 0;
-                }
-                current.push_str(grapheme);
-                used += gw;
-                content = true;
-            }
+            let units = wrap_units(piece, cols, keep_markers);
+            used = append_word(&mut rows, &mut current, units, used, cols);
         }
         has_word = true;
     }
     current.extend(std::iter::repeat_n(' ', gap.min(cols.saturating_sub(used))));
     rows.push(current);
     rows
+}
+
+/// Append a word to an empty or indented row. Indentation alone is never a visible row.
+fn append_word<'a>(
+    rows: &mut Vec<String>,
+    current: &mut String,
+    units: impl Iterator<Item = &'a str>,
+    mut used: usize,
+    cols: usize,
+) -> usize {
+    for (index, unit) in units.enumerate() {
+        let w = width(unit);
+        if used + w > cols && used > 0 {
+            let flushed = std::mem::take(current);
+            if index > 0 {
+                rows.push(flushed);
+            }
+            used = 0;
+        }
+        current.push_str(unit);
+        used += w;
+    }
+    used
+}
+
+/// Graphemes of an overlong word, keeping the reader's markers atomic if requested.
+fn wrap_units(word: &str, cols: usize, keep_markers: bool) -> impl Iterator<Item = &str> {
+    let mut graphemes = word.grapheme_indices(true).peekable();
+    std::iter::from_fn(move || {
+        let (start, first) = graphemes.next()?;
+        if keep_markers
+            && first == "["
+            && let Some((end, _)) = marker_at(word, start)
+            && end - start <= cols
+        {
+            while graphemes.next_if(|(at, _)| *at < end).is_some() {}
+            let next = graphemes.peek().map_or(word.len(), |(at, _)| *at);
+            return Some(&word[start..next]);
+        }
+        Some(first)
+    })
 }
 
 /// A line of a body, or a run of quoted lines long enough to fold.
@@ -255,26 +292,33 @@ pub fn markers(row: &str, links: usize) -> Vec<Marker> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(open) = bytes[at..].iter().position(|&b| b == b'[').map(|p| at + p) {
-        let digits = bytes[open + 1..]
-            .iter()
-            .take(4)
-            .take_while(|b| b.is_ascii_digit())
-            .count();
-        let close = open + 1 + digits;
-        let number = (digits > 0 && bytes[open + 1] != b'0' && bytes.get(close) == Some(&b']'))
-            .then(|| row[open + 1..close].parse::<usize>().ok())
-            .flatten()
-            .filter(|n| (1..=links).contains(n));
-        if let Some(number) = number {
+        if let Some((end, number)) = marker_at(row, open)
+            && number <= links
+        {
             found.push(Marker {
                 col: width(&row[..open]),
-                width: close + 1 - open,
+                width: end - open,
                 number,
             });
         }
         at = open + 1;
     }
     found
+}
+
+/// The end and number of a marker at a known opening bracket.
+fn marker_at(row: &str, open: usize) -> Option<(usize, usize)> {
+    let bytes = row.as_bytes();
+    let digits = bytes[open + 1..]
+        .iter()
+        .take(4)
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    let close = open + 1 + digits;
+    if digits == 0 || bytes[open + 1] == b'0' || bytes.get(close) != Some(&b']') {
+        return None;
+    }
+    Some((close + 1, row[open + 1..close].parse().ok()?))
 }
 
 /// `address` as a URL Rail may show as a hyperlink or open: at most `MAX_LINK_BYTES` both as

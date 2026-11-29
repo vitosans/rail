@@ -213,7 +213,7 @@ Keys follow mutt's index and pager. `d` still asks before trashing, as in `rail`
 | `v` | List the attachments in the reader (mutt's view-attachments; `a` in `rail`). |
 | `P` | Load the thread's remote pictures in the reader (`i` in `rail`). |
 | `Ctrl-b` | Open a link in the reader (`g x` in `rail`). |
-| `-` | One page up in the reader, beside `PageUp`. |
+| `-` | One page up in the reader, beside `PageUp` and `Ctrl-u`. |
 | `D` (composer) | Remove the highlighted attachment (mutt's detach), beside `x`. |
 
 `g` and `*` are single keys here, so no other key starts with them: that is why the top, bottom,
@@ -290,7 +290,7 @@ before trashing.
 | `Ctrl-o` | Open the thread, beside `Enter`. |
 | `F9` | Sync now (`Ctrl-r` in `rail`). |
 | `V` | Select a range of threads (`v` in `rail`). |
-| `PageUp` | One page up in the list; `Ctrl-u` marks unread instead. |
+| `PageUp` | One page up in the list and the reader; `Ctrl-u` marks unread instead. |
 | `Alt-s` | Send in the composer, beside `y`. |
 | `Ctrl-s` | Save to Drafts in the composer, beside `s`. |
 
@@ -399,8 +399,8 @@ action's own description.
 | `reader.back` | reader | `q` `esc` | Close the thread. |  |
 | `reader.down` | reader | `j` `down` | Next line. |  |
 | `reader.up` | reader | `k` `up` | Previous line. |  |
-| `reader.page_down` | reader | `pagedown` `space` | One page down. |  |
-| `reader.page_up` | reader | `pageup` | One page up. |  |
+| `reader.page_down` | reader | `pagedown` `space` `ctrl-d` | One page down. |  |
+| `reader.page_up` | reader | `pageup` `ctrl-u` | One page up. |  |
 | `reader.top` | reader | `home` `g g` | First line. |  |
 | `reader.bottom` | reader | `end` `G` | Last line. |  |
 | `compose.send` | compose | `y` | Send. |  |
@@ -413,8 +413,8 @@ action's own description.
 | `compose.discard` | compose | `d` | Discard the draft (asks first). |  |
 | `compose.down` | compose | `j` `down` | Next line. |  |
 | `compose.up` | compose | `k` `up` | Previous line. |  |
-| `compose.page_down` | compose | `pagedown` `space` | One page down. |  |
-| `compose.page_up` | compose | `pageup` | One page up. |  |
+| `compose.page_down` | compose | `pagedown` `space` `ctrl-d` | One page down. |  |
+| `compose.page_up` | compose | `pageup` `ctrl-u` | One page up. |  |
 | `wizard.back` | wizard | `esc` | Go back one step. |  |
 | `wizard.portal` | wizard | `f1` | Open the provider portal or the preset's help. |  |
 | `wizard.next_field` | wizard | `tab` | Next field. |  |

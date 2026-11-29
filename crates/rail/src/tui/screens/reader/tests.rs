@@ -28,6 +28,7 @@ use crate::tui::theme::Theme;
 
 mod cards;
 mod links;
+mod newsletter;
 mod open;
 mod pictures;
 mod rich;

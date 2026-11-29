@@ -69,7 +69,7 @@ const MUTT: Overrides = &[
     (Action::ReaderLoadImages, &["P"]),
     (Action::ReaderFollowLink, &["ctrl-b"]),
     (Action::ReaderBack, &["q", "esc", "i"]),
-    (Action::ReaderPageUp, &["pageup", "-"]),
+    (Action::ReaderPageUp, &["pageup", "ctrl-u", "-"]),
     (Action::ReaderTop, &["home", "="]),
     (Action::ComposeRemove, &["x", "D"]),
 ];
@@ -100,8 +100,11 @@ const EMACS: Overrides = &[
     (Action::ReaderBack, &["q", "esc", "ctrl-g"]),
     (Action::ReaderDown, &["j", "down", "ctrl-n"]),
     (Action::ReaderUp, &["k", "up", "ctrl-p"]),
-    (Action::ReaderPageDown, &["pagedown", "space", "ctrl-v"]),
-    (Action::ReaderPageUp, &["pageup", "alt-v"]),
+    (
+        Action::ReaderPageDown,
+        &["pagedown", "space", "ctrl-d", "ctrl-v"],
+    ),
+    (Action::ReaderPageUp, &["pageup", "ctrl-u", "alt-v"]),
     (Action::ReaderTop, &["home", "g g", "alt-<"]),
     (Action::ReaderBottom, &["end", "G", "alt->"]),
     (Action::ComposePush, &["s", "ctrl-x ctrl-s"]),
@@ -110,8 +113,11 @@ const EMACS: Overrides = &[
     (Action::ComposeDiscard, &["d", "ctrl-x k"]),
     (Action::ComposeDown, &["j", "down", "ctrl-n"]),
     (Action::ComposeUp, &["k", "up", "ctrl-p"]),
-    (Action::ComposePageDown, &["pagedown", "space", "ctrl-v"]),
-    (Action::ComposePageUp, &["pageup", "alt-v"]),
+    (
+        Action::ComposePageDown,
+        &["pagedown", "space", "ctrl-d", "ctrl-v"],
+    ),
+    (Action::ComposePageUp, &["pageup", "ctrl-u", "alt-v"]),
 ];
 
 /// Gmail's web shortcuts: `o` opens, `u` goes back to the list, `Shift-i`/`Shift-u` mark read
@@ -146,15 +152,16 @@ const GMAIL: Overrides = &[
 /// `Ctrl-z` undoes, `Ctrl-n` writes, `Ctrl-r` replies, `Ctrl-f` or `F` forwards, `v`
 /// moves, `Ctrl-e` searches, `Ctrl-a` selects all, `Ctrl-o` opens and `F9` syncs. In the
 /// composer `Alt-s` sends and `Ctrl-s` saves to Drafts. What those keys did in `rail` moves:
-/// sync from `Ctrl-r` to `F9`, a range from `v` to `V`, and the list's page up loses `Ctrl-u`.
-/// `d` still asks. `Ctrl-Shift` keys and `Ctrl-Enter` are left out: most terminals send them
-/// as the plain keys.
+/// sync from `Ctrl-r` to `F9`, a range from `v` to `V`, and page up in the list and the reader
+/// loses `Ctrl-u`. `d` still asks. `Ctrl-Shift` keys and `Ctrl-Enter` are left out: most
+/// terminals send them as the plain keys.
 const OUTLOOK: Overrides = &[
     (Action::GlobalUndo, &["z", "ctrl-z"]),
     (Action::ListOpen, &["enter", "ctrl-o"]),
     (Action::ListFilter, &["/", "ctrl-e"]),
     (Action::ListRefresh, &["f9"]),
     (Action::ListPageUp, &["pageup"]),
+    (Action::ReaderPageUp, &["pageup"]),
     (Action::ListArchive, &["e", "backspace"]),
     (Action::ListTrashNow, &["delete"]),
     (Action::ListStar, &["s", "insert"]),

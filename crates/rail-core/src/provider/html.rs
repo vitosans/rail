@@ -1,7 +1,7 @@
 //! HTML bodies as plain text, by Rail's own scanner. A browser parser builds a tree, and on
 //! hostile mail its cost can grow faster than the mail (deep nesting, thousands of distinct
 //! attributes, huge list numbers, indentation repeated on every line); this scanner builds
-//! nothing. It reads each byte a constant number of times, keeps no stack and no lists,
+//! no tree. It reads each byte a bounded number of times,
 //! fetches nothing and runs nothing:
 //!
 //! - text is copied, white space collapsed to one space;
@@ -16,33 +16,36 @@
 //! - comments are dropped, and so is the content of `script`, `style`, `head`, `title`,
 //!   `template` and `noscript`; `head` ends, as in a browser, at the first text or start tag
 //!   that cannot stand in it, so a missing `</head>` never hides the body;
-//! - character references are decoded: numeric ones (never to a control character other than
-//!   a line break or tab) and a small table of common names; anything else stays as written.
+//! - character references are decoded (`reference`): numeric ones and a table of names;
+//!   anything else stays as written. A reference to a format character (`&zwnj;`, `&shy;`, a
+//!   direction mark) writes nothing, since stored text keeps none, so padding made of hundreds
+//!   of them collapses with the white space around it; in an address it is percent-encoded.
 //!
 //! The text is never longer than the HTML: the shortest anchor Rail numbers, `<a href=http:>`,
 //! is 14 bytes and its marker at most `[200]`, 5 bytes.
 //!
 //! For the reader, `html_styled` gives the same text in runs of one style each: strong
 //! (`b`, `strong`, `h1`-`h6`), emphasised (`i`, `em`), quoted (`blockquote`) and linked (a
-//! numbered link's text and marker). Each style is a saturating count of open tags, not a
-//! stack, so stray or missing end tags cost nothing; line breaks carry no style. Beside the
-//! runs it lists the `<img>` tags it met (`image`), each standing before the run that follows
-//! it; the text does not change.
+//! numbered link's text and marker). Emphasis uses saturating counts of open tags. Only the
+//! styled scan tracks presentation cells, hidden elements and solid colors in a capped stack.
+//! Line breaks retain visibility and the enclosing cell's solid paint. Beside the runs it
+//! lists the `<img>` tags it met (`image`), each standing before the run that follows it.
 
 mod image;
+mod layout;
+mod paint;
+mod reference;
 mod styled;
 
 pub use image::{Image, MAX_ALT_CHARS, MAX_IMAGES};
 pub use styled::{Run, Style, Styled, html_styled};
 
-use crate::provider::links::{MAX_LINK_BYTES, Numbering, Rendered};
+use crate::config::is_format_char;
+use crate::provider::links::{Numbering, Rendered};
+use reference::{decode_reference, decode_value, encode_invisible};
 
 /// Bytes one tag (or `<!...>` declaration) may span before Rail treats it as closed.
 pub(crate) const MAX_TAG_BYTES: usize = 4096;
-/// The longest character reference name Rail looks up.
-const MAX_ENTITY_NAME: usize = 32;
-/// Digits of a numeric character reference (more cannot be a code point).
-const MAX_DIGITS: usize = 8;
 /// Tag name bytes compared; longer names match nothing.
 const NAME_BYTES: usize = 10;
 /// Consecutive line breaks kept.
@@ -100,76 +103,6 @@ enum HeadStep {
     Leave(usize),
 }
 
-/// The character references Rail decodes by name.
-const ENTITIES: &[(&[u8], char)] = &[
-    (b"amp", '&'),
-    (b"lt", '<'),
-    (b"gt", '>'),
-    (b"quot", '"'),
-    (b"apos", '\''),
-    (b"nbsp", '\u{a0}'),
-    (b"copy", '©'),
-    (b"reg", '®'),
-    (b"trade", '™'),
-    (b"hellip", '…'),
-    (b"mdash", '—'),
-    (b"ndash", '–'),
-    (b"lsquo", '‘'),
-    (b"rsquo", '’'),
-    (b"sbquo", '‚'),
-    (b"ldquo", '“'),
-    (b"rdquo", '”'),
-    (b"bdquo", '„'),
-    (b"laquo", '«'),
-    (b"raquo", '»'),
-    (b"bull", '•'),
-    (b"middot", '·'),
-    (b"deg", '°'),
-    (b"euro", '€'),
-    (b"pound", '£'),
-    (b"yen", '¥'),
-    (b"cent", '¢'),
-    (b"sect", '§'),
-    (b"para", '¶'),
-    (b"times", '×'),
-    (b"divide", '÷'),
-    (b"plusmn", '±'),
-    (b"frac12", '½'),
-    (b"iexcl", '¡'),
-    (b"iquest", '¿'),
-    (b"aacute", 'á'),
-    (b"agrave", 'à'),
-    (b"acirc", 'â'),
-    (b"auml", 'ä'),
-    (b"aring", 'å'),
-    (b"ccedil", 'ç'),
-    (b"eacute", 'é'),
-    (b"egrave", 'è'),
-    (b"ecirc", 'ê'),
-    (b"euml", 'ë'),
-    (b"iacute", 'í'),
-    (b"icirc", 'î'),
-    (b"iuml", 'ï'),
-    (b"ntilde", 'ñ'),
-    (b"oacute", 'ó'),
-    (b"ocirc", 'ô'),
-    (b"ouml", 'ö'),
-    (b"oslash", 'ø'),
-    (b"uacute", 'ú'),
-    (b"ucirc", 'û'),
-    (b"uuml", 'ü'),
-    (b"szlig", 'ß'),
-    (b"Aacute", 'Á'),
-    (b"Agrave", 'À'),
-    (b"Auml", 'Ä'),
-    (b"Ccedil", 'Ç'),
-    (b"Eacute", 'É'),
-    (b"Egrave", 'È'),
-    (b"Ntilde", 'Ñ'),
-    (b"Ouml", 'Ö'),
-    (b"Uuml", 'Ü'),
-];
-
 /// What one scan wrote: the text, its links, and, for a styled scan, where each run starts and
 /// where each image stood in the text.
 struct Scanned {
@@ -177,6 +110,7 @@ struct Scanned {
     links: Vec<String>,
     starts: Vec<(usize, Style)>,
     images: Vec<(usize, Image)>,
+    hidden_text_at_eof: bool,
 }
 
 /// `html` as plain text with link markers, and the addresses they stand for.
@@ -198,11 +132,13 @@ fn scan(html: &str, styled: bool) -> Scanned {
         links: Numbering::default(),
         open: None,
         counts: Counts::default(),
+        layout: layout::Layout::default(),
         starts: styled.then(Vec::new),
         split: false,
         images: Vec::new(),
     };
     scanner.run();
+    let hidden_text_at_eof = scanner.layout.hidden_text_at_eof(&scanner.out);
     scanner.close_link();
     while scanner.out.last() == Some(&b'\n') {
         scanner.out.pop();
@@ -210,11 +146,15 @@ fn scan(html: &str, styled: bool) -> Scanned {
     let len = scanner.out.len();
     let mut starts = scanner.starts.unwrap_or_default();
     starts.retain(|&(start, _)| start < len);
+    scanner
+        .layout
+        .collapse_wrappers(&mut starts, &mut scanner.images);
     Scanned {
         out: scanner.out,
         links: scanner.links.into_links(),
         starts,
         images: scanner.images,
+        hidden_text_at_eof,
     }
 }
 
@@ -234,6 +174,7 @@ fn ends_name(b: u8) -> bool {
 }
 
 /// The first `NAME_BYTES` bytes of a tag name, lower-cased; `None` when it is longer.
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Name {
     bytes: [u8; NAME_BYTES],
     len: usize,
@@ -290,6 +231,7 @@ struct Scanner<'a> {
     /// The number of the `<a>` still open, whose marker goes after its text.
     open: Option<usize>,
     counts: Counts,
+    layout: layout::Layout,
     /// Where each run of one style starts in `out`; `None` when only the text is wanted.
     starts: Option<Vec<(usize, Style)>>,
     /// An image was met since the last run started: the next run starts afresh.
@@ -337,6 +279,7 @@ impl Scanner<'_> {
             emphasis: self.counts.emphasis > 0,
             link: self.open.is_some(),
             quote: self.counts.quote > 0,
+            ..self.layout.style()
         }
     }
 
@@ -356,7 +299,12 @@ impl Scanner<'_> {
         if self.starts.is_none() || self.images.len() >= MAX_IMAGES {
             return;
         }
-        if let Some(image) = image::read(&self.bytes[from.min(end)..end]) {
+        let attributes = &self.bytes[from.min(end)..end];
+        let style = self.layout.style();
+        if !style.hidden
+            && !paint::properties(attributes).2
+            && let Some(image) = image::read(attributes, style)
+        {
             self.images.push((self.out.len(), image));
             self.split = true;
         }
@@ -371,12 +319,7 @@ impl Scanner<'_> {
                 .as_ref()
                 .and_then(|s| s.last())
                 .map_or(Style::PLAIN, |&(_, last)| last);
-            self.mark(Style {
-                strong: before.strong && style.strong,
-                emphasis: before.emphasis && style.emphasis,
-                link: before.link && style.link,
-                quote: before.quote && style.quote,
-            });
+            self.mark(before.shared(style));
             self.out.push(b' ');
         }
         self.space = false;
@@ -398,7 +341,7 @@ impl Scanner<'_> {
     fn newline(&mut self) {
         self.space = false;
         if !self.out.is_empty() && self.newlines < MAX_NEWLINES {
-            self.mark(Style::PLAIN);
+            self.mark(self.layout.line_break());
             self.out.push(b'\n');
             self.newlines += 1;
         }
@@ -411,6 +354,7 @@ impl Scanner<'_> {
         let attributes = &self.bytes[from.min(end)..end];
         self.open = attribute(attributes, b"href")
             .and_then(decode_value)
+            .map(encode_invisible)
             .and_then(|address| self.links.number(&address));
     }
 
@@ -453,7 +397,11 @@ impl Scanner<'_> {
             } else {
                 self.open_link(after_name, end);
             }
+            self.layout_tag(&name, closing, after_name, end);
             return end;
+        }
+        if !closing {
+            self.layout_tag(&name, false, after_name, end);
         }
         self.counts.tag(&name, closing);
         if name.is_in(BLOCK) {
@@ -461,10 +409,24 @@ impl Scanner<'_> {
         } else if name.is_in(CELL) {
             self.space = true;
         }
+        if closing {
+            self.layout_tag(&name, true, after_name, end);
+        }
         match name.get() {
             Some(b"head") if !closing => self.skip_head(end),
             Some(hidden) if !closing && HIDDEN.contains(&hidden) => self.skip_hidden(end, hidden),
             _ => end,
+        }
+    }
+
+    fn layout_tag(&mut self, name: &Name, closing: bool, from: usize, end: usize) {
+        if self.starts.is_some() {
+            self.layout.tag(
+                name,
+                closing,
+                &self.bytes[from.min(end)..end],
+                self.out.len(),
+            );
         }
     }
 
@@ -593,18 +555,17 @@ impl Scanner<'_> {
                 .is_none_or(|&b| ends_name(b))
     }
 
-    /// A character reference at `at`, decoded; a plain `&` when it is not one Rail decodes.
+    /// A character reference at `at`, decoded; a plain `&` when it is not one Rail decodes. A
+    /// format character writes nothing and leaves pending white space pending.
     fn reference(&mut self, at: usize) -> usize {
-        match decode_reference(self.bytes, at) {
-            Some((c, end)) => {
-                self.push_char(c);
-                end
-            }
-            None => {
-                self.visible(at, at + 1);
-                at + 1
-            }
+        let Some((c, end)) = decode_reference(self.bytes, at) else {
+            self.visible(at, at + 1);
+            return at + 1;
+        };
+        if !is_format_char(c) {
+            self.push_char(c);
         }
+        end
     }
 }
 
@@ -612,6 +573,14 @@ impl Scanner<'_> {
 /// name to the end of the tag), as written. Quotes of other attributes are honoured, so
 /// `title="href=x"` is not an `href`.
 fn attribute<'a>(attributes: &'a [u8], wanted: &[u8]) -> Option<&'a [u8]> {
+    lookup_attribute(attributes, wanted, false)
+}
+
+fn lookup_attribute<'a>(
+    attributes: &'a [u8],
+    wanted: &[u8],
+    accept_bare: bool,
+) -> Option<&'a [u8]> {
     let mut at = 0;
     while at < attributes.len() {
         while attributes
@@ -632,6 +601,9 @@ fn attribute<'a>(attributes: &'a [u8], wanted: &[u8]) -> Option<&'a [u8]> {
             at += 1;
         }
         if attributes.get(at) != Some(&b'=') {
+            if accept_bare && name.eq_ignore_ascii_case(wanted) {
+                return Some(&[]);
+            }
             at += usize::from(name.is_empty());
             continue;
         }
@@ -668,69 +640,6 @@ fn attribute_value(attributes: &[u8], at: usize) -> (&[u8], usize) {
             (&attributes[start..end], end)
         }
     }
-}
-
-/// An attribute value with its character references decoded and white space trimmed. A value
-/// over twice `MAX_LINK_BYTES` is no address Rail keeps, so it is not decoded at all.
-fn decode_value(value: &[u8]) -> Option<String> {
-    if value.len() > 2 * MAX_LINK_BYTES {
-        return None;
-    }
-    let mut out = Vec::with_capacity(value.len());
-    let mut at = 0;
-    while at < value.len() {
-        if value[at] == b'&'
-            && let Some((c, end)) = decode_reference(value, at)
-        {
-            let mut buf = [0u8; 4];
-            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
-            at = end;
-            continue;
-        }
-        out.push(value[at]);
-        at += 1;
-    }
-    Some(String::from_utf8_lossy(&out).trim().to_string())
-}
-
-/// The character and the end of the reference starting with `&` at `at`.
-fn decode_reference(bytes: &[u8], at: usize) -> Option<(char, usize)> {
-    if bytes.get(at + 1) == Some(&b'#') {
-        return decode_numeric(bytes, at + 2);
-    }
-    let start = at + 1;
-    let len = bytes[start..]
-        .iter()
-        .take(MAX_ENTITY_NAME + 1)
-        .take_while(|b| b.is_ascii_alphanumeric())
-        .count();
-    if len == 0 || len > MAX_ENTITY_NAME || bytes.get(start + len) != Some(&b';') {
-        return None;
-    }
-    let name = &bytes[start..start + len];
-    let (_, c) = ENTITIES.iter().find(|(n, _)| *n == name)?;
-    Some((*c, start + len + 1))
-}
-
-/// `&#N;` or `&#xH;` (the `;` optional), starting just past `#`.
-fn decode_numeric(bytes: &[u8], at: usize) -> Option<(char, usize)> {
-    let hex = matches!(bytes.get(at), Some(b'x' | b'X'));
-    let start = at + usize::from(hex);
-    let radix = if hex { 16 } else { 10 };
-    let len = bytes[start.min(bytes.len())..]
-        .iter()
-        .take(MAX_DIGITS + 1)
-        .take_while(|b| char::from(**b).is_digit(radix))
-        .count();
-    if len == 0 || len > MAX_DIGITS {
-        return None;
-    }
-    let digits = std::str::from_utf8(&bytes[start..start + len]).ok()?;
-    let code = u32::from_str_radix(digits, radix).ok()?;
-    let allowed = code == 0x09 || code == 0x0a || (code >= 0x20 && !(0x7f..=0x9f).contains(&code));
-    let c = char::from_u32(code).filter(|_| allowed)?;
-    let end = start + len;
-    Some((c, end + usize::from(bytes.get(end) == Some(&b';'))))
 }
 
 /// The first `needle` at or after `from`.

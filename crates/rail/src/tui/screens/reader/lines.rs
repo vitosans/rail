@@ -100,6 +100,16 @@ pub enum Tone {
     Rich(Style),
 }
 
+/// A picture crossing this body row, in terminal cells relative to the reader pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RowPicture {
+    pub(super) picture: usize,
+    pub(super) x: u16,
+    pub(super) row: u16,
+    pub(super) cols: u16,
+    pub(super) rows: u16,
+}
+
 /// One line, escaped and at most the width it was built for: segments, each drawn in its tone,
 /// and their concatenation (what `fit`, `markers` and the tests read). `one` and `of` are the
 /// only builders, so the text cannot drift from the segments. It holds mail text, so it is
@@ -111,6 +121,11 @@ pub struct ReaderLine {
     segments: Vec<(String, Tone)>,
     /// The body lines it draws, as `source` says.
     source: Option<(usize, usize)>,
+    /// Other stored lines appearing alongside the primary source in adjacent cells.
+    pub(super) extra_sources: Vec<(usize, usize)>,
+    pub(super) images: Vec<RowPicture>,
+    /// Solid backgrounds under the text, as (column, width, RGB).
+    pub(super) fills: Vec<(u16, u16, [u8; 3])>,
 }
 
 impl ReaderLine {
@@ -121,6 +136,9 @@ impl ReaderLine {
             segments: vec![(text.clone(), tone)],
             text,
             source: None,
+            extra_sources: Vec::new(),
+            images: Vec::new(),
+            fills: Vec::new(),
         }
     }
 
@@ -136,6 +154,9 @@ impl ReaderLine {
             text,
             segments,
             source: None,
+            extra_sources: Vec::new(),
+            images: Vec::new(),
+            fills: Vec::new(),
         }
     }
 
@@ -149,11 +170,40 @@ impl ReaderLine {
         &self.segments
     }
 
+    /// The standalone picture on its own row or every picture in a composed table row.
+    pub(super) fn pictures(&self) -> impl Iterator<Item = RowPicture> + '_ {
+        let standalone = match self.kind {
+            LineKind::Picture {
+                picture,
+                row,
+                cols,
+                rows,
+                ..
+            } => Some(RowPicture {
+                picture,
+                x: 0,
+                row,
+                cols,
+                rows,
+            }),
+            _ => None,
+        };
+        standalone.into_iter().chain(self.images.iter().copied())
+    }
+
     /// For a body line, the stored text's lines it draws, `(first, end)`: a wrapped row its
     /// line's, a fold the run it hides. The same text in plain and rich mode, so the cursor
     /// finds its place again when the layout changes.
     pub fn source(&self) -> Option<(usize, usize)> {
         self.source
+    }
+
+    /// Whether this visual row includes the given stored body line.
+    pub(super) fn draws_source(&self, line: usize) -> bool {
+        self.source
+            .iter()
+            .chain(&self.extra_sources)
+            .any(|&(start, end)| (start..end).contains(&line))
     }
 }
 
@@ -294,7 +344,13 @@ pub(super) fn content(
     out.push(line(LineKind::Gap, String::new(), Tone::Plain));
 }
 
-fn status(out: &mut Vec<ReaderLine>, index: usize, text: &str, tone: Tone, width: usize) {
+pub(super) fn status(
+    out: &mut Vec<ReaderLine>,
+    index: usize,
+    text: &str,
+    tone: Tone,
+    width: usize,
+) {
     for row in wrap(text, width) {
         out.push(line(LineKind::Status { message: index }, row, tone));
     }

@@ -69,6 +69,10 @@ impl std::fmt::Debug for Source {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Inline {
     pub at: usize,
+    /// The presentation table row and column occupied by this picture.
+    pub cell: Option<(u32, u8)>,
+    pub cell_background: Option<[u8; 3]>,
+    pub column_background: Option<[u8; 3]>,
     pub source: Source,
     /// Outside text, as the scanner cleaned it.
     pub alt: String,
@@ -107,6 +111,9 @@ pub fn inline(images: Vec<Image>) -> Vec<Inline> {
             Some(Inline {
                 source,
                 at: image.at,
+                cell: image.cell,
+                cell_background: image.cell_background,
+                column_background: image.column_background,
                 alt: image.alt,
                 width: image.width,
                 height: image.height,

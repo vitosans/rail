@@ -176,8 +176,8 @@ actions! {
     ReaderBack => "reader.back", [Reader], ["q", "esc"], "Close the thread";
     ReaderDown => "reader.down", [Reader], ["j", "down"], "Next line";
     ReaderUp => "reader.up", [Reader], ["k", "up"], "Previous line";
-    ReaderPageDown => "reader.page_down", [Reader], ["pagedown", "space"], "One page down";
-    ReaderPageUp => "reader.page_up", [Reader], ["pageup"], "One page up";
+    ReaderPageDown => "reader.page_down", [Reader], ["pagedown", "space", "ctrl-d"], "One page down";
+    ReaderPageUp => "reader.page_up", [Reader], ["pageup", "ctrl-u"], "One page up";
     ReaderTop => "reader.top", [Reader], ["home", "g g"], "First line";
     ReaderBottom => "reader.bottom", [Reader], ["end", "G"], "Last line";
     ComposeSend => "compose.send", [Compose], ["y"], "Send";
@@ -190,8 +190,8 @@ actions! {
     ComposeDiscard => "compose.discard", [Compose], ["d"], "Discard the draft (asks first)";
     ComposeDown => "compose.down", [Compose], ["j", "down"], "Next line";
     ComposeUp => "compose.up", [Compose], ["k", "up"], "Previous line";
-    ComposePageDown => "compose.page_down", [Compose], ["pagedown", "space"], "One page down";
-    ComposePageUp => "compose.page_up", [Compose], ["pageup"], "One page up";
+    ComposePageDown => "compose.page_down", [Compose], ["pagedown", "space", "ctrl-d"], "One page down";
+    ComposePageUp => "compose.page_up", [Compose], ["pageup", "ctrl-u"], "One page up";
     WizardBack => "wizard.back", [Wizard], ["esc"], "Go back one step";
     WizardPortal => "wizard.portal", [Wizard], ["f1"], "Open the provider portal or the preset's help";
     WizardNextField => "wizard.next_field", [Wizard], ["tab"], "Next field";

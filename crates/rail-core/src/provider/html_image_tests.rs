@@ -23,6 +23,9 @@ fn an_image_stands_before_the_run_that_follows_it_and_the_text_is_unchanged() {
         styled.images,
         vec![Image {
             at: 1,
+            cell: None,
+            cell_background: None,
+            column_background: None,
             src: "cid:logo@x".into(),
             alt: "Logo".into(),
             width: Some(32),

@@ -13,13 +13,32 @@ All notable changes to Rail are recorded here. The format follows
   by hand, set rules and teach Rail from corrections on your computer. Split views leave
   the provider's folders and labels alone. [Using split inboxes](docs/reading.md#split-inboxes)
 
+### Changed
+
+- **`Ctrl-d` and `Ctrl-u` page in the reader and the composer.** They already paged the list and
+  the sidebar; now they do everywhere, beside `PageDown`/`Space` and `PageUp`. The `emacs` and
+  `mutt` presets get them too. In the `outlook` preset `Ctrl-u` still marks unread, so page up
+  in the reader stays `PageUp`, as in the list.
+
 ### Fixed
 
-- On Unix, SIGINT restores the terminal and lets the mail screen clean up temporary files
-  before Rail exits. Ctrl-C in an external editor remains under the editor's control.
+- **Graceful Unix terminal shutdown.** Rail restores the terminal and cleans up temporary
+  files on SIGINT, SIGTERM or SIGHUP. During an editor handover, Ctrl-C goes to the editor.
+  Rail handles a pending termination signal when the editor returns.
 - A late failure from a bulk action respects a selection you cleared, changed or submitted again.
 - The mail screen loads its first inbox page before counting the sidebar. Opening a
   cached conversation and reading its HTML body can proceed during a background list query.
+- **HTML mail no longer shows `&zwnj;` and other character references as text.** Rail decodes
+  more named references found in real mail (`&zwnj;`, `&shy;`, `&emsp;`, `&check;`, `&rarr;`
+  and others). Invisible padding made of format characters such as `&zwnj;` and `&shy;` now
+  collapses like white space instead of filling the reader. An address that references one
+  keeps it percent-encoded. The reader shows the change for mail already synced. Rail does
+  not rewrite the stored text of that mail, which plain view and search use.
+- **HTML newsletter layouts.** The reader can place a picture beside its caption,
+  display solid banner and button colors, and stack table cells when the pane narrows.
+- **Hidden text in HTML mail.** The rich reader omits text marked with the HTML `hidden`
+  attribute or inline `display: none`. If an unclosed hidden element suppresses the end of the
+  message, the reader shows `Hidden text omitted`. The plain view and search keep the text.
 - **Microsoft 365 actions can recover from stale local copies.** When Outlook reports that a
   message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
   message keeps its cached body. A complete listing can clear a missing copy that was still
