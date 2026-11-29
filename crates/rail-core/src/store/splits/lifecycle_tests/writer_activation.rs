@@ -67,16 +67,20 @@ fn due(store: &Store, id: i64) -> bool {
         .any(|thread| thread.thread_id == id)
 }
 
-fn claim_current_mail(store: &mut Store, scope: &SplitSnapshot, id: i64) -> LeaseToken {
-    assert!(due(store, id), "scheduler did not surface thread {id}");
+fn prepared_mail(store: &Store, id: i64) -> PreparedInput {
     let thread = thread_ref(store.conn(), id).unwrap().unwrap();
     let raw = raw_conversation(store.conn(), &thread).unwrap();
-    let input = PreparedInput {
+    PreparedInput {
         canonical: canonical_input(&raw).unwrap(),
         thread,
         anchor: raw.anchor,
         expected_dirty_revision: raw.dirty_revision,
-    };
+    }
+}
+
+fn claim_current_mail(store: &mut Store, scope: &SplitSnapshot, id: i64) -> LeaseToken {
+    assert!(due(store, id), "scheduler did not surface thread {id}");
+    let input = prepared_mail(store, id);
     let request = evaluation(scope, &input);
     write(&mut store.conn, |tx| {
         assert!(prepare(tx, &input)?);
@@ -175,6 +179,47 @@ fn restarted_writer_waits_for_current_authorization_even_after_an_enabled_run() 
     }
 }
 
+#[test]
+fn unchanged_mail_reuses_its_cached_answer_after_reauthorization() {
+    let mut store = Store::open_in_memory().unwrap();
+    seed(store.conn(), 1, 1);
+    seed(store.conn(), 2, 2);
+    let scope = snapshot();
+    activate(&mut store, &scope);
+    let previous = cache_prior_answer(&mut store, &scope);
+    store.split_write(&SplitWrite::Deactivate, 22).unwrap();
+    activate(&mut store, &scope);
+
+    let input = prepared_mail(&store, 1);
+    assert_eq!(input.canonical.hash, previous);
+    assert!(write(&mut store.conn, |tx| prepare(tx, &input)));
+    assert!(!due(&store, 1));
+    let request = evaluation(&scope, &input);
+    assert!(write(&mut store.conn, |tx| claim(tx, &input, &request, 23)).is_none());
+}
+
+#[test]
+fn readding_an_account_revalidates_mail_changed_outside_its_grant() {
+    let mut store = Store::open_in_memory().unwrap();
+    seed(store.conn(), 1, 1);
+    seed(store.conn(), 2, 2);
+    let scope = snapshot();
+    activate(&mut store, &scope);
+    let previous = cache_prior_answer(&mut store, &scope);
+    let mut narrowed = scope.clone();
+    narrowed.consented_accounts = vec![2];
+    narrowed.revision = crate::splits::ConfigRevision::from_bytes(b"second account only");
+    activate(&mut store, &narrowed);
+    let before = dirty_revision(&store, 1);
+    sync_message(&mut store, 1, "updated outside account grant");
+    assert_eq!(dirty_revision(&store, 1), before);
+    activate(&mut store, &scope);
+    assert_ne!(
+        claim_current_mail(&mut store, &scope, 1).input_hash,
+        previous
+    );
+}
+
 fn check_restarted_writer(reopen_before_activation: bool) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mail.sqlite");
@@ -199,4 +244,38 @@ fn check_restarted_writer(reopen_before_activation: bool) {
     let before = dirty_revision(&store, 1);
     sync_message(&mut store, 1, "after new authorization");
     assert!(dirty_revision(&store, 1) > before);
+}
+
+#[test]
+fn failed_invalidation_rolls_back_mail_and_retries_on_the_next_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mail.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    seed(store.conn(), 1, 1);
+    seed(store.conn(), 2, 2);
+    activate(&mut store, &snapshot());
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_invalidation
+        BEFORE UPDATE OF tracking ON main.rail_split_schema BEGIN
+        SELECT RAISE(ABORT, 'test invalidation failure'); END",
+        )
+        .unwrap();
+    let account = AccountConfig {
+        name: "new name".into(),
+        address: "owner1@example.test".into(),
+        ..sample_account()
+    };
+    assert!(store.upsert_account(&account).is_err());
+    assert_eq!(store.list_accounts().unwrap()[0].name, "account1");
+    store
+        .conn()
+        .execute_batch("DROP TRIGGER temp.reject_invalidation")
+        .unwrap();
+    assert_eq!(store.upsert_account(&account).unwrap(), 1);
+    assert!(!crate::store::splits::mail_tracking_observed(store.conn()).unwrap());
 }

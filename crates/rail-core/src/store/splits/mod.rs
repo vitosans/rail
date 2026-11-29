@@ -24,10 +24,9 @@ pub use jobs::{
     claim, complete, due_threads, due_threads_for_account, fail, lease_is_current,
     preparation_failed, reserve_request, retry,
 };
+pub(crate) use lifecycle::target_ready;
 pub use lifecycle::{begin_reconcile, finish_reconcile, reconcile_page};
-pub(crate) use mail_tracking::{
-    invalidate_mail_tracking, mail_tracking_observed, resume_mail_tracking,
-};
+pub(crate) use mail_tracking::{invalidate_mail_tracking, mail_tracking_observed};
 pub use rules::{BulkAdmission, BulkUndoAdmission, teach_bulk_read};
 pub(crate) use rules::{bulk_undo_deadline, expire_bulk_undo};
 #[cfg(test)]

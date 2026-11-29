@@ -329,13 +329,11 @@ impl Store {
             | splits::SplitWrite::Reconcile { snapshot } => Some(snapshot),
             _ => None,
         };
-        if !self.splits_active && snapshot.is_some_and(|snapshot| snapshot.enabled) {
-            splits::resume_mail_tracking(&tx)?;
-        }
         let outcome = splits::apply(&tx, write, now)?;
         let disabling = matches!(write, splits::SplitWrite::Deactivate)
-            || snapshot.is_some_and(|snapshot| !snapshot.enabled)
-            || matches!(&outcome,splits::SplitWriteOutcome::Finished(Some(state)) if !state.enabled);
+            || snapshot
+                .is_some_and(|snapshot| !snapshot.enabled || !splits::target_ready(snapshot))
+            || matches!(&outcome, splits::SplitWriteOutcome::Finished(Some(state)) if !state.enabled || !state.ready);
         let suspended = matches!(write, splits::SplitWrite::SuspendProjection);
         if disabling || suspended {
             splits::view::count_projection::retire(&tx)?;

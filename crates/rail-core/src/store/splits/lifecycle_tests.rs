@@ -6,6 +6,7 @@ use crate::ops::splits::{SplitTeachApplyRequest, SplitTeachReadRequest, SplitTea
 use crate::splits::*;
 
 mod dispatch;
+mod mail_tracking;
 mod restart;
 mod writer_activation;
 
