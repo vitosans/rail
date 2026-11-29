@@ -413,7 +413,7 @@ impl Screen for WizardScreen {
                 self.tick = self.tick.wrapping_add(1);
                 Vec::new()
             }
-            Msg::Resize(..) => Vec::new(),
+            Msg::Resize(..) | Msg::Paste(_) => Vec::new(),
             Msg::Task(TaskResult::Wizard(event)) => self.apply_event(event),
             Msg::Task(TaskResult::Mail(_) | TaskResult::EditorDone(_)) => Vec::new(),
             Msg::Task(TaskResult::JobPanicked(message)) => self.job_panicked(&message),

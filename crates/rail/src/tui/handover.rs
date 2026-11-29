@@ -22,6 +22,8 @@ pub trait Suspend {
     /// The screen was cleared: the images it showed must be placed again.
     fn invalidate_classic(&mut self) {}
 
+    /// Change literal paste mode before drawing the screen that handles it.
+    fn set_bracketed_paste(&mut self, enabled: bool) -> io::Result<()>;
     /// Give the terminal to the user.
     fn suspend(&mut self) -> io::Result<()>;
     /// Take it back.
@@ -38,6 +40,8 @@ pub struct Handover {
     restored: terminal::Restored,
     picture_output: Box<dyn Write + Send>,
     returned: bool,
+    paste_enabled: Option<bool>,
+    paste: fn(bool) -> io::Result<()>,
     give: TerminalStep,
     take_back: TerminalStep,
 }
@@ -51,6 +55,8 @@ impl Handover {
             restored,
             picture_output: Box::new(out),
             returned: false,
+            paste_enabled: Some(false),
+            paste: terminal::set_bracketed_paste,
             give: terminal::suspend,
             take_back: terminal::resume,
         }
@@ -65,8 +71,14 @@ impl Handover {
     }
 
     pub(super) fn with_steps(mut self, give: TerminalStep, take_back: TerminalStep) -> Self {
+        self.paste = |_| Ok(());
         self.give = give;
         self.take_back = take_back;
+        self
+    }
+
+    pub(crate) fn recording_paste(mut self, paste: fn(bool) -> io::Result<()>) -> Self {
+        self.paste = paste;
         self
     }
 }
@@ -81,15 +93,32 @@ impl Suspend for Handover {
         self.restored.invalidate_classic();
     }
 
+    fn set_bracketed_paste(&mut self, enabled: bool) -> io::Result<()> {
+        if self.paste_enabled != Some(enabled) {
+            // A failed write may still have changed the terminal. Force the next
+            // transition (especially cleanup) to establish a known state.
+            self.paste_enabled = None;
+            (self.paste)(enabled)?;
+            self.paste_enabled = Some(enabled);
+        }
+        Ok(())
+    }
+
     fn suspend(&mut self) -> io::Result<()> {
         self.draw_classic(&[])?;
+        self.set_bracketed_paste(false)?;
         (self.give)()
     }
 
     fn resume(&mut self) -> io::Result<()> {
         // The editor drew on the screen: repaint it whole even if taking it back fails.
         self.returned = true;
-        (self.take_back)()
+        self.paste_enabled = None;
+        let result = (self.take_back)();
+        if result.is_ok() {
+            self.paste_enabled = Some(false);
+        }
+        result
     }
 
     fn take_returned(&mut self) -> bool {
@@ -99,6 +128,10 @@ impl Suspend for Handover {
 
 /// No terminal to hand over (tests with a `TestBackend` that never run an editor).
 impl Suspend for () {
+    fn set_bracketed_paste(&mut self, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+
     fn suspend(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -182,7 +215,8 @@ pub fn run_editor_blocking(
     command: &[String],
     path: &Path,
 ) -> Result<i32, String> {
-    let _quiet = interrupts::Quiet::new();
+    let _quiet = interrupts::Quiet::new()
+        .map_err(|error| format!("cannot shield the editor's interrupts: {error}"))?;
     if let Err(left) = suspend.suspend() {
         let back = suspend.resume();
         let mut text = format!("cannot leave the terminal for the editor: {left}");
@@ -210,67 +244,378 @@ fn block_here<T>(work: impl FnOnce() -> T) -> T {
 
 /// While an editor runs, SIGINT and SIGQUIT (Ctrl-C and Ctrl-\ from an editor that leaves the
 /// tty's signals on reach the whole foreground group) are swallowed by Rail; the editor handles
-/// its own. Afterwards they take their default action again.
+/// its own. An active run keeps SIGINT graceful through its terminal and screen cleanup.
 #[cfg(unix)]
-mod interrupts {
+pub(super) mod interrupts {
+    use std::io;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
 
     struct State {
-        /// While true, the signals take their default action.
-        default_action: Arc<AtomicBool>,
+        default_interrupt: Arc<AtomicBool>,
+        default_quit: Arc<AtomicBool>,
+        default_termination: Arc<AtomicBool>,
+        pending: Arc<AtomicBool>,
+        pending_termination: Arc<AtomicBool>,
+        owners: usize,
         quiet: usize,
+        pending_before_editor: bool,
     }
 
-    static STATE: Mutex<Option<State>> = Mutex::new(None);
+    static STATE: Mutex<Option<Arc<Mutex<State>>>> = Mutex::new(None);
 
-    pub struct Quiet;
+    impl State {
+        fn unregistered() -> Self {
+            Self {
+                default_interrupt: Arc::new(AtomicBool::new(true)),
+                default_quit: Arc::new(AtomicBool::new(true)),
+                default_termination: Arc::new(AtomicBool::new(true)),
+                pending: Arc::new(AtomicBool::new(false)),
+                pending_termination: Arc::new(AtomicBool::new(false)),
+                owners: 0,
+                quiet: 0,
+                pending_before_editor: false,
+            }
+        }
+
+        fn registered() -> io::Result<Self> {
+            use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+            let state = Self::unregistered();
+            let mut registrations = Vec::new();
+            for (signal, flag, default) in [
+                (SIGINT, state.pending.clone(), false),
+                (SIGINT, state.default_interrupt.clone(), true),
+                (SIGQUIT, state.default_quit.clone(), true),
+                (SIGHUP, state.pending_termination.clone(), false),
+                (SIGHUP, state.default_termination.clone(), true),
+                (SIGTERM, state.pending_termination.clone(), false),
+                (SIGTERM, state.default_termination.clone(), true),
+            ] {
+                let registered = if default {
+                    signal_hook::flag::register_conditional_default(signal, flag)
+                } else {
+                    signal_hook::flag::register(signal, flag)
+                };
+                match registered {
+                    Ok(id) => registrations.push(id),
+                    Err(error) => {
+                        for id in registrations {
+                            signal_hook::low_level::unregister(id);
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(state)
+        }
+
+        fn refresh_defaults(&self) {
+            self.default_interrupt
+                .store(self.owners == 0 && self.quiet == 0, Ordering::SeqCst);
+            self.default_quit.store(self.quiet == 0, Ordering::SeqCst);
+            self.default_termination
+                .store(self.owners == 0, Ordering::SeqCst);
+        }
+    }
+
+    fn shared() -> io::Result<Arc<Mutex<State>>> {
+        let mut slot = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() {
+            *slot = Some(Arc::new(Mutex::new(State::registered()?)));
+        }
+        Ok(slot.as_ref().expect("initialized signal state").clone())
+    }
+
+    /// One non-cloneable owner. Dropping it cannot release another run's cleanup.
+    pub struct Run {
+        state: Arc<Mutex<State>>,
+    }
+
+    impl Run {
+        pub fn begin() -> io::Result<Self> {
+            Ok(Self::acquire(shared()?))
+        }
+
+        fn acquire(state: Arc<Mutex<State>>) -> Self {
+            {
+                let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.owners += 1;
+                state.refresh_defaults();
+            }
+            Self { state }
+        }
+
+        pub fn should_quit(&self) -> bool {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.pending_termination.load(Ordering::SeqCst)
+                || (state.quiet == 0 && state.pending.swap(false, Ordering::SeqCst))
+        }
+
+        #[cfg(test)]
+        pub fn isolated() -> (Self, Arc<AtomicBool>) {
+            let state = Arc::new(Mutex::new(State::unregistered()));
+            let flag = state.lock().unwrap().default_interrupt.clone();
+            (Self::acquire(state), flag)
+        }
+    }
+
+    impl Drop for Run {
+        fn drop(&mut self) {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.owners -= 1;
+            state.refresh_defaults();
+            if state.owners == 0 {
+                // Clear the finished run's signals after restoring default dispositions.
+                state.pending.store(false, Ordering::SeqCst);
+                state.pending_before_editor = false;
+                state.pending_termination.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+
+    pub struct Quiet {
+        state: Arc<Mutex<State>>,
+    }
 
     impl Quiet {
-        pub fn new() -> Self {
-            let mut slot = STATE.lock().unwrap_or_else(PoisonError::into_inner);
-            let state = slot.get_or_insert_with(|| State {
-                default_action: armed(),
-                quiet: 0,
-            });
-            state.quiet += 1;
-            state.default_action.store(false, Ordering::SeqCst);
-            Self
+        pub fn new() -> io::Result<Self> {
+            Ok(Self::acquire(shared()?))
+        }
+
+        fn acquire(state: Arc<Mutex<State>>) -> Self {
+            {
+                let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+                if state.quiet == 0 {
+                    state.pending_before_editor = state.pending.swap(false, Ordering::SeqCst);
+                }
+                state.quiet += 1;
+                state.refresh_defaults();
+            }
+            Self { state }
         }
     }
 
     impl Drop for Quiet {
         fn drop(&mut self) {
-            let mut slot = STATE.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(state) = slot.as_mut() {
-                state.quiet = state.quiet.saturating_sub(1);
-                if state.quiet == 0 {
-                    state.default_action.store(true, Ordering::SeqCst);
-                }
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.quiet -= 1;
+            if state.quiet == 0 {
+                // Tokio may deliver its wake later; only the signal-time flag is authoritative.
+                state
+                    .pending
+                    .store(state.pending_before_editor, Ordering::SeqCst);
+                state.pending_before_editor = false;
             }
+            state.refresh_defaults();
         }
     }
 
-    /// The flag both signals consult. Registered once; true means "default action".
-    fn armed() -> Arc<AtomicBool> {
-        use signal_hook::consts::{SIGINT, SIGQUIT};
-        let flag = Arc::new(AtomicBool::new(true));
-        for signal in [SIGINT, SIGQUIT] {
-            if let Err(e) = signal_hook::flag::register_conditional_default(signal, flag.clone()) {
-                tracing::warn!(error = %e, "could not shield Rail from the editor's interrupts");
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn state() -> Arc<Mutex<State>> {
+            let state = State::unregistered();
+            state.refresh_defaults();
+            Arc::new(Mutex::new(state))
+        }
+
+        fn defaults(state: &Arc<Mutex<State>>, interrupt: bool, quit: bool, termination: bool) {
+            let state = state.lock().unwrap();
+            assert_eq!(state.default_interrupt.load(Ordering::SeqCst), interrupt);
+            assert_eq!(state.default_quit.load(Ordering::SeqCst), quit);
+            assert_eq!(
+                state.default_termination.load(Ordering::SeqCst),
+                termination
+            );
+        }
+
+        #[test]
+        fn signal_cleanup_two_runs_finish_in_either_order_without_rearming_the_other() {
+            for reverse in [false, true] {
+                let state = state();
+                let mut completions = [
+                    Some(Run::acquire(state.clone())),
+                    Some(Run::acquire(state.clone())),
+                ];
+                let loops = [Run::acquire(state.clone()), Run::acquire(state.clone())];
+                defaults(&state, false, true, false);
+                drop(loops);
+                defaults(&state, false, true, false);
+                let first = usize::from(reverse);
+                drop(completions[first].take());
+                defaults(&state, false, true, false);
+                drop(completions[1 - first].take());
+                defaults(&state, true, true, true);
             }
         }
-        flag
+
+        #[test]
+        fn signal_cleanup_preserves_interrupt_between_registration_and_first_owner() {
+            let state = Arc::new(Mutex::new(State::unregistered()));
+            state.lock().unwrap().pending.store(true, Ordering::SeqCst);
+            let run = Run::acquire(state);
+            assert!(run.should_quit());
+        }
+
+        #[test]
+        fn signal_cleanup_keeps_early_termination_through_editor_and_clears_it_on_finish() {
+            let state = state();
+            let owner = Run::acquire(state.clone());
+            let editor = Quiet::acquire(state.clone());
+            state
+                .lock()
+                .unwrap()
+                .pending_termination
+                .store(true, Ordering::SeqCst);
+            drop(editor);
+            let event_loop = Run::acquire(state.clone());
+            assert!(event_loop.should_quit());
+            drop(event_loop);
+            assert!(owner.should_quit());
+            drop(owner);
+            assert!(!Run::acquire(state).should_quit());
+        }
+
+        #[test]
+        fn signal_cleanup_headless_loop_releases_itself_and_next_run_has_no_stale_interrupt() {
+            let state = state();
+            let run = Run::acquire(state.clone());
+            state.lock().unwrap().pending.store(true, Ordering::SeqCst);
+            drop(run);
+            defaults(&state, true, true, true);
+            let next = Run::acquire(state.clone());
+            assert!(!next.should_quit());
+            drop(next);
+            defaults(&state, true, true, true);
+        }
+
+        #[test]
+        fn signal_cleanup_nested_editors_preserve_only_the_preexisting_interrupt() {
+            let state = state();
+            let run = Run::acquire(state.clone());
+            state.lock().unwrap().pending.store(true, Ordering::SeqCst);
+            let outer = Quiet::acquire(state.clone());
+            let inner = Quiet::acquire(state.clone());
+            state.lock().unwrap().pending.store(true, Ordering::SeqCst);
+            assert!(!run.should_quit());
+            drop(inner);
+            defaults(&state, false, false, false);
+            assert!(!run.should_quit());
+            drop(outer);
+            defaults(&state, false, true, false);
+            assert!(run.should_quit(), "the pre-editor signal remains owed");
+            assert!(!run.should_quit(), "one signal is consumed once");
+            drop(run);
+            defaults(&state, true, true, true);
+        }
+
+        #[test]
+        fn signal_cleanup_editor_time_interrupt_cannot_quit_the_resumed_run() {
+            let state = state();
+            let run = Run::acquire(state.clone());
+            let editor = Quiet::acquire(state.clone());
+            state.lock().unwrap().pending.store(true, Ordering::SeqCst);
+            drop(editor);
+            assert!(
+                !run.should_quit(),
+                "a delayed Tokio wake has no signal-time debt"
+            );
+            state.lock().unwrap().pending.store(true, Ordering::SeqCst);
+            assert!(run.should_quit(), "a fresh post-editor interrupt must quit");
+            defaults(&state, false, true, false);
+        }
+
+        #[test]
+        fn signal_cleanup_standalone_editor_restores_defaults_after_its_final_guard() {
+            let state = state();
+            let editor = Quiet::acquire(state.clone());
+            defaults(&state, false, false, true);
+            drop(editor);
+            defaults(&state, true, true, true);
+        }
+
+        #[test]
+        fn signal_cleanup_failed_start_releases_only_its_own_guards() {
+            let state = state();
+            let existing = Run::acquire(state.clone());
+            for fail_after_loop_creation in [false, true] {
+                let failed: io::Result<()> = {
+                    let _completion = Run::acquire(state.clone());
+                    let _loop = fail_after_loop_creation.then(|| Run::acquire(state.clone()));
+                    Err(io::Error::other(
+                        "synthetic terminal/listener constructor failure",
+                    ))
+                };
+                assert!(failed.is_err());
+                assert_eq!(state.lock().unwrap().owners, 1);
+                defaults(&state, false, true, false);
+            }
+            drop(existing);
+            defaults(&state, true, true, true);
+        }
+
+        #[tokio::test]
+        async fn signal_cleanup_cancellation_keeps_defaults_off_through_screen_and_terminal_drop() {
+            struct Cleanup {
+                label: &'static str,
+                state: Arc<Mutex<State>>,
+                observed: Arc<Mutex<Vec<&'static str>>>,
+            }
+            impl Drop for Cleanup {
+                fn drop(&mut self) {
+                    defaults(&self.state, false, true, false);
+                    self.observed.lock().unwrap().push(self.label);
+                }
+            }
+
+            let state = state();
+            let observed = Arc::new(Mutex::new(Vec::new()));
+            let state_in_run = state.clone();
+            let observed_in_run = observed.clone();
+            let mut future = Box::pin(async move {
+                let _completion = Run::acquire(state_in_run.clone());
+                let _terminal = Cleanup {
+                    label: "terminal",
+                    state: state_in_run.clone(),
+                    observed: observed_in_run.clone(),
+                };
+                let _screen = Cleanup {
+                    label: "screen",
+                    state: state_in_run.clone(),
+                    observed: observed_in_run,
+                };
+                let _loop = Run::acquire(state_in_run);
+                std::future::pending::<()>().await;
+            });
+            assert!(futures_util::poll!(&mut future).is_pending());
+            defaults(&state, false, true, false);
+            drop(future);
+            assert_eq!(*observed.lock().unwrap(), ["screen", "terminal"]);
+            defaults(&state, true, true, true);
+        }
     }
 }
 
 #[cfg(not(unix))]
-mod interrupts {
+pub(super) mod interrupts {
+    pub struct Run;
+
+    impl Run {
+        pub fn begin() -> std::io::Result<Self> {
+            Ok(Self)
+        }
+
+        pub fn should_quit(&self) -> bool {
+            false
+        }
+    }
+
     pub struct Quiet;
 
     impl Quiet {
-        pub fn new() -> Self {
-            Self
+        pub fn new() -> std::io::Result<Self> {
+            Ok(Self)
         }
     }
 }

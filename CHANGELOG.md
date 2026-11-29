@@ -8,6 +8,8 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- On Unix, SIGINT restores the terminal and lets the mail screen clean up temporary files
+  before Rail exits. Ctrl-C in an external editor remains under the editor's control.
 - **Microsoft 365 actions can recover from stale local copies.** When Outlook reports that a
   message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
   message keeps its cached body. A complete listing can clear a missing copy that was still

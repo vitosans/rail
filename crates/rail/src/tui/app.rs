@@ -20,10 +20,32 @@ use super::theme::Theme;
 #[derive(Debug)]
 pub enum Msg {
     Key(KeyEvent),
+    Paste(PastedText),
     Resize(u16, u16),
     /// Every 250 ms, so spinners can animate.
     Tick,
     Task(TaskResult),
+}
+
+/// Terminal paste can contain credentials; diagnostics must never print its contents.
+pub struct PastedText(String);
+
+impl From<String> for PastedText {
+    fn from(text: String) -> Self {
+        Self(text)
+    }
+}
+
+impl PastedText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for PastedText {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("PastedText(..)")
+    }
 }
 
 /// What a background task, or the event loop on its behalf, reports back to the screen.
@@ -162,6 +184,11 @@ impl<S: Screen> App<S> {
 /// is taking text or binds that key itself. While the screen defers quitting, both go to the
 /// screen instead. Everything else goes to the screen.
 pub fn update<S: Screen>(app: &mut App<S>, msg: Msg) -> Vec<Effect> {
+    if let Msg::Paste(text) = &msg
+        && (text.as_str().is_empty() || !app.screen.bracketed_paste())
+    {
+        return Vec::new();
+    }
     if let Msg::Key(key) = &msg
         && !app.screen.defers_quit()
         && quits(&app.keymap, *key, &app.screen)

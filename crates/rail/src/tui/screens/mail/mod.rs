@@ -748,7 +748,7 @@ impl Screen for MailScreen {
                 self.opened_attachments.expire(self.tick);
                 self.keymap_trial_tick()
             }
-            Msg::Resize(..) => Vec::new(),
+            Msg::Resize(..) | Msg::Paste(_) => Vec::new(),
             Msg::Task(TaskResult::Mail(event)) => self.mail_event(event),
             Msg::Task(TaskResult::EditorDone(result)) => {
                 self.mail_event(MailEvent::EditorDone(result))
