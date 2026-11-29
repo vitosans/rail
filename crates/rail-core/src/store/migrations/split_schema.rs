@@ -3,10 +3,19 @@ use rusqlite::{Connection, OptionalExtension, Transaction};
 use super::{LATEST_VERSION, StoreError};
 
 const SCHEMA: &str = include_str!("splits/0001_initial.sql");
+const TEACH_ME: &str = include_str!("splits/teach_me.sql");
+const ADOPT_FOUNDATION: &str = include_str!("splits/adopt_foundation.sql");
+const FOUNDATION: &str = include_str!("split_schema_tests/fixtures/foundation_0001.sql");
 const VERSION: i64 = 1;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::store) enum SplitLayout {
+    Foundation,
+    Product,
+}
+
 // A replacement cached by an older writer may have a different MIME source.
-const INVALIDATE_BODY: &str = "
+pub(super) const INVALIDATE_BODY: &str = "
     CREATE TRIGGER split_invalidate_body
     BEFORE UPDATE OF body_text, body_html, body_fetched_at ON messages
     WHEN EXISTS (SELECT 1 FROM split_verified_bodies WHERE message_id=OLD.id)
@@ -14,28 +23,13 @@ const INVALIDATE_BODY: &str = "
         DELETE FROM split_verified_bodies WHERE message_id=OLD.id;
     END;";
 
-// Drop children before parents, with the version marker last. Indexes and
-// triggers attached to split tables are removed by SQLite along with their owners.
-const TABLES: &[&str] = &[
-    "split_predictions",
-    "split_memberships",
-    "split_rules",
-    "split_jobs",
-    "split_undo",
-    "split_budget",
-    "split_reconcile_state",
-    "split_reconcile_dirty",
-    "split_provider_recovery",
-    "split_verified_bodies",
-    "split_thread_state",
-    "split_definitions",
-    "split_runtime",
-    "split_accounts",
-    "rail_split_schema",
-];
-
-/// Whether this mail database contains a supported optional split schema.
+/// Whether product queries can use the installed schema. The storage-only
+/// foundation stays dormant until the daemon explicitly activates this feature.
 pub fn splits_installed(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(split_layout(conn)? == Some(SplitLayout::Product))
+}
+
+pub(in crate::store) fn split_layout(conn: &Connection) -> Result<Option<SplitLayout>, StoreError> {
     let kind: Option<String> = conn
         .prepare_cached(
             "SELECT type FROM main.sqlite_schema WHERE name='rail_split_schema' COLLATE NOCASE",
@@ -43,7 +37,7 @@ pub fn splits_installed(conn: &Connection) -> Result<bool, StoreError> {
         .query_row([], |row| row.get(0))
         .optional()?;
     match kind.as_deref() {
-        None => return Ok(false),
+        None => return Ok(None),
         Some("table") => {}
         Some(_) => {
             return Err(StoreError::DamagedSplitSchema {
@@ -58,7 +52,21 @@ pub fn splits_installed(conn: &Connection) -> Result<bool, StoreError> {
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     match (count, version) {
-        (1, Some(VERSION)) => Ok(true),
+        (1, Some(VERSION)) => {
+            let has_stamp = conn.prepare_cached(
+                "SELECT 1 FROM pragma_table_info('rail_split_schema','main') WHERE name='product_layout'",
+            )?.exists([])?;
+            if !has_stamp {
+                return Ok(Some(SplitLayout::Foundation));
+            }
+            if conn.prepare_cached(
+                "SELECT 1 FROM main.rail_split_schema WHERE typeof(product_layout)='integer' AND product_layout=1",
+            )?.exists([])? {
+                Ok(Some(SplitLayout::Product))
+            } else {
+                Err(StoreError::DamagedSplitSchema { reason: "invalid product installation marker" })
+            }
+        }
         (1, Some(found)) if found > VERSION => Err(StoreError::SplitSchemaTooNew {
             found,
             supported: VERSION,
@@ -89,90 +97,60 @@ fn check_mail_version(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
-// A lost marker must not turn a partial installation into a successful cleanup or reinstall.
-fn check_absent(conn: &Connection) -> Result<(), StoreError> {
-    let mut existing =
-        conn.prepare("SELECT 1 FROM main.sqlite_schema WHERE name=?1 COLLATE NOCASE")?;
-    for name in TABLES.iter().copied().chain(["split_invalidate_body"]) {
-        if existing.exists([name])? {
-            return Err(StoreError::DamagedSplitSchema {
-                reason: "split objects exist without a version marker",
-            });
-        }
-    }
-    Ok(())
-}
-
 /// Install split storage in the caller's activation transaction. Roll back the
 /// transaction on error. The mail schema version is independent of this layout.
 pub fn install_split_schema(tx: &Transaction<'_>) -> Result<(), StoreError> {
     check_mail_version(tx)?;
-    if !splits_installed(tx)? {
-        check_absent(tx)?;
-        tx.execute_batch(SCHEMA)?;
-        tx.execute_batch(INVALIDATE_BODY)?;
+    match split_layout(tx)? {
+        Some(SplitLayout::Product) => super::foundation::validate_product(tx),
+        Some(SplitLayout::Foundation) => {
+            super::foundation::validate(tx)?;
+            tx.execute_batch(ADOPT_FOUNDATION)?;
+            tx.execute_batch(TEACH_ME)?;
+            tx.execute_batch(
+                "ALTER TABLE main.rail_split_schema ADD COLUMN product_layout
+                INTEGER NOT NULL DEFAULT 1 CHECK (product_layout = 1)",
+            )?;
+            Ok(())
+        }
+        None => {
+            super::remove_splits::check_absent(tx)?;
+            install_objects(tx, SplitLayout::Product)
+        }
     }
-    Ok(())
 }
 
 /// Remove split storage and its trigger on ordinary messages in the caller's
 /// cleanup transaction. Roll back the transaction on error.
 pub fn uninstall_split_schema(tx: &Transaction<'_>) -> Result<(), StoreError> {
     check_mail_version(tx)?;
-    if !splits_installed(tx)? {
-        return check_absent(tx);
+    match split_layout(tx)? {
+        Some(layout) => {
+            if layout == SplitLayout::Foundation {
+                super::foundation::validate_foundation_cleanup(tx)?;
+            }
+            super::remove_splits::uninstall_split_schema(tx, layout)
+        }
+        None => super::remove_splits::check_absent(tx),
     }
-    check_dependents(tx)?;
-    tx.execute_batch("DROP TRIGGER main.split_invalidate_body")?;
-    for name in TABLES {
-        tx.execute_batch(&format!("DROP TABLE main.{name}"))?;
-    }
-    Ok(())
 }
 
-fn owns_table(name: &str) -> bool {
-    TABLES.iter().any(|table| name.eq_ignore_ascii_case(table))
-}
-
-// DROP TABLE would silently delete external rows via ON DELETE CASCADE and
-// discard attached indexes or triggers. Only remove the objects Rail installed.
-fn check_dependents(conn: &Connection) -> Result<(), StoreError> {
-    const ATTACHED: &[&str] = &[
-        "split_mail_evidence_input_changed",
-        "split_predictions_by_split",
-        "split_memberships_by_view",
-        "split_memberships_safe_removers",
-        "split_rules_by_thread",
-        "split_rules_by_split",
-        "split_jobs_due",
-    ];
-    let mut query = conn.prepare(
-        "SELECT s.name,f.[table] FROM main.sqlite_schema AS s,
-                pragma_foreign_key_list(s.name, 'main') AS f WHERE s.type='table'",
-    )?;
-    let mut rows = query.query([])?;
-    while let Some(row) = rows.next()? {
-        let child: String = row.get(0)?;
-        let parent: String = row.get(1)?;
-        if !owns_table(&child) && owns_table(&parent) {
-            return Err(StoreError::SplitSchemaInUse);
+/// Create the canonical objects for a fresh database or a metadata comparison.
+/// The product installation stamp becomes visible only with the completed layout.
+pub(super) fn install_objects(tx: &Transaction<'_>, layout: SplitLayout) -> Result<(), StoreError> {
+    match layout {
+        SplitLayout::Foundation => tx.execute_batch(FOUNDATION)?,
+        SplitLayout::Product => {
+            tx.execute_batch(SCHEMA)?;
+            tx.execute_batch(TEACH_ME)?;
         }
     }
-    let mut query = conn.prepare(
-        "SELECT name,tbl_name FROM main.sqlite_schema
-         WHERE type IN ('index','trigger') AND sql IS NOT NULL",
-    )?;
-    let mut rows = query.query([])?;
-    while let Some(row) = rows.next()? {
-        let object: String = row.get(0)?;
-        let table: String = row.get(1)?;
-        if owns_table(&table)
-            && !ATTACHED
-                .iter()
-                .any(|known| object.eq_ignore_ascii_case(known))
-        {
-            return Err(StoreError::SplitSchemaInUse);
-        }
+    tx.execute_batch(INVALIDATE_BODY)?;
+    if layout == SplitLayout::Product {
+        tx.execute(
+            "INSERT INTO main.rail_split_schema(version,product_layout) VALUES(1,1)",
+            [],
+        )?;
     }
     Ok(())
 }

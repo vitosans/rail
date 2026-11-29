@@ -94,6 +94,15 @@ pub struct HelloResponse {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DaemonInfoRequest {}
 
+/// The most recent local fit whose model the daemon published during this run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SplitTrainingStatus {
+    pub backend: String,
+    pub device_name: Option<String>,
+    pub fallback_reason: Option<String>,
+    pub signed_examples: usize,
+}
+
 /// What the daemon is doing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DaemonInfo {

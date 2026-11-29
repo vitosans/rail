@@ -4,6 +4,7 @@ use super::{install_split_schema, splits_installed};
 use crate::store::Store;
 
 mod lifecycle;
+mod upgrade;
 
 fn split_table_count(conn: &Connection) -> i64 {
     conn.query_row(
@@ -73,7 +74,7 @@ fn a_future_split_schema_is_refused_without_replacing_it() {
     let mut conn = Store::open_in_memory().unwrap().into_connection();
     conn.execute_batch(
         "CREATE TABLE rail_split_schema (version INTEGER PRIMARY KEY);
-         INSERT INTO rail_split_schema VALUES(2);",
+         INSERT INTO rail_split_schema VALUES(3);",
     )
     .unwrap();
     let tx = conn.transaction().unwrap();
@@ -83,7 +84,7 @@ fn a_future_split_schema_is_refused_without_replacing_it() {
     let version: i64 = conn
         .query_row("SELECT version FROM rail_split_schema", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
 }
 
 #[test]
@@ -116,4 +117,30 @@ fn an_ordinary_body_cache_write_invalidates_its_verified_source() {
         conn.execute_batch(change).unwrap();
         assert_eq!(count(), 0);
     }
+}
+
+#[test]
+fn writer_startup_reports_optional_schema_errors_before_reading_split_state() {
+    use crate::store::StoreError;
+
+    let profile = tempfile::tempdir().unwrap();
+    let path = profile.path().join("mail.sqlite");
+    let conn = Store::open(&path).unwrap().into_connection();
+    conn.execute_batch(
+        "CREATE TABLE rail_split_schema(version);
+         INSERT INTO rail_split_schema VALUES(3);",
+    )
+    .unwrap();
+    assert!(matches!(
+        Store::open(&path),
+        Err(StoreError::SplitSchemaTooNew {
+            found: 3,
+            supported: 1
+        })
+    ));
+    conn.execute("DELETE FROM rail_split_schema", []).unwrap();
+    assert!(matches!(
+        Store::open(&path),
+        Err(StoreError::DamagedSplitSchema { .. })
+    ));
 }

@@ -46,7 +46,7 @@ fn account_consent_requires_a_timestamp_and_both_versions() {
 }
 
 #[test]
-fn membership_accepts_routing_sources_without_a_vendor_or_training_storage() {
+fn membership_accepts_all_routing_sources() {
     let mut conn = Store::open_in_memory().unwrap().into_connection();
     let tx = conn.transaction().unwrap();
     install_split_schema(&tx).unwrap();
@@ -72,14 +72,6 @@ fn membership_accepts_routing_sources_without_a_vendor_or_training_storage() {
         tx.execute(sql, ["jev"]).unwrap_err().sqlite_error_code(),
         Some(rusqlite::ErrorCode::ConstraintViolation)
     );
-    assert_eq!(
-        scalar(
-            &tx,
-            "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'split_personal_*'
-        OR name GLOB 'split_reward_*' OR name GLOB 'split_bulk_teach_*'"
-        ),
-        0
-    );
 }
 
 #[test]
@@ -102,13 +94,13 @@ fn malformed_markers_and_future_versions_report_different_errors() {
         tx.rollback().unwrap();
     }
     let tx = conn.transaction().unwrap();
-    tx.execute("INSERT INTO rail_split_schema VALUES (2)", [])
+    tx.execute("INSERT INTO rail_split_schema VALUES (3)", [])
         .unwrap();
     for result in [install_split_schema(&tx), uninstall_split_schema(&tx)] {
         assert!(matches!(
             result,
             Err(StoreError::SplitSchemaTooNew {
-                found: 2,
+                found: 3,
                 supported: 1
             })
         ));
@@ -238,15 +230,16 @@ fn run_later_mail_migration(conn: &mut Connection) {
     // Exercise a parent table replacement as well as an additive change to messages.
     // Leaving foreign_keys enabled during DROP would silently erase the dependent rows.
     let migration = "
-        CREATE TABLE new_threads(
+        CREATE TEMP TABLE retained_threads AS SELECT * FROM threads;
+        DROP TABLE threads;
+        CREATE TABLE threads(
             id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
             remote_id TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', participants TEXT NOT NULL DEFAULT '[]',
             last_date INTEGER NOT NULL DEFAULT 0, message_count INTEGER NOT NULL DEFAULT 0,
             unread_count INTEGER NOT NULL DEFAULT 0, is_starred INTEGER NOT NULL DEFAULT 0,
             has_attachments INTEGER NOT NULL DEFAULT 0, UNIQUE(account_id,remote_id));
-        INSERT INTO new_threads SELECT * FROM threads;
-        DROP TABLE threads;
-        ALTER TABLE new_threads RENAME TO threads;
+        INSERT INTO threads SELECT * FROM retained_threads;
+        DROP TABLE retained_threads;
         CREATE INDEX threads_by_last_date ON threads(account_id,last_date DESC);
         CREATE INDEX threads_by_date ON threads(last_date DESC,id DESC);
         ALTER TABLE messages ADD COLUMN extra_metadata TEXT;

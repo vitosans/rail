@@ -161,6 +161,22 @@ impl OpError {
     }
 }
 
+/// Split errors carry fixed messages and stable detail codes, never raw storage text.
+impl From<crate::store::splits::SplitStoreError> for OpError {
+    fn from(error: crate::store::splits::SplitStoreError) -> Self {
+        use crate::store::splits::SplitStoreError;
+        let code = match error {
+            SplitStoreError::Storage(_)
+            | SplitStoreError::SchemaTooNew
+            | SplitStoreError::DamagedSchema
+            | SplitStoreError::SchemaInUse => ErrorCode::Store,
+            SplitStoreError::NotFound => ErrorCode::NotFound,
+            _ => ErrorCode::InvalidInput,
+        };
+        Self::new(code, error.class(), error.to_string()).with_detail(error.code())
+    }
+}
+
 /// The config parser's and the file system's text goes into `detail`; the message names the
 /// file and, for a syntax error, the line and column.
 impl From<ConfigError> for OpError {
@@ -296,6 +312,7 @@ impl From<StoreError> for OpError {
     fn from(error: StoreError) -> Self {
         let class = error.class();
         match &error {
+            StoreError::Split(split) => Self::from(*split),
             StoreError::Sqlite(e) => {
                 Self::new(ErrorCode::Store, class, "the store failed").with_detail(e.to_string())
             }
@@ -305,13 +322,13 @@ impl From<StoreError> for OpError {
                 format!("cannot create {}", path.display()),
             )
             .with_detail(source.to_string()),
-            StoreError::TooNew { .. }
-            | StoreError::NotSetUp { .. }
-            | StoreError::SplitSchemaTooNew { .. }
-            | StoreError::SplitSchemaInUse
-            | StoreError::DamagedSplitSchema { .. } => {
+            StoreError::TooNew { .. } | StoreError::NotSetUp { .. } => {
                 Self::new(ErrorCode::Store, class, error.to_string())
             }
+            StoreError::SplitSchemaTooNew { .. }
+            | StoreError::DamagedSplitSchema { .. }
+            | StoreError::SplitSchemaInUse => Self::new(ErrorCode::Store, class, error.to_string())
+                .with_detail(crate::store::splits::SplitStoreError::from(error).code()),
         }
     }
 }

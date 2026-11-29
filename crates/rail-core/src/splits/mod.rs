@@ -1,5 +1,6 @@
 //! Pure split-inbox domain contracts and routing policy.
 
+pub mod hosted_consent;
 pub mod input;
 pub mod jev;
 mod mail_evidence;
