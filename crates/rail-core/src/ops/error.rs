@@ -305,7 +305,9 @@ impl From<StoreError> for OpError {
                 format!("cannot create {}", path.display()),
             )
             .with_detail(source.to_string()),
-            StoreError::TooNew { .. } | StoreError::NotSetUp { .. } => {
+            StoreError::TooNew { .. }
+            | StoreError::NotSetUp { .. }
+            | StoreError::BrokenReference { .. } => {
                 Self::new(ErrorCode::Store, class, error.to_string())
             }
         }
