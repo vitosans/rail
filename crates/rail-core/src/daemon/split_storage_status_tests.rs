@@ -26,12 +26,9 @@ async fn disabled_startup_clears_foundation_grants_without_installing_product_st
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::all_in(dir.path());
     let store = Store::open(&paths.db_file()).unwrap();
-    store
-        .conn()
-        .execute_batch(include_str!(
-            "../store/migrations/split_schema_tests/fixtures/foundation_0001.sql"
-        ))
-        .unwrap();
+    let tx = store.conn().unchecked_transaction().unwrap();
+    crate::store::migrations::install_foundation_for_test(&tx).unwrap();
+    tx.commit().unwrap();
     store
         .conn()
         .execute_batch(

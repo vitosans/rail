@@ -40,7 +40,7 @@ pub(super) fn validate_foundation_cleanup(conn: &Connection) -> Result<(), Store
 }
 
 #[cfg(test)]
-pub(super) fn install_foundation_for_test(
+pub(crate) fn install_foundation_for_test(
     tx: &rusqlite::Transaction<'_>,
 ) -> Result<(), StoreError> {
     split_schema::install_objects(tx, SplitLayout::Foundation)
