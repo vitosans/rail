@@ -244,7 +244,16 @@ that does not by itself mean Rail is broken.
 - Every user operation is an operation in `rail-core::ops` that the daemon runs; the TUI, the flag
   commands and `rail mcp` only send requests. No capability exists only in one front end.
 - Store migrations are embedded and numbered; never edit a shipped migration's statements, add a
-  new one instead.
+  new one instead. Test main migrations on databases with split storage absent and installed.
+  An additive migration leaves the optional schema in place. A rebuild of `accounts`, `threads`
+  or `messages` must preserve primary keys and all rows that reference them. For a manual table
+  replacement, disable foreign keys on the writer connection before beginning its transaction.
+  Create and populate the replacement, drop the original and rename the replacement into place.
+  Recreate the mail indexes and triggers. After rebuilding `messages`, also recreate
+  `split_invalidate_body` when the supported split schema is installed. Check
+  `PRAGMA foreign_key_check` before commit and restore foreign-key enforcement after commit
+  or rollback. Test row retention as well as cascades and body invalidation. Dropping a parent
+  with foreign keys enabled can silently delete its children, even with deferred checks.
 - The interface is opinionated, and wherever a choice is cheap it is offered. Rail picks one way
   to draw things (24-hour times, the key hints in the bar, the reader's order of messages) and
   ships that as the default, with a `[general]` key and a palette command for the other way
