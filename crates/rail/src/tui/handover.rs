@@ -225,6 +225,7 @@ pub fn run_editor_blocking(
         }
         return Err(text);
     }
+    // The editor's blocking wait defers a SIGTERM sent to Rail until the editor exits.
     let ran = block_here(|| editor::run(command, path));
     if let Err(error) = suspend.resume() {
         tracing::warn!(error = %error, "could not take the terminal back from the editor");
