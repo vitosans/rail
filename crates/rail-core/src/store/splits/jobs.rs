@@ -94,9 +94,10 @@ fn due_threads_scoped(
         ORDER BY turn,next_attempt_at,account_id,thread_id LIMIT ?2",view::inbox_eligible_sql());
         let ids = conn
             .prepare(&sql)?
-            .query_map(params![now, limit.min(100) as i64, account], |r| {
-                r.get::<_, i64>(0)
-            })?
+            .query_map(
+                params![now, limit.min(100) as i64, account, state.generation.0],
+                |r| r.get::<_, i64>(0),
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         ids.into_iter()
             .map(|id| thread_ref(conn, id)?.ok_or(SplitStoreError::Conflict))
@@ -253,12 +254,15 @@ fn claim_attempt(
 ) -> StoreResult<Option<u32>> {
     let same = existing.input_hash.as_deref() == Some(input.canonical.hash.as_str())
         && existing.questions == encoded;
+    if same && existing.state == "error" {
+        if existing.generation != Some(generation.0) {
+            rebind_terminal_error(tx, input.thread.thread_id, generation)?;
+        }
+        return Ok(None);
+    }
     let attempts = if same { existing.attempts } else { 0 };
     if attempts >= 3 {
-        if existing.state != "error"
-            && (existing.state != "leased"
-                || existing.lease_until.is_some_and(|until| until <= now))
-        {
+        if existing.state != "leased" || existing.lease_until.is_some_and(|until| until <= now) {
             tx.execute(
                 "UPDATE split_jobs SET state='error',lease_id=NULL,lease_until=NULL,
                 request_reserved=0,generation=?2,error_code='evaluation_failed' WHERE thread_id=?1",
@@ -270,7 +274,6 @@ fn claim_attempt(
         return Ok(None);
     }
     if existing.due > now
-        || (existing.state == "error" && same)
         || (existing.state == "leased" && existing.lease_until.is_some_and(|until| until > now))
     {
         return Ok(None);
@@ -284,6 +287,20 @@ fn claim_attempt(
         return Ok(None);
     }
     Ok(Some(attempts))
+}
+
+fn rebind_terminal_error(
+    tx: &Transaction<'_>,
+    thread: i64,
+    generation: RuntimeGeneration,
+) -> StoreResult<()> {
+    // Claim has verified both the canonical input and the pending question hashes.
+    tx.execute(
+        "UPDATE split_jobs SET generation=?2 WHERE thread_id=?1",
+        params![thread, generation.0],
+    )?;
+    view::reproject(tx, &[thread])?;
+    bump_view(tx)
 }
 
 fn needs_mail_evidence(
