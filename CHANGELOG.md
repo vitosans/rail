@@ -8,6 +8,12 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **HTML mail no longer shows `&zwnj;` and other character references as text.** Rail decodes
+  more named references found in real mail (`&zwnj;`, `&shy;`, `&emsp;`, `&check;`, `&rarr;`
+  and others). Invisible padding made of format characters such as `&zwnj;` and `&shy;` now
+  collapses like white space instead of filling the reader. An address that references one
+  keeps it percent-encoded. The reader shows the change for mail already synced. Rail does
+  not rewrite the stored text of that mail, which plain view and search use.
 - **Microsoft 365 actions can recover from stale local copies.** When Outlook reports that a
   message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
   message keeps its cached body. A complete listing can clear a missing copy that was still

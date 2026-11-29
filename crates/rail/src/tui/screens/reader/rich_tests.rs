@@ -98,6 +98,19 @@ fn a_long_quote_folds_and_unfolds_like_a_plain_one() {
     assert_eq!(segments(quoted[3]), vec![("> d", Tone::Rich(QUOTED))]);
 }
 
+/// Marketing mail pads a hero picture with hundreds of `&zwnj;` between spaces: the reader
+/// draws neither the references nor rows of spaces for them.
+#[test]
+fn padding_of_invisible_references_draws_no_rows() {
+    let html = format!(
+        "<p>Offer</p><div>{}</div><p><a href=\"https://e.com\">Get the card</a></p>",
+        "&zwnj; ".repeat(200)
+    );
+    let out = built(&from_html(&html), &HashSet::new(), 80);
+    let texts: Vec<&str> = out.iter().map(ReaderLine::text).collect();
+    assert_eq!(texts, vec!["Offer", "", "Get the card[1]"]);
+}
+
 #[test]
 fn outside_text_is_escaped() {
     let body = RichBody {
