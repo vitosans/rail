@@ -91,6 +91,42 @@ fn dana() -> Mailbox {
 }
 
 #[tokio::test]
+async fn submitting_a_bulk_action_retires_outstanding_selection_reads_and_range() {
+    let mut f = fixture(3).await;
+    press(&mut f, KeyCode::Char(' ')).await;
+    press(&mut f, KeyCode::Char(' ')).await;
+    assert_eq!(f.screen.actions.selection.len(), 2);
+    press(&mut f, KeyCode::Char('v')).await;
+    let answer = answer_for_screen(&f);
+    press_held(&mut f, Action::ListSelectAll);
+    let all = f.screen.bulk.latest_match;
+    press_held(&mut f, Action::ListSelectSender);
+    let sender = f.screen.bulk.latest_sender;
+    let filter = f.screen.slot_text();
+
+    press(&mut f, KeyCode::Char('s')).await;
+    feed(
+        &mut f,
+        MailEvent::Matched {
+            seq: all,
+            result: Ok(answer),
+        },
+    )
+    .await;
+    feed(
+        &mut f,
+        MailEvent::Sender {
+            seq: sender,
+            result: Ok(Some(dana())),
+        },
+    )
+    .await;
+    assert!(f.screen.actions.selection.is_empty());
+    assert!(!f.screen.bulk.range_on());
+    assert_eq!(f.screen.slot_text(), filter);
+}
+
+#[tokio::test]
 async fn a_sender_answer_for_a_mailbox_left_is_dropped() {
     let mut f = fixture(3).await;
     press_held(&mut f, Action::ListSelectSender);

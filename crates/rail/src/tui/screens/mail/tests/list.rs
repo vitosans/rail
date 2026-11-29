@@ -7,6 +7,34 @@ use rail_core::provider::Envelope;
 use super::*;
 use crate::tui::test_util::render_lines;
 
+#[tokio::test]
+async fn the_startup_job_publishes_the_inbox_page_before_counting_the_sidebar() {
+    let f = fixture(3).await;
+    let mut screen = MailScreen::new(mail_ctx(&f.paths, f.fake.clone()), work_and_home());
+    for effect in screen.start() {
+        if let [
+            TaskResult::Mail(MailEvent::Listed {
+                seq: list,
+                result: Ok(page),
+            }),
+            TaskResult::Mail(MailEvent::Sidebar {
+                seq: counts,
+                result: Ok(sidebar),
+            }),
+        ] = run_job(effect).await.as_slice()
+        {
+            assert_eq!(
+                (*list, *counts),
+                (screen.latest_list, screen.latest_sidebar)
+            );
+            assert_eq!(page.page.rows.len(), 5);
+            assert_eq!(sidebar.counts.accounts.len(), 2);
+            return;
+        }
+    }
+    panic!("startup did not send the inbox page and sidebar counts in order");
+}
+
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 const GROUPS: [&str; 4] = ["TODAY", "YESTERDAY", "THIS WEEK", "OLDER"];

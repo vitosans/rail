@@ -149,7 +149,7 @@ impl Reader {
         self.picture_encodings_for(slots, in_zellij_kitty())
     }
 
-    fn picture_encodings_for(
+    pub(super) fn picture_encodings_for(
         &mut self,
         slots: &'static Semaphore,
         zellij_kitty: bool,
@@ -216,6 +216,7 @@ impl Reader {
 mod tests {
     use super::*;
     use crate::tui::theme::Theme;
+    use crate::tui::theme::choice::ColorDepth;
 
     fn ready_reader(protocol: ProtocolType) -> Reader {
         let mut reader = super::super::pictures_tests::reader_with_pictures(1);
@@ -229,6 +230,17 @@ mod tests {
             }),
         );
         reader
+    }
+
+    fn draw_reader(reader: &Reader, frame: &mut ratatui::Frame<'_>) {
+        reader.render(
+            frame,
+            frame.area(),
+            &Theme::default(),
+            false,
+            true,
+            ColorDepth::TrueColor,
+        );
     }
 
     #[tokio::test]
@@ -267,27 +279,24 @@ mod tests {
             reader.scroll = row;
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
-            let draw = |reader: &Reader, frame: &mut ratatui::Frame| {
-                reader.render(frame, frame.area(), &Theme::default(), false, true);
-            };
-            terminal.draw(|frame| draw(&reader, frame)).unwrap();
+            terminal.draw(|frame| draw_reader(&reader, frame)).unwrap();
             for job in reader.picture_encodings_for(&SLOTS, true) {
                 reader.picture_encoded(job.encode().await);
             }
-            terminal.draw(|frame| draw(&reader, frame)).unwrap();
+            terminal.draw(|frame| draw_reader(&reader, frame)).unwrap();
             let first = reader.classic_placements();
             assert_eq!(first.len(), 1, "{width}x{height}");
             assert!(reader.classic_placements().is_empty(), "one frame only");
             reader.cursor = row + 1;
             reader.scroll = reader.cursor;
-            terminal.draw(|frame| draw(&reader, frame)).unwrap();
+            terminal.draw(|frame| draw_reader(&reader, frame)).unwrap();
             let clipped = reader.classic_placements();
             assert_eq!(clipped.len(), 1, "clipped picture stays visible");
             assert_ne!(clipped, first, "scrolling clips the top picture row");
-            terminal.draw(|frame| draw(&reader, frame)).unwrap();
+            terminal.draw(|frame| draw_reader(&reader, frame)).unwrap();
             reader.scroll = reader.lines(width).len();
             reader.cursor = reader.scroll;
-            terminal.draw(|frame| draw(&reader, frame)).unwrap();
+            terminal.draw(|frame| draw_reader(&reader, frame)).unwrap();
             assert!(
                 reader.classic_placements().is_empty(),
                 "scrolled past picture"
@@ -313,9 +322,7 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(90, 40)).unwrap();
         let mut draw = |reader: &Reader| {
-            terminal
-                .draw(|frame| reader.render(frame, frame.area(), &Theme::default(), false, true))
-                .unwrap();
+            terminal.draw(|frame| draw_reader(reader, frame)).unwrap();
             reader.classic_placements()
         };
         draw(&reader);
@@ -360,7 +367,14 @@ mod tests {
             reader.cursor = row;
             reader.scroll = row;
             let draw = |frame: &mut ratatui::Frame, reader: &Reader| {
-                reader.render(frame, area, &Theme::default(), false, true);
+                reader.render(
+                    frame,
+                    area,
+                    &Theme::default(),
+                    false,
+                    true,
+                    ColorDepth::TrueColor,
+                );
             };
             terminal.draw(|frame| draw(frame, &reader)).unwrap();
             for job in reader.picture_encodings_for(&SLOTS, true) {

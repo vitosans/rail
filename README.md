@@ -72,11 +72,16 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
 - **Local first.** A unified inbox and per-account and per-label lists over a local store, kept
   current by a background daemon that can start at login.
 - **A reader built for threads.** Opens on the newest message with the older ones as cards,
-  folded quotes, numbered (clickable) links, and HTML mail drawn with its styles and pictures
-  (remote pictures only when you ask). Pictures also render at pixel resolution in Zellij
-  inside Kitty when the pane supports Kitty graphics.
+  folded quotes and numbered, clickable links. HTML newsletters can show a picture beside
+  its caption and retain colored banners and buttons. Nested rows keep their own backgrounds
+  when columns stack in narrow panes. The rich reader omits text marked with the HTML `hidden`
+  attribute or inline `display: none`. By default, remote pictures load only when you ask. You can
+  allow them for a trusted sender or domain, or for all mail. Pictures render at pixel resolution
+  in Zellij inside Kitty when the pane supports Kitty graphics.
 - **Fast to drive.** Filter as you type, saved searches, a command palette, selections and bulk
   actions with undo, snooze, and keys you can change (with `vim`, `mutt`, `emacs`, `gmail` and `outlook` presets).
+  Failed bulk requests restore their marks for retry until you edit or resubmit the selection.
+  Leaving the reader dismisses its label, move or snooze picker and keeps the list marks.
 - **Writing in your own editor**, with a ten second undo send and drafts that sync to the
   account's Drafts.
 - **Gmail and Microsoft 365**, including organisation presets and Microsoft admin consent.
@@ -187,8 +192,9 @@ rail daemon install        # keep syncing after you log out and back in
 2. **`rail sync`** fills the local store. Newest mail arrives first, but a first sync of a large
    mailbox takes hours; set [`history_days`](docs/configuration.md#sync-settings) to sync only
    recent mail.
-3. **`rail`** opens the mail screen. Press `?` for the keys of the view you are in, or `:` for the
-   command palette. See [Reading mail](docs/reading.md).
+3. **`rail`** opens the mail screen. The first inbox page appears before Rail finishes
+   counting the sidebar. You can open a cached conversation while those counts run.
+   Press `?` for the keys of the current view, or `:` for the command palette. See [Reading mail](docs/reading.md).
 4. **`rail daemon install`** starts the daemon at login. Without it, the daemon starts on demand.
 
 Every command and flag is in [Commands](docs/commands.md).
