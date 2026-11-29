@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "defaults": {
+    "eligible": true,
+    "split_enabled": true,
+    "conversation": null,
+    "sender": null,
+    "domain": null,
+    "filter_matches": true,
+    "probability": null,
+    "error": false,
+    "complete": true,
+    "lower": 0.3,
+    "upper": 0.7,
+    "remove_from_unsorted": true
+  },
+  "cases": [
+    {"id":"R01","input":{"probability":0.9},"expected":{"kind":"included","source":"jev","removal_safe":true,"unsorted":false}},
+    {"id":"R02","input":{"probability":0.1},"expected":{"kind":"excluded","source":"jev","removal_safe":false,"unsorted":true}},
+    {"id":"R03","input":{"probability":0.3},"expected":{"kind":"uncertain","source":"jev","removal_safe":false,"unsorted":true}},
+    {"id":"R04","input":{"probability":0.7},"expected":{"kind":"uncertain","source":"jev","removal_safe":false,"unsorted":true}},
+    {"id":"R05","input":{},"expected":{"kind":"pending","source":"none","removal_safe":false,"unsorted":true}},
+    {"id":"R06","input":{"error":true},"expected":{"kind":"error","source":"none","removal_safe":false,"unsorted":true}},
+    {"id":"R07","input":{"conversation":"exclude","sender":"include","domain":"include","probability":1},"expected":{"kind":"excluded","source":"conversation","removal_safe":false,"unsorted":true}},
+    {"id":"R08","input":{"conversation":"include","sender":"exclude","filter_matches":false,"probability":0},"expected":{"kind":"included","source":"conversation","removal_safe":true,"unsorted":false}},
+    {"id":"R09","input":{"sender":"exclude","domain":"include","probability":1},"expected":{"kind":"excluded","source":"sender","removal_safe":false,"unsorted":true}},
+    {"id":"R10","input":{"domain":"include","probability":0},"expected":{"kind":"included","source":"domain","removal_safe":true,"unsorted":false}},
+    {"id":"R11","input":{"filter_matches":false,"probability":1},"expected":{"kind":"excluded","source":"filter","removal_safe":false,"unsorted":true}},
+    {"id":"R12","input":{"probability":0.9,"complete":false},"expected":{"kind":"included","source":"jev","removal_safe":false,"unsorted":true}},
+    {"id":"R13","input":{"conversation":"include","complete":false},"expected":{"kind":"included","source":"conversation","removal_safe":true,"unsorted":false}},
+    {"id":"R14","input":{"probability":0.9,"remove_from_unsorted":false},"expected":{"kind":"included","source":"jev","removal_safe":true,"unsorted":true}},
+    {"id":"R15","input":{"eligible":false,"conversation":"include"},"expected":{"kind":"excluded","source":"none","removal_safe":false,"unsorted":false}},
+    {"id":"R16","input":{"split_enabled":false,"conversation":"include"},"expected":{"kind":"excluded","source":"none","removal_safe":false,"unsorted":true}},
+    {"id":"R17","input":{"sender":"include","domain":"exclude","probability":0},"expected":{"kind":"included","source":"sender","removal_safe":true,"unsorted":false}},
+    {"id":"R18","input":{"domain":"exclude","probability":1},"expected":{"kind":"excluded","source":"domain","removal_safe":false,"unsorted":true}}
+  ],
+  "overlap_cases": [
+    {"id":"O01","probabilities":{"billing":0.95,"needs_reply":0.91},"included":["billing","needs_reply"],"unsorted":false},
+    {"id":"O02","probabilities":{"billing":0.5,"needs_reply":0.5},"included":[],"unsorted":true}
+  ]
+}

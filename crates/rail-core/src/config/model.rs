@@ -18,6 +18,9 @@ pub struct Config {
     /// one is saved, renamed or removed, keeping the rest of the file.
     #[serde(default)]
     pub saved_searches: Vec<SavedSearch>,
+    /// Opt-in split inbox definitions and nonsecret setup metadata.
+    #[serde(default, deserialize_with = "deserialize_split_inboxes")]
+    pub split_inboxes: super::splits::SplitInboxes,
     /// `[[link_actions]]`: a pattern over a thread's subject and the address it stands for,
     /// so one key reaches the record the thread is about.
     #[serde(default)]
@@ -31,6 +34,15 @@ pub struct Config {
     /// Where `secrets = "1password"` keeps tokens, and how to run `op`.
     #[serde(default)]
     pub onepassword: Option<OnePasswordConfig>,
+}
+
+/// Typed serde errors can quote a private criterion or credential-like value.
+/// Keep TOML's source location while replacing only this section's diagnostics.
+fn deserialize_split_inboxes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<super::splits::SplitInboxes, D::Error> {
+    super::splits::SplitInboxes::deserialize(deserializer)
+        .map_err(|_| serde::de::Error::custom("invalid split_inboxes configuration"))
 }
 
 /// The `[onepassword]` table.

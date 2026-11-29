@@ -1,0 +1,29 @@
+# Synthetic complete configuration fragment; no real account or credential.
+[split_inboxes]
+enabled = true
+accounts = ["reader@example.test"]
+daily_request_limit = 100
+
+[split_inboxes.setup]
+setup_version = 1
+consent_version = 1
+credential_backend = "keyring"
+credential_ref = "00000000-0000-4000-8000-000000000001"
+
+[[split_inboxes.splits]]
+id = "10000000-0000-4000-8000-000000000001"
+name = "Billing"
+question = "Does this conversation concern an invoice, receipt, payment, or billing problem?"
+filter = ""
+enabled = true
+hide_empty = false
+remove_from_unsorted = false
+
+[[split_inboxes.splits]]
+id = "10000000-0000-4000-8000-000000000002"
+name = "Needs reply"
+question = "Does the latest state of this conversation require a reply from the account owner?"
+filter = ""
+enabled = true
+hide_empty = false
+remove_from_unsorted = false

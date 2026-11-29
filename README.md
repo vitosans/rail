@@ -71,6 +71,8 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
 
 - **Local first.** A unified inbox and per-account and per-label lists over a local store, kept
   current by a background daemon that can start at login.
+- **Split-inbox configuration.** Rail can load and validate optional `[split_inboxes]`
+  rules locally, including the accounts and filters each rule covers.
 - **A reader built for threads.** Opens on the newest message with the older ones as cards,
   folded quotes, numbered (clickable) links, and HTML mail drawn with its styles and pictures
   (remote pictures only when you ask). Pictures also render at pixel resolution in Zellij

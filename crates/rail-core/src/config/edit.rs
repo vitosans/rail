@@ -195,8 +195,8 @@ pub fn append_account(
     Ok(out)
 }
 
-/// Return `text` without the `[[accounts]]` table named `name`. Other accounts, other tables
-/// and comments stay. Validates the result.
+/// Return `text` without the named account or its split consent. Other settings and
+/// comments stay, including split definitions and setup metadata. Validates the result.
 pub fn remove_account(text: &str, path: &Path, name: &str) -> Result<String, ConfigError> {
     let mut doc = document(text, path)?;
     let accounts = doc
@@ -207,10 +207,32 @@ pub fn remove_account(text: &str, path: &Path, name: &str) -> Result<String, Con
         .iter()
         .position(|t| t.get("name").and_then(Item::as_str) == Some(name))
         .ok_or_else(|| no_such_account(path, name))?;
+    let address = accounts
+        .get(index)
+        .and_then(|table| table.get("address"))
+        .and_then(Item::as_str)
+        .map(str::to_owned);
     accounts.remove(index);
+    if let Some(address) = address {
+        remove_split_consent(&mut doc, &address);
+    }
     let out = doc.to_string();
     parse(&out, path)?;
     Ok(out)
+}
+
+fn remove_split_consent(doc: &mut DocumentMut, address: &str) {
+    let Ok(normalized) = crate::splits::normalize_sender(address) else {
+        return;
+    };
+    let consent = doc
+        .get_mut("split_inboxes")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|table| table.get_mut("accounts"))
+        .and_then(Item::as_array_mut);
+    if let Some(consent) = consent {
+        consent.retain(|value| value.as_str() != Some(normalized.address.as_str()));
+    }
 }
 
 fn no_such_account(path: &Path, name: &str) -> ConfigError {
