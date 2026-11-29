@@ -1,8 +1,50 @@
-//! Public config-load boundary: diagnostics must not disclose split values.
+//! Public split configuration and routing contracts.
 
 use std::path::Path;
 
 use rail_core::config::{ConfigError, parse, remove_account};
+use rail_core::splits::{
+    InputCompleteness, ResolutionKind, ResolutionSource, ResolveInput, resolve_with_filter_mode,
+};
+
+#[test]
+fn configured_local_filter_resolves_without_a_semantic_prediction() {
+    let config = parse(
+        r#"
+[[split_inboxes.splits]]
+id = "20000000-0000-4000-8000-000000000001"
+name = "Billing"
+question = ""
+filter = "from:billing@example.test"
+"#,
+        Path::new("synthetic-config.toml"),
+    )
+    .unwrap();
+    let split = &config.split_inboxes.splits[0];
+    for (filter_matches, expected) in [
+        (true, ResolutionKind::Included),
+        (false, ResolutionKind::Excluded),
+    ] {
+        let input = ResolveInput {
+            eligible: true,
+            split_enabled: split.enabled,
+            conversation: None,
+            sender: None,
+            domain: None,
+            filter_matches,
+            probability: None,
+            error: false,
+            completeness: InputCompleteness::Complete,
+            lower: split.lower,
+            upper: split.upper,
+        };
+        let result = resolve_with_filter_mode(&input, split.is_filter_only());
+        assert_eq!(result.kind, expected);
+        assert_eq!(result.source, ResolutionSource::Filter);
+        assert_eq!(result.probability, None);
+        assert_eq!(result.removal_safe, filter_matches);
+    }
+}
 
 #[test]
 fn split_config_typed_errors_do_not_echo_private_values() {

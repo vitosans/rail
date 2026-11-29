@@ -603,31 +603,41 @@ fn split_j04_request_batches_are_sorted_and_capped_before_transport() {
 #[test]
 fn split_j05_partial_positive_remains_in_unsorted() {
     let mut raw = conversation(vec![message(1)]);
-    raw.messages[0].body_fetched = false;
-    let input = canonical_input(&raw).unwrap();
-    let resolution = resolve_split(&ResolveInput {
-        eligible: true,
-        split_enabled: true,
-        conversation: None,
-        sender: None,
-        domain: None,
-        filter_matches: true,
-        probability: Some(0.99),
-        error: false,
-        completeness: input.completeness,
-        lower: 0.3,
-        upper: 0.7,
-    });
-    assert_eq!(resolution.kind, ResolutionKind::Included);
-    assert!(!resolution.removal_safe);
-    assert!(remains_unsorted(
-        true,
-        &[SplitDecision {
+    for (fetched, text) in [
+        (false, Some("unverified body")),
+        (true, None),
+        (true, Some(crate::sync::UNREADABLE_BODY)),
+    ] {
+        raw.messages[0].body_fetched = fetched;
+        raw.messages[0].body_text = text.map(str::to_owned);
+        let input = canonical_input(&raw).unwrap();
+        assert_eq!(
+            reasons(&input),
+            BTreeSet::from([PartialReason::BodyMissing])
+        );
+        assert_eq!(input.state["messages"][0]["body_text"], Value::Null);
+        let resolution = resolve_split(&ResolveInput {
+            eligible: true,
+            split_enabled: true,
+            conversation: None,
+            sender: None,
+            domain: None,
+            filter_matches: true,
+            probability: Some(0.99),
+            error: false,
+            completeness: input.completeness,
+            lower: 0.3,
+            upper: 0.7,
+        });
+        assert_eq!(resolution.kind, ResolutionKind::Included);
+        assert!(!resolution.removal_safe);
+        let decision = SplitDecision {
             enabled: true,
             remove_from_unsorted: true,
-            resolution
-        }]
-    ));
+            resolution,
+        };
+        assert!(remains_unsorted(true, &[decision]));
+    }
 }
 
 #[test]
