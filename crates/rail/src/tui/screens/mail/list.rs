@@ -298,6 +298,7 @@ mod tests {
                 last_date: 1_760_000_000 - n,
                 thread_id: n,
             },
+            split_ref: None,
             account_id: 1,
             subject: format!("t{i}"),
             participants: Vec::new(),

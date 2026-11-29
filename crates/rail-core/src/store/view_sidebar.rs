@@ -5,11 +5,13 @@
 
 use std::collections::HashMap;
 
-use rusqlite::params;
+use rusqlite::{params, params_from_iter, types::Value};
 
 use super::filter::Filter;
 use super::snoozes::HELD;
-use super::view::{AccountFilter, IN_INBOX, MAX_SIDEBAR_FOLDERS, count, ids_json, int};
+use super::view::{
+    AccountFilter, IN_INBOX, MAX_SIDEBAR_FOLDERS, count, ids_json, int, sparse_inbox_condition,
+};
 use super::{Store, StoreError};
 
 /// An account's inbox: its threads and how many have unread mail.
@@ -79,30 +81,8 @@ impl Store {
             .map(|&id| Ok((id, self.drafts_count(&[id])?)))
             .collect::<Result<Vec<(i64, u64)>, StoreError>>()?;
         let drafts = drafts_by_account.iter().map(|(_, n)| n).sum();
-        let sql = format!(
-            "SELECT t.account_id, count(*), sum(t.unread_count > 0) FROM threads t
-             WHERE t.account_id IN (SELECT value FROM json_each(?1)) AND {IN_INBOX}
-             GROUP BY t.account_id"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let found: HashMap<i64, (u64, u64)> = stmt
-            .query_map(params![ids], |r| {
-                Ok((r.get(0)?, (count(r.get(1)?), count(r.get(2)?))))
-            })?
-            .collect::<Result<_, _>>()?;
-        let accounts = accounts
-            .iter()
-            .map(|&account_id| {
-                let (threads, unread) = found.get(&account_id).copied().unwrap_or((0, 0));
-                AccountCounts {
-                    account_id,
-                    threads,
-                    unread,
-                }
-            })
-            .collect();
         Ok(SidebarCounts {
-            accounts,
+            accounts: self.account_inbox_counts(accounts, &ids)?,
             folders: self.folder_counts(&ids)?,
             unified: UnifiedCounts {
                 starred_unread: self.starred_unread(&ids)?,
@@ -112,6 +92,40 @@ impl Store {
             },
             saved: self.saved_counts(&ids, saved, utc_offset)?,
         })
+    }
+
+    fn account_inbox_counts(
+        &self,
+        accounts: &[i64],
+        ids: &str,
+    ) -> Result<Vec<AccountCounts>, StoreError> {
+        let (inbox, values) = sparse_inbox_condition(self, ids)?.unwrap_or_else(|| {
+            (
+                format!("t.account_id IN (SELECT value FROM json_each(?)) AND {IN_INBOX}"),
+                vec![Value::Text(ids.to_owned())],
+            )
+        });
+        let sql = format!(
+            "SELECT t.account_id, count(*), sum(t.unread_count > 0) FROM threads t
+             WHERE {inbox} GROUP BY t.account_id"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let found: HashMap<i64, (u64, u64)> = stmt
+            .query_map(params_from_iter(values), |r| {
+                Ok((r.get(0)?, (count(r.get(1)?), count(r.get(2)?))))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(accounts
+            .iter()
+            .map(|&account_id| {
+                let (threads, unread) = found.get(&account_id).copied().unwrap_or((0, 0));
+                AccountCounts {
+                    account_id,
+                    threads,
+                    unread,
+                }
+            })
+            .collect())
     }
 
     /// Threads a snooze holds in these accounts (`snoozes::HELD`).

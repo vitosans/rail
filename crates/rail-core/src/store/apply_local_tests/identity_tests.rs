@@ -58,8 +58,8 @@ fn upgrading_keeps_the_action_identity_after_its_reversal_is_restacked() {
         "add",
     );
     let read = enqueue(&mut store, Action::Read { on: true }, vec![t1], "read");
-    store.conn().execute_batch("ALTER TABLE outbox DROP COLUMN folder_remotes; ALTER TABLE attachments DROP COLUMN content_id; ALTER TABLE messages DROP COLUMN vouched_domains; PRAGMA user_version = 8;
-        UPDATE folders SET remote_id = 'Label_other' WHERE remote_id = 'Label_1';
+    store.conn = version_eight_rows(&store);
+    store.conn().execute_batch("UPDATE folders SET remote_id = 'Label_other' WHERE remote_id = 'Label_1';
         INSERT INTO folders (account_id, remote_id, name, kind) VALUES (1, 'Label_1', 'Projects', 'user');").unwrap();
     let recreated = store.conn().last_insert_rowid();
     super::super::migrations::migrate(&mut store.conn).unwrap();
@@ -72,6 +72,53 @@ fn upgrading_keeps_the_action_identity_after_its_reversal_is_restacked() {
             remove: vec![]
         })
     );
+}
+
+/// Preserve the action/reversal data in a real v8 schema, without later additive tables.
+fn version_eight_rows(store: &Store) -> rusqlite::Connection {
+    let mut legacy = rusqlite::Connection::open_in_memory().unwrap();
+    legacy.pragma_update(None, "foreign_keys", true).unwrap();
+    super::super::migrations::migrate_up_to(&mut legacy, 8).unwrap();
+    for table in [
+        "accounts",
+        "folders",
+        "threads",
+        "messages",
+        "message_folders",
+        "outbox",
+    ] {
+        let columns: Vec<String> = legacy
+            .prepare("SELECT name FROM pragma_table_info(?1) ORDER BY cid")
+            .unwrap()
+            .query_map([table], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let names = columns.join(",");
+        let placeholders = vec!["?"; columns.len()].join(",");
+        let mut source = store
+            .conn()
+            .prepare(&format!("SELECT {names} FROM {table}"))
+            .unwrap();
+        let rows = source
+            .query_map([], |row| {
+                (0..columns.len())
+                    .map(|index| row.get::<_, rusqlite::types::Value>(index))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap();
+        let mut insert = legacy
+            .prepare(&format!(
+                "INSERT INTO {table} ({names}) VALUES ({placeholders})"
+            ))
+            .unwrap();
+        for row in rows {
+            insert
+                .execute(rusqlite::params_from_iter(row.unwrap()))
+                .unwrap();
+        }
+    }
+    legacy
 }
 
 #[test]

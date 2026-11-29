@@ -536,6 +536,13 @@ pub struct LeaseToken {
     pub question_hashes: BTreeMap<SplitId, QuestionHash>,
 }
 
+impl LeaseToken {
+    /// Bind the verified question wording to the durable reservation.
+    pub(crate) fn storage_id(&self) -> String {
+        format!("v{}:{}", self.question_template_version, self.lease_id)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClaimedEvaluation {

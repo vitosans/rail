@@ -254,6 +254,25 @@ impl Filter {
     /// The message-level conditions as one `EXISTS` over the thread `t`'s messages `m`, with
     /// its parameters in order; `None` when there are none.
     pub(crate) fn message_sql(&self, utc_offset: i32) -> Option<(String, Vec<Value>)> {
+        self.message_sql_with_words(
+            utc_offset,
+            "m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)",
+        )
+    }
+
+    /// The caller already has a bounded set of message IDs from a single conversation.
+    pub(crate) fn selected_message_sql(&self, utc_offset: i32) -> Option<(String, Vec<Value>)> {
+        self.message_sql_with_words(
+            utc_offset,
+            "EXISTS(SELECT 1 FROM messages_fts WHERE rowid=m.id AND messages_fts MATCH ?)",
+        )
+    }
+
+    fn message_sql_with_words(
+        &self,
+        utc_offset: i32,
+        word_predicate: &str,
+    ) -> Option<(String, Vec<Value>)> {
         let mut conds: Vec<String> = Vec::new();
         let mut params: Vec<Value> = Vec::new();
         if self.invalid_exact {
@@ -266,22 +285,10 @@ impl Filter {
             params.extend(values);
         }
         if let Some(query) = fts_query(&self.words.join(" ")) {
-            conds
-                .push("m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)".into());
+            conds.push(word_predicate.into());
             params.push(Value::Text(query));
         }
-        for value in &self.from {
-            conds.push(mailbox_like(&["m.from_json"]));
-            params.extend(std::iter::repeat_n(Value::Text(pattern(value)), 2));
-        }
-        for value in &self.from_exact {
-            conds.push(mailbox_is("m.from_json"));
-            params.push(Value::Text(value.clone()));
-        }
-        for value in &self.to {
-            conds.push(mailbox_like(&["m.to_json", "m.cc_json", "m.bcc_json"]));
-            params.extend(std::iter::repeat_n(Value::Text(pattern(value)), 6));
-        }
+        self.address_conds(&mut conds, &mut params);
         for value in &self.subject {
             conds.push(like("m.subject"));
             params.push(Value::Text(pattern(value)));
@@ -300,6 +307,21 @@ impl Filter {
                 params,
             )
         })
+    }
+
+    fn address_conds(&self, conds: &mut Vec<String>, params: &mut Vec<Value>) {
+        for value in &self.from {
+            conds.push(mailbox_like(&["m.from_json"]));
+            params.extend(std::iter::repeat_n(Value::Text(pattern(value)), 2));
+        }
+        for value in &self.from_exact {
+            conds.push(mailbox_is("m.from_json"));
+            params.push(Value::Text(value.clone()));
+        }
+        for value in &self.to {
+            conds.push(mailbox_like(&["m.to_json", "m.cc_json", "m.bcc_json"]));
+            params.extend(std::iter::repeat_n(Value::Text(pattern(value)), 6));
+        }
     }
 
     fn flag_conds(&self, conds: &mut Vec<String>) {

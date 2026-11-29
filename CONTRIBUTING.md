@@ -248,9 +248,11 @@ that does not by itself mean Rail is broken.
   An additive migration leaves the optional schema in place. A rebuild of `accounts`, `threads`
   or `messages` must preserve primary keys and all rows that reference them. For a manual table
   replacement, disable foreign keys on the writer connection before beginning its transaction.
-  Create and populate the replacement, drop the original and rename the replacement into place.
-  Recreate the mail indexes and triggers. After rebuilding `messages`, also recreate
-  `split_invalidate_body` when the supported split schema is installed. Check
+  Copy the rows to a temporary table, drop the original, recreate it under its original name,
+  and restore the rows. This keeps cross-table triggers valid during the rebuild. Recreate
+  the mail indexes and triggers. After rebuilding `messages`, also recreate
+  `split_invalidate_body` when the supported split schema is installed. Restore any active
+  split-count triggers on rebuilt tables before publishing counts again. Check
   `PRAGMA foreign_key_check` before commit and restore foreign-key enforcement after commit
   or rollback. Test row retention as well as cascades and body invalidation. Dropping a parent
   with foreign keys enabled can silently delete its children, even with deferred checks.

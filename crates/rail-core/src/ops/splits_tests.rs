@@ -5,6 +5,40 @@ fn revision() -> Value {
     json!("a".repeat(64))
 }
 
+#[test]
+fn split_schema_failures_keep_distinct_operation_details() {
+    use crate::ops::{ErrorCode, OpError};
+    use crate::store::{StoreError, splits::SplitStoreError};
+
+    for (schema, storage, detail) in [
+        (
+            StoreError::SplitSchemaTooNew {
+                found: 2,
+                supported: 1,
+            },
+            SplitStoreError::SchemaTooNew,
+            SplitErrorCode::SchemaTooNew,
+        ),
+        (
+            StoreError::DamagedSplitSchema {
+                reason: "missing schema marker",
+            },
+            SplitStoreError::DamagedSchema,
+            SplitErrorCode::DamagedSchema,
+        ),
+        (
+            StoreError::SplitSchemaInUse,
+            SplitStoreError::SchemaInUse,
+            SplitErrorCode::SchemaInUse,
+        ),
+    ] {
+        for op in [OpError::from(schema), OpError::from(storage)] {
+            assert_eq!(op.code, ErrorCode::Store);
+            assert_eq!(json!(op.detail), json!({"untrusted": detail}));
+        }
+    }
+}
+
 fn thread() -> Value {
     json!({"account_id":1,"account_address":"reader@example.test","thread_id":2,"remote_thread_id":"remote-2","incarnation":"00000000-0000-4000-8000-000000000001"})
 }
@@ -106,7 +140,10 @@ fn split_setup_secret_debug_and_mutation_unknown_fields_are_safe() {
     let sample = json!({"session_id":"00000000-0000-4000-8000-000000000001","backend":"file","api_key":"secret-test-marker"});
     let request: SplitSetupVerifyRequest = serde_json::from_value(sample.clone()).unwrap();
     assert!(!format!("{request:?}").contains("secret-test-marker"));
-    assert!(!format!("{:?}", request.api_key).contains("secret-test-marker"));
+    assert!(
+        !format!("{:?}", request.api_key).contains("secret-test-marker"),
+        "the field itself must redact the credential"
+    );
     assert_eq!(serde_json::to_value(request).unwrap(), sample);
     let mut unknown = sample;
     unknown["endpoint"] = json!("https://untrusted.invalid");
@@ -145,15 +182,15 @@ fn split_setup_future_version_survives_structural_parsing() {
 }
 
 #[test]
-fn setup_commit_rejects_client_supplied_consent_versions() {
+fn split_setup_commit_rejects_a_client_supplied_consent_version() {
     let mut sample = json!({
-        "session_id": "00000000-0000-4000-8000-000000000001",
-        "accounts": ["reader@example.test"],
-        "daily_request_limit": 100,
-        "enable": true,
-        "expected_revision": revision(),
+        "session_id":"00000000-0000-4000-8000-000000000001",
+        "accounts":["reader@example.test"],
+        "daily_request_limit":100,
+        "enable":true,
+        "expected_revision":revision(),
     });
-    let request = serde_json::from_value::<SplitSetupCommitRequest>(sample.clone()).unwrap();
+    let request: SplitSetupCommitRequest = serde_json::from_value(sample.clone()).unwrap();
     assert_eq!(serde_json::to_value(request).unwrap(), sample);
     sample["consent_version"] = json!(1);
     assert!(serde_json::from_value::<SplitSetupCommitRequest>(sample).is_err());
@@ -182,6 +219,11 @@ fn split_put_requires_every_definition_field_while_toml_defaults_remain() {
     let configured: SplitDefinition = serde_json::from_value(minimal).unwrap();
     assert!(configured.enabled);
     assert!(!configured.remove_from_unsorted);
+    for field in ["lower", "upper"] {
+        let mut with_threshold = serde_json::to_value(&configured).unwrap();
+        with_threshold[field] = json!(0.5);
+        assert!(serde_json::from_value::<SplitDefinition>(with_threshold).is_err());
+    }
 }
 
 #[test]

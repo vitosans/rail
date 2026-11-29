@@ -63,6 +63,7 @@ pub fn four(older_left_out: usize) -> ThreadDetail {
     let tom = person(Some("Tom"), "tom@example.com");
     ThreadDetail {
         thread_id: 7,
+        split_ref: None,
         account_id: 1,
         subject: SUBJECT.into(),
         messages: vec![

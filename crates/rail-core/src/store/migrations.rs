@@ -2,7 +2,11 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::StoreError;
 
+mod foundation;
+mod remove_splits;
 mod split_schema;
+pub(crate) use remove_splits::count_triggers;
+pub(super) use split_schema::{SplitLayout, split_layout};
 pub use split_schema::{install_split_schema, splits_installed, uninstall_split_schema};
 
 #[cfg(test)]
@@ -25,6 +29,23 @@ const MIGRATIONS: &[(i64, &str)] = &[
 
 pub const LATEST_VERSION: i64 = 12;
 
+/// Either supported layout may contain grants the daemon needs to withdraw.
+pub(crate) fn has_split_storage(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(split_layout(conn)?.is_some())
+}
+
+/// Require the supported storage-only foundation before deleting its grants.
+pub(super) fn validate_foundation_cleanup(conn: &Connection) -> Result<(), StoreError> {
+    foundation::validate_foundation_cleanup(conn)
+}
+
+#[cfg(test)]
+pub(crate) fn install_foundation_for_test(
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<(), StoreError> {
+    split_schema::install_objects(tx, SplitLayout::Foundation)
+}
+
 /// Apply every migration newer than the database's `user_version`, each in its own transaction.
 pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
     migrate_up_to(conn, LATEST_VERSION)
@@ -39,6 +60,9 @@ pub(crate) fn migrate_up_to(conn: &mut Connection, target: i64) -> Result<(), St
             found: current,
             supported: LATEST_VERSION,
         });
+    }
+    if current >= target {
+        return Ok(());
     }
     for (version, sql) in MIGRATIONS {
         if *version > target {

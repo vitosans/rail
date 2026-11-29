@@ -2,7 +2,8 @@
 CREATE TABLE rail_split_schema (
     version INTEGER PRIMARY KEY CHECK (version > 0),
     tracking INTEGER NOT NULL DEFAULT 0 CHECK (tracking IN (0, 1, 2)),
-    recheck_accounts TEXT
+    recheck_accounts TEXT,
+    product_layout INTEGER NOT NULL DEFAULT 1 CHECK (product_layout = 1)
 );
 
 -- The daemon records each account's approval. The timestamp is in Unix seconds.
@@ -53,7 +54,8 @@ CREATE TABLE split_thread_state (
     input_hash TEXT,
     completeness TEXT NOT NULL DEFAULT 'partial' CHECK (completeness IN ('complete', 'partial')),
     partial_reasons_json TEXT NOT NULL DEFAULT '[]',
-    mail_evidence INTEGER
+    mail_evidence INTEGER,
+    personal_input_revision INTEGER
 );
 
 -- Only bodies fetched with known MIME provenance can contribute to classification.
@@ -78,6 +80,8 @@ CREATE TABLE split_predictions (
     question_hash TEXT NOT NULL,
     probability REAL NOT NULL CHECK (probability BETWEEN 0 AND 1),
     computed_at INTEGER NOT NULL,
+    question_template_version INTEGER NOT NULL DEFAULT 1
+    CHECK (typeof(question_template_version) = 'integer' AND question_template_version BETWEEN 1 AND 4294967295),
     PRIMARY KEY (thread_id, split_id)
 );
 CREATE INDEX split_predictions_by_split ON split_predictions(split_id);
@@ -91,6 +95,9 @@ CREATE TABLE split_memberships (
     source TEXT NOT NULL CHECK (source IN ('conversation', 'sender', 'domain', 'filter', 'model', 'personal', 'none')),
     probability REAL CHECK (probability BETWEEN 0 AND 1),
     removal_safe INTEGER NOT NULL CHECK (removal_safe IN (0, 1)),
+    personal_revision INTEGER,
+    personal_opposition INTEGER,
+    reward_version INTEGER,
     PRIMARY KEY (thread_id, split_id)
 );
 CREATE INDEX split_memberships_by_view ON split_memberships(split_id, kind, thread_id);
@@ -167,7 +174,8 @@ CREATE TABLE split_reconcile_state (
 );
 
 CREATE TABLE split_reconcile_dirty (
-    thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE
+    thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+    personal_arrival INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE split_provider_recovery (
@@ -178,5 +186,3 @@ CREATE TABLE split_provider_recovery (
     probe_until INTEGER,
     CHECK ((probe_lease_id IS NULL) = (probe_until IS NULL))
 );
-
-INSERT INTO rail_split_schema(version) VALUES (1);

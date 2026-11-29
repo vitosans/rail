@@ -16,6 +16,7 @@ fn thread(subject: &str, messages: u32, unread: u32) -> ThreadRow {
             last_date: 1_760_100_000,
             thread_id: 7,
         },
+        split_ref: None,
         account_id: 1,
         subject: subject.into(),
         participants: vec![Mailbox {

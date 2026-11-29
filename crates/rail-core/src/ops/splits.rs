@@ -52,6 +52,9 @@ pub enum SplitErrorCode {
     UndoConflict,
     UndoExpired,
     StorageFailed,
+    SchemaTooNew,
+    DamagedSchema,
+    SchemaInUse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
