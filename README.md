@@ -81,7 +81,8 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   actions with undo, snooze, and keys you can change (with `vim`, `mutt`, `emacs`, `gmail` and `outlook` presets).
   Failed bulk requests restore their marks for retry until you edit or resubmit the selection.
 - **Writing in your own editor**, with a ten second undo send and drafts that sync to the
-  account's Drafts.
+  account's Drafts. On Unix, a SIGINT cleanly closes the mail or setup screen. While an
+  external editor is open, that editor handles Ctrl-C.
 - **Gmail and Microsoft 365**, including organisation presets and Microsoft admin consent.
 - **Tokens kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI
