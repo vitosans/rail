@@ -28,10 +28,21 @@ impl Picked {
 #[derive(Debug, Default)]
 pub struct Selection {
     picked: BTreeMap<i64, Picked>,
+    /// Advances on user edits or submissions. Sibling daemon replies share a revision.
+    revision: u64,
 }
 
 impl Selection {
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub(super) fn edited(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     pub fn toggle(&mut self, row: &ThreadRow) {
+        self.edited();
         let id = row.key.thread_id;
         if self.picked.remove(&id).is_none() {
             self.picked.insert(id, Picked::of(row));
@@ -42,6 +53,7 @@ impl Selection {
     /// are dropped. True when anything was left out. The cap is on the whole selection, which
     /// survives a scope change, so repeated select-alls can never take it over `MAX_SELECTION`.
     pub fn add(&mut self, targets: &[(i64, Picked)]) -> bool {
+        self.edited();
         for (id, picked) in targets {
             // An id already selected is overwritten rather than counted again.
             if self.picked.len() >= MAX_SELECTION && !self.picked.contains_key(id) {
@@ -52,17 +64,36 @@ impl Selection {
         false
     }
 
-    /// Put back targets an action took when it failed.
-    pub fn restore(&mut self, targets: &[(i64, Picked)]) {
-        self.picked.extend(targets.iter().copied());
+    /// A failed call can give back its own marks while the submission is still current.
+    pub(super) fn restore(
+        &mut self,
+        revision: u64,
+        targets: impl IntoIterator<Item = (i64, Picked)>,
+    ) {
+        if self.revision == revision {
+            for (id, picked) in targets {
+                self.picked.entry(id).or_insert(picked);
+            }
+        }
+    }
+
+    /// A picker can outlive its selection. Consume only marks the action dispatched.
+    pub(super) fn take(&mut self, id: i64, account_id: i64) -> Option<(i64, Picked)> {
+        if self.picked.get(&id)?.account_id != account_id {
+            return None;
+        }
+        self.edited();
+        self.picked.remove_entry(&id)
     }
 
     /// Leave `thread` out of the selection.
     pub fn remove(&mut self, thread: i64) {
+        self.edited();
         self.picked.remove(&thread);
     }
 
     pub fn clear(&mut self) {
+        self.edited();
         self.picked.clear();
     }
 
@@ -191,7 +222,7 @@ mod tests {
         assert_eq!(s.len(), MAX_SELECTION);
 
         // `restore` puts a failed call's own targets back and is not capped.
-        s.restore(&targets(900_000, 3));
+        s.restore(s.revision(), targets(900_000, 3));
         assert_eq!(s.len(), MAX_SELECTION + 3);
     }
 }

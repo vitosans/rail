@@ -49,10 +49,14 @@ fn left_out(call: &ApplyCall, error: &OpError) -> bool {
     call.snooze.is_some() && error.code == ErrorCode::InvalidInput && error.message == NOT_IN_INBOX
 }
 
-/// A failed call's selected `threads` come back to the selection, if nothing was selected
-/// since (or an earlier failed call of the record already put its threads back).
+/// Sibling failures restore their marks until the user edits the selection.
 fn put_back(record: &mut LastAction, selection: &mut Selection, threads: &[i64]) {
-    put_back_threads(&record.selected, &mut record.restored, selection, threads);
+    put_back_threads(
+        &record.selected,
+        record.selection_revision,
+        selection,
+        threads,
+    );
 }
 
 impl MailScreen {
