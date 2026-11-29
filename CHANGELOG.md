@@ -8,6 +8,7 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- A late failure from a bulk action respects a selection you cleared, changed or submitted again.
 - **Microsoft 365 actions can recover from stale local copies.** When Outlook reports that a
   message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
   message keeps its cached body. A complete listing can clear a missing copy that was still
