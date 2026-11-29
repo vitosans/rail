@@ -150,7 +150,8 @@ fn validate(config: &Config) -> Result<(), String> {
     validate_labels(config)?;
     super::saved::validate_saved_searches(config)?;
     super::link::validate_link_actions(config)?;
-    validate_onepassword(config)
+    validate_onepassword(config)?;
+    config.split_inboxes.validate(&config.accounts)
 }
 
 /// Each account's `label` is at most `MAX_LABEL_CHARS` characters; the error names the account
