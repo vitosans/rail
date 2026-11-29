@@ -50,7 +50,6 @@ fn snapshot() -> SplitListResponse {
         },
         service_status: SplitServiceStatus {
             pause_reason: None,
-            model: "jev-1.14.0".into(),
             pending_count: 0,
             error_count: 0,
             requests_started_today: 0,
@@ -186,10 +185,21 @@ async fn split_capture_accepts_one_hundred_and_rejects_one_hundred_one_distinct_
         .collect();
     let mut store = seed_store(&paths, &[("work", "w@example.com")], &envelopes);
     store.install_split_schema_for_test().unwrap();
-    store.conn().execute("INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,model,daily_request_limit) VALUES(1,?1,'synthetic',1,1,'jev-1.14.0',2)", [snapshot().revision.to_string()]).unwrap();
     store
         .conn()
-        .execute("INSERT INTO split_accounts(account_id) VALUES(1)", [])
+        .execute(
+            "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,
+             daily_request_limit) VALUES(1,?1,'synthetic',1,1,2)",
+            [snapshot().revision.to_string()],
+        )
+        .unwrap();
+    store
+        .conn()
+        .execute(
+            "INSERT INTO split_accounts(account_id,consent_version,approved_at,payload_version)
+             VALUES(1,1,1700000000,1)",
+            [],
+        )
         .unwrap();
     for id in 1..=101 {
         store

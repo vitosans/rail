@@ -33,8 +33,6 @@ fn listing() -> SplitListResponse {
                 enabled: true,
                 hide_empty: false,
                 remove_from_unsorted: true,
-                lower: 0.3,
-                upper: 0.7,
             })
             .to_vec(),
         counts: SplitCounts {
@@ -43,7 +41,6 @@ fn listing() -> SplitListResponse {
         },
         service_status: SplitServiceStatus {
             pause_reason: None,
-            model: "jev-1.14.0".into(),
             pending_count: 0,
             error_count: 0,
             requests_started_today: 0,
@@ -115,14 +112,15 @@ fn seed_capture_store(paths: &Paths) -> Store {
     );
     store.install_split_schema_for_test().unwrap();
     store.conn().execute(
-        "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,model,daily_request_limit)
-         VALUES(1,?1,'synthetic',1,1,'jev-1.14.0',2)",
+        "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,daily_request_limit)
+         VALUES(1,?1,'synthetic',1,1,2)",
         [listing().revision.to_string()],
     ).unwrap();
     store
         .conn()
         .execute_batch(
-            "INSERT INTO split_accounts(account_id) VALUES(1);
+            "INSERT INTO split_accounts(account_id,consent_version,approved_at,payload_version)
+             VALUES(1,1,1700000000,1);
          INSERT INTO split_thread_state(thread_id,incarnation) VALUES
          (1,'00000000-0000-4000-8000-000000000001'),
          (2,'00000000-0000-4000-8000-000000000002')

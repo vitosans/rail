@@ -2,6 +2,9 @@
 //! that run inside it. Nothing here prints text to stdout or stderr while the alternate
 //! screen is up.
 
+/// Shared by the palette and the setup screen before hosted sorting can be enabled.
+const HOSTED_SPLIT_NOTICE: &str = "Split inboxes send the content of your email to TypeSafe, a third-party service, to be classified. It is off unless you turn it on.";
+
 pub mod app;
 pub(crate) mod classic_kitty;
 #[cfg(test)]

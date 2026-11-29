@@ -5,15 +5,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use rail_core::auth::jev_key::{FileJevKeyStore, JevApiKey, JevKeyStore};
-use rail_core::config::FieldKeys;
-use rail_core::config::splits::{self as config_splits, SetupSettings, SplitEdit};
+use rail_core::config::splits::{self as config_splits, SplitEdit};
+use rail_core::config::{FieldKeys, SecretsBackend};
 use rail_core::daemon::{Connector, DaemonContext, ServeConfig, Server};
-use rail_core::ops::OpError;
 use rail_core::ops::splits::*;
+use rail_core::ops::{OpError, Secret, op};
 use rail_core::paths::Paths;
 use rail_core::splits::{
-    ConfigRevision, ResolutionKind, ResolutionSource, SplitSetupRecord, ThreadRef,
+    ConfigRevision, ResolutionKind, ResolutionSource, ThreadRef, hosted_consent,
 };
 use rail_core::store::{Store, splits};
 use tokio::sync::{mpsc, oneshot};
@@ -43,7 +42,7 @@ impl Fixture {
         rail_core::paths::create_private_dir(&paths.config_dir).unwrap();
         rail_core::paths::create_private_dir(&paths.data_dir).unwrap();
         seed(&Store::open(&paths.db_file()).unwrap());
-        configure(&paths);
+        let revision = configure(&paths);
         let (evaluator, calls) = Evaluator::new();
         let mut fixture = Self {
             _dir: dir,
@@ -55,7 +54,8 @@ impl Fixture {
             stop: None,
             task: None,
         };
-        fixture.start().await;
+        fixture.start(true).await;
+        fixture.onboard(revision).await;
         let completed = fixture.prepare_third_thread().await;
         let published = fixture.ready().await;
         assert_eq!(published.counts.unsorted, Some(3));
@@ -70,7 +70,7 @@ impl Fixture {
         fixture
     }
 
-    async fn start(&mut self) {
+    async fn start(&mut self, allow_key_check: bool) {
         let context = DaemonContext::new(self.paths.clone(), Arc::new(|_, _| Ok(())))
             .unwrap()
             .with_token_url(Some("http://127.0.0.1:9/token".into()))
@@ -79,7 +79,11 @@ impl Fixture {
             .with_provider_factory(Arc::new(|_| {
                 Err(OpError::internal("offline UI fixture provider"))
             }))
-            .with_split_dependencies(self.evaluator.clone(), Arc::new(Clock), Arc::new(Verifier));
+            .with_split_dependencies(
+                self.evaluator.clone(),
+                Arc::new(Clock),
+                Arc::new(Verifier::new(allow_key_check)),
+            );
         let server = Server::bind(context, ServeConfig::default()).await.unwrap();
         let (stop, stopped) = oneshot::channel();
         self.stop = Some(stop);
@@ -95,6 +99,53 @@ impl Fixture {
 
     pub fn connector(&self) -> &Connector {
         self.connector.as_ref().unwrap()
+    }
+
+    async fn onboard(&self, revision: ConfigRevision) {
+        let client = self.connector().client().await.unwrap();
+        let session = client
+            .call::<op::SplitSetupBegin>(&SplitSetupBeginRequest {
+                expected_revision: revision.clone(),
+                mode: SplitSetupMode::Initial,
+            })
+            .await
+            .unwrap()
+            .session_id;
+        let accounts = vec!["reader@example.test".into(), "other@example.test".into()];
+        hosted_consent::confirm(&self.paths, session, &accounts).unwrap();
+        let verified = client
+            .call::<op::SplitSetupVerify>(&SplitSetupVerifyRequest {
+                session_id: session,
+                backend: SecretsBackend::File,
+                api_key: Some(Secret::new("synthetic-ui-ipc-key")),
+            })
+            .await
+            .unwrap();
+        assert!(verified.key_ready);
+        client
+            .call::<op::SplitSetupCommit>(&SplitSetupCommitRequest {
+                session_id: session,
+                expected_revision: revision,
+                accounts,
+                daily_request_limit: 100,
+                enable: true,
+            })
+            .await
+            .unwrap();
+        let granted: i64 = self
+            .reader()
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM split_accounts WHERE account_id IN (1,2)
+             AND consent_version=?1 AND payload_version=?2 AND approved_at>0",
+                (
+                    hosted_consent::CONSENT_VERSION,
+                    hosted_consent::PAYLOAD_VERSION,
+                ),
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(granted, 2);
     }
 
     async fn prepare_third_thread(&mut self) -> i64 {
@@ -120,10 +171,8 @@ impl Fixture {
                 "SELECT COUNT(*) FROM split_predictions p
              JOIN split_thread_state t USING(thread_id)
              JOIN split_definitions d ON d.id=p.split_id
-             JOIN split_runtime r ON r.singleton=1
              WHERE p.thread_id=?1 AND p.probability=0.5 AND p.input_hash=t.input_hash
-             AND p.question_hash=d.question_hash AND p.requested_model=r.model
-             AND p.returned_model=r.model",
+             AND p.question_hash=d.question_hash",
                 [completed],
                 |row| row.get(0),
             )
@@ -133,7 +182,7 @@ impl Fixture {
         assert_eq!(rules.resolutions.len(), 2);
         for resolution in rules.resolutions.values() {
             assert_eq!(resolution.kind, ResolutionKind::Uncertain);
-            assert_eq!(resolution.source, ResolutionSource::Jev);
+            assert_eq!(resolution.source, ResolutionSource::Model);
             assert_eq!(resolution.probability, Some(0.5));
             assert!(!resolution.removal_safe);
         }
@@ -287,7 +336,7 @@ impl Fixture {
 
     pub async fn restart(&mut self) {
         self.stop().await;
-        self.start().await;
+        self.start(false).await;
     }
 }
 
@@ -299,7 +348,7 @@ impl Drop for Fixture {
     }
 }
 
-fn configure(paths: &Paths) {
+fn configure(paths: &Paths) -> ConfigRevision {
     std::fs::write(paths.config_file(), CONFIG).unwrap();
     let mut revision = ConfigRevision::from_bytes(CONFIG.as_bytes());
     for definition in [definition(1, "Billing"), definition(2, "Needs reply")] {
@@ -313,33 +362,7 @@ fn configure(paths: &Paths) {
         )
         .unwrap();
     }
-    let record: SplitSetupRecord = serde_json::from_value(serde_json::json!({
-        "setup_version":1,"consent_version":1,"credential_backend":"file",
-        "credential_ref":"00000000-0000-4000-8000-000000000090"
-    }))
-    .unwrap();
-    FileJevKeyStore::new(&paths.data_dir)
-        .put(
-            &record.credential_ref,
-            &JevApiKey::new("synthetic-ui-ipc-key").unwrap(),
-        )
-        .unwrap();
-    config_splits::commit(
-        &paths.config_file(),
-        &revision,
-        &SplitEdit::Setup {
-            record,
-            settings: SetupSettings {
-                accounts: vec!["reader@example.test".into(), "other@example.test".into()],
-                daily_request_limit: 100,
-                enable: true,
-            },
-        },
-    )
-    .unwrap();
-    let config = rail_core::config::load(&paths.config_file()).unwrap();
-    rail_core::splits::hosted_consent::record_fixture_consent(paths, &config.split_inboxes)
-        .unwrap();
+    revision
 }
 
 fn seed(store: &Store) {

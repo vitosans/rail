@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use rail_core::paths::Paths;
-use rail_core::splits::hosted_consent::PAYLOAD_VERSION;
+use rail_core::splits::hosted_consent::{CONSENT_VERSION, PAYLOAD_VERSION};
 
 use super::*;
 
@@ -44,7 +44,8 @@ fn only_affirmative_consent_records_the_selected_accounts_and_session() {
     assert_eq!(records.len(), 1);
     let approval: serde_json::Value = serde_json::from_slice(&records[0]).unwrap();
     assert!(approval["session_id"] == serde_json::json!(id));
-    assert_eq!(approval["version"], PAYLOAD_VERSION);
+    assert_eq!(approval["consent_version"], CONSENT_VERSION);
+    assert_eq!(approval["payload_version"], PAYLOAD_VERSION);
     assert!(approval["accounts"] == serde_json::json!(["work@example.test"]));
 }
 

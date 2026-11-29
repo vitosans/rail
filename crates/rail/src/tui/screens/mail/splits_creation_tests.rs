@@ -124,7 +124,7 @@ fn split_why_distinguishes_overlapping_local_match_uncertainty_pending_and_error
     let mut results = rules();
     for (n, (kind, source)) in [
         (ResolutionKind::Included, ResolutionSource::Filter),
-        (ResolutionKind::Uncertain, ResolutionSource::Jev),
+        (ResolutionKind::Uncertain, ResolutionSource::Model),
         (ResolutionKind::Pending, ResolutionSource::None),
         (ResolutionKind::Error, ResolutionSource::None),
     ]

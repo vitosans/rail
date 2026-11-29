@@ -38,6 +38,8 @@ fn split_setup_effects_pure_machine_codes_have_safe_actionable_failures() {
         ),
         ("auth_failed", SetupFailure::AuthFailed),
         ("storage_failed", SetupFailure::StorageFailed),
+        ("schema_too_new", SetupFailure::SchemaTooNew),
+        ("damaged_schema", SetupFailure::DamagedSchema),
         ("rate_limited", SetupFailure::Unavailable),
         ("budget_paused", SetupFailure::Unavailable),
         ("not_found", SetupFailure::SessionExpired),

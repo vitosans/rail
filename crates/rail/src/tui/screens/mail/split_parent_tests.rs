@@ -410,6 +410,40 @@ async fn split_parent_cleanup_requires_selected_items_and_user_confirmation() {
     f.stop().await;
 }
 
+#[tokio::test]
+async fn split_parent_cleanup_reports_external_dependency_and_preserves_split_data() {
+    let mut f = Fixture::new().await;
+    let mut store = rail_core::store::Store::open(&f.paths.db_file()).unwrap();
+    store.install_split_schema_for_test().unwrap();
+    store
+        .conn()
+        .execute_batch("CREATE VIEW user_split_version AS SELECT version FROM rail_split_schema")
+        .unwrap();
+    f.screen.ctx.split_setup_recorded = true;
+    let read = f.screen.read_split_snapshot();
+    settle(&mut f.screen, read).await;
+    let open = f.screen.split_action(Action::SplitCleanup).unwrap();
+    settle(&mut f.screen, open).await;
+    assert!(
+        f.screen
+            .update(Msg::Key(key(KeyCode::Char('d'))))
+            .is_empty()
+    );
+    let confirm = f.screen.update(Msg::Key(key(KeyCode::Char('y'))));
+    assert_eq!(confirm.len(), 1);
+    settle(&mut f.screen, confirm).await;
+    assert_eq!(
+        f.screen.status.notice(),
+        Some("Another database object uses split storage. Rail kept the split data.")
+    );
+    let version: i64 = store
+        .conn()
+        .query_row("SELECT version FROM user_split_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 1);
+    f.stop().await;
+}
+
 async fn open_setup_during_overlapping_actions(f: &mut Fixture) -> u64 {
     let read = f.screen.split_action(Action::SplitToggle).unwrap();
     assert!(

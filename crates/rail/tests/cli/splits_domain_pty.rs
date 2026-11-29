@@ -471,8 +471,8 @@ fn assert_stored_winners(paths: &Paths) {
     for (thread, split, source) in [
         (1, "Billing", "domain"),
         (3, "Needs reply", "domain"),
-        (4, "Billing", "jev"),
-        (4, "Needs reply", "jev"),
+        (4, "Billing", "model"),
+        (4, "Needs reply", "model"),
         (5, "Billing", "sender"),
         (5, "Needs reply", "domain"),
         (6, "Billing", "conversation"),

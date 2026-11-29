@@ -76,7 +76,13 @@ async fn check_selector(binary: &Path, base: &OsStr, guarded: bool, proxy: &str)
         .await
         .unwrap();
     assert_eq!(inactive.feature_state, SplitFeatureState::Disabled);
-    grant_empty_account(&paths, &inactive.revision);
+    configure_empty_account(&paths, &inactive.revision);
+    let unapproved = context::within(client.call::<op::SplitList>(&request))
+        .await
+        .expect("config alone cannot start the evaluator");
+    assert_eq!(unapproved.feature_state, SplitFeatureState::SetupRequired);
+    let config = config::load(&paths.config_file()).unwrap();
+    hosted_consent::record_fixture_consent(&paths, &config.split_inboxes).unwrap();
     let result = context::within(client.call::<op::SplitList>(&request)).await;
     if guarded {
         let Err(error) = result else {
@@ -118,7 +124,7 @@ fn assert_rejection(base: &OsStr, error: &OpError) {
     );
 }
 
-fn grant_empty_account(paths: &Paths, revision: &ConfigRevision) {
+fn configure_empty_account(paths: &Paths, revision: &ConfigRevision) {
     let path = paths.config_file();
     config::splits::commit(
         &path,
@@ -126,7 +132,6 @@ fn grant_empty_account(paths: &Paths, revision: &ConfigRevision) {
         &SplitEdit::Setup {
             record: SplitSetupRecord {
                 setup_version: 1,
-                consent_version: hosted_consent::PAYLOAD_VERSION,
                 credential_backend: SecretsBackend::File,
                 credential_ref: CredentialRef::new(),
             },
@@ -138,8 +143,6 @@ fn grant_empty_account(paths: &Paths, revision: &ConfigRevision) {
         },
     )
     .unwrap();
-    let config = config::load(&path).unwrap();
-    hosted_consent::record_fixture_consent(paths, &config.split_inboxes).unwrap();
 }
 
 fn invalid_bases(base: &str) -> Vec<std::ffi::OsString> {

@@ -20,15 +20,16 @@ fn identity_store(paths: &Paths) -> (rail_core::store::Store, rail_core::splits:
     store
         .conn()
         .execute(
-            "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,model,
-         daily_request_limit) VALUES(1,?1,'synthetic',1,1,'jev-1.14.0',2)",
+            "INSERT INTO split_runtime(singleton,config_revision,dispatch_hash,enabled,ready,
+         daily_request_limit) VALUES(1,?1,'synthetic',1,1,2)",
             [rail_core::splits::ConfigRevision::from_bytes(b"identity-read").to_string()],
         )
         .unwrap();
     store
         .conn()
         .execute_batch(
-            "INSERT INTO split_accounts(account_id) VALUES(1);
+            "INSERT INTO split_accounts(account_id,consent_version,approved_at,payload_version)
+         VALUES(1,1,1700000000,1);
          INSERT INTO split_thread_state(thread_id,incarnation)
          VALUES(1,'00000000-0000-4000-8000-000000000001')
          ON CONFLICT(thread_id) DO UPDATE SET incarnation=excluded.incarnation;",

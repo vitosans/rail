@@ -116,6 +116,7 @@ async fn repair(fixture: &mut Fixture, cancelled: Call, read_during_probe: bool)
     }
     assert!(probe.succeed());
     commit.await.unwrap();
+    fixture.assert_consented_accounts(&[1, 2]);
     let state = fixture.published().await;
     assert_eq!(state.service_status.pause_reason, None);
     assert_eq!(
@@ -224,24 +225,21 @@ async fn split_qa_g2_daemon_failed_fresh_repair_preserves_pause_and_retires_sess
 }
 
 #[tokio::test]
-async fn split_qa_g2_daemon_auth_model_latch_requires_fresh_current_repair_after_restart() {
-    for (kind, pause) in [
-        (JevErrorKind::AuthFailed, SplitPauseReason::AuthFailed),
-        (
-            JevErrorKind::ModelMismatch,
-            SplitPauseReason::UnsupportedModel,
-        ),
-    ] {
-        tokio::time::timeout(Duration::from_secs(20), async {
-            let mut fixture = Fixture::new().await;
-            let cancelled = latched(&mut fixture, kind, pause).await;
-            stable_pause(&mut fixture, pause).await;
-            repair(&mut fixture, cancelled, false).await;
-            fixture.stop().await;
-        })
-        .await
-        .expect("bounded real daemon lifecycle");
-    }
+async fn split_qa_g2_daemon_auth_latch_requires_fresh_current_repair_after_restart() {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let mut fixture = Fixture::new().await;
+        let cancelled = latched(
+            &mut fixture,
+            JevErrorKind::AuthFailed,
+            SplitPauseReason::AuthFailed,
+        )
+        .await;
+        stable_pause(&mut fixture, SplitPauseReason::AuthFailed).await;
+        repair(&mut fixture, cancelled, false).await;
+        fixture.stop().await;
+    })
+    .await
+    .expect("bounded real daemon lifecycle");
 }
 
 async fn disable_during_probe(fixture: &mut Fixture) {
@@ -384,7 +382,7 @@ async fn split_qa_g2_full_daemon_restart_preserves_reserved_lease_expiry_and_bud
         assert_eq!(fixture.evaluator.started.load(Ordering::SeqCst), 4);
         assert_eq!(fixture.budget(), 4);
         assert!(!old_first.fail(JevErrorKind::AuthFailed));
-        assert!(!old_second.fail(JevErrorKind::ModelMismatch));
+        assert!(!old_second.fail(JevErrorKind::Timeout));
         assert_eq!(fixture.list().await.service_status.pause_reason, None);
         fixture.stop().await;
     })

@@ -310,7 +310,7 @@ async fn connection(
         "GET /v1/models HTTP/1.1" => {
             assert!(body.is_empty(), "models verification contains no mail body");
             counts.send_modify(|count| count.models += 1);
-            json!({"models":[{"name":"jev-1.14.0"}]})
+            json!({"models":[{"name":"jev-latest"}]})
         }
         "POST /v1/systemone HTTP/1.1" => {
             let body = checked_evaluation(&body);
@@ -340,7 +340,7 @@ async fn connection(
 
 fn checked_evaluation(bytes: &[u8]) -> Value {
     let body: Value = serde_json::from_slice(bytes).expect("canonical evaluation JSON");
-    assert!(body["model"] == "jev-1.14.0", "pinned synthetic model");
+    assert_eq!(body["model"], "jev-latest", "use the hosted model alias");
     assert!(
         body["state"]["account_owner"] == "reader@example.test",
         "only the explicitly consented synthetic account is evaluated"
@@ -432,7 +432,7 @@ async fn held_request(mut http: Http) -> (Http, TcpStream, Evaluation) {
         .trim_end_matches('/');
     let mut socket = TcpStream::connect(address).await.unwrap();
     let body = serde_json::to_vec(&json!({
-        "model":"jev-1.14.0",
+        "model":"jev-latest",
         "state":{"account_owner":"reader@example.test","messages":[{"subject":"held cleanup"}]},
         "questions":{"split_cleanup":"A synthetic question?"}
     }))

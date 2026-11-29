@@ -586,7 +586,7 @@ pub(crate) fn visible_splits(
         .collect()
 }
 
-fn error_message(error: SplitErrorCode) -> &'static str {
+pub(super) fn error_message(error: SplitErrorCode) -> &'static str {
     match error {
         SplitErrorCode::InvalidDefinition => "Check the split fields and try again.",
         SplitErrorCode::Conflict => {
@@ -609,6 +609,11 @@ fn error_message(error: SplitErrorCode) -> &'static str {
             "Could not undo because these choices changed. Open routing rules to review."
         }
         SplitErrorCode::UndoExpired => "This undo expired. Open routing rules to review.",
+        SplitErrorCode::SchemaTooNew => "Upgrade Rail to open this split inbox database.",
+        SplitErrorCode::DamagedSchema => "Rail found a damaged split inbox database.",
+        SplitErrorCode::SchemaInUse => {
+            "Another database object uses split storage. Rail kept the split data."
+        }
         SplitErrorCode::StorageFailed => {
             "Could not save these choices. Your draft is kept. Try again."
         }

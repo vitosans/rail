@@ -3,7 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use rail_core::config::FieldKeys;
 use rail_core::ops::splits::SplitPutRequest;
-use rail_core::splits::{LOWER_THRESHOLD, SplitDefinition, SplitId, UPPER_THRESHOLD};
+use rail_core::splits::{SplitDefinition, SplitId};
 
 use super::{SplitCommand, SplitEffect, SplitUi};
 use crate::tui::widgets::text_input::TextInput;
@@ -94,8 +94,6 @@ impl Editor {
             enabled: true,
             hide_empty: false,
             remove_from_unsorted: false,
-            lower: LOWER_THRESHOLD,
-            upper: UPPER_THRESHOLD,
         });
         let local_caption = (!create && definition.is_filter_only()).then(|| {
             rail_core::store::filter::parse_local(&definition.filter)
@@ -276,8 +274,6 @@ impl Editor {
             enabled: self.enabled,
             hide_empty: self.hide,
             remove_from_unsorted: self.remove,
-            lower: self.original.lower,
-            upper: self.original.upper,
         })
     }
 

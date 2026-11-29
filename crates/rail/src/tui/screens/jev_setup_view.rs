@@ -199,12 +199,7 @@ impl JevSetupScreen {
 
     fn consent_rows(&self, rows: &mut Vec<Row>, width: u16, theme: &Theme) {
         if self.model.enables_splits() {
-            paragraph(
-                rows,
-                "Split inboxes send the content of your email to TypeSafe, a third-party service, to be classified. It is off unless you turn it on.",
-                width,
-                theme.text,
-            );
+            paragraph(rows, crate::tui::HOSTED_SPLIT_NOTICE, width, theme.text);
             paragraph(
                 rows,
                 "Select the accounts this approval covers.",

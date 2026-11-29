@@ -266,6 +266,9 @@ fn split_prep_only_exact_stable_error_details_reach_the_ui() {
         SplitErrorCode::UndoConflict,
         SplitErrorCode::UndoExpired,
         SplitErrorCode::StorageFailed,
+        SplitErrorCode::SchemaTooNew,
+        SplitErrorCode::DamagedSchema,
+        SplitErrorCode::SchemaInUse,
     ] {
         let detail = serde_json::to_value(code)
             .unwrap()

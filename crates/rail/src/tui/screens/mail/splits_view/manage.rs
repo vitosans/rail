@@ -205,9 +205,6 @@ impl SplitUi {
             Some(SplitPauseReason::ReconcilePending) => {
                 "Preparing the local split index. Sorting starts when it is ready.".into()
             }
-            Some(SplitPauseReason::UnsupportedModel) => {
-                "Jev returned a different model. Sorting is paused.".into()
-            }
             Some(SplitPauseReason::StorageFailed) => {
                 "Rail could not access its local split index.".into()
             }

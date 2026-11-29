@@ -45,6 +45,7 @@ async fn missing_key(
     let mut terminal = binary.start(dir, &http.endpoint).await;
     terminal.protect_secret(SECRET);
     super::setup_and_enable(&mut terminal, &paths, http).await;
+    assert_reader_consent(&paths);
     let original = config(&paths);
     let text = std::fs::read_to_string(paths.config_file()).unwrap();
     finish(terminal, dir).await;
@@ -212,7 +213,7 @@ fn repaired_config(paths: &Paths, original: &SplitInboxes) -> SplitInboxes {
     let after = repaired.setup.as_ref().unwrap();
     assert_ne!(after.credential_ref, before.credential_ref);
     assert_eq!(after.setup_version, before.setup_version);
-    assert_eq!(after.consent_version, before.consent_version);
+    assert_reader_consent(paths);
     assert_eq!(after.credential_backend, before.credential_backend);
     let keys = FileJevKeyStore::new(&paths.data_dir);
     assert!(keys.get(&before.credential_ref).unwrap().is_none());
@@ -226,6 +227,26 @@ fn repaired_config(paths: &Paths, original: &SplitInboxes) -> SplitInboxes {
     repaired
 }
 
+fn assert_reader_consent(paths: &Paths) {
+    let store = rail_core::store::Store::open_reader(&paths.db_file()).unwrap();
+    let mut statement = store
+        .conn()
+        .prepare(
+            "SELECT address, consent_version, approved_at, payload_version
+             FROM split_accounts s JOIN accounts a ON a.id=s.account_id",
+        )
+        .unwrap();
+    let rows: Vec<(String, i64, i64, i64)> = statement
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(matches!(&rows[..], [(address, 1, timestamp, 1)]
+        if address == "reader@example.test" && *timestamp > 0));
+}
+
 async fn retained_restart(
     binary: &GuardedBinary,
     dir: &tempfile::TempDir,
@@ -237,6 +258,7 @@ async fn retained_restart(
     terminal.protect_secret(SECRET);
     ready_mail(&mut terminal).await;
     assert_eq!(&config(paths), repaired);
+    assert_reader_consent(paths);
     assert_eq!(
         http.counts().models,
         2,
@@ -280,11 +302,15 @@ async fn delete_saved_items(terminal: &mut Terminal, paths: &Paths, repaired: &S
     assert!(keys.get(reference).unwrap().is_none());
     assert!(config(paths).setup.is_none());
     let store = rail_core::store::Store::open_reader(&paths.db_file()).unwrap();
-    let remaining: i64 = store.conn().query_row(
-        "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('split_rules','split_predictions')",
-        [],
-        |row| row.get(0),
-    ).unwrap();
+    let remaining: i64 = store
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name IN
+         ('split_rules','split_predictions','split_accounts','split_invalidate_body')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(
         remaining, 0,
         "split state removed from ordinary mail storage"

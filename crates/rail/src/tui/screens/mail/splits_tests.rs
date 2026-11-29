@@ -68,8 +68,6 @@ fn definition(n: u8, name: &str) -> SplitDefinition {
         enabled: true,
         hide_empty: false,
         remove_from_unsorted: true,
-        lower: 0.3,
-        upper: 0.7,
     }
 }
 
@@ -87,7 +85,6 @@ fn listing() -> SplitListResponse {
         },
         service_status: SplitServiceStatus {
             pause_reason: None,
-            model: "jev-1.14.0".into(),
             pending_count: 2,
             error_count: 0,
             requests_started_today: 1,
@@ -535,12 +532,6 @@ fn split_manager_explains_local_indexing_and_classification_failures() {
             Some(SplitPauseReason::ReconcilePending),
             0,
             "Preparing the local split index",
-        ),
-        (
-            SplitFeatureState::Paused,
-            Some(SplitPauseReason::UnsupportedModel),
-            0,
-            "Jev returned a different model",
         ),
         (
             SplitFeatureState::Ready,

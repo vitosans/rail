@@ -12,7 +12,7 @@ use rail_core::splits::{
 use rail_core::store::Store;
 use rail_core::store::splits::{self, RequestReservation, SplitWrite, SplitWriteOutcome};
 use rail_core::sync::{WriterHandle, WriterTask, spawn_writer};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 pub(super) const NOW: i64 = 1_700_000_000;
 
@@ -33,8 +33,9 @@ impl Fixture {
     pub fn seeded_with_extra(extra: u32) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let db = directory.path().join("qa-split.db");
-        let store = Store::open(&db).unwrap();
+        let mut store = Store::open(&db).unwrap();
         let snapshot = super::g1_fixture::seed(&store);
+        super::g1_fixture::grant(&mut store, &snapshot, NOW);
         store
             .conn()
             .execute("UPDATE accounts SET kind='m365' WHERE id=2", [])
@@ -142,12 +143,7 @@ impl Fixture {
             canonical: canonical_input(&raw).unwrap(),
             anchor: raw.anchor,
         };
-        let request = evaluation_request(
-            &input.canonical,
-            &self.snapshot.definitions,
-            &self.snapshot.model,
-        )
-        .unwrap();
+        let request = evaluation_request(&input.canonical, &self.snapshot.definitions).unwrap();
         assert!(matches!(
             self.writer
                 .split_at(
@@ -210,15 +206,15 @@ impl Fixture {
     }
 
     pub async fn complete(&self, claimed: ClaimedEvaluation, now: i64) -> bool {
-        let answers: serde_json::Map<String, Value> = claimed
+        let answers: Map<String, Value> = claimed
             .request
             .questions
             .keys()
-            .map(|id| (id.clone(), json!({"type":"noul","noul":0.9})))
+            .map(|id| (id.clone(), json!({"type": "noul", "noul": 0.9})))
             .collect();
-        let bytes =
-            serde_json::to_vec(&json!({"model":claimed.request.model,"answers":answers})).unwrap();
-        let batch = validate_response(&bytes, &claimed.request).unwrap();
+        let response = json!({"model": "jev-1.14.0", "answers": answers});
+        let batch =
+            validate_response(&serde_json::to_vec(&response).unwrap(), &claimed.request).unwrap();
         let SplitWriteOutcome::Applied(applied) = self
             .writer
             .split_at(

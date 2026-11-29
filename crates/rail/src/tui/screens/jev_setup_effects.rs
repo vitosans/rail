@@ -56,6 +56,8 @@ fn safe_failure(error: &OpError) -> SetupFailure {
         Some("credential_unavailable") => SetupFailure::CredentialUnavailable,
         Some("auth_failed") => SetupFailure::AuthFailed,
         Some("storage_failed") => SetupFailure::StorageFailed,
+        Some("schema_too_new") => SetupFailure::SchemaTooNew,
+        Some("damaged_schema") => SetupFailure::DamagedSchema,
         Some("rate_limited" | "budget_paused") => SetupFailure::Unavailable,
         Some("not_found") => SetupFailure::SessionExpired,
         Some("invalid_response") => SetupFailure::Disconnected,

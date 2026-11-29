@@ -230,6 +230,7 @@ async fn split_c10_malformed_external_config_fences_queued_work_and_restores_onl
     let revision = ConfigRevision::from_bytes(&saved);
     let reader = fixture.reader();
     let before = fixture.published().await;
+    fixture.assert_consented_accounts(&[1]);
     assert_eq!(before.revision, revision);
     let old = distinct_c10_calls(&mut fixture).await;
     let authority = splits::runtime(reader.conn()).unwrap();

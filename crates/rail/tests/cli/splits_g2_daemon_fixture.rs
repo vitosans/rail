@@ -124,6 +124,28 @@ fn configure(paths: &Paths, snapshot: SplitSnapshot) {
 }
 
 impl Fixture {
+    pub fn assert_consented_accounts(&self, expected: &[i64]) {
+        use rail_core::splits::hosted_consent::{CONSENT_VERSION, PAYLOAD_VERSION};
+
+        let reader = self.reader();
+        let mut grants = reader
+            .conn()
+            .prepare(
+                "SELECT account_id,consent_version,payload_version,approved_at
+                 FROM split_accounts ORDER BY account_id",
+            )
+            .unwrap();
+        let mut rows = grants.query([]).unwrap();
+        for expected_id in expected {
+            let row = rows.next().unwrap().expect("account has durable consent");
+            assert_eq!(row.get::<_, i64>(0).unwrap(), *expected_id);
+            assert_eq!(row.get::<_, u32>(1).unwrap(), CONSENT_VERSION);
+            assert_eq!(row.get::<_, u32>(2).unwrap(), PAYLOAD_VERSION);
+            assert!(row.get::<_, i64>(3).unwrap() > 0);
+        }
+        assert!(rows.next().unwrap().is_none());
+    }
+
     pub async fn new() -> Self {
         Self::with_prestart(|_, _| {}).await
     }
@@ -294,7 +316,6 @@ impl Fixture {
             session_id: session.session_id,
             accounts,
             daily_request_limit: 100,
-            consent_version: 1,
             enable: true,
             expected_revision: current.revision,
         }

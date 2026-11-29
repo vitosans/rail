@@ -36,7 +36,6 @@ pub(super) fn setup_mode(snapshot: &SplitListResponse) -> SplitSetupMode {
                 SplitPauseReason::AuthFailed
                     | SplitPauseReason::CredentialUnavailable
                     | SplitPauseReason::UnsupportedSetup
-                    | SplitPauseReason::UnsupportedModel
             )
         )
     {

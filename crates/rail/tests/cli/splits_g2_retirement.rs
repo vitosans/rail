@@ -144,6 +144,17 @@ async fn split_qa_g2_sweep_and_prune_retire_authority_without_touching_other_acc
     }
 }
 
+async fn grant_current_accounts(fixture: &Fixture) {
+    fixture
+        .writer
+        .split_at(
+            super::g1_fixture::consent_write(&fixture.snapshot, NOW + 2),
+            NOW + 2,
+        )
+        .await
+        .unwrap();
+}
+
 async fn begin_rebuild(fixture: &Fixture) -> ReconcileProgress {
     let outcome = fixture
         .writer
@@ -262,9 +273,11 @@ async fn split_qa_g2_writer_remove_readd_supersession_cannot_resurrect_old_autho
         .retain(|account| account.account_id != 1);
     fixture.snapshot.consented_accounts.retain(|id| *id != 1);
     fixture.snapshot.revision = ConfigRevision::from_bytes(b"qa account removed before cleanup");
+    grant_current_accounts(&fixture).await;
     let removed = begin_rebuild(&fixture).await;
     fixture.snapshot = original;
     fixture.snapshot.revision = ConfigRevision::from_bytes(b"qa account readded before cleanup");
+    grant_current_accounts(&fixture).await;
     let readded = begin_rebuild(&fixture).await;
     assert_ne!(removed.token.rebuild_id, readded.token.rebuild_id);
     assert!(

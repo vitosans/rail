@@ -265,24 +265,16 @@ async fn exercise(
 #[tokio::test]
 async fn split_qa_g2_auth_latch_survives_close_toggle_and_actual_writer_restart() {
     for boundary in [Boundary::Close, Boundary::Shutdown] {
-        for (kind, expected, pause) in [
-            (
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            exercise(
                 JevErrorKind::AuthFailed,
                 SplitPauseReason::AuthFailed,
                 DispatchPause::AuthFailed,
+                boundary,
             ),
-            (
-                JevErrorKind::ModelMismatch,
-                SplitPauseReason::UnsupportedModel,
-                DispatchPause::ModelMismatch,
-            ),
-        ] {
-            tokio::time::timeout(
-                Duration::from_secs(15),
-                exercise(kind, expected, pause, boundary),
-            )
-            .await
-            .expect("bounded latch/restart scenario");
-        }
+        )
+        .await
+        .expect("bounded latch/restart scenario");
     }
 }
