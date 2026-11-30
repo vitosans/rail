@@ -448,3 +448,76 @@ fn a_rename_without_a_query_keeps_the_files_query() {
         "a new one needs a query"
     );
 }
+
+const TWO_ACCOUNTS: &str = "# my rail config\n[general]\neditor = \"nvim\" # the good one\n\n# mail at work\n[[accounts]]\nname = \"work\"\nkind = \"gmail\"\naddress = \"me@example.com\"\nclient_id = \"g\" # from the console\n\n# mail at home\n[[accounts]]\nname = \"home\"\nkind = \"m365\"\naddress = \"me@home.example\"\nclient_id = \"m\"\n";
+
+/// `true` goes into the named account's table and nowhere else; `false` takes the key out and
+/// gives the file back byte for byte; an unknown name is refused. Every result loads.
+#[test]
+fn set_account_calendar_edits_one_account_in_place() {
+    let path = Path::new("c.toml");
+    let on = set_account_calendar(TWO_ACCOUNTS, path, "work", true).unwrap();
+    assert_eq!(
+        on,
+        TWO_ACCOUNTS.replace(
+            "client_id = \"g\" # from the console\n",
+            "client_id = \"g\" # from the console\ncalendar = true\n"
+        )
+    );
+    let config = parse(&on, path).unwrap();
+    assert!(config.accounts[0].calendar);
+    assert!(!config.accounts[1].calendar, "the other account stays off");
+    assert_eq!(
+        set_account_calendar(&on, path, "work", true).unwrap(),
+        on,
+        "turning it on twice changes nothing"
+    );
+
+    let off = set_account_calendar(&on, path, "work", false).unwrap();
+    assert_eq!(off, TWO_ACCOUNTS, "the key goes and every comment stays");
+    assert!(!parse(&off, path).unwrap().accounts[0].calendar);
+    assert_eq!(
+        set_account_calendar(TWO_ACCOUNTS, path, "home", false).unwrap(),
+        TWO_ACCOUNTS,
+        "turning off an account that is off changes nothing"
+    );
+
+    let err = set_account_calendar(TWO_ACCOUNTS, path, "nobody", true).unwrap_err();
+    assert!(err.to_string().contains("no [[accounts]] entry"), "{err}");
+    let err = set_account_calendar("", path, "work", true).unwrap_err();
+    assert!(err.to_string().contains("no [[accounts]] entry"), "{err}");
+}
+
+/// A value written by hand keeps its line's trailing comment when Rail turns it on.
+#[test]
+fn set_account_calendar_keeps_the_comment_of_a_hand_written_value() {
+    let path = Path::new("c.toml");
+    let text = TWO_ACCOUNTS.replace(
+        "client_id = \"m\"\n",
+        "client_id = \"m\"\ncalendar = false # not yet\n",
+    );
+    let on = set_account_calendar(&text, path, "home", true).unwrap();
+    assert_eq!(on, text.replace("calendar = false", "calendar = true"));
+    assert!(parse(&on, path).unwrap().accounts[1].calendar);
+}
+
+/// An account without the key has the calendar off, a new account is appended without it,
+/// and a misspelt key is still refused.
+#[test]
+fn the_calendar_key_defaults_to_off_and_a_misspelling_is_refused() {
+    let path = Path::new("c.toml");
+    let config = parse(TWO_ACCOUNTS, path).unwrap();
+    assert!(config.accounts.iter().all(|a| !a.calendar));
+
+    let on = AccountConfig {
+        calendar: true,
+        ..account("new", "new@x.com")
+    };
+    let appended = append_account("", path, &on).unwrap();
+    assert!(!appended.contains("calendar"), "{appended}");
+    assert!(!parse(&appended, path).unwrap().accounts[0].calendar);
+
+    let typo = format!("{TWO_ACCOUNTS}calender = true\n");
+    let err = parse(&typo, path).unwrap_err();
+    assert!(err.to_string().contains("calender"), "{err}");
+}

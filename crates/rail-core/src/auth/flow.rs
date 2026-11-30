@@ -9,10 +9,10 @@ use url::Url;
 
 use super::AuthError;
 use super::client::{OAuthClient, build_client, send_token_request};
-use super::endpoints::{OAuthEndpoints, admin_consent_url, is_concrete_tenant};
+use super::endpoints::{OAuthEndpoints, admin_consent_url, calendar_scopes, is_concrete_tenant};
 use super::loopback::Loopback;
 use super::secrets::TokenSet;
-use crate::config::AccountConfig;
+use crate::config::{AccountConfig, AccountKind};
 
 /// A fresh unguessable token (16 random bytes from the OS, base64url), the same kind the OAuth
 /// `state` parameter uses.
@@ -67,12 +67,13 @@ impl AuthSession {
     }
 
     /// Wait for the redirect and exchange its code. `now` (unix seconds) is read when the
-    /// tokens arrive, for their expiry.
+    /// tokens arrive, for their expiry. Beside the tokens: the scopes the response's `scope`
+    /// field lists, or `None` when it has none.
     pub async fn finish(
         self,
         http: &reqwest::Client,
         now: impl FnOnce() -> i64,
-    ) -> Result<TokenSet, AuthError> {
+    ) -> Result<(TokenSet, Option<Vec<String>>), AuthError> {
         let code = self.loopback.wait_for_code(self.csrf.secret()).await?;
         let response = self
             .client
@@ -81,8 +82,36 @@ impl AuthSession {
             .request_async(&|req| send_token_request(http.clone(), req))
             .await
             .map_err(map_token_error)?;
-        token_set_from_response(&response, None, now())
+        let tokens = token_set_from_response(&response, None, now())?;
+        let granted = response.scopes().map(|scopes| {
+            scopes
+                .iter()
+                .map(|scope| scope.as_str().to_owned())
+                .collect()
+        });
+        Ok((tokens, granted))
     }
+}
+
+/// The calendar scopes of `kind` that `granted` lacks. `granted` is a token response's
+/// `scope` field; `None` means everything asked for was granted (RFC 6749 §5.1).
+pub fn missing_calendar_scopes(kind: AccountKind, granted: Option<&[String]>) -> Vec<&'static str> {
+    let Some(granted) = granted else {
+        return Vec::new();
+    };
+    calendar_scopes(kind)
+        .iter()
+        .copied()
+        .filter(|scope| !granted.iter().any(|entry| grants(entry, scope)))
+        .collect()
+}
+
+/// Whether a granted `entry` is `scope`, ignoring ASCII case: the whole URI, or its part after
+/// the last `/` (Microsoft may answer `Calendars.ReadWrite` for the full URI). Never a prefix
+/// match, so `Calendars.ReadWrite.Shared` is not `Calendars.ReadWrite`.
+fn grants(entry: &str, scope: &str) -> bool {
+    let short = scope.rsplit_once('/').map_or(scope, |(_, name)| name);
+    entry.eq_ignore_ascii_case(scope) || entry.eq_ignore_ascii_case(short)
 }
 
 /// Run the full login. `open_url` is called once with the consent URL; `now` is unix seconds.
@@ -95,7 +124,8 @@ pub async fn run_auth_code_flow(
 ) -> Result<TokenSet, AuthError> {
     let session = begin_auth_code(account, endpoints).await?;
     open_url(session.url());
-    session.finish(http, || now).await
+    let (tokens, _granted) = session.finish(http, || now).await?;
+    Ok(tokens)
 }
 
 /// An admin consent whose URL is ready.
@@ -196,7 +226,6 @@ mod tests {
     use super::*;
     use crate::auth::client::http_client;
     use crate::auth::endpoints::endpoints_for;
-    use crate::config::{AccountConfig, AccountKind};
     use oauth2::AuthType;
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -377,6 +406,132 @@ mod tests {
             "{err:?}"
         );
         assert_eq!(err.class(), crate::error::ErrorClass::Transient);
+    }
+
+    /// The login the daemon drives through `begin_auth_code` and `AuthSession::finish`, with a
+    /// task standing in for the browser.
+    async fn finish_login(server: &MockServer) -> (TokenSet, Option<Vec<String>>) {
+        let session = begin_auth_code(&account(), &endpoints(server))
+            .await
+            .unwrap();
+        let url = session.url().clone();
+        let browser = tokio::spawn(async move {
+            let state = query(&url, "state");
+            let redirect = query(&url, "redirect_uri");
+            reqwest::get(format!("{redirect}/?code=x&state={state}"))
+                .await
+                .unwrap();
+        });
+        let finished = session
+            .finish(&http_client().unwrap(), || 1_000)
+            .await
+            .unwrap();
+        browser.await.unwrap();
+        finished
+    }
+
+    async fn token_endpoint(body: serde_json::Value) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn strings(scopes: &[&str]) -> Vec<String> {
+        scopes.iter().map(ToString::to_string).collect()
+    }
+
+    #[tokio::test]
+    async fn finish_returns_the_scopes_the_provider_granted() {
+        let server = token_endpoint(serde_json::json!({
+            "access_token": "A1", "refresh_token": "R1", "expires_in": 3600, "token_type": "Bearer",
+            "scope": "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events"
+        }))
+        .await;
+        let (tokens, granted) = finish_login(&server).await;
+        assert_eq!(tokens.access_token, "A1");
+        assert_eq!(
+            granted,
+            Some(strings(&[
+                "https://www.googleapis.com/auth/gmail.modify",
+                "https://www.googleapis.com/auth/calendar.events",
+            ]))
+        );
+    }
+
+    #[tokio::test]
+    async fn finish_returns_no_scopes_when_the_response_has_no_scope_field() {
+        let server = token_endpoint(serde_json::json!({
+            "access_token": "A1", "refresh_token": "R1", "expires_in": 3600, "token_type": "Bearer"
+        }))
+        .await;
+        let (tokens, granted) = finish_login(&server).await;
+        assert_eq!(tokens.refresh_token, "R1");
+        assert_eq!(granted, None);
+    }
+
+    /// RFC 6749 §5.1: a response without `scope` granted everything that was asked for.
+    #[test]
+    fn no_scope_field_means_every_calendar_scope_was_granted() {
+        assert!(missing_calendar_scopes(AccountKind::Gmail, None).is_empty());
+        assert!(missing_calendar_scopes(AccountKind::M365, None).is_empty());
+    }
+
+    #[test]
+    fn a_google_grant_without_the_calendar_list_names_it() {
+        let mail = "https://www.googleapis.com/auth/gmail.modify";
+        let events = "https://www.googleapis.com/auth/calendar.events";
+        let list = "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
+        let granted = strings(&[mail, events]);
+        assert_eq!(
+            missing_calendar_scopes(AccountKind::Gmail, Some(&granted)),
+            [list]
+        );
+        let granted = strings(&[mail]);
+        assert_eq!(
+            missing_calendar_scopes(AccountKind::Gmail, Some(&granted)),
+            [events, list]
+        );
+        let granted = strings(&[mail, events, list]);
+        assert!(missing_calendar_scopes(AccountKind::Gmail, Some(&granted)).is_empty());
+        let near = strings(&[
+            mail,
+            "https://www.googleapis.com/auth/calendar.events.readonly",
+            list,
+        ]);
+        assert_eq!(
+            missing_calendar_scopes(AccountKind::Gmail, Some(&near)),
+            [events],
+            "a longer scope with the same start is a different scope"
+        );
+    }
+
+    #[test]
+    fn graph_calendar_scope_matches_short_or_full_ignoring_case() {
+        let full = "https://graph.microsoft.com/Calendars.ReadWrite";
+        for form in ["calendars.readwrite", "Calendars.ReadWrite", full] {
+            let granted = strings(&["Mail.ReadWrite", "User.Read", form]);
+            assert!(
+                missing_calendar_scopes(AccountKind::M365, Some(&granted)).is_empty(),
+                "{form}"
+            );
+        }
+        for near in [
+            "Calendars.Read",
+            "Calendars.ReadWrite.Shared",
+            "https://graph.microsoft.com/Calendars.Read",
+        ] {
+            let granted = strings(&["Mail.ReadWrite", near]);
+            assert_eq!(
+                missing_calendar_scopes(AccountKind::M365, Some(&granted)),
+                [full],
+                "{near}"
+            );
+        }
     }
 
     #[tokio::test]

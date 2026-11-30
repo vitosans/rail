@@ -11,12 +11,12 @@ pub mod token_source;
 
 pub use client::{OAuthClient, build_client, http_client};
 pub use endpoints::{
-    ADMIN_CONSENT_SCOPE, GMAIL_SCOPE, GRAPH_SCOPES, OAuthEndpoints, admin_consent_url,
-    endpoints_for,
+    ADMIN_CONSENT_SCOPE, GMAIL_SCOPE, GOOGLE_CALENDAR_SCOPES, GRAPH_CALENDAR_SCOPE, GRAPH_SCOPES,
+    OAuthEndpoints, admin_consent_url, calendar_scopes, endpoints_for,
 };
 pub use flow::{
-    AuthSession, ConsentSession, begin_admin_consent, begin_auth_code, random_token,
-    run_auth_code_flow,
+    AuthSession, ConsentSession, begin_admin_consent, begin_auth_code, missing_calendar_scopes,
+    random_token, run_auth_code_flow,
 };
 pub use loopback::Redirect;
 pub use onepassword::{ItemIdCache, OnePasswordSecretStore, OpCli, store_client_secret};

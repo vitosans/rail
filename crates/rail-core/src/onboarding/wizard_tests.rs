@@ -177,6 +177,7 @@ fn valid_details_ask_for_a_login_with_the_draft_account() {
         ai_send: None,
         history_days: None,
         body_cache_days: None,
+        calendar: false,
     };
     assert_eq!(actions, vec![Action::RunLogin(expected)]);
     assert_eq!(w.busy(), Some(Busy::Login));

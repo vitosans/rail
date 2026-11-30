@@ -231,7 +231,9 @@ async fn wait_for_tokens(
     cancel: tokio::sync::oneshot::Receiver<()>,
 ) -> Option<Result<TokenSet, OpError>> {
     let verified = async {
-        let tokens = session
+        // Only turning the calendar on checks the granted scopes: a login that comes back
+        // without a calendar scope still signs the mail in.
+        let (tokens, _granted) = session
             .finish(&ctx.http, unix_now)
             .await
             .map_err(OpError::from)?;

@@ -19,6 +19,7 @@ pub(crate) fn sample_account() -> AccountConfig {
         ai_send: None,
         history_days: None,
         body_cache_days: None,
+        calendar: false,
     }
 }
 

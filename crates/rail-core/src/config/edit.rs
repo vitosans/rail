@@ -213,6 +213,38 @@ pub fn remove_account(text: &str, path: &Path, name: &str) -> Result<String, Con
     Ok(out)
 }
 
+/// Return `text` with `calendar = true` in the `[[accounts]]` table named `name`, or without
+/// the key when `on` is false. The table keeps its place, its other keys and the comments
+/// around it; a value already there keeps its trailing comment. Validates the result.
+///
+/// # Errors
+/// The text is not valid TOML, no account has that name, or the result would not load.
+pub fn set_account_calendar(
+    text: &str,
+    path: &Path,
+    name: &str,
+    on: bool,
+) -> Result<String, ConfigError> {
+    let mut doc = document(text, path)?;
+    let table = doc
+        .get_mut("accounts")
+        .and_then(Item::as_array_of_tables_mut)
+        .and_then(|accounts| {
+            accounts
+                .iter_mut()
+                .find(|t| t.get("name").and_then(Item::as_str) == Some(name))
+        })
+        .ok_or_else(|| no_such_account(path, name))?;
+    if on {
+        set_value(table, "calendar", true.into());
+    } else {
+        table.remove("calendar");
+    }
+    let out = doc.to_string();
+    parse(&out, path)?;
+    Ok(out)
+}
+
 fn no_such_account(path: &Path, name: &str) -> ConfigError {
     ConfigError::Invalid {
         path: path.to_path_buf(),

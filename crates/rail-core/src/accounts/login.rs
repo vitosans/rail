@@ -2,7 +2,8 @@
 
 use super::context;
 use crate::auth::{
-    ItemIdCache, OAuthEndpoints, OpCli, TokenSet, endpoints_for, open_secret_store, token_location,
+    ItemIdCache, OAuthEndpoints, OpCli, TokenSet, calendar_scopes, endpoints_for,
+    open_secret_store, token_location,
 };
 use crate::config::{self, AccountConfig, Config};
 use crate::ops::{OP_REFERENCE_PREFIX, OpError, SavedAccount, Secret};
@@ -58,9 +59,16 @@ pub fn login_secret(
     }
 }
 
-/// The provider's endpoints for `account`, with the token URL replaced when a test asks.
+/// The provider's endpoints for `account`, with the calendar scopes added when the account has
+/// calendar access, and the token URL replaced when a test asks.
 pub fn endpoints_for_login(account: &AccountConfig, token_url: Option<&str>) -> OAuthEndpoints {
     let mut endpoints = endpoints_for(account.kind, account.tenant.as_deref());
+    if account.calendar {
+        let calendar = calendar_scopes(account.kind)
+            .iter()
+            .map(ToString::to_string);
+        endpoints.scopes.extend(calendar);
+    }
     if let Some(token_url) = token_url {
         endpoints.token_url = token_url.to_string();
     }
