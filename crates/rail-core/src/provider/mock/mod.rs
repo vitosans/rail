@@ -4,12 +4,14 @@
 //! list out of order (`shuffle_within_ms`), and its page tokens are valid only for their own
 //! listing and refused once stale (`expire_page_tokens`).
 
+pub(crate) mod calendar;
 mod drafts;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use super::calendar::CalendarProvider;
 use super::gmail::actions::GmailCall;
 use super::http::{RetryPolicy, retry_policy_override};
 use super::{
@@ -212,11 +214,19 @@ pub(crate) fn envelope(id: &str, thread: &str, internal_ms: i64) -> Envelope {
 #[derive(Clone, Default)]
 pub(crate) struct MockProvider {
     pub mailbox: Arc<Mutex<Mailbox>>,
+    /// The account's calendar (`with_calendar`); `None` plays a calendar that is off.
+    pub calendar: Option<calendar::MockCalendar>,
 }
 
 impl MockProvider {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// The account's calendar, handed out through `Provider::calendar`.
+    pub(crate) fn with_calendar(mut self, calendar: calendar::MockCalendar) -> Self {
+        self.calendar = Some(calendar);
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, Mailbox> {
@@ -670,7 +680,14 @@ impl Provider for MockProvider {
         self.enter(Call::DraftList, None)?;
         Ok(drafts::find(&self.lock(), message_id))
     }
+
+    fn calendar(&self) -> Option<Arc<dyn CalendarProvider>> {
+        let calendar = self.calendar.clone()?;
+        Some(Arc::new(calendar))
+    }
 }
 
+#[cfg(test)]
+mod calendar_tests;
 #[cfg(test)]
 mod tests;

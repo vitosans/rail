@@ -30,6 +30,12 @@ pub fn graph_url() -> Option<String> {
     var("RAIL_TEST_GRAPH_URL")
 }
 
+/// The Google Calendar API root, so a binary test can serve it with wiremock (or make it
+/// unreachable). Graph's calendar is under `RAIL_TEST_GRAPH_URL`.
+pub fn gcal_url() -> Option<String> {
+    var("RAIL_TEST_GCAL_URL")
+}
+
 /// How long `rail sync` watches with no change before it leaves the sync to the daemon,
 /// instead of ten minutes.
 pub fn sync_stall() -> Option<std::time::Duration> {

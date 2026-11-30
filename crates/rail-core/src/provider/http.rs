@@ -13,13 +13,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use reqwest::StatusCode;
 use reqwest::header::RETRY_AFTER;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use url::Url;
 
 use super::ProviderError;
+use super::google_errors::google_refusal;
 use super::graph::errors::{Refusal, refusal};
-use super::limits::MAX_ERROR_TEXT;
 use super::tokens::{AccessTokens, RefreshFlight};
 
 /// The largest answer Rail reads; a `format=full` message of Gmail's 25 MB limit in base64
@@ -42,6 +41,8 @@ pub enum Dialect {
     /// Google's REST APIs: `{"error":{"message","errors":[{"reason"}]}}`.
     #[default]
     Google,
+    /// Google Calendar: Google's envelope, its reasons also read from `details[]`.
+    GoogleCalendar,
     /// Microsoft Graph: `{"error":{"code","message"}}`, and immutable ids on every request.
     Graph,
 }
@@ -55,6 +56,7 @@ impl Dialect {
     pub fn name(self) -> &'static str {
         match self {
             Self::Google => "Gmail",
+            Self::GoogleCalendar => "Google Calendar",
             Self::Graph => "Microsoft 365",
         }
     }
@@ -204,13 +206,22 @@ impl Quota {
     }
 }
 
+/// The quota of a sibling client (`ApiClient::sibling`).
+pub enum SiblingQuota {
+    /// The parent's own bucket: both clients spend from it.
+    Shared,
+    /// A bucket of its own.
+    Own(Quota),
+}
+
 /// Requests to one account's API.
 pub struct ApiClient {
     http: reqwest::Client,
     base: Url,
-    tokens: RefreshFlight,
+    /// Shared with the account's siblings: one refresh serves every client of the account.
+    tokens: Arc<RefreshFlight>,
     policy: RetryPolicy,
-    quota: Quota,
+    quota: Arc<Quota>,
     observer: Option<RetryObserver>,
     max_response: usize,
     dialect: Dialect,
@@ -263,9 +274,9 @@ impl ApiClient {
         Self {
             http,
             base,
-            tokens: RefreshFlight::new(tokens),
+            tokens: Arc::new(RefreshFlight::new(tokens)),
             policy: RetryPolicy::default(),
-            quota: Quota::new(QUOTA_PER_MINUTE, QUOTA_BURST),
+            quota: Arc::new(Quota::new(QUOTA_PER_MINUTE, QUOTA_BURST)),
             observer: None,
             max_response: MAX_RESPONSE_BYTES,
             dialect: Dialect::Google,
@@ -280,7 +291,7 @@ impl ApiClient {
     }
 
     pub fn with_quota(mut self, quota: Quota) -> Self {
-        self.quota = quota;
+        self.quota = Arc::new(quota);
         self
     }
 
@@ -306,6 +317,30 @@ impl ApiClient {
         self.limiter = Some(Arc::new(tokio::sync::Semaphore::new(permits as usize)));
         self.permits = permits;
         self
+    }
+
+    /// A client of the same account for another API under `base`, read in `dialect`. It
+    /// shares this client's HTTP connections, token refresh and limiter, and its quota when
+    /// `quota` is `Shared`; it keeps the retry policy and response cap, and has no retry
+    /// observer, so its waits never show as the mail's.
+    #[must_use]
+    pub fn sibling(&self, base: Url, dialect: Dialect, quota: SiblingQuota) -> Self {
+        let quota = match quota {
+            SiblingQuota::Shared => self.quota.clone(),
+            SiblingQuota::Own(own) => Arc::new(own),
+        };
+        Self {
+            http: self.http.clone(),
+            base,
+            tokens: self.tokens.clone(),
+            policy: self.policy,
+            quota,
+            observer: None,
+            max_response: self.max_response,
+            dialect,
+            limiter: self.limiter.clone(),
+            permits: self.permits,
+        }
     }
 
     /// GET `path` (relative to the base, or an absolute link under it) with `query`, spending
@@ -670,42 +705,6 @@ fn malformed(name: &str, error: &serde_json::Error) -> ProviderError {
         ))
 }
 
-#[derive(Deserialize, Default)]
-struct GoogleErrorBody {
-    #[serde(default)]
-    error: GoogleError,
-}
-
-#[derive(Deserialize, Default)]
-struct GoogleError {
-    #[serde(default)]
-    message: Option<String>,
-    #[serde(default)]
-    errors: Vec<GoogleReason>,
-}
-
-#[derive(Deserialize)]
-struct GoogleReason {
-    #[serde(default)]
-    reason: Option<String>,
-}
-
-/// What Google said, cut to `MAX_ERROR_TEXT`, and whether it was a rate limit.
-fn google_error(body: &[u8]) -> (Option<String>, bool) {
-    let parsed: GoogleErrorBody = serde_json::from_slice(body).unwrap_or_default();
-    let limited = parsed.error.errors.iter().any(|e| {
-        matches!(
-            e.reason.as_deref(),
-            Some("rateLimitExceeded" | "userRateLimitExceeded")
-        )
-    });
-    let message = parsed
-        .error
-        .message
-        .map(|m| m.chars().take(MAX_ERROR_TEXT).collect());
-    (message, limited)
-}
-
 fn classify(
     dialect: Dialect,
     status: StatusCode,
@@ -715,46 +714,15 @@ fn classify(
     if status.is_success() {
         return Attempt::Done(body);
     }
-    match dialect {
-        Dialect::Google => google_refusal(status, retry_after, &body),
-        Dialect::Graph => match refusal(status.as_u16(), retry_after, &body) {
-            Refusal::Unauthorized(detail) => Attempt::Unauthorized(detail),
-            Refusal::Failed(error) => Attempt::Failed(error),
-        },
-    }
-}
-
-fn google_refusal(status: StatusCode, retry_after: Option<Duration>, body: &[u8]) -> Attempt {
-    let (message, rate_limited) = google_error(body);
-    let code = status.as_u16();
-    let error = match code {
-        401 => return Attempt::Unauthorized(message),
-        404 => ProviderError::NotFound,
-        429 | 500..=599 => busy(code, retry_after, message),
-        403 if rate_limited => busy(code, retry_after, message),
-        _ => ProviderError::Permanent {
-            message: refused_message(code),
-            detail: message,
-        },
+    let refused = match dialect {
+        Dialect::Google | Dialect::GoogleCalendar => {
+            google_refusal(dialect, status, retry_after, &body)
+        }
+        Dialect::Graph => refusal(status.as_u16(), retry_after, &body),
     };
-    Attempt::Failed(error)
-}
-
-/// Rail's words for a refusal with this HTTP status.
-fn refused_message(code: u16) -> String {
-    format!("Gmail refused the request (HTTP {code})")
-}
-
-/// Whether `error` is a refusal with HTTP 400 (Bad Request).
-pub(crate) fn is_bad_request(error: &ProviderError) -> bool {
-    matches!(error, ProviderError::Permanent { message, .. } if *message == refused_message(400))
-}
-
-fn busy(code: u16, retry_after: Option<Duration>, detail: Option<String>) -> ProviderError {
-    ProviderError::Transient {
-        message: format!("Gmail is busy or rate limiting (HTTP {code})"),
-        detail,
-        retry_after,
+    match refused {
+        Refusal::Unauthorized(detail) => Attempt::Unauthorized(detail),
+        Refusal::Failed(error) => Attempt::Failed(error),
     }
 }
 
@@ -765,3 +733,7 @@ pub(crate) use upload::ChunkAnswer;
 #[cfg(test)]
 #[path = "http_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "http_sibling_tests.rs"]
+mod sibling_tests;

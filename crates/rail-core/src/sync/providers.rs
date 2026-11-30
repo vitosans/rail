@@ -10,9 +10,11 @@ use crate::auth::{TokenSource, build_client, http_client, open_secret_store};
 use crate::config::{AccountConfig, AccountKind, SyncSettings};
 use crate::ops::OpError;
 use crate::provider::Provider;
+use crate::provider::calendar::CalendarProvider;
+use crate::provider::gcal::{GCAL_API, GoogleCalendar};
 use crate::provider::gmail::{GMAIL_API, GmailProvider};
-use crate::provider::graph::{GRAPH_API, GRAPH_CONCURRENCY, GraphProvider};
-use crate::provider::http::{ApiClient, Dialect, Quota, api_http_client};
+use crate::provider::graph::{GRAPH_API, GRAPH_CONCURRENCY, GraphCalendar, GraphProvider};
+use crate::provider::http::{ApiClient, Dialect, Quota, SiblingQuota, api_http_client};
 use crate::provider::tokens::OAuthTokens;
 
 /// Graph's pace for one account: quota units a minute (one per request, one per batch item),
@@ -20,6 +22,11 @@ use crate::provider::tokens::OAuthTokens;
 pub const GRAPH_QUOTA_PER_MINUTE: u32 = 900;
 /// Units a Graph account may spend at once before the pacing starts.
 pub const GRAPH_QUOTA_BURST: u32 = 100;
+/// Google Calendar's pace for one account, apart from Gmail's: requests a minute, under
+/// Google's 600 a minute per user.
+pub const GCAL_QUOTA_PER_MINUTE: u32 = 500;
+/// Requests a Google Calendar account may spend at once before the pacing starts.
+pub const GCAL_QUOTA_BURST: u32 = 50;
 
 /// Whether Rail syncs accounts of `kind`: every kind has a provider in this version
 /// (`SyncPhase::Unsupported` stays for a kind without one).
@@ -44,7 +51,27 @@ pub fn gmail_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpError>
     }
     let root = request.gmail_url.as_deref().unwrap_or(GMAIL_API);
     let api = api_for(&request, root, "Gmail")?;
-    Ok(Arc::new(GmailProvider::new(api)))
+    let calendar = google_calendar_for(&request, &api)?;
+    Ok(Arc::new(GmailProvider::new(api).with_calendar(calendar)))
+}
+
+/// The account's Google Calendar client when its calendar is on: a sibling of the Gmail
+/// client (the same tokens, HTTP client and limiter) with a quota of its own.
+fn google_calendar_for(
+    request: &ProviderRequest,
+    gmail: &ApiClient,
+) -> Result<Option<Arc<dyn CalendarProvider>>, OpError> {
+    if !request.account.calendar {
+        return Ok(None);
+    }
+    let root = request.gcal_url.as_deref().unwrap_or(GCAL_API);
+    let quota = Quota::new(GCAL_QUOTA_PER_MINUTE, GCAL_QUOTA_BURST);
+    let api = gmail.sibling(
+        api_root(root, "Google Calendar")?,
+        Dialect::GoogleCalendar,
+        SiblingQuota::Own(quota),
+    );
+    Ok(Some(Arc::new(GoogleCalendar::new(api))))
 }
 
 /// A Microsoft 365 provider for the account: Graph's dialect, four requests in flight,
@@ -60,11 +87,32 @@ pub fn graph_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpError>
         .with_dialect(Dialect::Graph)
         .with_concurrency(GRAPH_CONCURRENCY)
         .with_quota(Quota::new(GRAPH_QUOTA_PER_MINUTE, GRAPH_QUOTA_BURST));
+    let calendar = graph_calendar_for(&request, &api, root)?;
     Ok(Arc::new(
         GraphProvider::new(api)
             .with_history_days(window_days(&request))
-            .with_own_address(&request.account.address),
+            .with_own_address(&request.account.address)
+            .with_calendar(calendar),
     ))
+}
+
+/// The account's Outlook calendar client when its calendar is on: a sibling of the mail
+/// client at the same root, sharing its four-request limiter and its quota, since Outlook
+/// counts both per app and mailbox.
+fn graph_calendar_for(
+    request: &ProviderRequest,
+    mail: &ApiClient,
+    root: &str,
+) -> Result<Option<Arc<dyn CalendarProvider>>, OpError> {
+    if !request.account.calendar {
+        return Ok(None);
+    }
+    let api = mail.sibling(
+        api_root(root, "Microsoft Graph")?,
+        Dialect::Graph,
+        SiblingQuota::Shared,
+    );
+    Ok(Some(Arc::new(GraphCalendar::new(api))))
 }
 
 /// The account's `history_days` as its engine gets it: `SyncSettings` from the same config
@@ -87,12 +135,17 @@ fn api_for(request: &ProviderRequest, root: &str, what: &str) -> Result<ApiClien
     let client = build_client(&account, &endpoints, None)?;
     let secrets = open_secret_store(&request.config, &request.paths, &request.ids);
     let source = TokenSource::new(account.address.clone(), client, http_client()?, secrets);
-    let base = Url::parse(root)
-        .map_err(|_| OpError::internal(format!("the {what} API address does not parse")))?;
+    let base = api_root(root, what)?;
     Ok(
         ApiClient::new(api_http_client()?, base, Arc::new(OAuthTokens::new(source)))
             .with_observer(request.observer.clone()),
     )
+}
+
+/// The API root `root` as a URL; `what` names the API in the refusal.
+fn api_root(root: &str, what: &str) -> Result<Url, OpError> {
+    Url::parse(root)
+        .map_err(|_| OpError::internal(format!("the {what} API address does not parse")))
 }
 
 #[cfg(test)]
@@ -118,6 +171,7 @@ mod tests {
             token_url: Some("http://127.0.0.1:9/token".into()),
             gmail_url: Some("http://127.0.0.1:9/gmail/v1/users/me/".into()),
             graph_url: Some("http://127.0.0.1:9/v1.0/".into()),
+            gcal_url: Some("http://127.0.0.1:9/calendar/v3/".into()),
             observer: Arc::new(|_| {}),
         }
     }

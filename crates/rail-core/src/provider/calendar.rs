@@ -1,0 +1,172 @@
+//! Calendar reads: an account's own calendars and the events of a time window, over the same
+//! token source and HTTP layer as its mail. A read collects every page before it returns, and
+//! one failed page fails the whole read: the store deletes what a read does not return, so a
+//! partial answer would delete events that still exist.
+
+use std::collections::HashSet;
+
+use url::Url;
+
+use super::ProviderError;
+use crate::calendar::model::{Attendee, CalendarWindow, RemoteCalendar, RemoteEvent, Response};
+
+/// The most pages one read follows. A read with more fails rather than return part of itself.
+pub const MAX_CALENDAR_PAGES: usize = 100;
+/// The name of a calendar the provider gave none.
+pub const NO_NAME: &str = "(no name)";
+
+/// One account's calendars, read through its provider's API. Object-safe, like `Provider`.
+#[async_trait::async_trait]
+pub trait CalendarProvider: Send + Sync {
+    /// The account's own calendars: not colleagues', shared mailboxes' or groups'.
+    async fn calendars(&self) -> Result<Vec<RemoteCalendar>, ProviderError>;
+    /// The occurrences in `calendar_remote` that overlap `window`, recurring series expanded by
+    /// the provider.
+    async fn events(
+        &self,
+        calendar_remote: &str,
+        window: CalendarWindow,
+    ) -> Result<Vec<RemoteEvent>, ProviderError>;
+}
+
+/// The next-page tokens (or links) of one read, so that a token sent twice, or a read of more
+/// than `MAX_CALENDAR_PAGES` pages, fails instead of looping or stopping short.
+#[derive(Default)]
+pub(crate) struct PageGuard {
+    seen: HashSet<String>,
+}
+
+impl PageGuard {
+    /// After a page is read: `None` at the end, else the next token to follow.
+    pub(crate) fn follow(&mut self, next: Option<String>) -> Result<Option<String>, ProviderError> {
+        let Some(next) = next else {
+            return Ok(None);
+        };
+        if self.seen.len() + 1 >= MAX_CALENDAR_PAGES {
+            return Err(ProviderError::permanent(&format!(
+                "the calendar read has more than {MAX_CALENDAR_PAGES} pages"
+            )));
+        }
+        if !self.seen.insert(next.clone()) {
+            return Err(ProviderError::permanent(
+                "the calendar server sent the same next page twice",
+            ));
+        }
+        Ok(Some(next))
+    }
+}
+
+/// `text` when it is a colour of the form `#rrggbb`.
+pub(crate) fn hex_color(text: &str) -> Option<String> {
+    let digits = text.strip_prefix('#')?;
+    (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then(|| text.to_string())
+}
+
+/// `name` when it names a time zone jiff knows (an IANA name; Windows names are not).
+pub(crate) fn known_zone(name: &str) -> Option<String> {
+    jiff::tz::TimeZone::get(name).ok().map(|_| name.to_string())
+}
+
+/// `text` as a link the user may open: `https://` with a host, else `None`.
+pub(crate) fn https_link(text: &str) -> Option<String> {
+    let url = Url::parse(text).ok()?;
+    (url.scheme() == "https" && url.host_str().is_some_and(|host| !host.is_empty()))
+        .then(|| url.to_string())
+}
+
+/// An address as Rail keys it: lower-cased in ASCII; `None` when empty.
+pub(crate) fn address_key(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.to_ascii_lowercase())
+}
+
+/// The guests with an address, lower-cased, each address once (its first entry).
+pub(crate) fn fold_attendees(guests: impl IntoIterator<Item = Attendee>) -> Vec<Attendee> {
+    let mut seen = HashSet::new();
+    guests
+        .into_iter()
+        .filter_map(|guest| {
+            let address = address_key(&guest.address)?;
+            seen.insert(address.clone())
+                .then_some(Attendee { address, ..guest })
+        })
+        .collect()
+}
+
+/// A provider's word for an answer (Google's or Graph's); anything else is `None`.
+pub(crate) fn response_named(text: &str) -> Response {
+    match text {
+        "organizer" => Response::Organizer,
+        "needsAction" | "notResponded" => Response::NeedsAction,
+        "accepted" => Response::Accepted,
+        "tentative" | "tentativelyAccepted" => Response::Tentative,
+        "declined" => Response::Declined,
+        _ => Response::None,
+    }
+}
+
+/// Why an event the provider sent is left out of a read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DropReason {
+    NoId,
+    /// A start or end that is missing or does not parse.
+    BadTime,
+    EndBeforeStart,
+    /// An all-day event whose end is not after its start.
+    EmptyAllDay,
+    /// An all-day event to read again in its own zone (Graph), whose zone is missing or is not
+    /// one Rail sends in a header.
+    BadZone,
+    /// An all-day event whose second read was refused or found nothing (Graph).
+    RereadFailed,
+}
+
+/// The events one read left out, by reason: logged once, as counts, never their text.
+#[derive(Debug, Default)]
+pub(crate) struct Dropped {
+    no_id: u32,
+    bad_time: u32,
+    end_before_start: u32,
+    empty_all_day: u32,
+    bad_zone: u32,
+    reread_failed: u32,
+}
+
+impl Dropped {
+    pub(crate) fn count(&mut self, reason: DropReason) {
+        let counter = match reason {
+            DropReason::NoId => &mut self.no_id,
+            DropReason::BadTime => &mut self.bad_time,
+            DropReason::EndBeforeStart => &mut self.end_before_start,
+            DropReason::EmptyAllDay => &mut self.empty_all_day,
+            DropReason::BadZone => &mut self.bad_zone,
+            DropReason::RereadFailed => &mut self.reread_failed,
+        };
+        *counter += 1;
+    }
+
+    fn total(&self) -> u32 {
+        self.no_id
+            + self.bad_time
+            + self.end_before_start
+            + self.empty_all_day
+            + self.bad_zone
+            + self.reread_failed
+    }
+
+    /// One warning for the read when it left any event out.
+    pub(crate) fn warn(&self, provider: &str) {
+        if self.total() == 0 {
+            return;
+        }
+        tracing::warn!(
+            provider,
+            no_id = self.no_id,
+            bad_time = self.bad_time,
+            end_before_start = self.end_before_start,
+            empty_all_day = self.empty_all_day,
+            bad_zone = self.bad_zone,
+            reread_failed = self.reread_failed,
+            "calendar events Rail could not read were left out"
+        );
+    }
+}

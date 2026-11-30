@@ -35,6 +35,10 @@ pub struct DaemonContext {
     /// The Graph API root used instead of Microsoft's: a debug-build test hook like `token_url`.
     #[cfg(debug_assertions)]
     graph_url: Option<String>,
+    /// The Google Calendar API root used instead of Google's: a debug-build test hook like
+    /// `token_url`. Graph's calendar is under `graph_url`.
+    #[cfg(debug_assertions)]
+    gcal_url: Option<String>,
     /// One sync engine per configured account, their writer and status board.
     pub(crate) sync: SyncManager,
     /// 1Password item ids, kept for the daemon's lifetime.
@@ -123,6 +127,8 @@ impl DaemonContext {
             gmail_url: None,
             #[cfg(debug_assertions)]
             graph_url: None,
+            #[cfg(debug_assertions)]
+            gcal_url: None,
             sync: SyncManager::new(Arc::new(crate::sync::providers::provider_for)),
             op_ids: ItemIdCache::default(),
             config_lock: Mutex::new(()),
@@ -201,6 +207,33 @@ impl DaemonContext {
         #[cfg(debug_assertions)]
         {
             self.graph_url.as_deref()
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            None
+        }
+    }
+
+    /// Replace the Google Calendar API root. Honoured in debug builds only.
+    #[cfg(debug_assertions)]
+    #[must_use]
+    pub fn with_gcal_url(mut self, gcal_url: Option<String>) -> Self {
+        self.gcal_url = gcal_url;
+        self
+    }
+
+    /// A release build ignores the hook.
+    #[cfg(not(debug_assertions))]
+    #[must_use]
+    pub fn with_gcal_url(self, _gcal_url: Option<String>) -> Self {
+        self
+    }
+
+    /// The Google Calendar API root override, if the hook is set and this is a debug build.
+    pub(crate) fn gcal_url(&self) -> Option<&str> {
+        #[cfg(debug_assertions)]
+        {
+            self.gcal_url.as_deref()
         }
         #[cfg(not(debug_assertions))]
         {

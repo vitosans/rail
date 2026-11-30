@@ -4,8 +4,13 @@
 pub mod auth_results;
 #[cfg(test)]
 mod auth_results_tests;
+pub mod calendar;
+#[cfg(test)]
+mod calendar_tests;
 pub mod error;
+pub mod gcal;
 pub mod gmail;
+pub mod google_errors;
 pub mod graph;
 pub mod html;
 #[cfg(test)]
@@ -119,4 +124,8 @@ pub trait Provider: Send + Sync {
     /// The provider draft whose message is `message_id`, looked for in at most
     /// `gmail::MAX_DRAFT_LIST_PAGES` pages of the draft listing.
     async fn draft_find(&self, message_id: &str) -> Result<Option<RemoteId>, ProviderError>;
+    /// The account's calendars, on the same tokens: `None` unless the account's calendar is on.
+    fn calendar(&self) -> Option<std::sync::Arc<dyn calendar::CalendarProvider>> {
+        None
+    }
 }

@@ -65,6 +65,8 @@ pub struct ProviderRequest {
     pub gmail_url: Option<String>,
     /// The Graph API root used instead of Microsoft's (a debug-build test hook).
     pub graph_url: Option<String>,
+    /// The Google Calendar API root used instead of Google's (a debug-build test hook).
+    pub gcal_url: Option<String>,
     pub observer: RetryObserver,
 }
 
@@ -438,6 +440,7 @@ impl SyncManager {
             token_url: ctx.token_url().map(str::to_string),
             gmail_url: ctx.gmail_url().map(str::to_string),
             graph_url: ctx.graph_url().map(str::to_string),
+            gcal_url: ctx.gcal_url().map(str::to_string),
             observer: retry_observer(self.board.clone(), account.address.to_ascii_lowercase()),
         };
         let factory = self.factory.clone();

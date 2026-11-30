@@ -39,7 +39,11 @@ mod unsnooze_tests;
 #[cfg(test)]
 mod write_tests;
 
-use super::http::{ApiClient, is_bad_request};
+use std::sync::Arc;
+
+use super::calendar::CalendarProvider;
+use super::google_errors::is_bad_request;
+use super::http::ApiClient;
 use super::{
     Body, Change, ChangeSet, EnvelopePage, IdPage, OutgoingMail, PageToken, Profile, ProviderError,
     RemoteFolder, RemoteId, SavedDraft, SentReceipt, SyncCursor, ThreadTarget, Window,
@@ -93,11 +97,23 @@ pub const MAX_SEARCH_RESULTS: usize = 100;
 /// Gmail through its REST API.
 pub struct GmailProvider {
     api: ApiClient,
+    /// The account's Google Calendar, when its calendar is on.
+    calendar: Option<Arc<dyn CalendarProvider>>,
 }
 
 impl GmailProvider {
     pub fn new(api: ApiClient) -> Self {
-        Self { api }
+        Self {
+            api,
+            calendar: None,
+        }
+    }
+
+    /// The account's calendar client, on the same tokens (`None`: the calendar is off).
+    #[must_use]
+    pub fn with_calendar(mut self, calendar: Option<Arc<dyn CalendarProvider>>) -> Self {
+        self.calendar = calendar;
+        self
     }
 
     pub(crate) async fn labels(&self) -> Result<Vec<RemoteFolder>, ProviderError> {
@@ -240,6 +256,10 @@ impl super::Provider for GmailProvider {
 
     async fn draft_find(&self, message_id: &str) -> Result<Option<RemoteId>, ProviderError> {
         self.find_draft(message_id).await
+    }
+
+    fn calendar(&self) -> Option<Arc<dyn CalendarProvider>> {
+        self.calendar.clone()
     }
 }
 
