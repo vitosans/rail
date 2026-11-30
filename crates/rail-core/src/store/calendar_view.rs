@@ -1,0 +1,173 @@
+//! The calendar's reads: an account's calendars, and the events that overlap a span.
+
+use jiff::Timestamp;
+use jiff::civil::Date;
+use rusqlite::types::Type;
+use rusqlite::{Row, params};
+
+use super::outbox::json;
+use super::{Store, StoreError};
+use crate::calendar::model::{EventStatus, EventTime, Response};
+
+const CALENDAR_COLUMNS: &str = "id, account_id, remote_id, name, color, is_primary, can_write, \
+    selected, time_zone, window_start, window_end, synced_at";
+
+fn read_calendar(r: &Row<'_>) -> rusqlite::Result<CalendarRow> {
+    Ok(CalendarRow {
+        id: r.get(0)?,
+        account_id: r.get(1)?,
+        remote_id: r.get(2)?,
+        name: r.get(3)?,
+        color: r.get(4)?,
+        is_primary: r.get(5)?,
+        can_write: r.get(6)?,
+        selected: r.get(7)?,
+        time_zone: r.get(8)?,
+        window_start: r.get(9)?,
+        window_end: r.get(10)?,
+        synced_at: r.get(11)?,
+    })
+}
+
+/// One stored calendar. `window_start`, `window_end` and `synced_at` (Unix seconds) are the last
+/// good pass's, `None` before the first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarRow {
+    pub id: i64,
+    pub account_id: i64,
+    pub remote_id: String,
+    pub name: String,
+    pub color: Option<String>,
+    pub is_primary: bool,
+    pub can_write: bool,
+    pub selected: bool,
+    pub time_zone: Option<String>,
+    pub window_start: Option<i64>,
+    pub window_end: Option<i64>,
+    pub synced_at: Option<i64>,
+}
+
+impl Store {
+    /// The account's calendars, in the order the store first saw them.
+    ///
+    /// # Errors
+    /// The store could not be read.
+    pub fn calendars(&self, account_id: i64) -> Result<Vec<CalendarRow>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CALENDAR_COLUMNS} FROM calendars WHERE account_id = ?1 ORDER BY id"
+        ))?;
+        let rows = stmt.query_map([account_id], read_calendar)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The events of `calendars` that overlap a span of local days: a timed event that meets
+    /// `[from, to)`, or lies at `from`, and an all-day event that meets `[from_date, to_date)`.
+    /// The caller computes `from` and `to` as the local starts of those days.
+    ///
+    /// # Errors
+    /// The store could not be read, or holds a value this build does not know.
+    pub fn events_overlapping(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+        from_date: Date,
+        to_date: Date,
+        calendars: &[i64],
+    ) -> Result<Vec<EventRow>, StoreError> {
+        // One SELECT per kind, so each can use its partial index.
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {EVENT_COLUMNS} FROM events
+             WHERE calendar_id IN (SELECT value FROM json_each(?5)) AND all_day = 0
+               AND starts_at < ?2 AND (ends_at > ?1 OR (ends_at = starts_at AND starts_at >= ?1))
+             UNION ALL
+             SELECT {EVENT_COLUMNS} FROM events
+             WHERE calendar_id IN (SELECT value FROM json_each(?5)) AND all_day = 1
+               AND start_date < ?4 AND end_date > ?3
+             ORDER BY all_day DESC, start_date, starts_at, id"
+        ))?;
+        let rows = stmt.query_map(
+            params![
+                from.as_second(),
+                to.as_second(),
+                from_date.to_string(),
+                to_date.to_string(),
+                json(&calendars)
+            ],
+            read_event,
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+const EVENT_COLUMNS: &str = "id, calendar_id, remote_id, series_remote, summary, location, \
+    all_day, starts_at, ends_at, start_date, end_date, time_zone, status, my_response, \
+    organizer_name, organizer_address, join_url";
+
+fn read_event(r: &Row<'_>) -> rusqlite::Result<EventRow> {
+    let status: String = r.get(12)?;
+    let my_response: String = r.get(13)?;
+    Ok(EventRow {
+        id: r.get(0)?,
+        calendar_id: r.get(1)?,
+        remote_id: r.get(2)?,
+        series_remote: r.get(3)?,
+        summary: r.get(4)?,
+        location: r.get(5)?,
+        time: read_time(r)?,
+        status: EventStatus::parse(&status).ok_or_else(|| unknown(12, "status"))?,
+        my_response: Response::parse(&my_response).ok_or_else(|| unknown(13, "my_response"))?,
+        organizer_name: r.get(14)?,
+        organizer_address: r.get(15)?,
+        join_url: r.get(16)?,
+    })
+}
+
+/// Columns 6 to 11 of `EVENT_COLUMNS`. The CHECK keeps one pair of ends set and the other NULL.
+fn read_time(r: &Row<'_>) -> rusqlite::Result<EventTime> {
+    if r.get(6)? {
+        return Ok(EventTime::AllDay {
+            start: date_in(r, 9)?,
+            end: date_in(r, 10)?,
+        });
+    }
+    Ok(EventTime::Timed {
+        start: instant_in(r, 7)?,
+        end: instant_in(r, 8)?,
+        zone: r.get(11)?,
+    })
+}
+
+fn instant_in(r: &Row<'_>, column: usize) -> rusqlite::Result<Timestamp> {
+    Timestamp::from_second(r.get(column)?)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(column, Type::Integer, Box::new(e)))
+}
+
+fn date_in(r: &Row<'_>, column: usize) -> rusqlite::Result<Date> {
+    let text: String = r.get(column)?;
+    text.parse().map_err(|e: jiff::Error| {
+        rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e))
+    })
+}
+
+/// A stored value this build does not name.
+fn unknown(column: usize, name: &str) -> rusqlite::Error {
+    rusqlite::Error::InvalidColumnType(column, name.into(), Type::Text)
+}
+
+/// One stored event, without its body, which a list of events does not show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventRow {
+    pub id: i64,
+    pub calendar_id: i64,
+    pub remote_id: String,
+    /// Set on each occurrence of a recurring event.
+    pub series_remote: Option<String>,
+    pub summary: String,
+    pub location: Option<String>,
+    pub time: EventTime,
+    pub status: EventStatus,
+    pub my_response: Response,
+    pub organizer_name: Option<String>,
+    pub organizer_address: Option<String>,
+    pub join_url: Option<String>,
+}

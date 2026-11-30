@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod actions;
 pub mod auth;
+pub mod calendar;
 pub mod config;
 pub mod daemon;
 pub mod doctor;

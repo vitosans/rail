@@ -2800,6 +2800,7 @@ dependencies = [
  "futures-util",
  "httpdate",
  "icu_properties",
+ "jiff",
  "keyring",
  "mail-builder",
  "mail-parser",

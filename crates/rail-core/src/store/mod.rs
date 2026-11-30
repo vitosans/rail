@@ -11,6 +11,14 @@ mod apply_local_tests;
 mod apply_single;
 #[cfg(test)]
 mod apply_single_tests;
+pub mod calendar;
+#[cfg(test)]
+mod calendar_events_tests;
+#[cfg(test)]
+mod calendar_tests;
+mod calendar_view;
+#[cfg(test)]
+mod calendar_view_tests;
 pub mod drafts;
 pub mod drafts_folder;
 #[cfg(test)]
