@@ -25,6 +25,11 @@ pub const WRITER_QUEUE: usize = 4;
 // unlocked between bursts of optional count work so their busy handlers can acquire it.
 const COUNT_WORK_SLICE: Duration = Duration::from_millis(12);
 const COUNT_WRITE_GAP: Duration = Duration::from_millis(10);
+// Other connections' writes are found by polling `PRAGMA data_version`: soon after count
+// work or a foreground job, then less often while nothing changes.
+const WATCH_MIN: Duration = Duration::from_millis(250);
+// The rate at which the daemon already notices external config edits (`CONFIG_CHECK`).
+const WATCH_MAX: Duration = Duration::from_secs(2);
 
 enum Job {
     Accounts(
@@ -336,21 +341,23 @@ fn spawn(
     std::thread::Builder::new()
         .name("rail-writer".into())
         .spawn(move || {
-            writer_loop(&mut store, &mut queue, &events, permits);
+            writer_loop(&mut None, &mut store, &mut queue, &events, permits);
             let _ = finished.send(());
         })
         .map_err(|e| OpError::io(ErrorCode::Store, "starting the store writer", &e))?;
     Ok((WriterHandle { jobs, changes }, WriterTask { done }))
 }
 
+/// Run jobs until every handle is dropped, with count work between them while split inboxes
+/// are active. `counts` is passed in so tests can give it a timer on a paused clock.
 fn writer_loop(
+    counts: &mut Option<CountWork>,
     store: &mut Store,
     queue: &mut mpsc::Receiver<Job>,
     events: &watch::Sender<u64>,
     permits: Option<std::sync::mpsc::Receiver<()>>,
 ) {
-    let mut counts = None;
-    while let Some(job) = next_writer_job(&mut counts, store, queue) {
+    while let Some(job) = next_writer_job(counts, store, queue) {
         if let Some(permits) = &permits
             && permits.recv().is_err()
         {
@@ -361,8 +368,9 @@ fn writer_loop(
                 write.as_ref(), SplitWrite::FinishReconcile { .. } | SplitWrite::Reconcile { .. })
         );
         run_job(store, job, events);
-        if let Some(counts) = &mut counts {
+        if let Some(counts) = counts.as_mut() {
             counts.started = None;
+            counts.watch_delay = WATCH_MIN;
             counts.more |= configuration_finished || store.count_projection_enabled;
         }
     }
@@ -392,6 +400,7 @@ struct CountWork {
     retry_busy: bool,
     started: Option<Instant>,
     next_count: Instant,
+    watch_delay: Duration,
 }
 
 impl CountWork {
@@ -403,6 +412,17 @@ impl CountWork {
             retry_busy: false,
             started: None,
             next_count: Instant::now(),
+            watch_delay: WATCH_MIN,
+        }
+    }
+
+    /// After a quiet wait: count again when another connection wrote or a busy step should
+    /// retry; otherwise wait twice as long, at most `WATCH_MAX`, before looking again.
+    fn after_quiet_wait(&mut self, store: &Store) {
+        self.more = self.retry_busy || Self::data_version(store) != self.data_version;
+        self.retry_busy = false;
+        if !self.more {
+            self.watch_delay = (self.watch_delay * 2).min(WATCH_MAX);
         }
     }
 
@@ -414,6 +434,7 @@ impl CountWork {
     }
 
     fn step(&mut self, store: &mut Store) {
+        self.watch_delay = WATCH_MIN;
         let started = *self.started.get_or_insert_with(Instant::now);
         self.data_version = Self::data_version(store);
         self.more = store.count_projection_step().unwrap_or_else(|error| {
@@ -449,7 +470,7 @@ impl CountWork {
             let delay = if self.more {
                 self.next_count.saturating_duration_since(Instant::now())
             } else {
-                Duration::from_millis(250)
+                self.watch_delay
             };
             let timer = self.timer.get_or_insert_with(|| {
                 tokio::runtime::Builder::new_current_thread()
@@ -463,8 +484,7 @@ impl CountWork {
                     return job;
                 }
                 if !self.more {
-                    self.more = self.retry_busy || Self::data_version(store) != self.data_version;
-                    self.retry_busy = false;
+                    self.after_quiet_wait(store);
                 }
             } else if self.more {
                 // Timer startup failed. Finish the current scan after its normal write gap.

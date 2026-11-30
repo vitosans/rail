@@ -359,3 +359,105 @@ async fn finish_is_false_when_the_grace_runs_out() {
         .unwrap();
     assert_eq!(count(&db), 5);
 }
+
+#[test]
+fn an_idle_writer_looks_for_other_writes_less_often_until_one_lands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("rail.db");
+    account(&db);
+    let mut store = Store::open(&db).unwrap();
+    store.count_projection_watch = true;
+    let mut counts = CountWork::new();
+    counts.step(&mut store);
+    assert!(!counts.more, "an ineligible profile has no count work");
+
+    let mut delays = Vec::new();
+    for _ in 0..5 {
+        delays.push(counts.watch_delay);
+        counts.after_quiet_wait(&store);
+        assert!(
+            !counts.more,
+            "nothing changed, so there is nothing to count"
+        );
+    }
+    assert_eq!(
+        delays,
+        [250, 500, 1000, 2000, 2000].map(Duration::from_millis)
+    );
+
+    let other = rusqlite::Connection::open(&db).unwrap();
+    let changed = other
+        .execute("UPDATE accounts SET name='other'", [])
+        .unwrap();
+    assert_eq!(changed, 1);
+    counts.after_quiet_wait(&store);
+    assert!(counts.more, "another connection's write is still noticed");
+
+    counts.step(&mut store);
+    assert_eq!(counts.watch_delay, WATCH_MIN);
+}
+
+/// An idle writer that watches for other connections' writes. Its timer runs on a paused
+/// clock, and its queue's only sender sends one cheap job after `after`, then hangs up.
+struct Watching {
+    store: Store,
+    counts: CountWork,
+    queue: mpsc::Receiver<Job>,
+    answer: oneshot::Receiver<Result<Vec<i64>, OpError>>,
+}
+
+fn watching(db: &Path, after: Duration) -> Watching {
+    account(db);
+    let mut store = Store::open(db).unwrap();
+    // The writer runs count work only while split inboxes are active.
+    store.splits_active = true;
+    store.count_projection_watch = true;
+    let mut counts = CountWork::new();
+    counts.step(&mut store);
+    // Without the watch `next_job` blocks on the queue, and the paused sender never runs.
+    assert!(!counts.more && store.count_projection_watch);
+    assert!(!store.count_projection_enabled, "a job adds no count work");
+    let timer = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    let (jobs, queue) = mpsc::channel(WRITER_QUEUE);
+    let (reply, answer) = oneshot::channel();
+    timer.spawn(async move {
+        tokio::time::sleep(after).await;
+        jobs.send(Job::Accounts(Vec::new(), reply)).await
+    });
+    counts.timer = Some(Ok(timer));
+    Watching {
+        store,
+        counts,
+        queue,
+        answer,
+    }
+}
+
+#[test]
+fn an_idle_writer_waits_250_then_500_then_1000_ms_between_looks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut idle = watching(&tmp.path().join("rail.db"), Duration::from_millis(1300));
+    // Quiet waits end at 250 and 750 ms; the job lands during the third, 1000 ms long.
+    let job = idle.counts.next_job(&mut idle.store, &mut idle.queue);
+    assert!(
+        matches!(job, Some(Job::Accounts(..))),
+        "the job is returned"
+    );
+    assert_eq!(idle.counts.watch_delay, Duration::from_millis(1000));
+}
+
+#[test]
+fn after_a_job_an_idle_writer_looks_again_after_250_ms() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut idle = watching(&tmp.path().join("rail.db"), Duration::from_millis(1300));
+    let (events, _changes) = watch::channel(0);
+    // The job lands during the 1000 ms wait; the loop ends when its sender hangs up.
+    let mut counts = Some(idle.counts);
+    writer_loop(&mut counts, &mut idle.store, &mut idle.queue, &events, None);
+    assert_eq!(idle.answer.try_recv().unwrap().unwrap(), Vec::<i64>::new());
+    assert_eq!(counts.map(|counts| counts.watch_delay), Some(WATCH_MIN));
+}
