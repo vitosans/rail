@@ -8,14 +8,14 @@ use std::process::ExitCode;
 use rail_core::error::ErrorClass;
 use rail_core::ops::op::{Status, SyncStatus};
 use rail_core::ops::{
-    AccountSyncStatus, DoctorReport, OpError, StatusRequest, SyncErrorInfo, SyncPhase,
-    SyncStatusRequest,
+    AccountSyncStatus, CalendarSyncStatus, DoctorReport, OpError, StatusRequest, SyncErrorInfo,
+    SyncPhase, SyncStatusRequest,
 };
 use rail_core::paths::Paths;
 
 use crate::cmd::account::{error_text, escaped, outside, report};
 use crate::cmd::daemon::describe;
-use crate::cmd::text::{stored, utc_minute};
+use crate::cmd::text::{calendar_stored, stored, utc_minute};
 use crate::daemon_link;
 
 fn mark(ok: bool) -> &'static str {
@@ -189,13 +189,16 @@ fn sync_failed(error: &OpError) -> String {
 }
 
 /// One line per account: its phase, last success and counts; a login it needs (a failure);
-/// its last error (a warning) with the outside text quoted under it. The text and whether
-/// the check passed.
+/// its last error (a warning) with the outside text quoted under it. An account with its
+/// calendar on has a calendar line under it. The text and whether the check passed.
 pub fn render_sync(statuses: &[AccountSyncStatus]) -> (String, bool) {
     let mut out = String::new();
     let mut healthy = true;
     for status in statuses {
         healthy &= sync_line(&mut out, status);
+        if let Some(calendar) = &status.calendar {
+            healthy &= calendar_line(&mut out, &status.name, calendar);
+        }
     }
     (out, healthy)
 }
@@ -245,6 +248,42 @@ fn sync_line(out: &mut String, s: &AccountSyncStatus) -> bool {
     !broken
 }
 
+/// The account's calendar line, by the sync line's rules: a login it needs, and an error no
+/// pass is mending that a retry cannot mend, fail the check; any other past error warns.
+fn calendar_line(out: &mut String, name: &str, c: &CalendarSyncStatus) -> bool {
+    let name = &escaped(name);
+    if c.needs_auth {
+        let _ = writeln!(
+            out,
+            "{} calendar {name}: needs a login; run `rail calendar enable {name}`",
+            mark(false)
+        );
+        return false;
+    }
+    let synced = c.last_success_at.map_or("never synced".to_string(), |t| {
+        format!("synced {}", utc_minute(t))
+    });
+    let summary = format!("{}, {synced}", calendar_stored(c));
+    let Some(error) = &c.last_error else {
+        let _ = writeln!(out, "{} calendar {name}: {summary}", mark(true));
+        return true;
+    };
+    // A calendar pass that failed keeps its error until one succeeds; its retries run inside
+    // a pass.
+    let broken = permanent(error) && !c.pass_running;
+    let _ = writeln!(
+        out,
+        "{} calendar {name}: {summary}; last error {}: {}",
+        if broken { mark(false) } else { WARN },
+        utc_minute(error.at),
+        escaped(&error.message)
+    );
+    if let Some(detail) = &error.detail {
+        let _ = writeln!(out, "{TEXT_INDENT}{}", outside(detail.get()));
+    }
+    !broken
+}
+
 /// True when the last pass (or the engine's start) failed for good and no retry is under way:
 /// the sync will not mend by itself, so the check fails. Any other past error is a warning.
 fn broken(s: &AccountSyncStatus) -> bool {
@@ -266,6 +305,8 @@ fn permanent(error: &SyncErrorInfo) -> bool {
     }
 }
 
+#[cfg(test)]
+mod calendar_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

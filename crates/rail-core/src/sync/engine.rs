@@ -79,6 +79,17 @@ impl SyncError {
     pub fn needs_auth(&self) -> bool {
         matches!(self, Self::Provider(ProviderError::NeedsAuth { .. }))
     }
+
+    /// The error as a status shows it, at `at` (Unix seconds).
+    pub fn info(&self, at: i64) -> SyncErrorInfo {
+        SyncErrorInfo {
+            code: self.code(),
+            class: Some(self.class()),
+            message: self.message(),
+            at,
+            detail: self.detail().map(Untrusted::new),
+        }
+    }
 }
 
 pub struct EngineParts {
@@ -114,7 +125,8 @@ pub(crate) async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|stop| *stop).await;
 }
 
-async fn sleep(poll: Option<Duration>) {
+/// Sleep for `poll`, or forever when there is none.
+pub(crate) async fn sleep(poll: Option<Duration>) {
     match poll {
         Some(wait) => tokio::time::sleep(wait).await,
         None => std::future::pending().await,
@@ -333,13 +345,7 @@ fn apply_outcome(
                 SyncPhase::Idle
             };
             s.last_pass_failed = true;
-            s.last_error = Some(SyncErrorInfo {
-                code: error.code(),
-                class: Some(error.class()),
-                message: error.message(),
-                at: now,
-                detail: error.detail().map(Untrusted::new),
-            });
+            s.last_error = Some(error.info(now));
         }
     }
 }

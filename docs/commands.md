@@ -88,6 +88,8 @@ up.
 - Newest mail arrives first, so recent mail is searchable within seconds. A first sync of a large
   mailbox takes hours (about 250 messages a minute, under Gmail's quota). Set
   [`history_days`](configuration.md#sync-settings) to sync only recent mail.
+- It wakes the calendar sync of an account with its calendar on as well, but waits for mail
+  alone.
 - Ctrl-C stops watching, not the sync.
 - If nothing changes for 10 minutes it stops watching (the sync goes on).
 - If the daemon restarts, or restarts its sync, during the watch, it says which and waits for the
@@ -128,8 +130,11 @@ tokens, `ai_send` and sync, the daemon and the login unit.
 
 - It notes a `general.layout` this version treats as `auto`, and prints a `theme` line when
   `general.theme` is set.
-- It exits non-zero for config, store, token-backend and token-read errors, and for an account
-  that needs a login or whose sync failed for good.
+- An account with its calendar on gets a `calendar` line under its `sync` line: the calendars
+  and events stored and when they last synced, or the last error (see
+  [Calendar](calendar.md#syncing)).
+- It exits non-zero for config, store, token-backend and token-read errors, and for an account,
+  or an account's calendar, that needs a login or whose sync failed for good.
 - Warnings and the login-unit line do not change the status.
 
 ## The daemon

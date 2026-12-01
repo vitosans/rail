@@ -48,14 +48,17 @@ impl SyncManager {
         }
     }
 
-    /// Notice engines whose task ended on its own (a panic): their status says so, and they
-    /// are started again like a failed start, after the same backoff.
+    /// Notice engines whose task, outbox worker or calendar task ended on its own (a panic):
+    /// their status says so, and they are started again like a failed start, after the same
+    /// backoff.
     pub async fn check_engines(&self) {
         let mut engines = self.engines.lock().await;
         let ended: Vec<String> = engines
             .running
             .iter()
-            .filter(|(_, r)| r.task.is_finished() || r.outbox_task.is_finished())
+            .filter(|(_, r)| {
+                r.task.is_finished() || r.outbox_task.is_finished() || r.calendar_ended()
+            })
             .map(|(address, _)| address.clone())
             .collect();
         for address in ended {
@@ -63,11 +66,15 @@ impl SyncManager {
                 continue;
             };
             let (name, key) = (running.name.clone(), running.key.clone());
-            tracing::error!(account = %name, "a sync engine or its outbox worker ended on its own");
+            let code = if running.calendar_ended() {
+                "calendar"
+            } else {
+                "engine"
+            };
+            tracing::error!(account = %name, task = code, "a sync engine, its outbox worker or its calendar task ended on its own");
             stop_engine(running).await;
             let error = engine_ended();
-            self.board
-                .update(&address, |s| stopped_by(s, "engine", &error));
+            self.board.update(&address, |s| stopped_by(s, code, &error));
             engines.record_failure(&address, key, error);
         }
     }

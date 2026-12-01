@@ -1,10 +1,12 @@
 //! A scripted calendar for engine tests: calendars and events in memory, each read served in
-//! pages of `page_size` the way a provider pages, injected failures per page, and a record of
-//! calls. A read returns the events that overlap its window, compared as Google's `timeMin` and
-//! `timeMax` do; an all-day event's dates are read at midnight UTC.
+//! pages of `page_size` the way a provider pages, injected failures per page, a record of calls,
+//! an optional delay per read with a count of the reads under way, and a switch that makes a
+//! read panic. A read returns the events that overlap its window, compared as Google's
+//! `timeMin` and `timeMax` do; an all-day event's dates are read at midnight UTC.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::civil::{Date, Time};
@@ -35,6 +37,13 @@ pub(crate) struct CalendarBook {
     pub calls: Vec<(CalendarCall, Option<CalendarWindow>)>,
     /// Pages served, across reads.
     pub pages_served: usize,
+    /// How long each read takes before it is served.
+    pub delay: Duration,
+    /// Reads under way now, and the most seen at once.
+    pub in_flight: usize,
+    pub max_in_flight: usize,
+    /// Every read panics (the lock released first), as a bug in a calendar task would.
+    pub panic: bool,
 }
 
 impl Default for CalendarBook {
@@ -46,6 +55,10 @@ impl Default for CalendarBook {
             failures: VecDeque::new(),
             calls: Vec::new(),
             pages_served: 0,
+            delay: Duration::ZERO,
+            in_flight: 0,
+            max_in_flight: 0,
+            panic: false,
         }
     }
 }
@@ -93,6 +106,21 @@ impl MockCalendar {
 
     pub(crate) fn calls(&self) -> Vec<(CalendarCall, Option<CalendarWindow>)> {
         self.lock().calls.clone()
+    }
+
+    /// Count the read as under way for the book's `delay`; panic when the book says so.
+    async fn take_time(&self) {
+        let (delay, panic) = {
+            let mut book = self.lock();
+            book.in_flight += 1;
+            book.max_in_flight = book.max_in_flight.max(book.in_flight);
+            (book.delay, book.panic)
+        };
+        assert!(!panic, "the mock calendar was told to panic");
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        self.lock().in_flight -= 1;
     }
 }
 
@@ -187,6 +215,7 @@ fn utc_midnight(date: Date) -> Timestamp {
 #[async_trait::async_trait]
 impl CalendarProvider for MockCalendar {
     async fn calendars(&self) -> Result<Vec<RemoteCalendar>, ProviderError> {
+        self.take_time().await;
         let mut book = self.lock();
         book.calls.push((CalendarCall::Calendars, None));
         let listed = book.calendars.clone();
@@ -199,6 +228,7 @@ impl CalendarProvider for MockCalendar {
         calendar_remote: &str,
         window: CalendarWindow,
     ) -> Result<Vec<RemoteEvent>, ProviderError> {
+        self.take_time().await;
         let mut book = self.lock();
         let call = CalendarCall::Events(calendar_remote.to_string());
         book.calls.push((call.clone(), Some(window)));

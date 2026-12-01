@@ -13,6 +13,7 @@ use crate::config::AccountConfig;
 use crate::error::ErrorClass;
 use crate::ops::{ErrorCode, OpError};
 use crate::store::Store;
+use crate::store::calendar::{CalendarOutcome, CalendarWrite};
 use crate::store::outbox::{OutboxOutcome, OutboxWrite};
 
 /// Batches that may wait for the writer.
@@ -29,6 +30,10 @@ enum Job {
         OutboxWrite,
         Option<i64>,
         oneshot::Sender<Result<OutboxOutcome, OpError>>,
+    ),
+    Calendar(
+        CalendarWrite,
+        oneshot::Sender<Result<CalendarOutcome, OpError>>,
     ),
 }
 
@@ -97,6 +102,20 @@ impl WriterHandle {
         self.outbox_job(write, Some(now)).await
     }
 
+    /// Queue one calendar write and wait for its commit. The queue is first in, first out: a
+    /// write queued after another commits after it.
+    ///
+    /// # Errors
+    /// The write's own, or the writer's when it has stopped.
+    pub async fn calendar(&self, write: CalendarWrite) -> Result<CalendarOutcome, OpError> {
+        let (reply, answer) = oneshot::channel();
+        self.jobs
+            .send(Job::Calendar(write, reply))
+            .await
+            .map_err(|_| stopped())?;
+        answer.await.map_err(|_| stopped())?
+    }
+
     async fn outbox_job(
         &self,
         write: OutboxWrite,
@@ -143,6 +162,15 @@ fn run_job(store: &mut Store, job: Job) {
                 .map_err(OpError::from);
             if let Err(error) = &outcome {
                 tracing::warn!(error = %error.message, "an outbox write was rolled back");
+            }
+            let _ = reply.send(outcome);
+        }
+        Job::Calendar(write, reply) => {
+            let outcome = store
+                .calendar_write(&write, unix_now())
+                .map_err(OpError::from);
+            if let Err(error) = &outcome {
+                tracing::warn!(error = %error.message, "a calendar write was rolled back");
             }
             let _ = reply.send(outcome);
         }

@@ -1,11 +1,12 @@
 # Calendar
 
-Turning an account's calendar on and off. Every account starts with it off, and an account with
-the calendar off never asks Google or Microsoft for calendar permissions.
+Turning an account's calendar on and off, and how it syncs. Every account starts with it off, and
+an account with the calendar off never asks Google or Microsoft for calendar permissions.
 
 - [Turning it on](#turning-it-on)
   - [Google](#google)
   - [Microsoft](#microsoft)
+- [Syncing](#syncing)
 - [Turning it off](#turning-it-off)
 
 ## Turning it on
@@ -80,6 +81,28 @@ approve the permissions the registration lists (Rail's admin-consent URL asks fo
 means that list). An approval given while the registration listed mail alone does not cover the
 calendar: add `Calendars.ReadWrite`, then approve again. Until then `rail calendar enable` fails
 and says that an administrator must add the permission and consent again.
+
+## Syncing
+
+While the daemon runs, each account with its calendar on syncs it beside its mail.
+
+- **What a pass reads:** the account's calendar list, then the events of every calendar on it,
+  one request at a time. Events are read from 31 days back to 183 days ahead, in whole UTC days:
+  from midnight UTC at the start of the day 31 days before today to midnight UTC at the end of
+  the day 183 days after it.
+- **What it keeps:** what the last good read of each calendar returned. A calendar that is no
+  longer listed goes with its events, and so does an event no longer returned.
+- **How often:** every [`poll_interval`](configuration.md#sync-settings), but never more often
+  than every 5 minutes. `rail sync` wakes it too, though it waits for mail alone.
+- **When a read fails:** a calendar whose events cannot be read keeps what was stored for it,
+  while the others are still updated. The next pass tries again. An empty calendar list counts
+  as a failure and changes nothing, since every account has a calendar of its own.
+- **When the account needs a new login:** the calendar sync waits until the account signs in
+  again. Use `rail calendar enable <account>`: unlike `rail account login`, it checks that the
+  calendar permissions were granted.
+- **Its status:** `rail doctor` shows a `calendar` line under the account's `sync` line, with the
+  number of calendars and events stored and when they last synced. A login it needs, or an error
+  that will not mend by itself, fails the check; any other error is a warning.
 
 ## Turning it off
 

@@ -16,6 +16,12 @@ All notable changes to Rail are recorded here. The format follows
   calendars and events. Every account starts with the calendar off and asks for mail permissions
   only. Google projects need the Google Calendar API turned on, and some Microsoft organisations
   need an administrator to approve the new permission: see [Calendar](docs/calendar.md).
+- **Calendar sync.** While the daemon runs, an account with its calendar on reads its calendars
+  and their events from 31 days back to 183 days ahead (whole UTC days), beside its mail, every
+  `poll_interval` but never more often than every 5 minutes. A calendar that cannot be read
+  keeps what was stored for it. `rail sync` wakes it too, and `rail doctor` shows a `calendar`
+  line under the account's `sync` line that fails the check when the calendar needs a login or
+  its sync failed for good. See [Calendar](docs/calendar.md#syncing).
 
 ### Changed
 

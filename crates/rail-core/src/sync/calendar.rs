@@ -1,0 +1,238 @@
+//! One account's calendar sync, beside its mail engine and outbox worker. A pass reads the
+//! account's calendars and the events of a fixed window and stores them through the writer; the
+//! task then sleeps until the poll passes, it is woken, or it is stopped. `NeedsAuth` pauses it
+//! until it is woken. It reports in the account's `calendar` status and never touches mail's.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use jiff::Timestamp;
+use tokio::sync::{Notify, watch};
+
+use super::engine::{Clock, SyncError, sleep, stopped};
+use super::status::StatusBoard;
+use super::writer::WriterHandle;
+use crate::calendar::model::{CalendarWindow, RemoteCalendar};
+use crate::config::DAY_SECS;
+use crate::ops::{CalendarSyncStatus, OpError};
+use crate::provider::ProviderError;
+use crate::provider::calendar::CalendarProvider;
+use crate::store::calendar::{CalendarOutcome, CalendarWrite};
+use crate::store::{Store, StoreError};
+
+/// Whole UTC days before today's that a pass reads.
+pub const CALENDAR_PAST_DAYS: i64 = 31;
+/// Whole UTC days after today's that a pass reads.
+pub const CALENDAR_FUTURE_DAYS: i64 = 183;
+/// The shortest wait between passes, whatever mail's poll interval.
+pub const CALENDAR_POLL_FLOOR: Duration = Duration::from_secs(5 * 60);
+
+/// Why a pass that got an empty calendar list failed.
+const EMPTY_LIST: &str = "the provider listed no calendars; the stored ones are kept";
+
+/// The wait between passes for mail's `poll_interval`.
+#[must_use]
+pub fn calendar_poll(poll_interval: Duration) -> Duration {
+    poll_interval.max(CALENDAR_POLL_FLOOR)
+}
+
+/// The window a pass at `now` (Unix seconds) reads: from the start of the UTC day
+/// `CALENDAR_PAST_DAYS` before today's to the end of the day `CALENDAR_FUTURE_DAYS` after it.
+/// `None` for a clock outside the range of a timestamp.
+#[must_use]
+pub fn window_at(now: i64) -> Option<CalendarWindow> {
+    let today = now.div_euclid(DAY_SECS);
+    let from = today
+        .checked_sub(CALENDAR_PAST_DAYS)?
+        .checked_mul(DAY_SECS)?;
+    let to = today
+        .checked_add(CALENDAR_FUTURE_DAYS + 1)?
+        .checked_mul(DAY_SECS)?;
+    Some(CalendarWindow {
+        from: Timestamp::from_second(from).ok()?,
+        to: Timestamp::from_second(to).ok()?,
+    })
+}
+
+pub struct CalendarParts {
+    /// The account's lowercase address: its key on the board.
+    pub address: String,
+    /// The account's name, for the log.
+    pub name: String,
+    pub account_id: i64,
+    pub calendar: Arc<dyn CalendarProvider>,
+    pub writer: WriterHandle,
+    /// The store: each read opens a `Store::open_reader` connection of its own.
+    pub db: PathBuf,
+    pub board: StatusBoard,
+    pub wake: Arc<Notify>,
+    /// Mail's poll interval; the task waits `calendar_poll` of it.
+    pub poll_interval: Duration,
+    pub clock: Clock,
+}
+
+pub struct CalendarTask {
+    parts: CalendarParts,
+}
+
+impl CalendarTask {
+    #[must_use]
+    pub fn new(parts: CalendarParts) -> Self {
+        Self { parts }
+    }
+
+    /// Run passes until `stop` turns true or its sender goes.
+    pub async fn run(self, mut stop: watch::Receiver<bool>) {
+        self.restore().await;
+        let poll = calendar_poll(self.parts.poll_interval);
+        loop {
+            let outcome = tokio::select! {
+                outcome = self.pass() => outcome,
+                () = stopped(&mut stop) => break,
+            };
+            let paused = self.record(outcome).await;
+            tokio::select! {
+                () = sleep((!paused).then_some(poll)) => {}
+                () = self.parts.wake.notified() => {}
+                () = stopped(&mut stop) => break,
+            }
+        }
+        self.status(|c| c.pass_running = false);
+    }
+
+    /// Start from what the store remembers (the daemon restarted, or the account's sync did):
+    /// the counts, and the newest `synced_at` of the account's calendars as the last success.
+    async fn restore(&self) {
+        let id = self.parts.account_id;
+        let remembered = self
+            .read(move |store| {
+                let synced = store
+                    .calendars(id)?
+                    .iter()
+                    .filter_map(|c| c.synced_at)
+                    .max();
+                Ok((store.calendar_counts(id)?, synced))
+            })
+            .await;
+        match remembered {
+            Ok(((calendars, events), synced)) => self.status(|c| {
+                (c.calendars, c.events) = (calendars, events);
+                c.last_success_at = synced;
+            }),
+            Err(error) => {
+                tracing::warn!(account = %self.parts.name, code = %error.code(), error = %error.message(), "could not read the account's stored calendars; the status starts empty");
+            }
+        }
+    }
+
+    /// One pass: the calendar list, then each listed calendar's events, one request at a time.
+    pub(crate) async fn pass(&self) -> Result<(), SyncError> {
+        self.status(|c| {
+            c.pass_running = true;
+            c.next_attempt_at = None;
+        });
+        let window = window_at((self.parts.clock)())
+            .ok_or_else(|| OpError::internal("the clock is out of range for a calendar window"))?;
+        let listed = self.parts.calendar.calendars().await?;
+        if listed.is_empty() {
+            // Storing it would delete every calendar the account has.
+            return Err(ProviderError::permanent(EMPTY_LIST).into());
+        }
+        let remotes: Vec<String> = listed.iter().map(|c| c.remote_id.clone()).collect();
+        let ids = self.write_list(listed).await?;
+        // A calendar whose read fails keeps its stored events; the others are still replaced.
+        let mut first = None;
+        for (remote, calendar_id) in remotes.iter().zip(ids) {
+            let events = match self.parts.calendar.events(remote, window).await {
+                Ok(events) => events,
+                // Gone since the list: the next list drops it.
+                Err(ProviderError::NotFound) => continue,
+                Err(error @ ProviderError::NeedsAuth { .. }) => return Err(error.into()),
+                Err(error) => {
+                    first.get_or_insert(error);
+                    continue;
+                }
+            };
+            let write = CalendarWrite::Events {
+                calendar_id,
+                window,
+                events,
+            };
+            self.parts.writer.calendar(write).await?;
+        }
+        first.map_or(Ok(()), |error| Err(error.into()))
+    }
+
+    /// Store the account's calendar list; the stored ids, in the order of `calendars`.
+    async fn write_list(&self, calendars: Vec<RemoteCalendar>) -> Result<Vec<i64>, SyncError> {
+        let listed = calendars.len();
+        let write = CalendarWrite::Calendars {
+            account_id: self.parts.account_id,
+            calendars,
+        };
+        match self.parts.writer.calendar(write).await? {
+            CalendarOutcome::Calendars(ids) if ids.len() == listed => Ok(ids),
+            _ => Err(OpError::internal("the calendar list write answered something else").into()),
+        }
+    }
+
+    /// Record how a pass ended in the status. True when the task must pause until it is woken
+    /// (the account needs a login).
+    pub(crate) async fn record(&self, outcome: Result<(), SyncError>) -> bool {
+        let now = (self.parts.clock)();
+        let id = self.parts.account_id;
+        let counts = match self.read(move |store| store.calendar_counts(id)).await {
+            Ok(counts) => Some(counts),
+            Err(error) => {
+                tracing::warn!(account = %self.parts.name, code = %error.code(), error = %error.message(), "could not read the account's calendar counts; the status keeps the last ones");
+                None
+            }
+        };
+        if let Err(error) = &outcome {
+            tracing::warn!(account = %self.parts.name, code = %error.code(), error = %error.message(), "a calendar pass failed");
+        }
+        let paused = outcome.as_ref().err().is_some_and(SyncError::needs_auth);
+        let poll = calendar_poll(self.parts.poll_interval);
+        let next = now.saturating_add(i64::try_from(poll.as_secs()).unwrap_or(i64::MAX));
+        self.status(|c| {
+            c.pass_running = false;
+            c.passes_completed += 1;
+            c.needs_auth = paused;
+            c.next_attempt_at = (!paused).then_some(next);
+            if let Some((calendars, events)) = counts {
+                (c.calendars, c.events) = (calendars, events);
+            }
+            match &outcome {
+                Ok(()) => {
+                    c.last_success_at = Some(now);
+                    c.last_error = None;
+                }
+                Err(error) => c.last_error = Some(error.info(now)),
+            }
+        });
+        paused
+    }
+
+    /// Change the account's calendar status (and publish it); nothing once it has none.
+    fn status(&self, change: impl FnOnce(&mut CalendarSyncStatus)) {
+        self.parts.board.update(&self.parts.address, |s| {
+            if let Some(calendar) = s.calendar.as_mut() {
+                change(calendar);
+            }
+        });
+    }
+
+    /// Run `read` on a reader connection of its own, on the blocking pool.
+    async fn read<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, SyncError> {
+        let db = self.parts.db.clone();
+        let joined = tokio::task::spawn_blocking(move || read(&Store::open_reader(&db)?)).await;
+        match joined {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(OpError::internal("a store read failed to run").into()),
+        }
+    }
+}

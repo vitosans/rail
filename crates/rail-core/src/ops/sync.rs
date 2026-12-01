@@ -91,6 +91,29 @@ pub struct AccountSyncStatus {
     /// The account's outbox: actions waiting for Gmail and actions it refused.
     #[serde(default)]
     pub outbox: super::actions::OutboxDepth,
+    /// The account's calendar sync; `None` when its calendar is off, and then left out, so an
+    /// account without a calendar reads as it did before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<CalendarSyncStatus>,
+}
+
+/// One account's calendar sync, apart from mail's: a calendar failure never marks mail failed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CalendarSyncStatus {
+    /// The calendars the store holds for the account.
+    pub calendars: u64,
+    /// The events the store holds across them.
+    pub events: u64,
+    pub passes_completed: u64,
+    pub pass_running: bool,
+    /// Unix seconds.
+    pub last_success_at: Option<i64>,
+    /// The last pass's first error; a good pass clears it.
+    pub last_error: Option<SyncErrorInfo>,
+    /// Unix seconds.
+    pub next_attempt_at: Option<i64>,
+    /// Paused until the account is logged in again.
+    pub needs_auth: bool,
 }
 
 impl AccountSyncStatus {
@@ -114,6 +137,7 @@ impl AccountSyncStatus {
             pass_running: false,
             last_pass_failed: false,
             outbox: super::actions::OutboxDepth::default(),
+            calendar: None,
         }
     }
 }

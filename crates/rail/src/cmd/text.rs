@@ -1,6 +1,6 @@
 //! Outside text on one terminal line, and UTC dates without a date library.
 
-use rail_core::ops::AccountSyncStatus;
+use rail_core::ops::{AccountSyncStatus, CalendarSyncStatus};
 
 use crate::cmd::account::escape_chars;
 
@@ -71,6 +71,15 @@ pub fn stored(status: &AccountSyncStatus) -> String {
         count(status.messages, "message", "messages"),
         count(status.threads, "thread", "threads"),
         count(status.bodies, "body", "bodies")
+    )
+}
+
+/// What the store holds for an account's calendar: "4 calendars, 1 event".
+pub fn calendar_stored(calendar: &CalendarSyncStatus) -> String {
+    format!(
+        "{}, {}",
+        count(calendar.calendars, "calendar", "calendars"),
+        count(calendar.events, "event", "events")
     )
 }
 

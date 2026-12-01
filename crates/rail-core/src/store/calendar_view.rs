@@ -60,6 +60,24 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// How many calendars the store holds for the account, and how many events across them.
+    ///
+    /// # Errors
+    /// The store could not be read.
+    pub fn calendar_counts(&self, account_id: i64) -> Result<(u64, u64), StoreError> {
+        let (calendars, events): (i64, i64) = self.conn.query_row(
+            "SELECT (SELECT count(*) FROM calendars WHERE account_id = ?1),
+                    (SELECT count(*) FROM events WHERE calendar_id IN
+                       (SELECT id FROM calendars WHERE account_id = ?1))",
+            [account_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((
+            u64::try_from(calendars).unwrap_or(0),
+            u64::try_from(events).unwrap_or(0),
+        ))
+    }
+
     /// The events of `calendars` that overlap a span of local days: a timed event that meets
     /// `[from, to)`, or lies at `from`, and an all-day event that meets `[from_date, to_date)`.
     /// The caller computes `from` and `to` as the local starts of those days.

@@ -3,14 +3,13 @@
 //! calendar list once before it saves the tokens and then `calendar = true`, so a refusal or a
 //! cancel at any step changes nothing.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use super::login::{
     begun, done, ensure_room, failed, login_accounts, refusal, spawn_pending, wait_for_grant,
 };
 use crate::accounts::{endpoints_for_login, find_account, persist_login};
-use crate::auth::{AuthSession, TokenSet, begin_auth_code, missing_calendar_scopes, unix_now};
+use crate::auth::{AuthSession, TokenSet, begin_auth_code, missing_calendar_scopes};
 use crate::config::{AccountConfig, AccountKind, load_text_or_empty, set_account_calendar};
 use crate::daemon::context::DaemonContext;
 use crate::daemon::registry::Call;
@@ -185,7 +184,8 @@ fn save_enabled(
 
 /// Remove the key, stop the account's calendar sync, then delete its calendar rows. Reads
 /// show only enabled accounts, so a failure between the steps leaves nothing visible, and a
-/// second run finishes the job.
+/// second run finishes the job. The delete goes through the writer: whatever the stopped
+/// calendar task had queued there runs first, so none of it lands after the delete.
 pub(super) async fn disable(
     call: Call,
     request: CalendarDisableRequest,
@@ -194,8 +194,17 @@ pub(super) async fn disable(
     let who = request.account;
     let (name, address) = ctx.write_locked(move |ctx| turn_off(ctx, &who)).await?;
     ctx.sync.reconcile(&ctx).await;
+    let writer = ctx.sync.writer(&ctx).await?;
     let db = ctx.paths.db_file();
-    ctx.blocking(move || forget_rows(&db, &address)).await?;
+    let account_id = ctx
+        .blocking(move || Ok(Store::open_reader(&db)?.account_id(&address)?))
+        .await?;
+    // Nothing to delete when the store never had the account.
+    if let Some(account_id) = account_id {
+        writer
+            .calendar(CalendarWrite::Forget { account_id })
+            .await?;
+    }
     Ok(CalendarDisableResponse { account: name })
 }
 
@@ -210,19 +219,4 @@ fn turn_off(ctx: &DaemonContext, who: &str) -> Result<(String, String), OpError>
         write_config_text(&path, &edited)?;
     }
     Ok((account.name.clone(), account.address.clone()))
-}
-
-/// The account's calendars, events and attendees, in one transaction; nothing when the store
-/// never had the account.
-fn forget_rows(db: &Path, address: &str) -> Result<(), OpError> {
-    let mut store = Store::open(db)?;
-    let row = store
-        .list_accounts()?
-        .into_iter()
-        .find(|row| row.address.eq_ignore_ascii_case(address));
-    if let Some(row) = row {
-        let forget = CalendarWrite::Forget { account_id: row.id };
-        store.calendar_write(&forget, unix_now())?;
-    }
-    Ok(())
 }

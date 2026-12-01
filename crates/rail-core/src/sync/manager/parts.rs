@@ -83,6 +83,26 @@ pub(super) struct Running {
     pub(super) outbox_signal: Arc<Notify>,
     pub(super) outbox_task: JoinHandle<()>,
     pub(super) provider: Arc<dyn Provider>,
+    /// The account's calendar task; `None` when its calendar is off.
+    pub(super) calendar: Option<CalendarHandle>,
+}
+
+/// A running calendar task: it stops with the engine, on the same stop signal.
+pub(super) struct CalendarHandle {
+    pub(super) wake: Arc<Notify>,
+    pub(super) task: JoinHandle<()>,
+}
+
+impl Running {
+    /// True when the account's calendar task ended on its own.
+    pub(super) fn calendar_ended(&self) -> bool {
+        self.calendar.as_ref().is_some_and(|c| c.task.is_finished())
+    }
+
+    /// What wakes the account's calendar task, when it has one.
+    pub(super) fn calendar_wake(&self) -> Option<Arc<Notify>> {
+        self.calendar.as_ref().map(|c| c.wake.clone())
+    }
 }
 
 /// An account with no engine because its start failed (or its engine ended): why, and when
@@ -231,20 +251,25 @@ pub(super) async fn stop_engine(running: Running) {
     stop_engine_within(running, ENGINE_STOP).await;
 }
 
-/// `stop_engine`, aborting the task once `limit` (at most `ENGINE_STOP`) has passed.
+/// `stop_engine`, aborting the tasks once `limit` (at most `ENGINE_STOP`) has passed.
 pub(super) async fn stop_engine_within(running: Running, limit: Duration) {
     let _ = running.stop.send(true);
     let limit = limit.min(ENGINE_STOP);
     let (mut task, mut outbox) = (running.task, running.outbox_task);
+    let mut calendar = running.calendar.map(|c| c.task);
     let joined = tokio::time::timeout(limit, async {
         let _ = (&mut task).await;
         let _ = (&mut outbox).await;
+        if let Some(calendar) = calendar.as_mut() {
+            let _ = calendar.await;
+        }
     })
     .await;
     if joined.is_err() {
-        tracing::warn!(account = %running.name, "an engine or its outbox did not stop in time; aborting it");
+        tracing::warn!(account = %running.name, "an engine, its outbox or its calendar did not stop in time; aborting it");
         task.abort();
         outbox.abort();
+        calendar.iter().for_each(JoinHandle::abort);
     }
 }
 
@@ -309,6 +334,10 @@ pub(super) fn stopped_by(status: &mut AccountSyncStatus, code: &str, error: &OpE
     status.pass_running = false;
     status.last_pass_failed = true;
     status.next_attempt_at = None;
+    if let Some(calendar) = status.calendar.as_mut() {
+        calendar.pass_running = false;
+        calendar.next_attempt_at = None;
+    }
     status.last_error = Some(SyncErrorInfo {
         code: code.to_string(),
         class: Some(error.class),
