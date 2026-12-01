@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/access_tests.rs
+expression: "snapshot(width, height, |f| signing.view(f, &Theme::default()))"
+---
+▍Calendar                                                           ● Synced 12:39 │ 12:40
+
+
+
+
+
+
+
+             ┌ Turn the calendar on ────────────────────────────────────────┐
+             │Sign in as h@example.com in the browser that opened.          │
+             │                                                              │
+             │If none opened, open this address:                            │
+             │https://accounts.example.com/o/oauth2/auth?client_id=rail&scop│
+             │e=calendar                                                    │
+             │                                                              │
+             │c copy address · Esc cancel                                   │
+             └──────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+C mail  ? help                                                                    ● work ✓

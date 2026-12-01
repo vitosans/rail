@@ -632,21 +632,24 @@ impl MailScreen {
         effects
     }
 
+    /// The errors list, newest first, each with its time and any retry.
+    fn open_errors(&mut self) -> Vec<Effect> {
+        let rows = self
+            .status
+            .errors()
+            .rev()
+            .map(|e| ErrorRow {
+                text: format!("{}  {}", self.ctx.clock.short(e.at), e.text),
+                retry: e.retry.clone(),
+            })
+            .collect();
+        self.modal = Some(Modal::Errors(ErrorList::with_retries(rows, self.ctx.icons)));
+        Vec::new()
+    }
+
     pub(super) fn run_palette(&mut self, target: Target) -> Vec<Effect> {
         match target {
-            Target::Errors => {
-                let rows = self
-                    .status
-                    .errors()
-                    .rev()
-                    .map(|e| ErrorRow {
-                        text: format!("{}  {}", self.ctx.clock.short(e.at), e.text),
-                        retry: e.retry.clone(),
-                    })
-                    .collect();
-                self.modal = Some(Modal::Errors(ErrorList::with_retries(rows, self.ctx.icons)));
-                Vec::new()
-            }
+            Target::Errors => self.open_errors(),
             Target::Compose => self.start_compose(),
             Target::Drafts => self.drafts_picker(),
             Target::Theme => self.open_theme_picker(),
@@ -668,6 +671,8 @@ impl MailScreen {
             Target::RichHtml => self.toggle_rich_html(),
             Target::Images => self.toggle_images(),
             Target::RemoteImages => self.toggle_remote_images(),
+            // Only the calendar's palette offers these.
+            Target::CalendarOn { .. } | Target::CalendarOff { .. } => Vec::new(),
             Target::Scope(scope) => {
                 let mut effects = self.close_reader();
                 effects.extend(self.set_scope(scope));

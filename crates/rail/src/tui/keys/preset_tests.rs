@@ -443,3 +443,39 @@ fn the_outlook_preset_follows_outlooks_shortcuts() {
         );
     }
 }
+
+#[test]
+fn shift_c_switches_to_the_calendar_in_every_preset_and_every_mail_view() {
+    let views = [View::List, View::Sidebar, View::Reader, View::Calendar];
+    for &preset in KeymapPreset::ALL {
+        let text = format!("[general]\nkeymap = \"{}\"\n", preset.as_str());
+        let map = configured(&text).unwrap();
+        for view in views {
+            assert_eq!(
+                resolve(&map, view, &[char_key('C')]),
+                Resolved::Action(Action::CalendarSwitch),
+                "{} {view:?}",
+                preset.as_str()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_keys_entry_that_takes_c_in_the_list_clashes_with_the_switch() {
+    let error = configured("[keys]\n\"list.archive\" = \"C\"\n").unwrap_err();
+    assert_eq!(error.line, 2);
+    assert_eq!(
+        error.message,
+        "[keys] \"list.archive\" (C) and \"calendar.switch\" (C) cannot share a key in the list view"
+    );
+}
+
+#[test]
+fn ctrl_r_refreshes_in_the_calendar_too() {
+    let map = configured("").unwrap();
+    assert_eq!(
+        resolve(&map, View::Calendar, &[ctrl('r')]),
+        Resolved::Action(Action::ListRefresh)
+    );
+}

@@ -707,6 +707,13 @@ mod calendar;
 #[path = "cli/calendar_read.rs"]
 mod calendar_read;
 
+/// `C` between the mail and calendar screens, in a pseudo-terminal like `pty` (Linux, debug),
+/// with `calendar_read`'s mocked Google Calendar.
+#[cfg(target_os = "linux")]
+#[cfg(debug_assertions)]
+#[path = "cli/calendar_tui.rs"]
+mod calendar_tui;
+
 #[path = "cli/daemon.rs"]
 mod daemon;
 

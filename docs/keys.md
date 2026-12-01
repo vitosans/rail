@@ -303,10 +303,12 @@ it archives; `fn`-delete trashes.
 | Actions | Take effect in |
 |---|---|
 | `global.*`, `list.*`, `sidebar.*`, `reader.*`, `compose.*` | The mail screen |
+| `global.*`, `list.refresh`, `calendar.*` | The calendar screen |
 | `wizard.*` | The setup wizard |
 
-In the mail screen `?` lists the keys of the view you are in, with `*` after the ones set in
-`config.toml`.
+`calendar.switch` (`C`) moves between the mail screen and the calendar screen, from the thread
+list, the sidebar, the reader or the calendar. In the mail and calendar screens `?` lists the keys
+of the view you are in, with `*` after the ones set in `config.toml`.
 
 ## Every action
 
@@ -334,7 +336,7 @@ action's own description.
 | `list.account_8` | list, sidebar | `8` | Go to account 8's inbox. |  |
 | `list.account_9` | list, sidebar | `9` | Go to account 9's inbox. |  |
 | `list.unified` | list, sidebar | `0` | Go to the unified inbox. |  |
-| `list.refresh` | list, sidebar, reader | `ctrl-r` | Sync now; reconnect to the daemon. |  |
+| `list.refresh` | list, sidebar, reader, calendar | `ctrl-r` | Sync now; reconnect to the daemon. |  |
 | `list.down` | list | `j` `down` | Next thread. |  |
 | `list.up` | list | `k` `up` | Previous thread. |  |
 | `list.page_down` | list | `pagedown` `ctrl-d` | One page down. |  |
@@ -417,5 +419,6 @@ action's own description.
 | `wizard.toggle` | wizard | `space` | Tick or untick the checkbox. |  |
 | `wizard.retry` | wizard | `r` | Retry after an error. |  |
 | `wizard.copy_url` | wizard | `c` | Copy the URL shown. |  |
+| `calendar.switch` | list, sidebar, reader, calendar | `C` | Switch between mail and calendar. |  |
 <!-- actions:end -->
 

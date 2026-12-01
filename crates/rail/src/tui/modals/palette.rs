@@ -74,6 +74,14 @@ pub enum Target {
     Images,
     /// `:remote-images`: fetch remote pictures always, or only when a thread's are loaded.
     RemoteImages,
+    /// The calendar's `calendar-on <account>`: sign in with the calendar permissions.
+    CalendarOn {
+        account: String,
+    },
+    /// The calendar's `calendar-off <account>`: ask, then turn the account's calendar off.
+    CalendarOff {
+        account: String,
+    },
 }
 
 /// One entry: what it shows (raw: label names are outside text), what it is matched by, and

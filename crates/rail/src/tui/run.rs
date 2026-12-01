@@ -245,6 +245,7 @@ fn apply<S: Screen>(
             let result = hand.run_editor(&command, &path);
             return Some(Msg::Task(TaskResult::EditorDone(result)));
         }
+        Effect::Session(ask) => tracing::warn!(?ask, "a session ask reached the loop; ignored"),
     }
     None
 }

@@ -30,11 +30,13 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::app::{Clipboard, Effect, Msg, TaskResult, TaskSink};
 use super::clock::Clock;
-use super::data::{DaemonLink, FakeDaemon, StoreReader};
+use super::data::{CalendarLink, DaemonLink, FakeCalendar, FakeDaemon, StoreReader};
 use super::effects::{EffectContext, Opener};
 use super::keys::Keymap;
 use super::screen::Screen;
-use super::screens::mail::{AccountEntry, MailContext};
+use super::screens::calendar::{CalendarContext, CalendarScreen};
+use super::screens::mail::{AccountEntry, MailContext, MailScreen};
+use super::screens::session::Session;
 use super::screens::wizard::WizardScreen;
 use super::theme::Theme;
 use super::theme::choice::{ColorDepth, ThemeChoice};
@@ -471,6 +473,9 @@ pub fn seed_store(
 /// The fixed "now" of every mail-screen test: 2025-10-10 12:40 UTC.
 pub const NOW: i64 = 1_760_100_000;
 
+/// The split threshold the mail and calendar test contexts share: Rail's default.
+pub const SPLIT_THRESHOLD: u16 = 140;
+
 /// An opener that records instead of starting a browser.
 pub fn recording_opener() -> (Opener, Arc<Mutex<Vec<Url>>>) {
     let opened = Arc::new(Mutex::new(Vec::new()));
@@ -495,7 +500,7 @@ pub fn mail_ctx(paths: &Paths, fake: Arc<FakeDaemon>) -> MailContext {
         opener: recording_opener().0,
         clock: Clock::fixed(NOW, jiff::tz::TimeZone::UTC),
         icons: Icons::Unicode,
-        split_threshold: 140,
+        split_threshold: SPLIT_THRESHOLD,
         bulk_confirm: 50,
         hints: true,
         show_clock: true,
@@ -536,6 +541,42 @@ pub fn work_and_home() -> Vec<AccountEntry> {
             color: Some(Color::Magenta),
         },
     ]
+}
+
+/// A calendar context: a fixed clock in UTC, the default keymap and glyphs, hints and clock on,
+/// and `fake` answering its daemon calls.
+pub fn calendar_ctx(fake: Arc<FakeCalendar>) -> CalendarContext {
+    CalendarContext {
+        keymap: keymap(),
+        clock: Clock::fixed(NOW, jiff::tz::TimeZone::UTC),
+        icons: Icons::Unicode,
+        hints: true,
+        show_clock: true,
+        split_threshold: SPLIT_THRESHOLD,
+        link: CalendarLink::fake(fake),
+    }
+}
+
+/// A session, not started, over a store at `paths` holding two inbox threads for each of
+/// `work` and `home`; the scripted daemon reports both idle, and the scripted calendar daemon
+/// answers the calendar's sign-ins and disables.
+pub fn session(paths: &Paths) -> (Session, Arc<FakeDaemon>, Arc<FakeCalendar>) {
+    let mut envelopes: Vec<_> = inbox_threads("w", 2).into_iter().map(|e| (0, e)).collect();
+    envelopes.extend(inbox_threads("h", 2).into_iter().map(|e| (1, e)));
+    seed_store(
+        paths,
+        &[("work", "w@example.com"), ("home", "h@example.com")],
+        &envelopes,
+    );
+    let fake = Arc::new(FakeDaemon::default());
+    *fake.statuses.lock().unwrap() = vec![
+        status("work", "w@example.com", SyncPhase::Idle),
+        status("home", "h@example.com", SyncPhase::Idle),
+    ];
+    let mail = MailScreen::new(mail_ctx(paths, fake.clone()), work_and_home());
+    let calendar_fake = Arc::new(FakeCalendar::default());
+    let calendar = CalendarScreen::new(calendar_ctx(calendar_fake.clone()), work_and_home());
+    (Session::new(mail, calendar), fake, calendar_fake)
 }
 
 pub fn status(name: &str, address: &str, phase: SyncPhase) -> AccountSyncStatus {

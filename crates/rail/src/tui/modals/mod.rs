@@ -11,6 +11,7 @@ pub mod palette;
 pub mod picker;
 pub mod prompt;
 mod scroll;
+pub mod sign_in;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +33,7 @@ pub use palette::{Palette, PaletteEntry, Target};
 pub use picker::PICKER_WIDTH;
 pub use picker::{AccentAnswer, Picker, PickerItem, PickerKind, TrustChoice};
 pub use prompt::TextPrompt;
+pub use sign_in::{SignIn, SignInKey};
 
 use crate::tui::theme::Theme;
 
@@ -115,6 +117,10 @@ pub enum Command {
     RemoveSearch {
         index: usize,
         name: String,
+    },
+    /// The calendar's off question was answered yes for `account`.
+    CalendarOff {
+        account: String,
     },
 }
 

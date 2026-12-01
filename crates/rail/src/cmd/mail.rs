@@ -1,6 +1,7 @@
-//! `rail` with an account configured: the mail screen. It needs a terminal. The daemon is
-//! reached from the screen's first effects, in the background, so the list reads from the
-//! store at once and a daemon that cannot be reached only shows in the status bar.
+//! `rail` with an account configured: the mail screen, with the calendar screen one `C` away.
+//! It needs a terminal. The daemon is reached from the mail screen's first effects, in the
+//! background, so the list reads from the store at once and a daemon that cannot be reached
+//! only shows in the status bar.
 
 use std::io::IsTerminal;
 use std::path::Path;
@@ -13,12 +14,14 @@ use rail_core::paths::Paths;
 use ratatui_image::picker::{Capability, Picker, ProtocolType};
 
 use crate::tui::clock::Clock;
-use crate::tui::data::{DaemonLink, StoreReader};
+use crate::tui::data::{CalendarLink, DaemonLink, StoreReader};
 use crate::tui::editor;
 use crate::tui::effects::Opener;
 use crate::tui::keys::Keymap;
 use crate::tui::run::{finish_run, run_app};
+use crate::tui::screens::calendar::{CalendarContext, CalendarScreen};
 use crate::tui::screens::mail::{AccountEntry, MailContext, MailScreen};
+use crate::tui::screens::session::Session;
 use crate::tui::text::hyperlinks_supported;
 use crate::tui::theme::Theme;
 use crate::tui::theme::choice::{ColorDepth, ThemeChoice, ThemeError, color_depth};
@@ -53,11 +56,14 @@ pub async fn run(paths: &Paths, text: &str, config: &Config) -> color_eyre::Resu
         return Ok(ExitCode::from(2));
     }
     let accounts = AccountEntry::from_config(config);
-    let screen = MailScreen::new(
+    let mail = MailScreen::new(
         context(paths, config, keymap.clone(), depth, choice),
-        accounts,
+        accounts.clone(),
     )
     .with_panic_on_key(test_hooks::mail_panic());
+    let calendar_ctx = calendar_context(paths, config, keymap.clone());
+    let calendar = CalendarScreen::new(calendar_ctx, accounts);
+    let screen = Session::new(mail, calendar);
     // The screen is dropped (it removes the files `o` wrote) before a signal may kill Rail.
     let (screen, completion) = run_app(screen, keymap, theme).await?;
     drop(screen);
@@ -120,6 +126,20 @@ fn context(
         .filter(|dir| dir.to_str().is_some()),
         saved_searches: config.saved_searches.clone(),
         saved_search_counts: config.general.saved_search_counts,
+    }
+}
+
+/// The calendar screen's settings (it follows the mail screen's once shown) and its own link to
+/// the same daemon as mail's.
+fn calendar_context(paths: &Paths, config: &Config, keymap: Arc<Keymap>) -> CalendarContext {
+    CalendarContext {
+        keymap,
+        clock: Clock::system(config.general.time),
+        icons: config.general.icons,
+        hints: config.general.hints,
+        show_clock: config.general.clock,
+        split_threshold: config.general.split_threshold,
+        link: CalendarLink::new(daemon_link::connector(paths)),
     }
 }
 

@@ -88,7 +88,7 @@ fn with(mut event: Value, fields: Value) -> Value {
 
 /// The mocked Gmail of `tests/cli/sync.rs` with Google Calendar beside it: one owned
 /// calendar, `team`, holding `events`.
-async fn google(events: Vec<Value>) -> MockServer {
+pub(super) async fn google(events: Vec<Value>) -> MockServer {
     let server = gmail().await;
     let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
     let calendar = json!({

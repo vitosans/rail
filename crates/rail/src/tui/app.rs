@@ -59,6 +59,8 @@ pub enum TaskResult {
     Copied(Result<(), String>),
     /// A mail-screen query or daemon call answered (see `tui::data`).
     Mail(crate::tui::data::MailEvent),
+    /// A calendar-screen daemon call answered (see `tui::data::CalendarLink`).
+    Calendar(crate::tui::data::CalendarEvent),
     /// The editor `Effect::RunEditor` ran has exited: its exit code, or why it could not run.
     EditorDone(Result<i32, String>),
 }
@@ -113,6 +115,17 @@ pub enum Effect {
         command: Vec<String>,
         path: std::path::PathBuf,
     },
+    /// A screen asks the session holding it; the session takes these out, never the loop.
+    Session(SessionAsk),
+}
+
+/// What a screen asks of the session that holds it (`screens::session`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionAsk {
+    /// `C`: show the other screen.
+    Switch,
+    /// The calendar's `Ctrl-r`: mail's sync now or reconnect, which serves both screens.
+    Refresh,
 }
 
 impl std::fmt::Debug for Effect {
@@ -125,6 +138,7 @@ impl std::fmt::Debug for Effect {
             Self::Theme(_) => f.write_str("Theme(..)"),
             Self::Keymap(_) => f.write_str("Keymap(..)"),
             Self::RunEditor { .. } => f.write_str("RunEditor(..)"),
+            Self::Session(ask) => write!(f, "Session({ask:?})"),
         }
     }
 }

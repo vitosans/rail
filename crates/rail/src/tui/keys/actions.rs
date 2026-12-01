@@ -3,7 +3,7 @@
 //! names them.
 
 /// Where a key is read. A view's own bindings come first; `Global` ones work in every mail
-/// view whose own bindings do not take the key.
+/// and calendar view whose own bindings do not take the key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum View {
     Global,
@@ -12,16 +12,18 @@ pub enum View {
     Reader,
     Compose,
     Wizard,
+    Calendar,
 }
 
 impl View {
-    pub const ALL: [View; 6] = [
+    pub const ALL: [View; 7] = [
         View::Global,
         View::List,
         View::Sidebar,
         View::Reader,
         View::Compose,
         View::Wizard,
+        View::Calendar,
     ];
 
     /// The name in messages: "the list view".
@@ -33,6 +35,7 @@ impl View {
             Self::Reader => "reader",
             Self::Compose => "compose",
             Self::Wizard => "wizard",
+            Self::Calendar => "calendar",
         }
     }
 
@@ -45,6 +48,7 @@ impl View {
             Self::Reader => "Reader",
             Self::Compose => "Composer",
             Self::Wizard => "Setup wizard",
+            Self::Calendar => "Calendar",
         }
     }
 }
@@ -111,7 +115,7 @@ actions! {
     ListAccount8 => "list.account_8", [List, Sidebar], ["8"], "Go to account 8's inbox";
     ListAccount9 => "list.account_9", [List, Sidebar], ["9"], "Go to account 9's inbox";
     ListUnified => "list.unified", [List, Sidebar], ["0"], "Go to the unified inbox";
-    ListRefresh => "list.refresh", [List, Sidebar, Reader], ["ctrl-r"], "Sync now; reconnect to the daemon";
+    ListRefresh => "list.refresh", [List, Sidebar, Reader, Calendar], ["ctrl-r"], "Sync now; reconnect to the daemon";
     ListDown => "list.down", [List], ["j", "down"], "Next thread";
     ListUp => "list.up", [List], ["k", "up"], "Previous thread";
     ListPageDown => "list.page_down", [List], ["pagedown", "ctrl-d"], "One page down";
@@ -194,6 +198,7 @@ actions! {
     WizardToggle => "wizard.toggle", [Wizard], ["space"], "Tick or untick the checkbox";
     WizardRetry => "wizard.retry", [Wizard], ["r"], "Retry after an error";
     WizardCopyUrl => "wizard.copy_url", [Wizard], ["c"], "Copy the URL shown";
+    CalendarSwitch => "calendar.switch", [List, Sidebar, Reader, Calendar], ["C"], "Switch between mail and calendar";
 }
 
 impl Action {

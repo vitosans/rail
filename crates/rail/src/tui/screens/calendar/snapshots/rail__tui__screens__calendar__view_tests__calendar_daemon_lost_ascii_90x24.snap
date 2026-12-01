@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/view_tests.rs
+expression: "draw(&screen, width, height)"
+---
+|Calendar                                      daemon unreachable (Ctrl-r retries) | 12:40
+Waiting for the first calendar sync…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+gone                                                                  * work - no sync yet

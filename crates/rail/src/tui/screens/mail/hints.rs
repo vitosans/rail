@@ -34,7 +34,7 @@ pub(super) enum Pane {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Hint {
+pub(in crate::tui::screens) struct Hint {
     pub key: String,
     pub word: String,
 }
@@ -171,7 +171,7 @@ pub(super) fn fit_hints(hints: &[Hint], boxed: bool, room: usize) -> Vec<Hint> {
 }
 
 /// What the bar draws.
-pub(super) struct Bar<'a> {
+pub(in crate::tui::screens) struct Bar<'a> {
     pub hints: Vec<Hint>,
     /// `hints = false` (or `:hints`): the left part keeps only the notice.
     pub show_hints: bool,
@@ -239,7 +239,7 @@ fn left_spans(bar: &Bar<'_>, theme: &Theme, room: usize) -> Vec<Span<'static>> {
 /// first, down to what leaves room for `? help`.
 /// With three rows or more, each key is drawn in its own box (`icons` picks the lines). With
 /// the hints off nothing is kept for `? help`, and no box is drawn.
-pub(super) fn render_hints(
+pub(in crate::tui::screens) fn render_hints(
     frame: &mut Frame,
     area: Rect,
     theme: &Theme,

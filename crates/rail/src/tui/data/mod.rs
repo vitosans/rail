@@ -5,6 +5,7 @@
 mod attachments_link;
 #[cfg(test)]
 mod bulk_tests;
+mod calendar_link;
 mod daemon_link;
 mod image_link;
 mod rich_read;
@@ -36,6 +37,9 @@ use rail_core::store::drafts::{Draft, ReplySource};
 use rail_core::store::drafts_folder::DraftsRow;
 use rail_core::store::view::{HtmlBody, LabelChoices, ThreadDetail, ThreadKey};
 
+pub use calendar_link::{CalendarEvent, CalendarLink};
+#[cfg(test)]
+pub use calendar_link::{FakeCalendar, FakeCalendarCall};
 pub use daemon_link::SaveCall;
 pub use daemon_link::{ApplyCall, DaemonLink};
 #[cfg(test)]

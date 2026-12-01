@@ -27,6 +27,10 @@ All notable changes to Rail are recorded here. The format follows
   in the system's time zone, and `rail calendar show <id>` one event with its attendees and
   description. They read what sync stored and never ask Google or Microsoft. See
   [Calendar](docs/calendar.md#reading-your-calendar).
+- **The calendar screen.** `C` switches between the mail screen and a new calendar screen,
+  which shows each account's calendar sync in its header and key bar, and whose palette turns an
+  account's calendar on (signing in from a box that `Esc` cancels) or off (asking first). It does
+  not list events yet. See [Calendar](docs/calendar.md#the-calendar-screen).
 
 ### Changed
 

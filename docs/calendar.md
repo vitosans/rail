@@ -9,6 +9,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
 - [Syncing](#syncing)
 - [Reading your calendar](#reading-your-calendar)
   - [What Rail cuts](#what-rail-cuts)
+- [The Calendar screen](#the-calendar-screen)
 - [Turning it off](#turning-it-off)
 
 ## Turning it on
@@ -167,6 +168,36 @@ One answer from the daemon carries at most 1 MiB, so a calendar read keeps withi
   `(the description goes on; Rail shows the first 256 KiB)`.
 - **The attendees** are shown in the provider's order until they fill 256 KiB; `show` ends the list
   with `and N more attendees Rail does not show`.
+
+## The Calendar screen
+
+In the mail screen, `C` shows the calendar screen, and `C` there goes back to mail. It works from
+the thread list, the sidebar and the reader; a text field takes `C` as text, and an open box keeps
+it. The key is the `calendar.switch` action, so `[keys]` can move it (see
+[Keys](keys.md#where-actions-work)).
+
+The screen does not list events yet; `rail calendar agenda` does. What it shows:
+
+- **The body:** `Loading…` until the daemon answers, then how to turn a calendar on while no
+  account has it on, or `Waiting for the first calendar sync…` until a calendar that is on has
+  synced once.
+- **The header:** the daemon's state when it is not connected, else the account whose calendar is
+  worst off (`work ! needs login`, `work ! sync failed`, `⟳ Syncing work`), else
+  `● Synced 12:39`, the time of the oldest last sync.
+- **The key bar:** `C mail` and `? help`, then each account with its calendar on and its state:
+  `work ✓`, `work ⟳`, `work ! needs login`, `work ! sync failed` or `work - no sync yet`.
+- **Its keys:** `?` lists them, `:` opens the palette, `Ctrl-r` syncs now (or reconnects to the
+  daemon) and `q` quits Rail. The hints, the clock and the time format follow the mail screen's.
+
+The palette turns an account's calendar on or off:
+
+- **Turn the calendar on for `<account>`** does what `rail calendar enable` does. A box says
+  which account to sign in as and gives the sign-in address in case no browser opened; `c` copies
+  the address and `Esc` cancels the sign-in. The box takes every other key. When the sign-in
+  ends, the box closes and the key bar says how it went; the account's calendars appear after
+  the next sync. Quitting Rail leaves the sign-in to finish or time out.
+- **Turn the calendar off for `<account>`** asks first, then does what `rail calendar disable`
+  does.
 
 ## Turning it off
 

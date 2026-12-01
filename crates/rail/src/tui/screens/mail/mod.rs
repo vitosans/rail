@@ -16,14 +16,14 @@ mod drafts_flow;
 mod drafts_pane;
 mod events;
 mod field_keys_toggle;
-mod header;
+pub(in crate::tui::screens) mod header;
 #[cfg(test)]
 mod header_tests;
-mod hints;
+pub(in crate::tui::screens) mod hints;
 mod hints_toggle;
 mod images_toggle;
 mod keymap_switch;
-mod layout;
+pub(in crate::tui::screens) mod layout;
 mod list;
 mod list_view;
 mod m365;
@@ -35,6 +35,7 @@ mod rich_html_toggle;
 mod saved;
 mod search_counts_toggle;
 mod selection;
+mod shared;
 mod sidebar;
 #[cfg(test)]
 mod sidebar_tests;
@@ -45,7 +46,7 @@ mod sidebar_view;
 mod snooze_flow;
 #[cfg(test)]
 mod snooze_tests;
-mod status;
+pub(in crate::tui::screens) mod status;
 #[cfg(test)]
 mod tests;
 mod themes;

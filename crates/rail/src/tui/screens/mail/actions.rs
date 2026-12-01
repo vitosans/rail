@@ -14,7 +14,7 @@ use rail_core::store::view::ThreadDetail;
 
 use super::selection::{Picked, Selection};
 use super::{Focus, MailScreen, error_line};
-use crate::tui::app::Effect;
+use crate::tui::app::{Effect, SessionAsk};
 use crate::tui::data::{ApplyCall, MailEvent};
 use crate::tui::keys::Action;
 use crate::tui::modals::Command;
@@ -191,6 +191,7 @@ impl MailScreen {
         let thread_view = matches!(self.focus, Focus::List | Focus::Reader);
         Some(match action {
             Action::GlobalUndo => self.undo(),
+            Action::CalendarSwitch => vec![Effect::Session(SessionAsk::Switch)],
             Action::ListSelect if self.focus == Focus::List => self.toggle_selected(),
             Action::ListClearSelection if self.focus == Focus::List => {
                 self.clear_selection_or_range()

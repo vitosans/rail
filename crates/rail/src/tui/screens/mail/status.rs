@@ -45,11 +45,11 @@ pub struct Summary {
 }
 
 /// How bad an account's state is: the worst one names the summary.
-const RANK_SYNCED: u8 = 0;
-const RANK_BUSY: u8 = 1;
+pub(in crate::tui::screens) const RANK_SYNCED: u8 = 0;
+pub(in crate::tui::screens) const RANK_BUSY: u8 = 1;
 const RANK_RETRYING: u8 = 2;
 const RANK_STOPPED: u8 = 3;
-const RANK_BROKEN: u8 = 4;
+pub(in crate::tui::screens) const RANK_BROKEN: u8 = 4;
 
 #[derive(Debug)]
 enum NoticeKind {
@@ -234,7 +234,10 @@ impl StatusBar {
         self.errors.iter()
     }
 
-    pub(super) fn status_of(&self, account: &AccountEntry) -> Option<&AccountSyncStatus> {
+    pub(in crate::tui::screens) fn status_of(
+        &self,
+        account: &AccountEntry,
+    ) -> Option<&AccountSyncStatus> {
         self.statuses
             .iter()
             .find(|s| s.address.eq_ignore_ascii_case(&account.address))
@@ -290,7 +293,7 @@ impl StatusBar {
     }
 
     /// The daemon's state when it is not plainly connected.
-    fn daemon_text(&self, keymap: &Keymap) -> Option<String> {
+    pub(in crate::tui::screens) fn daemon_text(&self, keymap: &Keymap) -> Option<String> {
         let refresh = keymap.label(Action::ListRefresh);
         match self.daemon {
             DaemonState::Connected => None,
@@ -314,10 +317,10 @@ impl StatusBar {
     }
 }
 
-const NO_SYNC_YET: &str = "– no sync yet";
+pub(in crate::tui::screens) const NO_SYNC_YET: &str = "– no sync yet";
 
 /// The first account at the worst rank gives the phrase.
-fn worst_summary(ranked: &[(u8, String)], worst: u8) -> Summary {
+pub(in crate::tui::screens) fn worst_summary(ranked: &[(u8, String)], worst: u8) -> Summary {
     let text = ranked
         .iter()
         .find(|(r, _)| *r == worst)

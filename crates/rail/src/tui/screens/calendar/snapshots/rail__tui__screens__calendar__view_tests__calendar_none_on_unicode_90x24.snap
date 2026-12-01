@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/view_tests.rs
+expression: "draw(&screen, width, height)"
+---
+▍Calendar                                                            – no sync yet │ 12:40
+No account has the calendar on.
+Press : and choose Turn the calendar on, or run `rail calendar enable <account>`.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+C mail  ? help
