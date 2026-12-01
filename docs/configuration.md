@@ -202,6 +202,7 @@ host to the capture in each.
 | `label` | no | The account's name on screen: the sidebar, the header, `Write from`, the account states and the palette (at most 40 characters; `name` stays what commands, `--account` and `account:` use). `rail doctor` warns when two accounts show the same one. |
 | `history_days`, `body_cache_days` | no | Per-account overrides of the `[general]` values. |
 | `ai_send` | no | `"confirm"` (default), `"drafts"` or `"client"`; see [below](#ai_send-what-an-ai-agent-may-do-with-your-mail). |
+| `calendar` | no | `true` turns the account's calendar on (default `false`). `rail calendar enable` sets it once the sign-in has granted the calendar permissions, and `rail calendar disable` removes it; see [Calendar](calendar.md). Set by hand, the next login asks for the calendar permissions. |
 | `signature` | no | A text file whose contents go under `-- ` at the end of every new message, reply and forward from this account (`~` is your home directory; trailing blank lines are dropped; at most 4 KiB are used). Read when the mail screen starts; a file that cannot be read is noticed when you start writing, and the message goes without it. |
 | `from_name` | no | The name shown before `address` in `From:` of mail Rail sends (spaces allowed, at most 200 characters). |
 
@@ -211,6 +212,12 @@ host to the capture in each.
 - `from_name` may contain ordinary spaces but no other whitespace, control or format characters.
 
 How to get the `client_id` and the rest: [Account setup](accounts.md).
+
+### Going back to an older Rail
+
+A Rail older than the calendar cannot read a `config.toml` in which an account has `calendar`: it
+reports the config invalid. To go back to an older version, run `rail calendar disable` for each
+such account first, or delete its `calendar` line.
 
 ## Sync settings
 

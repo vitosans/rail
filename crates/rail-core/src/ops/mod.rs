@@ -8,6 +8,7 @@ pub mod attachment_content;
 pub mod attachment_image;
 pub mod attachments;
 pub mod body;
+pub mod calendar;
 pub mod confirm;
 pub mod daemon;
 pub mod drafts;
@@ -61,6 +62,7 @@ pub use body::{
     BodyFetchRequest, BodyFetchResponse, BodyFetchResult, BodyOutcome, MAX_BODY_FETCH,
     MAX_MESSAGE_ID_CHARS,
 };
+pub use calendar::{CalendarDisableRequest, CalendarDisableResponse, CalendarEnableRequest};
 pub use confirm::{ConfirmPlan, MAX_NAME_CHARS, plan_digest, shown};
 pub use daemon::{
     BrowserEnv, DaemonInfo, DaemonInfoRequest, DaemonStopRequest, DaemonStopResponse, HelloRequest,

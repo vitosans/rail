@@ -8,6 +8,9 @@ mod attachments_quarantine_tests;
 #[cfg(test)]
 mod attachments_sweep_tests;
 mod body;
+mod calendar_access;
+#[cfg(test)]
+mod calendar_access_tests;
 pub(super) mod draft_files;
 mod drafts;
 mod drafts_gmail;
@@ -67,5 +70,7 @@ pub(crate) fn registry() -> Registry {
     registry.register::<op::ImageRemote, _, _>(remote_image::image);
     registry.register::<op::SavedSearchPut, _, _>(saved::put);
     registry.register::<op::SavedSearchRemove, _, _>(saved::remove);
+    registry.register::<op::CalendarEnableBegin, _, _>(calendar_access::enable_begin);
+    registry.register::<op::CalendarDisable, _, _>(calendar_access::disable);
     registry
 }

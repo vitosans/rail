@@ -1,9 +1,11 @@
 pub mod account;
+pub mod calendar;
 mod confirm;
 pub mod daemon;
 pub mod doctor;
 pub mod mail;
 pub mod mcp;
+mod pending;
 pub mod search;
 pub mod secrets;
 pub mod service;

@@ -17,6 +17,7 @@ use super::attachments::{
     AttachmentOpenRequest, AttachmentOpenResponse, AttachmentSaveRequest, AttachmentSaveResponse,
 };
 use super::body::{BodyFetchRequest, BodyFetchResponse};
+use super::calendar::{CalendarDisableRequest, CalendarDisableResponse, CalendarEnableRequest};
 use super::daemon::{
     DaemonInfo, DaemonInfoRequest, DaemonStopRequest, DaemonStopResponse, HelloRequest,
     HelloResponse,
@@ -74,10 +75,12 @@ pub mod names {
     pub const SAVED_SEARCH_PUT: &str = "saved_search.put";
     pub const SAVED_SEARCH_REMOVE: &str = "saved_search.remove";
     pub const ATTACHMENT_IMAGE: &str = "attachment.image";
+    pub const CALENDAR_ENABLE_BEGIN: &str = "calendar.enable.begin";
+    pub const CALENDAR_DISABLE: &str = "calendar.disable";
     pub const IMAGE_REMOTE: &str = "image.remote";
 
     /// Every user operation, in the order of the specs' tables.
-    pub const ALL: [&str; 32] = [
+    pub const ALL: [&str; 34] = [
         STATUS,
         ACCOUNTS_LIST,
         PRESETS_LIST,
@@ -109,6 +112,8 @@ pub mod names {
         SAVED_SEARCH_PUT,
         SAVED_SEARCH_REMOVE,
         ATTACHMENT_IMAGE,
+        CALENDAR_ENABLE_BEGIN,
+        CALENDAR_DISABLE,
         IMAGE_REMOTE,
     ];
 
@@ -342,6 +347,22 @@ operation!(
     names::ATTACHMENT_IMAGE,
     AttachmentImageRequest,
     AttachmentImageResponse
+);
+operation!(
+    /// Sign an account in again with the calendar permissions added, read its calendar list
+    /// once, then turn its calendar on. Terminal-only.
+    CalendarEnableBegin,
+    names::CALENDAR_ENABLE_BEGIN,
+    CalendarEnableRequest,
+    BeginResponse
+);
+operation!(
+    /// Turn an account's calendar off and remove its stored calendars and events; the tokens
+    /// stay. Terminal-only.
+    CalendarDisable,
+    names::CALENDAR_DISABLE,
+    CalendarDisableRequest,
+    CalendarDisableResponse
 );
 operation!(
     /// Write one picture a mail names by its web address into Rail's image cache for the

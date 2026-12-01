@@ -87,6 +87,9 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   cleanly. Rail restores the terminal for your editor, which handles Ctrl-C while it is open.
 - **Gmail and Microsoft 365**, including organisation presets and Microsoft admin consent.
   In setup fields, bracketed paste inserts text at the cursor and ignores control characters.
+- **A calendar per account, off until you turn it on.** `rail calendar enable` asks Google or
+  Microsoft for the calendar permissions; `rail calendar disable` turns it off again and deletes
+  what Rail stored.
 - **Tokens kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI
   agent.
@@ -209,6 +212,7 @@ Every command and flag is in [Commands](docs/commands.md).
 | [Reading mail](docs/reading.md) | The mail screen, trusting a sender's pictures, retrying downloads for an open thread, links, attachments, filtering, saved searches, the palette, themes. |
 | [Doing things to mail](docs/actions.md) | Archive, trash, star, labels, moving, selections, undo, snooze. |
 | [Writing mail](docs/writing.md) | The editor, the review, sending with undo, drafts, limits. |
+| [Calendar](docs/calendar.md) | Turning an account's calendar on and off, permissions, admin consent. |
 | [Keys](docs/keys.md) | Key names, `[keys]`, presets, editing keys in text fields, and every action with its default keys. |
 | [Configuration](docs/configuration.md) | Every `config.toml` setting, sync, 1Password, file locations, the daemon. |
 | [Commands](docs/commands.md) | Every command, its flags and exit codes. |

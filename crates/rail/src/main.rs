@@ -9,7 +9,7 @@ mod tui;
 use std::process::ExitCode;
 
 use clap::Parser;
-use cli::{AccountCommand, Cli, Command, DaemonCommand, SecretsCommand};
+use cli::{AccountCommand, CalendarCommand, Cli, Command, DaemonCommand, SecretsCommand};
 use rail_core::paths::Paths;
 
 #[tokio::main]
@@ -41,6 +41,9 @@ async fn run(cli: Cli) -> color_eyre::Result<ExitCode> {
         None => cmd::setup::first_run(&paths).await,
         Some(Command::Setup) => cmd::setup::wizard(&paths, None).await,
         Some(Command::Account { command }) => account(&paths, command).await,
+        Some(Command::Calendar { command }) => {
+            calendar(&paths, command).await.map(|()| ExitCode::SUCCESS)
+        }
         Some(Command::Secrets {
             command: SecretsCommand::Set(args),
         }) => cmd::secrets::set(&paths, &args)
@@ -61,6 +64,15 @@ async fn run(cli: Cli) -> color_eyre::Result<ExitCode> {
             DaemonCommand::Install => cmd::service::install(&paths).await,
             DaemonCommand::Uninstall => cmd::service::uninstall(&paths).await,
         },
+    }
+}
+
+async fn calendar(paths: &Paths, command: CalendarCommand) -> color_eyre::Result<()> {
+    match command {
+        CalendarCommand::Enable { account } => cmd::calendar::access::enable(paths, &account).await,
+        CalendarCommand::Disable { account } => {
+            cmd::calendar::access::disable(paths, &account).await
+        }
     }
 }
 

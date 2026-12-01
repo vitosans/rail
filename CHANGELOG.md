@@ -6,6 +6,17 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Turning an account's calendar on and off.** `rail calendar enable <account>` logs in to the
+  account again with the calendar permissions added (Google `calendar.events` and
+  `calendar.calendarlist.readonly`, Microsoft `Calendars.ReadWrite`), reads its calendar list
+  once, and sets the new `calendar = true` key for the account. If any step fails, nothing
+  changes. `rail calendar disable <account>` turns it off and deletes the account's stored
+  calendars and events. Every account starts with the calendar off and asks for mail permissions
+  only. Google projects need the Google Calendar API turned on, and some Microsoft organisations
+  need an administrator to approve the new permission: see [Calendar](docs/calendar.md).
+
 ### Changed
 
 - **`Ctrl-d` and `Ctrl-u` page in the reader and the composer.** They already paged the list and
@@ -46,6 +57,9 @@ All notable changes to Rail are recorded here. The format follows
   An older build that can open the profile but only understands the previous bookmark format
   rereads the synced folders after a downgrade. If that build saves an older bookmark,
   returning to this version triggers another folder read for all-history accounts.
+- An older Rail cannot read a `config.toml` in which an account has the new `calendar` key. Before
+  going back to an older version, run `rail calendar disable` for each such account, or delete
+  its `calendar` line.
 
 ## [0.11.0] - 2026-11-28
 

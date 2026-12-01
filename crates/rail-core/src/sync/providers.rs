@@ -15,7 +15,7 @@ use crate::provider::gcal::{GCAL_API, GoogleCalendar};
 use crate::provider::gmail::{GMAIL_API, GmailProvider};
 use crate::provider::graph::{GRAPH_API, GRAPH_CONCURRENCY, GraphCalendar, GraphProvider};
 use crate::provider::http::{ApiClient, Dialect, Quota, SiblingQuota, api_http_client};
-use crate::provider::tokens::OAuthTokens;
+use crate::provider::tokens::{GrantedToken, OAuthTokens};
 
 /// Graph's pace for one account: quota units a minute (one per request, one per batch item),
 /// under Outlook's 10,000 requests per 10 minutes per app and mailbox.
@@ -113,6 +113,36 @@ fn graph_calendar_for(
         SiblingQuota::Shared,
     );
     Ok(Some(Arc::new(GraphCalendar::new(api))))
+}
+
+/// A calendar client of its own on a token just granted, for turning the calendar on: the
+/// dialect, root and pace a syncing account's calendar gets, and a token that is never
+/// refreshed. `gcal_url` and `graph_url` are the debug-build roots used instead of the real ones.
+pub(crate) fn calendar_probe(
+    kind: AccountKind,
+    access: String,
+    gcal_url: Option<&str>,
+    graph_url: Option<&str>,
+) -> Result<Arc<dyn CalendarProvider>, OpError> {
+    let tokens = Arc::new(GrantedToken::new(access));
+    let probe: Arc<dyn CalendarProvider> = match kind {
+        AccountKind::Gmail => {
+            let root = api_root(gcal_url.unwrap_or(GCAL_API), "Google Calendar")?;
+            let api = ApiClient::new(api_http_client()?, root, tokens)
+                .with_dialect(Dialect::GoogleCalendar)
+                .with_quota(Quota::new(GCAL_QUOTA_PER_MINUTE, GCAL_QUOTA_BURST));
+            Arc::new(GoogleCalendar::new(api))
+        }
+        AccountKind::M365 => {
+            let root = api_root(graph_url.unwrap_or(GRAPH_API), "Microsoft Graph")?;
+            let api = ApiClient::new(api_http_client()?, root, tokens)
+                .with_dialect(Dialect::Graph)
+                .with_concurrency(GRAPH_CONCURRENCY)
+                .with_quota(Quota::new(GRAPH_QUOTA_PER_MINUTE, GRAPH_QUOTA_BURST));
+            Arc::new(GraphCalendar::new(api))
+        }
+    };
+    Ok(probe)
 }
 
 /// The account's `history_days` as its engine gets it: `SyncSettings` from the same config

@@ -37,6 +37,8 @@ fn the_registry_serves_exactly_the_implemented_operations() {
         names::ATTACHMENT_OPEN,
         names::ATTACHMENT_SAVE,
         names::BODY_FETCH,
+        names::CALENDAR_DISABLE,
+        names::CALENDAR_ENABLE_BEGIN,
         names::CONSENT_BEGIN,
         names::DAEMON_INFO,
         names::DAEMON_STOP,

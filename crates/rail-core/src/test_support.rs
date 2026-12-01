@@ -97,8 +97,8 @@ pub(crate) fn tokens() -> TokenSet {
 }
 
 /// A daemon context over `paths` whose opener records every URL instead of starting a browser.
-/// Its token and Gmail URLs are unreachable and its providers offline, so nothing reaches
-/// Google.
+/// Its token, Gmail, Graph and Google Calendar URLs are unreachable and its providers offline,
+/// so nothing reaches Google or Microsoft.
 pub(crate) fn daemon_context(
     paths: &crate::paths::Paths,
 ) -> (
@@ -160,6 +160,7 @@ fn offline_context(
         .with_token_url(Some("http://127.0.0.1:9/token".into()))
         .with_gmail_url(Some("http://127.0.0.1:9/gmail/v1/users/me/".into()))
         .with_graph_url(Some("http://127.0.0.1:9/v1.0/".into()))
+        .with_gcal_url(Some("http://127.0.0.1:9/calendar/v3/".into()))
         .with_provider_factory(offline_factory())
 }
 

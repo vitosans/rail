@@ -25,6 +25,11 @@ pub enum Command {
         #[command(subcommand)]
         command: AccountCommand,
     },
+    /// Turn an account's calendar on or off.
+    Calendar {
+        #[command(subcommand)]
+        command: CalendarCommand,
+    },
     /// Choose where tokens are kept.
     Secrets {
         #[command(subcommand)]
@@ -127,6 +132,22 @@ pub enum AccountCommand {
     /// Remove an account's config entry and stored tokens. Its mail stays in the store.
     /// Asks first, so it runs only on an interactive terminal.
     Remove {
+        /// Account name or email address.
+        account: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CalendarCommand {
+    /// Sign in to the account again with the calendar permissions added, then turn its
+    /// calendar on. Nothing changes if the sign-in or the first read of its calendars fails.
+    Enable {
+        /// Account name or email address.
+        account: String,
+    },
+    /// Turn the account's calendar off and delete its stored calendars and events. Its
+    /// tokens stay.
+    Disable {
         /// Account name or email address.
         account: String,
     },

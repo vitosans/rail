@@ -5,6 +5,7 @@ Every `rail` command, its flags and its exit codes.
 - [Overview](#overview)
 - [`rail`](#rail)
 - [Accounts](#accounts)
+- [Calendar](#calendar)
 - [`rail secrets set`](#rail-secrets-set)
 - [`rail sync`](#rail-sync)
 - [`rail search`](#rail-search)
@@ -22,6 +23,7 @@ Every `rail` command, its flags and its exit codes.
 | `rail account login <account>` | Logs in again to an existing account. |
 | `rail account list` | Lists accounts and whether their tokens are stored. |
 | `rail account remove <account>` | Removes an account's config entry and tokens. |
+| `rail calendar enable <account>`, `disable <account>` | Turns an account's calendar on or off. |
 | `rail secrets set` | Changes where tokens are kept. |
 | `rail sync` | Wakes the sync and shows progress. |
 | `rail search <query>` | Searches the store and each account's server. |
@@ -51,6 +53,15 @@ See [Reading mail](reading.md) and [The setup wizard](accounts.md#the-setup-wiza
 | `rail account remove <account>` | Removes the account's config entry and tokens; its mail stays in the store. Asks `Remove? [y/N]`; refuses (exit 1) when stdin or stdout is not a terminal. |
 
 Where the `--client-id` and the rest come from: [Account setup](accounts.md).
+
+## Calendar
+
+| Command | What it does |
+|---|---|
+| `rail calendar enable <account>` | Logs in again to the account (name or address), asking for the calendar permissions as well as mail's, reads its calendar list once, then sets `calendar = true` for it in `config.toml`. Prints the sign-in URL; Ctrl-C cancels. If the sign-in, the permissions or the read fail, nothing changes and it exits 1. |
+| `rail calendar disable <account>` | Removes `calendar` from the account and deletes its stored calendars and events; its tokens stay. Safe to run again. |
+
+The permissions, and what a Microsoft administrator may need to do first: [Calendar](calendar.md).
 
 ## `rail secrets set`
 

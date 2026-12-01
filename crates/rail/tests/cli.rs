@@ -29,6 +29,7 @@ fn rail_env<'a>(cmd: &'a mut Command, dir: &tempfile::TempDir) -> &'a mut Comman
             "http://127.0.0.1:9/gmail/v1/users/me/",
         )
         .env("RAIL_TEST_GRAPH_URL", "http://127.0.0.1:9/v1.0/")
+        .env("RAIL_TEST_GCAL_URL", "http://127.0.0.1:9/calendar/v3/")
         .env("RAIL_TEST_TOKEN_URL", "http://127.0.0.1:9/token")
         .env("RAIL_TEST_IDLE_WITH_ACCOUNTS", "1")
         // A pseudo-terminal answers no picture query, which would wait out its timeout.
@@ -698,6 +699,9 @@ mod attachments;
 #[cfg(debug_assertions)]
 #[path = "cli/bulk.rs"]
 mod bulk;
+
+#[path = "cli/calendar.rs"]
+mod calendar;
 
 #[path = "cli/daemon.rs"]
 mod daemon;
