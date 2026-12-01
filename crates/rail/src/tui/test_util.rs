@@ -556,6 +556,7 @@ pub fn calendar_ctx(fake: Arc<FakeCalendar>) -> CalendarContext {
         link: CalendarLink::fake(fake),
         depth: ColorDepth::TrueColor,
         field_keys: rail_core::config::FieldKeys::Readline,
+        opener: recording_opener().0,
     }
 }
 

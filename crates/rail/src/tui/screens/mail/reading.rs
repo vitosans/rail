@@ -11,13 +11,10 @@ use crate::tui::data::{FILTER_DEBOUNCE, ReadError, Timer, timer};
 use crate::tui::keys::{Action, View};
 use crate::tui::modals::{
     AttachmentList, AttachmentRow, Command, Confirm, ErrorList, ErrorRow, LinkPrompt, Modal,
-    ModalOutcome, Target,
+    ModalOutcome, Target, link_confirm,
 };
 use crate::tui::screens::reader::{Reader, ReaderAccount, ReaderOutcome, unread_ids};
-use crate::tui::text::{escape, fit, link_lines, safe_link};
-
-/// How much of a refused address the status bar repeats.
-const SHOWN_LINK_CHARS: usize = 120;
+use crate::tui::text::escape;
 
 impl MailScreen {
     pub(super) fn read_thread(&mut self, thread_id: i64) -> Effect {
@@ -480,19 +477,9 @@ impl MailScreen {
 
     /// Show `address` before opening it; refuse one Rail would not open.
     fn confirm_url(&mut self, address: &str) {
-        match safe_link(address) {
-            Some(url) => {
-                self.modal = Some(Modal::Confirm(Confirm::new(
-                    "Open this link?",
-                    link_lines(&url),
-                    Command::OpenLink(url),
-                )));
-            }
-            None => {
-                let text = format!(
-                    "Rail does not open this link: {}",
-                    fit(address, SHOWN_LINK_CHARS)
-                );
+        match link_confirm(address) {
+            Ok(confirm) => self.modal = Some(Modal::Confirm(confirm)),
+            Err(text) => {
                 tracing::warn!("refused to open a link Rail does not accept");
                 self.status.error(text, self.ctx.clock.now(), self.tick);
             }

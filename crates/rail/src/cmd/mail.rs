@@ -56,12 +56,11 @@ pub async fn run(paths: &Paths, text: &str, config: &Config) -> color_eyre::Resu
         return Ok(ExitCode::from(2));
     }
     let accounts = AccountEntry::from_config(config);
-    let mail = MailScreen::new(
-        context(paths, config, keymap.clone(), depth, choice),
-        accounts.clone(),
-    )
-    .with_panic_on_key(test_hooks::mail_panic());
-    let calendar_ctx = calendar_context(paths, config, keymap.clone(), depth);
+    let mail_ctx = context(paths, config, keymap.clone(), depth, choice);
+    let opener = mail_ctx.opener.clone();
+    let mail =
+        MailScreen::new(mail_ctx, accounts.clone()).with_panic_on_key(test_hooks::mail_panic());
+    let calendar_ctx = calendar_context(paths, config, keymap.clone(), depth, opener);
     let calendar = CalendarScreen::new(calendar_ctx, accounts);
     let screen = Session::new(mail, calendar);
     // The screen is dropped (it removes the files `o` wrote) before a signal may kill Rail.
@@ -130,12 +129,14 @@ fn context(
 }
 
 /// The calendar screen's settings (it follows the mail screen's once shown), its own link to
-/// the same daemon as mail's, and the colour depth mail's theme was built for.
+/// the same daemon as mail's, the colour depth mail's theme was built for, and mail's browser
+/// `opener`.
 fn calendar_context(
     paths: &Paths,
     config: &Config,
     keymap: Arc<Keymap>,
     depth: ColorDepth,
+    opener: Opener,
 ) -> CalendarContext {
     CalendarContext {
         keymap,
@@ -147,6 +148,7 @@ fn calendar_context(
         link: CalendarLink::new(daemon_link::connector(paths)),
         depth,
         field_keys: config.general.field_keys,
+        opener,
     }
 }
 

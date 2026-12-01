@@ -70,6 +70,7 @@ impl CalendarScreen {
             },
             CalendarEvent::Listed { id, result } => self.listed(id, result),
             CalendarEvent::Events { id, range, result } => self.events_read(id, range, result),
+            CalendarEvent::Event { id, result } => self.event_read(id, result.map(|got| *got)),
         }
         Vec::new()
     }

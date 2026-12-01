@@ -1,8 +1,8 @@
 //! Drawing the calendar screen through mail's own draw code: the header, one body pane, the
 //! hint bar, the open modal and the sign-in box over it. It boxes from mail's split threshold,
 //! as mail does, so parts drop at the same sizes as mail's. Over the grid the header names the
-//! shown month or week and the hint bar gives the grid's keys; at split widths the grid leaves
-//! 09's inspector its columns on the right.
+//! shown month or week and the hint bar gives the grid's keys; at split widths the inspector
+//! (`inspector.rs`) takes the columns on the grid's right.
 
 use jiff::civil::Date;
 use rail_core::ops::EventSummary;
@@ -15,11 +15,11 @@ use super::CalendarScreen;
 use super::cell::Look;
 use super::dates::{GridView, title};
 use super::glyphs::GridGlyphs;
-use super::layout::{self as grid_layout, Drawn, grid_lines, join_box};
+use super::layout::{self as grid_layout, Drawn, box_style, grid_lines, join_box};
 use super::month::{GridDays, month_grid};
 use super::status::{account_part, calendar_of, summary};
 use super::week::week_grid;
-use crate::tui::keys::Action;
+use crate::tui::keys::{Action, View};
 use crate::tui::screens::mail::header::{Header, Slot, render_header};
 use crate::tui::screens::mail::hints::{Bar, Hint, render_hints};
 use crate::tui::screens::mail::{Glyphs, layout};
@@ -51,6 +51,7 @@ pub(super) enum Body {
 impl CalendarScreen {
     pub(super) fn render(&self, frame: &mut Frame, theme: &Theme) {
         let area = frame.area();
+        self.choice.width.set(area.width);
         let boxed = layout::bordered(area.width, self.ctx.split_threshold);
         let parts = layout::areas(area, false, boxed, self.ctx.hints);
         let body = self.body();
@@ -107,13 +108,20 @@ impl CalendarScreen {
         }
     }
 
-    /// The one pane, boxed and focused where mail boxes its panes and a border fits; its
-    /// inside.
-    fn pane(&self, frame: &mut Frame, area: Rect, theme: &Theme, boxed: bool) -> Rect {
+    /// A pane, boxed where mail boxes its panes and a border fits, in the focus colour when
+    /// `focused`; its inside.
+    pub(super) fn pane(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        theme: &Theme,
+        boxed: bool,
+        focused: bool,
+    ) -> Rect {
         if !boxed || !layout::fits_border(area) {
             return area;
         }
-        let block = layout::pane_block(theme, self.ctx.icons, true);
+        let block = layout::pane_block(theme, self.ctx.icons, focused);
         let inside = block.inner(area);
         frame.render_widget(block, area);
         inside
@@ -165,27 +173,31 @@ impl CalendarScreen {
             ],
             Body::Events => return self.render_grid(frame, area, theme, boxed),
         };
-        let inside = self.pane(frame, area, theme, boxed);
+        let inside = self.pane(frame, area, theme, boxed, true);
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inside);
     }
 
-    /// The grid in its rectangle, boxed and focused where the frame boxes, its rules joined
-    /// to the box. At split widths the columns on its right are 09's inspector's.
+    /// The grid in its rectangle, boxed where the frame boxes, its rules joined to the box, and
+    /// the inspector on its right at split widths; the focused pane's box and joins carry the
+    /// focus colour. Below the split the inspector, while it has focus, takes the whole body.
     fn render_grid(&self, frame: &mut Frame, area: Rect, theme: &Theme, boxed: bool) {
-        let (grid, _inspector) = grid_layout::split(area, self.ctx.split_threshold);
-        let inside = self.pane(frame, grid, theme, boxed);
+        let (grid, inspector) = grid_layout::split(area, self.ctx.split_threshold);
+        let focused = !self.choice.focused;
+        if inspector.is_none() && !focused {
+            self.render_inspector(frame, area, theme, boxed);
+            return;
+        }
+        let inside = self.pane(frame, grid, theme, boxed, focused);
         let drawn = self.grid(inside, theme);
         let filled = drawn.lines.len() == usize::from(inside.height);
         frame.render_widget(Paragraph::new(drawn.lines), inside);
         if inside != grid && filled {
             let rules = grid_lines(self.ctx.icons);
-            join_box(
-                frame.buffer_mut(),
-                grid,
-                &drawn.joins,
-                &rules,
-                theme.border_focus,
-            );
+            let style = box_style(theme, focused);
+            join_box(frame.buffer_mut(), grid, &drawn.joins, &rules, style);
+        }
+        if let Some(inspector) = inspector {
+            self.render_inspector(frame, inspector, theme, boxed);
         }
     }
 
@@ -210,6 +222,7 @@ impl CalendarScreen {
             zone: self.ctx.clock.zone(),
             synced: &synced,
             rules: grid_lines(self.ctx.icons),
+            chosen: self.choice.id,
         };
         match self.nav.view {
             GridView::Month => month_grid(&days, area.width, area.height, &look),
@@ -217,25 +230,10 @@ impl CalendarScreen {
         }
     }
 
-    /// `C mail` first (the way back cannot be guessed); over the grid the other view, today
-    /// and the go-to prompt; then `? help`. On the right each account whose calendar is on, in
-    /// its colour.
+    /// The focused pane's hints, then each account whose calendar is on, in its colour, on the
+    /// right.
     fn bar(&self, theme: &Theme, body: Body) -> Bar<'_> {
         let glyphs = Glyphs::of(self.ctx.icons);
-        let hint = |action: Action, word: &str| Hint {
-            key: self.ctx.keymap.label(action),
-            word: word.to_string(),
-        };
-        let mut hints = vec![hint(Action::CalendarSwitch, "mail")];
-        if body == Body::Events {
-            hints.push(match self.nav.view {
-                GridView::Month => hint(Action::CalendarWeek, "week"),
-                GridView::Week => hint(Action::CalendarMonth, "month"),
-            });
-            hints.push(hint(Action::CalendarToday, "today"));
-            hints.push(hint(Action::CalendarGoTo, "go to"));
-        }
-        hints.push(hint(Action::GlobalHelp, "help"));
         let right = self
             .accounts
             .iter()
@@ -250,7 +248,7 @@ impl CalendarScreen {
             })
             .collect();
         Bar {
-            hints,
+            hints: self.hints(body),
             show_hints: self.ctx.hints,
             notice: self
                 .status
@@ -259,5 +257,43 @@ impl CalendarScreen {
             dot: glyphs.account,
             right,
         }
+    }
+
+    /// `? help` last. While the inspector has focus the Event view's keys; else `C mail` first
+    /// (the way back cannot be guessed), and over the grid `Enter open`, the other view, today
+    /// and the go-to prompt.
+    fn hints(&self, body: Body) -> Vec<Hint> {
+        let keys = &self.ctx.keymap;
+        let word = |key: String, word: &str| Hint {
+            key,
+            word: word.to_string(),
+        };
+        let hint = |action: Action, text: &str| word(keys.label(action), text);
+        let mut hints = if self.views()[0] == View::Event {
+            // `J/K`, as mail's hints pair two keys.
+            let (next, prev) = (Action::CalendarNextEvent, Action::CalendarPrevEvent);
+            let pair = format!("{}/{}", keys.label(next), keys.label(prev));
+            vec![
+                word(pair, "event"),
+                hint(Action::CalendarJoin, "join"),
+                hint(Action::EventBack, "back"),
+            ]
+        } else if body == Body::Events {
+            let other = match self.nav.view {
+                GridView::Month => hint(Action::CalendarWeek, "week"),
+                GridView::Week => hint(Action::CalendarMonth, "month"),
+            };
+            vec![
+                hint(Action::CalendarSwitch, "mail"),
+                hint(Action::CalendarOpen, "open"),
+                other,
+                hint(Action::CalendarToday, "today"),
+                hint(Action::CalendarGoTo, "go to"),
+            ]
+        } else {
+            vec![hint(Action::CalendarSwitch, "mail")]
+        };
+        hints.push(hint(Action::GlobalHelp, "help"));
+        hints
     }
 }

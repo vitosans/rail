@@ -5,9 +5,14 @@
 
 mod access;
 mod cell;
+mod choice;
 mod dates;
+mod day_list;
+mod details;
 mod frame;
 mod glyphs;
+mod inspector;
+mod join;
 mod layout;
 mod month;
 mod nav;
@@ -22,22 +27,21 @@ use std::sync::Arc;
 use crossterm::event::KeyEvent;
 use rail_core::config::{FieldKeys, Icons, TimeFormat};
 
+use self::choice::{Choice, is_choice_key};
 use self::frame::Body;
 use self::nav::{Nav, is_grid_key};
 use self::read::Reads;
 use crate::tui::app::{Effect, Msg, SessionAsk, TaskResult};
 use crate::tui::clock::Clock;
 use crate::tui::data::{CalendarLink, DaemonEvent};
-use crate::tui::keys::{Action, Chord, Keymap, Resolved, View};
+use crate::tui::effects::Opener;
+use crate::tui::keys::{Action, Chord, Keymap, Resolved};
 use crate::tui::modals::{Command, Help, Modal, ModalOutcome, Palette, SignIn};
 use crate::tui::screen::Screen;
 use crate::tui::screens::mail::{AccountEntry, DaemonState, StatusBar};
 use crate::tui::text::escape;
 use crate::tui::theme::Theme;
 use crate::tui::theme::choice::ColorDepth;
-
-/// The keys the calendar reads, its own view's first.
-const VIEWS: [View; 2] = [View::Calendar, View::Global];
 
 /// What `z` says until the calendar has something to undo.
 const NOTHING_TO_UNDO: &str = "Nothing to undo";
@@ -66,6 +70,8 @@ pub struct CalendarContext {
     pub depth: ColorDepth,
     /// `general.field_keys`: how the palette's and the go-to prompt's lines edit.
     pub field_keys: FieldKeys,
+    /// Mail's browser opener: a join link goes to it once `y` answers "Open this link?".
+    pub opener: Opener,
 }
 
 pub struct CalendarScreen {
@@ -81,6 +87,7 @@ pub struct CalendarScreen {
     tick: usize,
     nav: Nav,
     reads: Reads,
+    choice: Choice,
 }
 
 impl CalendarScreen {
@@ -96,6 +103,7 @@ impl CalendarScreen {
             tick: 0,
             nav: Nav::default(),
             reads: Reads::default(),
+            choice: Choice::default(),
         }
     }
 
@@ -143,7 +151,8 @@ impl CalendarScreen {
             let outcome = modal.key(key);
             return self.modal_outcome(outcome);
         }
-        match self.ctx.keymap.resolve(&VIEWS, &mut self.chord, key) {
+        let views = self.views();
+        match self.ctx.keymap.resolve(&views, &mut self.chord, key) {
             Resolved::Action(action) => self.act(action),
             Resolved::Pending | Resolved::Unbound => Vec::new(),
         }
@@ -158,7 +167,7 @@ impl CalendarScreen {
                 Vec::new()
             }
             Action::GlobalHelp => {
-                let help = Help::new(&self.ctx.keymap, &VIEWS, self.ctx.icons);
+                let help = Help::new(&self.ctx.keymap, &self.views(), self.ctx.icons);
                 self.modal = Some(Modal::Help(help));
                 Vec::new()
             }
@@ -171,6 +180,11 @@ impl CalendarScreen {
             // The grid's keys wait for the grid: over 07's states they would move a cursor
             // nobody sees.
             grid if is_grid_key(grid) && self.body() == Body::Events => self.navigate(grid),
+            choice if is_choice_key(choice) && self.body() == Body::Events => self.choose(choice),
+            Action::CalendarJoin if self.body() == Body::Events => {
+                self.join();
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }
@@ -200,6 +214,10 @@ impl CalendarScreen {
                     Command::Palette(target) => self.run_palette(target),
                     Command::CalendarOff { account } => self.turn_off(account),
                     Command::CalendarGoTo { text } => self.go_to_typed(&text),
+                    Command::OpenLink(url) => {
+                        self.open_link(&url);
+                        Vec::new()
+                    }
                     // Mail's questions and pickers: the calendar opens none of them.
                     _ => Vec::new(),
                 }
@@ -232,7 +250,8 @@ impl Screen for CalendarScreen {
                 Vec::new()
             }
             Msg::Task(result) => self.on_task(result),
-            Msg::Paste(_) | Msg::Resize(..) => Vec::new(),
+            Msg::Resize(width, _) => self.resized(width),
+            Msg::Paste(_) => Vec::new(),
         }
     }
 
@@ -250,15 +269,16 @@ impl Screen for CalendarScreen {
         self.modal.as_ref().is_some_and(Modal::captures_text)
     }
 
-    /// The sign-in box, an open modal, a waiting chord and the calendar view's own keys are the
-    /// screen's.
+    /// The sign-in box, an open modal, a waiting chord and the focused view's own keys are the
+    /// screen's: in the inspector that holds `q`, which goes back to the grid.
     fn claims_key(&self, key: KeyEvent) -> bool {
         if self.sign_in.is_some() || self.modal.is_some() || self.chord.is_pending() {
             return true;
         }
         let mut chord = self.chord;
+        let [focused, _] = self.views();
         !matches!(
-            self.ctx.keymap.resolve(&[View::Calendar], &mut chord, key),
+            self.ctx.keymap.resolve(&[focused], &mut chord, key),
             Resolved::Unbound
         )
     }
@@ -269,13 +289,29 @@ mod access_tests;
 #[cfg(test)]
 mod cell_tests;
 #[cfg(test)]
+mod choice_tests;
+#[cfg(test)]
 mod dates_tests;
+#[cfg(test)]
+mod day_list_tests;
+#[cfg(test)]
+mod details_body_tests;
+#[cfg(test)]
+mod details_tests;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
 mod glyphs_tests;
 #[cfg(test)]
 mod grid_tests;
+#[cfg(test)]
+mod inspector_fixtures;
+#[cfg(test)]
+mod inspector_states_tests;
+#[cfg(test)]
+mod inspector_tests;
+#[cfg(test)]
+mod join_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]

@@ -24,7 +24,7 @@ use ratatui::widgets::{Block, Borders, Clear};
 use url::Url;
 
 pub use attachments::{AttachmentList, AttachmentRow, AttachmentTarget};
-pub use confirm::{Confirm, LinkPrompt};
+pub use confirm::{Confirm, LinkPrompt, link_confirm, refused_link};
 pub use errors::{ErrorList, ErrorRow};
 pub use filter::FilterLine;
 pub use help::Help;

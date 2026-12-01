@@ -1,13 +1,15 @@
 //! `C` in the real binary, in a pseudo-terminal like `pty` (Linux, debug): with the work
 //! account's calendar on and the mocked Google Calendar of `calendar_read` beside the mocked
-//! Gmail, `C` shows the calendar screen, whose month grid `w` turns to its week and `m` back,
-//! `C` again the inbox, and Rail quits cleanly.
+//! Gmail, `C` shows the calendar screen, whose month grid `w` turns to its week and `m` back.
+//! `J` chooses the day's event and `Enter` opens it in the inspector with its attendees, `q`
+//! goes back to the grid, `C` again the inbox, and Rail quits cleanly.
 
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
+use serde_json::{Value, json};
 
 use super::bulk::type_keys;
 use super::calendar_read::google;
@@ -19,6 +21,27 @@ const COLS: usize = 100;
 const ROWS: usize = 30;
 /// A thread the mocked Gmail's inbox holds.
 const THREAD: &str = "Budget for Q3";
+/// The event the inspector opens, and the part of it a month cell has room for.
+const EVENT: &str = "Planning day";
+const EVENT_IN_CELL: &str = "Planning";
+
+/// An all-day event with two attendees, from yesterday to tomorrow in UTC, the zone Rail runs
+/// in here: dated from the day the test runs, as the month title is, and still on the cursor's
+/// day if the test crosses midnight.
+fn around_today() -> Value {
+    let today = Timestamp::now().to_zoned_datetime(TimeZone::UTC).date();
+    let first = today.yesterday().unwrap();
+    let after_last = today.checked_add(2.days()).unwrap();
+    json!({
+        "kind": "calendar#event", "id": "planning", "status": "confirmed", "summary": EVENT,
+        "start": {"date": first.to_string()},
+        "end": {"date": after_last.to_string()},
+        "attendees": [
+            {"email": "me@example.com", "self": true, "responseStatus": "accepted"},
+            {"email": "lee@example.com", "displayName": "Lee", "responseStatus": "needsAction"},
+        ],
+    })
+}
 
 /// Wait until the screen, as a `COLS` x `ROWS` terminal shows it, passes `check`.
 fn wait_shown(
@@ -52,7 +75,7 @@ async fn shift_c_shows_the_calendar_and_shift_c_again_the_inbox() {
     let _daemon = StopsDaemon(&dir);
     write_config(&dir, &format!("{WORK_FILE_BACKEND}calendar = true\n"));
     store_tokens(&dir);
-    let server = google(Vec::new()).await;
+    let server = google(vec![around_today()]).await;
     let command = format!(
         "stty cols {COLS} rows {ROWS}; exec '{}'",
         env!("CARGO_BIN_EXE_rail")
@@ -93,6 +116,20 @@ async fn shift_c_shows_the_calendar_and_shift_c_again_the_inbox() {
     type_keys(&mut keys, b"m");
     wait_shown("the month again", &output, move |rows| {
         titled(rows, &month) && !titled(rows, " to ")
+    });
+    // `J` chooses only once the month's read is in, so the event is in its cell first. Its
+    // attendees come from `calendar.event`, under the inspector's rule.
+    wait_shown("the event in its cell", &output, |rows| {
+        shows(rows, EVENT_IN_CELL)
+    });
+    type_keys(&mut keys, b"J");
+    type_keys(&mut keys, b"\r");
+    wait_shown("the event's attendees", &output, |rows| {
+        shows(rows, "Attendees:")
+    });
+    type_keys(&mut keys, b"q");
+    wait_shown("the grid's hints", &output, |rows| {
+        shows(rows, "Enter open") && !shows(rows, "Attendees:")
     });
     type_keys(&mut keys, b"C");
     wait_shown("the inbox again", &output, |rows| {

@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/inspector_tests.rs
+expression: "shot.drawn(width, height).await"
+---
+▍Calendar · October 2025                                      ● Synced 12:39 pm │ 12:40 pm
+WED 8 OCT
+▸?  8:00a-8:45a  Budget sync
+ ●  9:00a-9:15a  Standup
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────
+Budget sync                                                                              ▲
+Wed 8 Oct 2025, 8:00 am to 8:45 am, repeats                                              █
+Calendar: work calendar (work)                                                           █
+Where: Room 4                                                                            █
+Organizer: Dana Lee <dana@example.com>                                                   █
+Your answer: needs reply                                                                 █
+Join: https://meet.example.com/abc-defg                                                  █
+Attendees: 3 (1 accepted, 1 declined, 1 needs reply)                                     ║
+accepted    Ana Diaz                                                                     ║
+needs reply Kim Park                                                                     ║
+declined    Sam Roe (optional)                                                           ║
+                                                                                         ║
+Q4 numbers first, then hiring.                                                           ▼
+J/K event  g j join  q back  ? help                                               ● work ✓

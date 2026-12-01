@@ -446,7 +446,13 @@ fn the_outlook_preset_follows_outlooks_shortcuts() {
 
 #[test]
 fn shift_c_switches_to_the_calendar_in_every_preset_and_every_mail_view() {
-    let views = [View::List, View::Sidebar, View::Reader, View::Calendar];
+    let views = [
+        View::List,
+        View::Sidebar,
+        View::Reader,
+        View::Calendar,
+        View::Event,
+    ];
     for &preset in KeymapPreset::ALL {
         let text = format!("[general]\nkeymap = \"{}\"\n", preset.as_str());
         let map = configured(&text).unwrap();
@@ -480,34 +486,49 @@ fn ctrl_r_refreshes_in_the_calendar_too() {
     );
 }
 
+/// The actions bound in `view`.
+fn in_view(view: View) -> impl Iterator<Item = Action> {
+    Action::ALL
+        .iter()
+        .copied()
+        .filter(move |a| a.views().contains(&view))
+}
+
+/// Each key of `view` that hides a Global key: the view's action, the Global one and the key.
+fn shadowing(map: &Keymap, view: View) -> Vec<(Action, Action, String)> {
+    let mut found = Vec::new();
+    for ours in in_view(view) {
+        for theirs in in_view(View::Global) {
+            let keys = (map.bindings(ours).iter())
+                .filter(|key| map.bindings(theirs).iter().any(|b| key.clashes(b)));
+            found.extend(keys.map(|key| (ours, theirs, key.to_string())));
+        }
+    }
+    found
+}
+
 /// A view key that shares a key with a Global one hides the Global key without a word, which
-/// `Keymap::check` does not catch: no calendar key may take one in any preset.
+/// `Keymap::check` does not catch: no calendar or event key may take one in any preset, but
+/// one. `event.back`'s `q` goes back to the grid instead of quitting, as mail's `reader.back`
+/// does.
 #[test]
 fn no_calendar_key_hides_a_global_key_in_any_preset() {
-    let in_view = |view: View| {
-        Action::ALL
-            .iter()
-            .copied()
-            .filter(move |a| a.views().contains(&view))
-    };
+    let back_on_q = vec![(Action::EventBack, Action::GlobalQuit, "q".to_string())];
     for &preset in KeymapPreset::ALL {
         let text = format!("[general]\nkeymap = \"{}\"\n", preset.as_str());
         let map = configured(&text).unwrap();
-        for calendar in in_view(View::Calendar) {
-            for global in in_view(View::Global) {
-                for ours in map.bindings(calendar) {
-                    for theirs in map.bindings(global) {
-                        assert!(
-                            !ours.clashes(theirs),
-                            "{}: {} and {} share a key",
-                            preset.as_str(),
-                            calendar.id(),
-                            global.id()
-                        );
-                    }
-                }
-            }
-        }
+        assert_eq!(
+            shadowing(&map, View::Calendar),
+            Vec::new(),
+            "{}",
+            preset.as_str()
+        );
+        assert_eq!(
+            shadowing(&map, View::Event),
+            back_on_q,
+            "{}",
+            preset.as_str()
+        );
     }
 }
 
@@ -572,4 +593,160 @@ fn emacs_moves_the_calendar_cursor_as_it_moves_the_list() {
             "{key:?}"
         );
     }
+}
+
+fn named(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn g_then(c: char) -> Vec<KeyEvent> {
+    vec![char_key('g'), char_key(c)]
+}
+
+/// The chosen event's keys in the grid and the inspector, and the Event view's own, which copy
+/// the reader's. `q` in the grid is still the Global quit.
+#[test]
+fn the_event_keys_resolve_in_rails_own_keymap() {
+    let map = configured("").unwrap();
+    let mut cases = Vec::new();
+    for view in [View::Calendar, View::Event] {
+        cases.push((view, vec![char_key('J')], Action::CalendarNextEvent));
+        cases.push((view, vec![char_key('K')], Action::CalendarPrevEvent));
+        cases.push((view, vec![named(KeyCode::Tab)], Action::CalendarFocus));
+        cases.push((view, g_then('j'), Action::CalendarJoin));
+    }
+    cases.extend([
+        (
+            View::Calendar,
+            vec![named(KeyCode::Enter)],
+            Action::CalendarOpen,
+        ),
+        (
+            View::Calendar,
+            vec![named(KeyCode::Esc)],
+            Action::CalendarUnchoose,
+        ),
+        (View::Calendar, vec![char_key('q')], Action::GlobalQuit),
+        (View::Event, vec![char_key('q')], Action::EventBack),
+        (View::Event, vec![named(KeyCode::Esc)], Action::EventBack),
+        (View::Event, vec![char_key('j')], Action::EventDown),
+        (View::Event, vec![named(KeyCode::Down)], Action::EventDown),
+        (View::Event, vec![char_key('k')], Action::EventUp),
+        (View::Event, vec![named(KeyCode::Up)], Action::EventUp),
+        (
+            View::Event,
+            vec![named(KeyCode::PageDown)],
+            Action::EventPageDown,
+        ),
+        (View::Event, vec![char_key(' ')], Action::EventPageDown),
+        (View::Event, vec![ctrl('d')], Action::EventPageDown),
+        (
+            View::Event,
+            vec![named(KeyCode::PageUp)],
+            Action::EventPageUp,
+        ),
+        (View::Event, vec![ctrl('u')], Action::EventPageUp),
+        (View::Event, vec![named(KeyCode::Home)], Action::EventTop),
+        (View::Event, g_then('g'), Action::EventTop),
+        (View::Event, vec![named(KeyCode::End)], Action::EventBottom),
+        (View::Event, vec![char_key('G')], Action::EventBottom),
+    ]);
+    for (view, keys, action) in cases {
+        assert_eq!(
+            resolve(&map, view, &keys),
+            Resolved::Action(action),
+            "{view:?} {keys:?}"
+        );
+    }
+}
+
+/// New, edit, delete, note, open, copy and answer (11 to 13) find their keys free.
+#[test]
+fn the_keys_left_for_later_pieces_stay_free_in_the_grid_and_the_inspector() {
+    let map = configured("").unwrap();
+    let free = [
+        char_key('n'),
+        char_key('e'),
+        char_key('x'),
+        named(KeyCode::Delete),
+        char_key('a'),
+        char_key('o'),
+        char_key('y'),
+        char_key('r'),
+    ];
+    for view in [View::Calendar, View::Event] {
+        for key in free {
+            assert_eq!(
+                resolve(&map, view, &[key]),
+                Resolved::Unbound,
+                "{view:?} {key:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ctrl_r_refreshes_in_the_event_view_too() {
+    let map = configured("").unwrap();
+    assert_eq!(
+        resolve(&map, View::Event, &[ctrl('r')]),
+        Resolved::Action(Action::ListRefresh)
+    );
+}
+
+/// Each preset gives the Event view its reader's habits; emacs also gives `Ctrl-x o` and
+/// `Ctrl-g` their sidebar and list meanings. vim's `l` does not open here: in the grid it is
+/// the next day.
+#[test]
+fn each_preset_gives_the_event_view_its_reader_habits() {
+    let ctrl_x_o = vec![ctrl('x'), char_key('o')];
+    let cases = [
+        ("vim", View::Event, vec![char_key('h')], Action::EventBack),
+        ("vim", View::Event, vec![ctrl('f')], Action::EventPageDown),
+        ("vim", View::Event, vec![ctrl('b')], Action::EventPageUp),
+        ("emacs", View::Event, vec![ctrl('g')], Action::EventBack),
+        ("emacs", View::Event, vec![ctrl('n')], Action::EventDown),
+        ("emacs", View::Event, vec![ctrl('p')], Action::EventUp),
+        ("emacs", View::Event, vec![ctrl('v')], Action::EventPageDown),
+        ("emacs", View::Event, vec![alt('v')], Action::EventPageUp),
+        ("emacs", View::Event, vec![alt('<')], Action::EventTop),
+        ("emacs", View::Event, vec![alt('>')], Action::EventBottom),
+        (
+            "emacs",
+            View::Calendar,
+            ctrl_x_o.clone(),
+            Action::CalendarFocus,
+        ),
+        ("emacs", View::Event, ctrl_x_o, Action::CalendarFocus),
+        (
+            "emacs",
+            View::Calendar,
+            vec![ctrl('g')],
+            Action::CalendarUnchoose,
+        ),
+        ("mutt", View::Event, vec![char_key('i')], Action::EventBack),
+        (
+            "mutt",
+            View::Event,
+            vec![char_key('-')],
+            Action::EventPageUp,
+        ),
+        ("mutt", View::Event, vec![char_key('=')], Action::EventTop),
+        ("mutt", View::Event, g_then('g'), Action::EventTop),
+        ("gmail", View::Event, vec![char_key('u')], Action::EventBack),
+        ("outlook", View::Event, vec![ctrl('u')], Action::EventPageUp),
+    ];
+    for (preset, view, keys, action) in cases {
+        let map = configured(&format!("[general]\nkeymap = \"{preset}\"\n")).unwrap();
+        assert_eq!(
+            resolve(&map, view, &keys),
+            Resolved::Action(action),
+            "{preset} {view:?} {keys:?}"
+        );
+    }
+    let vim = configured("[general]\nkeymap = \"vim\"\n").unwrap();
+    assert_eq!(
+        resolve(&vim, View::Event, &[char_key('l')]),
+        Resolved::Unbound
+    );
 }

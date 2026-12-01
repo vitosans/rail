@@ -1,18 +1,21 @@
 //! The calendar screen's daemon calls: turning an account's calendar on (a sign-in that asks
-//! for the calendar permissions too, waited on and cancellable) and off. Its connector is a
-//! second one to the daemon the mail screen's link reaches; tests use `FakeCalendar`.
+//! for the calendar permissions too, waited on and cancellable) and off, and its reads. Its
+//! connector is a second one to the daemon the mail screen's link reaches; tests use
+//! `FakeCalendar`.
 
 use std::fmt;
 
 use jiff::civil::Date;
 use rail_core::daemon::Connector;
 use rail_core::ops::op::{
-    CalendarDisable, CalendarEnableBegin, CalendarEvents, CalendarList, PendingCancel, PendingWait,
+    CalendarDisable, CalendarEnableBegin, CalendarEvent as EventOp, CalendarEvents, CalendarList,
+    PendingCancel, PendingWait,
 };
 use rail_core::ops::{
     BeginResponse, CalendarDisableRequest, CalendarDisableResponse, CalendarEnableRequest,
-    CalendarEventsRequest, CalendarEventsResponse, CalendarListRequest, CalendarListResponse,
-    CancelRequest, OpError, PendingId, WaitRequest, WaitResponse,
+    CalendarEventRequest, CalendarEventsRequest, CalendarEventsResponse, CalendarListRequest,
+    CalendarListResponse, CancelRequest, EventDetail, OpError, PendingId, WaitRequest,
+    WaitResponse,
 };
 
 use super::job;
@@ -50,6 +53,12 @@ pub enum CalendarEvent {
         range: (Date, Date),
         result: Result<CalendarEventsResponse, OpError>,
     },
+    /// `calendar.event`, request `id`. The detail is boxed: inline it would make every task
+    /// result as large as it.
+    Event {
+        id: u64,
+        result: Result<Box<EventDetail>, OpError>,
+    },
 }
 
 /// Names and outcomes only: the sign-in address and the events stay out of the log.
@@ -62,6 +71,7 @@ impl fmt::Debug for CalendarEvent {
             Self::Disabled { result, .. } => ("Disabled", result.is_ok()),
             Self::Listed { result, .. } => ("Listed", result.is_ok()),
             Self::Events { result, .. } => ("Events", result.is_ok()),
+            Self::Event { result, .. } => ("Event", result.is_ok()),
         };
         f.debug_struct(name).field("ok", &ok).finish()
     }
@@ -198,12 +208,26 @@ impl CalendarLink {
             }
         }
     }
+
+    /// Read the stored event `event` with its description and attendees, as request `id`.
+    pub fn event(&self, id: u64, event: i64) -> Effect {
+        match self.link.clone() {
+            Link::Daemon(connector) => job(move |sink| async move {
+                let request = CalendarEventRequest { id: event };
+                let result = connector.call::<EventOp>(&request).await.map(Box::new);
+                send(&sink, CalendarEvent::Event { id, result });
+            }),
+            #[cfg(test)]
+            Link::Fake(fake) => job(move |sink| async move { fake.event(&sink, id, event) }),
+        }
+    }
 }
 
 /// A scripted daemon for the calendar screen's tests: it records each call and answers with
 /// what a test set, or a sign-in that begins and finishes, and a disable that succeeds. Reads
 /// are recorded apart, in `reads`, and answered with the set events and calendars (none until
-/// set), a set failure, or nothing while held.
+/// set), a set failure, or nothing while held. `calendar.event` answers the set detail, else
+/// the set summary with nothing more, else not found; its own failure overrides both.
 #[cfg(test)]
 #[derive(Default)]
 pub struct FakeCalendar {
@@ -227,6 +251,11 @@ pub enum FakeRead {
         range: (Date, Date),
         time_zone: String,
     },
+    /// `calendar.event` for the event `event`, request `id`.
+    Event {
+        id: u64,
+        event: i64,
+    },
 }
 
 /// What the fake's reads answer.
@@ -238,6 +267,8 @@ struct FakeAnswers {
     calendars: Vec<rail_core::ops::CalendarInfo>,
     failure: Option<String>,
     held: bool,
+    details: Vec<EventDetail>,
+    event_failure: Option<OpError>,
 }
 
 #[cfg(test)]
@@ -377,5 +408,60 @@ impl FakeCalendar {
         if let Some(result) = answer {
             send(sink, CalendarEvent::Events { id, range, result });
         }
+    }
+
+    /// The detail every later `calendar.event` for its event answers.
+    pub fn set_event(&self, detail: EventDetail) {
+        let mut answers = self.answers.lock().unwrap();
+        answers
+            .details
+            .retain(|held| held.event.id != detail.event.id);
+        answers.details.push(detail);
+    }
+
+    /// Every later `calendar.event` fails with `message`.
+    pub fn fail_event(&self, message: &str) {
+        self.answers.lock().unwrap().event_failure = Some(OpError::internal(message));
+    }
+
+    /// Every later `calendar.event` finds no such event, as after a sync removed it.
+    pub fn missing_event(&self) {
+        let error = OpError::not_found("no stored event has that id");
+        self.answers.lock().unwrap().event_failure = Some(error);
+    }
+
+    fn event(&self, sink: &TaskSink, id: u64, event: i64) {
+        self.reads
+            .lock()
+            .unwrap()
+            .push(FakeRead::Event { id, event });
+        if let Some(result) = self.event_answer(event) {
+            let result = result.map(Box::new);
+            send(sink, CalendarEvent::Event { id, result });
+        }
+    }
+
+    /// `None` while reads are held.
+    fn event_answer(&self, event: i64) -> Option<Result<EventDetail, OpError>> {
+        let answers = self.answers.lock().unwrap();
+        if answers.held {
+            return None;
+        }
+        if let Some(error) = &answers.event_failure {
+            return Some(Err(error.clone()));
+        }
+        let set = answers.details.iter().find(|d| d.event.id == event);
+        let bare = || {
+            let summary = answers.events.iter().find(|e| e.id == event)?;
+            Some(EventDetail {
+                event: summary.clone(),
+                body: None,
+                body_cut: false,
+                attendees: Vec::new(),
+                attendees_left_out: 0,
+            })
+        };
+        let found = set.cloned().or_else(bare);
+        Some(found.ok_or_else(|| OpError::not_found("no stored event has that id")))
     }
 }

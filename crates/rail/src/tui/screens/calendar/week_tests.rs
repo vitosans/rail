@@ -39,8 +39,8 @@ fn column_rows(drawn: &[String], day: usize, from: usize, to: usize) -> Vec<Stri
     drawn[from..to].iter().map(|row| column(row, day)).collect()
 }
 
-#[tokio::test]
-async fn the_week_grid_in_each_case_at_90_by_24() {
+/// The Week grid's cases: both glyph sets and 12-hour times.
+fn week_cases() -> [(&'static str, Setup); 3] {
     let ascii = Setup {
         icons: Icons::Ascii,
         ..Setup::october()
@@ -49,16 +49,32 @@ async fn the_week_grid_in_each_case_at_90_by_24() {
         clock: Clock::fixed_with(NOW, TimeZone::UTC, TimeFormat::H12),
         ..Setup::october()
     };
-    let cases = [
+    [
         ("week_unicode", Setup::october()),
         ("week_ascii", ascii),
         ("week_12h", twelve),
-    ];
-    for (name, setup) in cases {
+    ]
+}
+
+#[tokio::test]
+async fn the_week_grid_in_each_case_at_90_by_24() {
+    for (name, setup) in week_cases() {
         let screen = week(setup).await;
         insta::assert_snapshot!(
             format!("calendar_{name}_90x24"),
             snapshot(90, 24, |frame| screen.view(frame, &Theme::default()))
+        );
+    }
+}
+
+/// The same cases boxed, with the inspector beside the grid listing the cursor's day.
+#[tokio::test]
+async fn the_week_grid_in_each_case_at_150_by_40() {
+    for (name, setup) in week_cases() {
+        let screen = week(setup).await;
+        insta::assert_snapshot!(
+            format!("calendar_{name}_150x40"),
+            snapshot(150, 40, |frame| screen.view(frame, &Theme::default()))
         );
     }
 }

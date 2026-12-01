@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/inspector_states_tests.rs
+expression: "shot.drawn(width, height).await"
+---
+▍Calendar · October 2025                                            ● Synced 12:39 │ 12:40
+FRI 10 OCT, TODAY
+▸● 09:00-09:15 Standup
+ ● 12:00-13:00 Lunch
+ ● 14:00-15:00 Retro
+ ● 16:00-17:00 Drinks
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────
+Standup                                                                                  ▲
+Fri 10 Oct 2025, 09:00 to 09:15                                                          █
+Calendar: work calendar (work)                                                           █
+Your answer: accepted                                                                    █
+Reading the attendees and description…                                                   █
+                                                                                         █
+                                                                                         █
+                                                                                         █
+                                                                                         █
+                                                                                         ║
+                                                                                         ║
+                                                                                         ║
+                                                                                         ▼
+J/K event  g j join  q back  ? help                                               ● work ✓

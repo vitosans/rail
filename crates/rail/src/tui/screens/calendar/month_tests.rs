@@ -39,6 +39,7 @@ fn draw(events: &[EventSummary], width: u16, height: u16) -> Vec<String> {
         zone: &TimeZone::UTC,
         synced: &|_| true,
         rules: line::NORMAL,
+        chosen: None,
     };
     let drawn = month_grid(&month, width, height, &look);
     drawn.lines.iter().map(ToString::to_string).collect()

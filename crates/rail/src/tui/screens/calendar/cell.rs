@@ -3,7 +3,8 @@
 //! month's name on each 1st and on the grid's first cell; Week: `MON 6`), and `today` while the
 //! whole line fits. An event line is the slot, the start time where the cell holds it, and the
 //! summary; a Week column too narrow for the time gives a timed event a second line. A day not
-//! synced says so on its second line; on overflow the last line becomes `+N more`.
+//! synced says so on its second line; on overflow the last line becomes `+N more`, and a chosen
+//! event it would hide takes the place of the last events above it.
 
 use jiff::civil::Date;
 use rail_core::calendar::model::{EventStatus, Response};
@@ -41,6 +42,8 @@ pub(super) struct Day {
     /// Its month's name follows the number (Month only: the header names a week's months).
     pub(super) month_name: bool,
     pub(super) synced: bool,
+    /// The chosen event's id, in the cursor's cell only: its line stands out.
+    pub(super) chosen: Option<i64>,
 }
 
 /// How cells are drawn: the theme, the glyphs, the clock for times, each event's slot colour,
@@ -73,30 +76,59 @@ pub(super) fn cell_lines(
         rows -= 1;
     }
     let timed = shows_time(width, look.clock.compact_cols());
+    let is_chosen = |placed: &Placed<'_>| day.chosen == Some(placed.event.id);
     let drawn: Vec<Vec<Line<'static>>> = events
         .iter()
-        .map(|placed| event_lines(placed, cols, timed, look))
+        .map(|placed| event_lines(placed, cols, timed, is_chosen(placed), look))
         .collect();
-    let needed: usize = drawn.iter().map(Vec::len).sum();
-    let room = if needed > rows {
+    let sizes: Vec<usize> = drawn.iter().map(Vec::len).collect();
+    let room = if sizes.iter().sum::<usize>() > rows {
         rows.saturating_sub(1)
     } else {
         rows
     };
-    let (mut used, mut shown) = (0, 0);
-    for event in drawn {
-        if used + event.len() > room {
-            break;
-        }
-        used += event.len();
-        shown += 1;
-        lines.extend(event);
-    }
-    if shown < events.len() && rows > 0 {
-        let more = format!("+{} more", events.len() - shown);
+    let shown = shown_events(&sizes, room, events.iter().position(is_chosen));
+    let left_out = events.len() - shown.len();
+    let kept = drawn.into_iter().enumerate();
+    lines.extend(
+        kept.filter(|(i, _)| shown.contains(i))
+            .flat_map(|(_, event)| event),
+    );
+    if left_out > 0 && rows > 0 {
+        let more = format!("+{left_out} more");
         lines.push(Line::styled(pad(&more, cols), look.theme.muted));
     }
     lines
+}
+
+/// The events whose lines fit in `room` rows, by index: as many as fit from the first. A chosen
+/// event left out takes the place of the last ones shown when its lines then fit; one with more
+/// lines than `room` stays counted in `+N more`.
+fn shown_events(sizes: &[usize], room: usize, chosen: Option<usize>) -> Vec<usize> {
+    let mut shown = Vec::new();
+    let mut used = 0;
+    for (i, &size) in sizes.iter().enumerate() {
+        if used + size > room {
+            break;
+        }
+        used += size;
+        shown.push(i);
+    }
+    let left_out = chosen.filter(|at| !shown.contains(at));
+    let Some((at, size)) = left_out.and_then(|at| Some((at, *sizes.get(at)?))) else {
+        return shown;
+    };
+    if size > room {
+        return shown;
+    }
+    while used + size > room {
+        let Some(last) = shown.pop() else {
+            break;
+        };
+        used -= sizes.get(last).copied().unwrap_or_default();
+    }
+    shown.push(at);
+    shown
 }
 
 fn day_line(day: &Day, cols: usize, look: &Look<'_>) -> Line<'static> {
@@ -133,11 +165,13 @@ fn day_name(day: &Day, view: GridView) -> String {
 }
 
 /// An event's lines: one, or in a Week column too narrow for the time, the slot and the time
-/// over the summary, which lines up with the summaries of one-line events.
+/// over the summary, which lines up with the summaries of one-line events. The `chosen` event's
+/// summary, and in the two-line form its time too, is accent and bold; its slot keeps its colour.
 fn event_lines(
     placed: &Placed<'_>,
     cols: usize,
     timed: bool,
+    chosen: bool,
     look: &Look<'_>,
 ) -> Vec<Line<'static>> {
     let event = placed.event;
@@ -147,8 +181,11 @@ fn event_lines(
         Style::default().fg((look.color_of)(event)),
     )];
     let room = cols.saturating_sub(width(slot));
+    let picked = look.theme.accent.add_modifier(Modifier::BOLD);
     let summary = |room: usize| {
-        let style = if faded(event) {
+        let style = if chosen {
+            picked
+        } else if faded(event) {
             look.theme.muted
         } else {
             look.theme.text
@@ -169,12 +206,13 @@ fn event_lines(
         spans.push(summary(room));
         return vec![Line::from(spans)];
     }
-    spans.push(Span::styled(pad(&start, room), look.theme.muted));
+    let time_style = if chosen { picked } else { look.theme.muted };
+    spans.push(Span::styled(pad(&start, room), time_style));
     let under = vec![Span::raw(" ".repeat(cols - room)), summary(room)];
     vec![Line::from(spans), Line::from(under)]
 }
 
 /// A declined or cancelled event's text is muted.
-fn faded(event: &EventSummary) -> bool {
+pub(super) fn faded(event: &EventSummary) -> bool {
     event.my_response == Response::Declined || event.status == EventStatus::Cancelled
 }

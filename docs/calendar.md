@@ -11,6 +11,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [What Rail cuts](#what-rail-cuts)
 - [The Calendar screen](#the-calendar-screen)
   - [Moving around](#moving-around)
+  - [The inspector](#the-inspector)
 - [Turning it off](#turning-it-off)
 
 ## Turning it on
@@ -182,15 +183,19 @@ What it shows:
 - **The body:** `Loading…` until the daemon answers, then how to turn a calendar on while no
   account has it on, or `Waiting for the first calendar sync…` until a calendar that is on has
   synced once. From then on, a month or a week of the events Rail stored: see
-  [Moving around](#moving-around).
+  [Moving around](#moving-around). On a wide terminal [the inspector](#the-inspector) sits
+  beside it.
 - **The header:** the daemon's state when it is not connected, else the account whose calendar is
   worst off (`work ! needs login`, `work ! sync failed`, `⟳ Syncing work`), else
   `● Synced 12:39`, the time of the oldest last sync.
-- **The key bar:** `C mail`, the grid's keys once a calendar has synced (`w week` or `m month`,
-  `t today`, `g d go to`) and `? help`, then each account with its calendar on and its state:
-  `work ✓`, `work ⟳`, `work ! needs login`, `work ! sync failed` or `work - no sync yet`.
+- **The key bar:** `C mail`, the grid's keys once a calendar has synced (`Enter open`, `w week`
+  or `m month`, `t today`, `g d go to`) and `? help`, then each account with its calendar on and
+  its state: `work ✓`, `work ⟳`, `work ! needs login`, `work ! sync failed` or
+  `work - no sync yet`. While the inspector has focus its keys replace the grid's and `C mail`:
+  `J/K event  g j join  q back  ? help`.
 - **Its keys:** `?` lists them, `:` opens the palette, `Ctrl-r` syncs now (or reconnects to the
-  daemon) and `q` quits Rail. The hints, the clock and the time format follow the mail screen's.
+  daemon) and `q` quits Rail; in the inspector `q` goes back to the grid instead. The hints, the
+  clock and the time format follow the mail screen's.
 
 The palette turns an account's calendar on or off:
 
@@ -250,6 +255,68 @@ bar says `Showing the first N events`.
 
 Days are in the system's time zone, and like `agenda` the grid needs its IANA name: without one,
 the screen says to start Rail with `TZ` set.
+
+### The inspector
+
+The inspector lists the cursor's day and, under a rule, shows the details of one event you
+choose. When the terminal is at least [`split_threshold`](configuration.md#general) columns wide
+(140 unless set) and the grid keeps 64 columns beside it, the inspector sits on the right, 44
+columns wide. On a narrower terminal it stays hidden until `Enter` or `Tab` opens it over the
+whole calendar, and `Tab`, `q` or `Esc` closes it. The list takes about two fifths of the
+inspector's rows and the details the rest; with fewer than six rows inside the inspector, only
+the details show.
+
+| Keys | What they do |
+|---|---|
+| `J` / `K` | Choose the day's next / previous event. With nothing chosen, `J` takes the first and `K` the last. |
+| `Enter` | Choose the day's first event if none is chosen, and put the focus in the inspector. |
+| `Tab` | Move the focus between the grid and the inspector. |
+| `Esc` | Over the grid: clear the choice. In the inspector: back to the grid. |
+| `q` | In the inspector: back to the grid. Over the grid it still quits Rail. |
+| `j` / `k`, `PageDown` / `PageUp`, `Home` / `End` | In the inspector: scroll the details by a line, a page or to either end. |
+| `g j` | Join the chosen event's meeting. |
+
+The focused pane has the focus colour on its border, and the grid's cursor stays drawn while the
+inspector has focus. Moving to another day clears the choice; `m` and `w` keep it. The chosen
+event's summary is bold in the accent colour in the cursor's day. The keys are the
+`calendar.*` and `event.*` actions, and the presets add their own (see
+[Keys](keys.md#every-action)).
+
+What the list shows:
+
+- **The heading:** the day, `WED 8 OCT`, with `, TODAY` on today, then
+  `Rail has not synced this day.` when no calendar's last pass covered it.
+- **A row per event**, all-day ones first: the mark that gives your answer, the time
+  (`09:00-09:30`; `all day`; `from 22:00` on the first day of an event that runs past midnight
+  and `to 01:00` on its last) and the summary with the location in parentheses. `▸` marks the
+  chosen row. When a row is too narrow, the location is cut first, then the time is left out.
+- **No rows:** `No events.`, `Reading…` while Rail reads the days shown, or `Not read.` when the
+  read failed.
+
+What the details show, each line only when the event has it:
+
+- the summary, and `Cancelled.` for a cancelled event;
+- when: `Wed 8 Oct 2025, 08:30 to 09:00`, or `Wed 8 Oct 2025, all day`, with `, repeats` for a
+  repeating event;
+- `Calendar:` with the account, `Where:`, `Organizer:` (`you` for your own event) and
+  `Your answer:`;
+- `Join:` and the link, cut to one line;
+- `Attendees: 3 (1 accepted, 1 declined, 1 needs reply)`, then each attendee with their answer,
+  and `(optional)` or `(resource)` where it applies;
+- a blank line, then the description.
+
+The lines down to `Join:` come from what the grid already holds; the attendees and the
+description follow once Rail has read the event, with `Reading the attendees and description…`
+until then. When that read fails the details say
+`Could not read the attendees and description.` and the key bar says why. Rail cuts the
+attendees and the description as `show` does (see [What Rail cuts](#what-rail-cuts)). With
+nothing chosen the details say how to choose. Text from the provider is shown escaped, as
+`show` prints it.
+
+`g j` asks `Open this link?` with the whole link, as a link in mail does, and `y` opens it in
+the browser. Rail opens only `https://` join links: any other is refused with
+`Rail does not open this link: …`. With nothing chosen the key bar says
+`Choose an event first: J or K`, and for an event without a link `This event has no join link.`
 
 ## Turning it off
 

@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/inspector_states_tests.rs
+expression: "shot.drawn(width, height).await"
+---
+▍Calendar · October 2025 · not read                                 ● Synced 12:39 │ 12:40
+FRI 10 OCT, TODAY
+Not read.
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+Could not read the calendar: the store is busy                                    ● work ✓

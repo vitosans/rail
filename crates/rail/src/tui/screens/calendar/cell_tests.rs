@@ -6,7 +6,7 @@ use jiff::tz::TimeZone;
 use rail_core::calendar::model::Response;
 use rail_core::config::{Icons, TimeFormat};
 use rail_core::ops::EventSummary;
-use ratatui::style::{Color, Modifier};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 
 use super::cell::{Day, Look, Tone, cell_lines};
@@ -27,6 +27,7 @@ fn day(date: Date) -> Day {
         cursor: false,
         month_name: false,
         synced: true,
+        chosen: None,
     }
 }
 
@@ -41,6 +42,16 @@ fn lines_with(
     height: u16,
     time: TimeFormat,
 ) -> Vec<Line<'static>> {
+    lines_in(day, events, (width, height), time, GridView::Month)
+}
+
+fn lines_in(
+    day: &Day,
+    events: &[EventSummary],
+    (width, height): (u16, u16),
+    time: TimeFormat,
+    view: GridView,
+) -> Vec<Line<'static>> {
     let theme = Theme::default();
     let clock = Clock::fixed_with(NOW, TimeZone::UTC, time);
     let color_of = |_: &EventSummary| SLOT;
@@ -49,7 +60,7 @@ fn lines_with(
         glyphs: GridGlyphs::of(Icons::Unicode),
         clock: &clock,
         color_of: &color_of,
-        view: GridView::Month,
+        view,
     };
     let placed = by_day(events, &TimeZone::UTC, day.date, 1);
     cell_lines(day, &placed[0], width, height, &look)
@@ -167,4 +178,102 @@ fn summaries_are_escaped_and_declined_ones_muted() {
         ..day(date(2025, 11, 1))
     };
     assert_eq!(lines(&other, &[], 12, 1)[0].spans[0].style, theme.muted);
+}
+
+/// The style of span `span` of line `line`.
+fn style_at(drawn: &[Line<'_>], line: usize, span: usize) -> Option<Style> {
+    let line = drawn.get(line)?;
+    line.spans.get(span).map(|span| span.style)
+}
+
+/// Today's cell with the cursor on it and event `id` chosen.
+fn chosen(id: i64) -> Day {
+    Day {
+        cursor: true,
+        chosen: Some(id),
+        ..day(date(2025, 10, 10))
+    }
+}
+
+#[test]
+fn the_chosen_events_summary_is_accent_and_bold_and_its_slot_keeps_its_colour() {
+    let events = [
+        all_day(1, "2025-10-10", "2025-10-11", "Offsite"),
+        all_day(2, "2025-10-10", "2025-10-11", "Lunch"),
+    ];
+    let theme = Theme::default();
+
+    let drawn = lines(&chosen(2), &events, 12, 3);
+
+    let bold = theme.accent.add_modifier(Modifier::BOLD);
+    assert_eq!(style_at(&drawn, 2, 1), Some(bold));
+    assert_eq!(
+        style_at(&drawn, 2, 0).and_then(|style| style.fg),
+        Some(SLOT)
+    );
+    assert_eq!(
+        style_at(&drawn, 1, 1),
+        Some(theme.text),
+        "Offsite is not chosen"
+    );
+}
+
+#[test]
+fn a_chosen_event_that_more_would_hide_takes_the_last_line_above_it() {
+    let events: Vec<EventSummary> = (1..=4)
+        .map(|id| all_day(id, "2025-10-10", "2025-10-11", &format!("Event {id}")))
+        .collect();
+
+    let last = texts(&lines(&chosen(4), &events, 12, 4));
+    let second = texts(&lines(&chosen(2), &events, 12, 4));
+
+    assert_eq!(last[1..], ["●Event 1    ", "●Event 4    ", "+2 more     "]);
+    assert_eq!(
+        second[1..],
+        ["●Event 1    ", "●Event 2    ", "+2 more     "]
+    );
+}
+
+#[test]
+fn in_weeks_two_line_form_both_lines_of_the_chosen_event_are_styled() {
+    let standup = [timed(
+        1,
+        "UTC",
+        "2025-10-10T09:00",
+        "2025-10-10T09:15",
+        "Standup",
+    )];
+    let bold = Theme::default().accent.add_modifier(Modifier::BOLD);
+
+    let drawn = lines_in(
+        &chosen(1),
+        &standup,
+        (12, 3),
+        TimeFormat::H24,
+        GridView::Week,
+    );
+
+    assert_eq!(texts(&drawn)[1..], ["●09:00      ", " Standup    "]);
+    assert_eq!(style_at(&drawn, 1, 1), Some(bold), "the time line");
+    assert_eq!(style_at(&drawn, 2, 1), Some(bold), "the summary line");
+}
+
+/// An event's lines stay together: a chosen two-line event with one row free above `+N more`
+/// stays counted in it.
+#[test]
+fn a_chosen_two_line_event_with_one_row_free_stays_under_more() {
+    let events = [
+        all_day(1, "2025-10-10", "2025-10-11", "Offsite"),
+        timed(2, "UTC", "2025-10-10T09:00", "2025-10-10T09:15", "Standup"),
+    ];
+
+    let drawn = lines_in(
+        &chosen(2),
+        &events,
+        (12, 3),
+        TimeFormat::H24,
+        GridView::Week,
+    );
+
+    assert_eq!(texts(&drawn)[1..], ["●Offsite    ", "+1 more     "]);
 }

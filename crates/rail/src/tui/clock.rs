@@ -71,7 +71,7 @@ impl Clock {
     }
 
     /// The time of day: `14:05` in 24h, `2:05 pm` in 12h.
-    fn hhmm(&self, when: &ZonedDateTime) -> String {
+    pub fn hhmm(&self, when: &ZonedDateTime) -> String {
         match self.format {
             TimeFormat::H24 => when.strftime("%H:%M").to_string(),
             TimeFormat::H12 => when.strftime("%-I:%M %P").to_string(),

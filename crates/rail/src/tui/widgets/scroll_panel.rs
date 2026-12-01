@@ -1,13 +1,23 @@
 //! A scrollable, wrapped text panel with a scrollbar.
 
+use rail_core::config::Icons;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::symbols::scrollbar;
 use ratatui::text::Line;
 use ratatui::widgets::{
     Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, StatefulWidget, Widget,
 };
 
 use crate::tui::theme::Theme;
+
+/// The scrollbar `icons = "ascii"` draws: none of the `| - +` its boxes and rules use.
+const ASCII_BAR: scrollbar::Set<'static> = scrollbar::Set {
+    track: ":",
+    thumb: "#",
+    begin: "^",
+    end: "v",
+};
 
 /// The scroll position of a text panel, in wrapped rows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -51,7 +61,14 @@ impl ScrollPanel {
             text,
             offset: self.offset,
             theme,
+            bar: None,
         }
+    }
+
+    /// The first wrapped row shown.
+    #[must_use]
+    pub fn offset(self) -> u16 {
+        self.offset
     }
 }
 
@@ -104,6 +121,20 @@ pub struct ScrollView<'a> {
     text: &'a str,
     offset: u16,
     theme: &'a Theme,
+    /// The scrollbar's symbols; ratatui's own when unset.
+    bar: Option<scrollbar::Set<'static>>,
+}
+
+impl ScrollView<'_> {
+    /// Draw the scrollbar in `icons`' symbols: `: # ^ v` in ASCII, ratatui's own in Unicode.
+    #[must_use]
+    pub fn icons(self, icons: Icons) -> Self {
+        let bar = match icons {
+            Icons::Unicode => None,
+            Icons::Ascii => Some(ASCII_BAR),
+        };
+        Self { bar, ..self }
+    }
 }
 
 impl Widget for ScrollView<'_> {
@@ -117,12 +148,11 @@ impl Widget for ScrollView<'_> {
             .style(self.theme.text)
             .scroll((self.offset, 0))
             .render(text_area, buf);
-        StatefulWidget::render(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight),
-            bar_area,
-            buf,
-            &mut state,
-        );
+        let mut bar = Scrollbar::new(ScrollbarOrientation::VerticalRight);
+        if let Some(symbols) = self.bar {
+            bar = bar.symbols(symbols);
+        }
+        StatefulWidget::render(bar, bar_area, buf, &mut state);
     }
 }
 

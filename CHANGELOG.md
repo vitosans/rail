@@ -36,6 +36,11 @@ All notable changes to Rail are recorded here. The format follows
   cursor moves by day and week (`h` `j` `k` `l`) and by month or week (`PageUp`, `PageDown`);
   `t` goes to today and `g d` to a day you type, such as `mar 8` or `next fri`. See
   [Calendar](docs/calendar.md#moving-around).
+- **The calendar's inspector.** Beside the grid on a wide terminal, or opened over it with
+  `Enter`, the inspector lists the cursor's day and shows the event `J` and `K` choose: when,
+  where, the organizer, your answer, the join link, the attendees with their answers, and the
+  description. `g j` joins the meeting after asking, as a link in mail does, and opens only
+  `https://` links. See [Calendar](docs/calendar.md#the-inspector).
 
 ### Changed
 

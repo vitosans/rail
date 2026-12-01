@@ -4,8 +4,10 @@
 //! daemon read nothing, and the grid's coming (or return) reads. A read is also sent when the
 //! shown range changes, when an account's calendar pass completes while the grid is shown (a
 //! pass while hidden marks the reads stale, and the next showing reads), and on the first
-//! showing. One counter numbers the requests, and an answer to any but the newest request of
-//! its kind is dropped. The range never depends on the terminal size, so a resize reads nothing.
+//! showing. One counter numbers these requests, and an answer to any but the newest request of
+//! its kind is dropped. The range never depends on the terminal size, so a resize reads no
+//! range. Each range read also reads the chosen event again (`choice.rs`, which numbers its
+//! own requests).
 
 use std::collections::BTreeMap;
 
@@ -32,6 +34,17 @@ const READING: &str = "reading…";
 const NO_EVENTS: &str = "no events";
 /// What the title adds when the shown range's last read failed.
 const NOT_READ: &str = "not read";
+
+/// Where the shown range's `calendar.events` read stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RangeRead {
+    /// Nothing is held for it, and its read is out.
+    Reading,
+    /// Its last read failed, or nothing is held for it and no read is out.
+    NotRead,
+    /// Its events are held.
+    Read,
+}
 
 /// The events of one range, as last read.
 pub(super) struct Held {
@@ -86,7 +99,9 @@ impl CalendarScreen {
     /// while it was hidden, it reads.
     pub fn showing(&mut self) -> Vec<Effect> {
         self.reads.shown = true;
-        self.read_if_due()
+        let mut effects = self.read_if_due();
+        effects.extend(self.read_event_if_due());
+        effects
     }
 
     /// Mail is shown instead.
@@ -125,6 +140,11 @@ impl CalendarScreen {
         self.status.daemon == DaemonState::Connected && self.body() == Body::Events
     }
 
+    /// The grid is up and the calendar is the screen shown.
+    pub(super) fn grid_shown(&self) -> bool {
+        self.reads.shown && self.grid_up()
+    }
+
     /// A read when the grid is up and shown and its reads are not current. Without a grid
     /// nothing is read, and the reads go stale so that the grid's return reads.
     fn read_if_due(&mut self) -> Vec<Effect> {
@@ -142,6 +162,7 @@ impl CalendarScreen {
     fn read_all(&mut self) -> Vec<Effect> {
         let mut effects = self.read_list();
         effects.extend(self.read_range());
+        effects.extend(self.reread_event());
         effects
     }
 
@@ -209,6 +230,7 @@ impl CalendarScreen {
             events,
             failed: false,
         });
+        self.keep_choice();
     }
 
     fn read_failed(&mut self, error: &OpError) {
@@ -219,17 +241,35 @@ impl CalendarScreen {
 
     /// What the title adds after the shown month or week, if anything.
     pub(super) fn read_note(&self) -> Option<&'static str> {
-        let range = self.shown_range()?;
-        match &self.reads.held {
-            Some(held) if held.range == range => {
-                if held.failed {
-                    Some(NOT_READ)
-                } else {
-                    held.events.is_empty().then_some(NO_EVENTS)
-                }
-            }
-            _ => self.reads.events_id.is_some().then_some(READING),
+        self.shown_range()?;
+        match self.range_read() {
+            RangeRead::Read => self.drawn_events().is_empty().then_some(NO_EVENTS),
+            RangeRead::NotRead if self.held_shown() => Some(NOT_READ),
+            RangeRead::NotRead => None,
+            RangeRead::Reading => Some(READING),
         }
+    }
+
+    /// Where the shown range's read stands: as held, else reading while its read is out.
+    pub(super) fn range_read(&self) -> RangeRead {
+        match (&self.reads.held, self.shown_range()) {
+            (Some(held), Some(range)) if held.range == range && held.failed => RangeRead::NotRead,
+            (Some(held), Some(range)) if held.range == range => RangeRead::Read,
+            _ if self.reads.events_id.is_some() => RangeRead::Reading,
+            _ => RangeRead::NotRead,
+        }
+    }
+
+    /// Something is held for the shown range.
+    fn held_shown(&self) -> bool {
+        let held = self.reads.held.as_ref().map(|held| held.range);
+        held.is_some() && held == self.shown_range()
+    }
+
+    /// `calendar.list`'s calendar `id`, if it gave one.
+    pub(super) fn calendar_info(&self, id: i64) -> Option<&CalendarInfo> {
+        let calendars = self.reads.calendars.as_deref().unwrap_or_default();
+        calendars.iter().find(|calendar| calendar.id == id)
     }
 
     /// The events the grid draws: the last read's, when they are the shown range's.

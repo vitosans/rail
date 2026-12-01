@@ -53,6 +53,12 @@ pub(super) fn by_day<'a>(
     grid
 }
 
+/// The first and last local days `event` covers in `zone`, both included, by the rules above;
+/// `None` for dates or instants jiff cannot read.
+pub(super) fn days_of(event: &EventSummary, zone: &TimeZone) -> Option<(Date, Date)> {
+    local_days(event, zone).map(|span| (span.first, span.last))
+}
+
 /// The local days an event covers, both included, and what it sorts on.
 struct Span {
     first: Date,

@@ -2,7 +2,6 @@
 //! daemon has said which calendars are on, "Turn the calendar on" or "off" for it.
 
 use super::CalendarScreen;
-use super::VIEWS;
 use super::status::calendar_of;
 use crate::tui::app::Effect;
 use crate::tui::keys::Action;
@@ -10,9 +9,10 @@ use crate::tui::modals::{PaletteEntry, Target};
 
 impl CalendarScreen {
     pub(super) fn palette_entries(&self) -> Vec<PaletteEntry> {
+        let views = self.views();
         let mut entries: Vec<PaletteEntry> = Action::ALL
             .iter()
-            .filter(|a| a.views().iter().any(|v| VIEWS.contains(v)))
+            .filter(|a| a.views().iter().any(|v| views.contains(v)))
             .map(|&a| PaletteEntry {
                 text: a.description().to_string(),
                 search: format!("{} {}", a.description(), a.id()),

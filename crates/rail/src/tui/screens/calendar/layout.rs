@@ -12,12 +12,19 @@ use ratatui::symbols::line;
 use ratatui::text::Line;
 
 use super::dates::WEEK_DAYS;
+use crate::tui::theme::Theme;
 
 /// The inspector's width beside the grid. A fixed width rather than mail's `LIST_SHARE`
 /// percentage: a wider terminal widens the days, and the inspector's lines keep one width.
 pub(super) const INSPECTOR_COLS: u16 = 44;
 /// The inspector goes beside the grid only while the grid keeps this many columns.
 pub(super) const MIN_GRID_COLS: u16 = 64;
+/// The inspector's day list takes this share of its rows, in percent, near clin's 42%: the
+/// heading and 7 rows at 90×24, 11 at 150×40.
+pub(super) const INSPECTOR_LIST_PERCENT: u32 = 40;
+/// Under this many inspector rows a list would show its heading and at most one event, so the
+/// list and the rule drop and the chosen event's details take the rows.
+pub(super) const MIN_LIST_ROWS: u16 = 6;
 /// Week rules draw only while every week keeps this many rows: a day line and two event lines.
 pub(super) const MIN_ROWS_WITH_RULES: u16 = 3;
 /// A cell shows times only with room for this much summary after the slot and the time.
@@ -85,13 +92,19 @@ pub(super) struct Rows {
     pub(super) rules: bool,
 }
 
-/// The grid's rectangle and the inspector's: at or above `split_threshold` the inspector takes
-/// `INSPECTOR_COLS` on the right, while the grid keeps `MIN_GRID_COLS`.
+/// Whether the inspector sits beside the grid in a body `width` columns wide: at or above
+/// `split_threshold`, while the grid keeps `MIN_GRID_COLS`.
+pub(super) fn beside(width: u16, split_threshold: u16) -> bool {
+    width >= split_threshold && width.saturating_sub(INSPECTOR_COLS) >= MIN_GRID_COLS
+}
+
+/// The grid's rectangle and the inspector's: when `beside`, the inspector takes
+/// `INSPECTOR_COLS` on the right.
 pub(super) fn split(body: Rect, split_threshold: u16) -> (Rect, Option<Rect>) {
-    let grid_cols = body.width.saturating_sub(INSPECTOR_COLS);
-    if body.width < split_threshold || grid_cols < MIN_GRID_COLS {
+    if !beside(body.width, split_threshold) {
         return (body, None);
     }
+    let grid_cols = body.width - INSPECTOR_COLS;
     let grid = Rect {
         width: grid_cols,
         ..body
@@ -199,6 +212,16 @@ pub(super) fn join_box(
         let y = pane.y.saturating_add(1).saturating_add(row);
         put(pane.x, y, rules.vertical_right);
         put(right, y, rules.vertical_left);
+    }
+}
+
+/// The style of a pane's box and of the joins on it, as mail's `pane_block` draws it: the focus
+/// colour on the focused pane.
+pub(super) fn box_style(theme: &Theme, focused: bool) -> Style {
+    if focused {
+        theme.border_focus
+    } else {
+        theme.border
     }
 }
 

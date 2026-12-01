@@ -3,7 +3,8 @@
 //! calendar, the calendar's `Ctrl-r` reaches the daemon through mail, a calendar pass while
 //! mail is shown is read on the calendar's next showing, the calendar keeps its view and cursor
 //! while mail is shown, mail's `:field-keys` reaches the calendar's fields at its next showing,
-//! and the calendar's go-to prompt takes the view, switch and quit keys as text.
+//! the calendar's go-to prompt takes the view, switch and quit keys as text, and `q` in the
+//! calendar's inspector goes back to the grid while `q` in the grid quits.
 
 use std::sync::Arc;
 
@@ -269,6 +270,28 @@ async fn mails_field_keys_reach_the_calendars_palette_at_its_next_showing() {
     );
     press(&mut f, KeyCode::Esc).await;
     assert!(!f.session.captures_text(), "the second closes the palette");
+}
+
+/// In the calendar's inspector `q` goes back to the grid: the screen claims it, so the shell
+/// does not quit. In the grid `q` quits, as it does in mail's list.
+#[tokio::test]
+async fn q_in_the_calendars_inspector_goes_back_and_q_in_the_grid_quits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut session, fake, _) = session(&Paths::all_in(tmp.path()));
+    *fake.statuses.lock().unwrap() = vec![synced(1)];
+    let effects = session.start();
+    settle(&mut session, effects).await;
+    let mut shell = App::new(session, Box::new(RecordingClipboard(Arc::default())));
+    shell_text(&mut shell, "C").await;
+    shell_key(&mut shell, KeyCode::Enter).await;
+    let q = key(KeyCode::Char('q'));
+    assert!(shell.screen.claims_key(q), "the inspector has focus");
+    let seen = shell_key(&mut shell, KeyCode::Char('q')).await;
+    assert!(!shell.quit, "q goes back to the grid: {seen:?}");
+    assert_eq!(shell.screen.shown(), Shown::Calendar);
+    assert!(!shell.screen.claims_key(q), "the grid has focus");
+    let seen = shell_key(&mut shell, KeyCode::Char('q')).await;
+    assert!(shell.quit, "q in the grid quits: {seen:?}");
 }
 
 /// One key through the shell, as the terminal sends it, so its quit check runs: every effect,

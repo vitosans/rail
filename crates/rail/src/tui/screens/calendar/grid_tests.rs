@@ -20,8 +20,9 @@ use crate::tui::test_util::{NOW, calendar_ctx, settle, snapshot, work_and_home};
 use crate::tui::theme::Theme;
 use crate::tui::theme::choice::ColorDepth;
 
-#[tokio::test]
-async fn the_month_grid_in_each_case_at_90_by_24() {
+/// The Month grid's cases: both glyph sets, a month of six weeks and one of four, 12-hour
+/// times, and days not synced.
+fn month_cases() -> [(&'static str, Setup); 6] {
     let ascii = Setup {
         icons: Icons::Ascii,
         ..Setup::october()
@@ -50,19 +51,35 @@ async fn the_month_grid_in_each_case_at_90_by_24() {
         )],
         ..Setup::october()
     };
-    let cases = [
+    [
         ("month_unicode", Setup::october()),
         ("month_ascii", ascii),
         ("month_six_weeks", Setup::on("2026-03-10", march)),
         ("month_four_weeks", Setup::on("2027-02-10", february)),
         ("month_12h", twelve),
         ("month_not_synced", not_synced),
-    ];
-    for (name, setup) in cases {
+    ]
+}
+
+#[tokio::test]
+async fn the_month_grid_in_each_case_at_90_by_24() {
+    for (name, setup) in month_cases() {
         let screen = setup.shown().await;
         insta::assert_snapshot!(
             format!("calendar_{name}_90x24"),
             snapshot(90, 24, |frame| screen.view(frame, &Theme::default()))
+        );
+    }
+}
+
+/// The same cases boxed, with the inspector beside the grid listing the cursor's day.
+#[tokio::test]
+async fn the_month_grid_in_each_case_at_150_by_40() {
+    for (name, setup) in month_cases() {
+        let screen = setup.shown().await;
+        insta::assert_snapshot!(
+            format!("calendar_{name}_150x40"),
+            snapshot(150, 40, |frame| screen.view(frame, &Theme::default()))
         );
     }
 }
@@ -76,7 +93,7 @@ async fn the_header_names_the_month_or_week_and_the_bar_gives_the_grid_keys() {
         Some("▍Calendar · October 2025")
     );
     assert!(
-        month[23].starts_with("C mail  w week  t today  g d go to  ? help"),
+        month[23].starts_with("C mail  Enter open  w week  t today  g d go to  ? help"),
         "{}",
         month[23]
     );
@@ -88,7 +105,7 @@ async fn the_header_names_the_month_or_week_and_the_bar_gives_the_grid_keys() {
         week[0]
     );
     assert!(
-        week[23].starts_with("C mail  m month  t today  g d go to  ? help"),
+        week[23].starts_with("C mail  Enter open  m month  t today  g d go to  ? help"),
         "{}",
         week[23]
     );
@@ -113,10 +130,11 @@ async fn a_read_still_out_says_reading_and_no_day_says_not_synced() {
     );
 }
 
-/// At 150×40 the grid is boxed beside the inspector's 44 columns, which 09 fills: its vertical
-/// rules meet the box's top and bottom lines, and its week rules the sides.
+/// At 150×40 the grid is boxed beside the inspector's 44 columns: its vertical rules meet the
+/// box's top and bottom lines, and its week rules the sides; the inspector lists the cursor's
+/// day in its own box.
 #[tokio::test]
-async fn the_rules_join_the_box_and_the_inspector_columns_stay_empty() {
+async fn the_rules_join_the_box_and_the_inspector_fills_its_columns() {
     let screen = Setup::october().shown().await;
     let rows = rows(&screen, 150, 40);
     let cell = |row: usize, col: usize| rows[row].chars().nth(col).expect("on screen");
@@ -129,10 +147,16 @@ async fn the_rules_join_the_box_and_the_inspector_columns_stay_empty() {
     for row in joined {
         assert_eq!(cell(row, 105), '┤', "row {row}");
     }
-    for row in &rows[3..37] {
-        let inspector: String = row.chars().skip(106).collect();
-        assert_eq!(inspector.trim(), "", "{row}");
-    }
+    let inspector = |row: usize| {
+        let text: String = rows[row].chars().skip(106).collect();
+        text.trim_end().to_string()
+    };
+    assert_eq!(inspector(3), format!("┌{}┐", "─".repeat(42)));
+    assert_eq!(
+        inspector(4),
+        format!("│FRI 10 OCT, TODAY{}│", " ".repeat(25))
+    );
+    assert_eq!(inspector(36), format!("└{}┘", "─".repeat(42)));
 }
 
 #[tokio::test]
@@ -196,13 +220,12 @@ fn nameless_zone() -> Clock {
 
 /// The grid's read states, none alike: a read still out, a month with no events, a failed
 /// read, an answer cut short, and a zone with no IANA name, which reads nothing.
-#[tokio::test]
-async fn the_month_in_each_read_state_at_90_by_24() {
+fn read_states() -> [(&'static str, Setup); 5] {
     let with = |answers| Setup {
         answers,
         ..Setup::october()
     };
-    let cases = [
+    [
         ("reading", with(Answers::Held)),
         (
             "empty",
@@ -220,12 +243,28 @@ async fn the_month_in_each_read_state_at_90_by_24() {
                 ..Setup::october()
             },
         ),
-    ];
-    for (name, setup) in cases {
+    ]
+}
+
+#[tokio::test]
+async fn the_month_in_each_read_state_at_90_by_24() {
+    for (name, setup) in read_states() {
         let screen = setup.shown().await;
         insta::assert_snapshot!(
             format!("calendar_month_{name}_90x24"),
             snapshot(90, 24, |frame| screen.view(frame, &Theme::default()))
+        );
+    }
+}
+
+/// The same states boxed, with the inspector beside the grid where the grid is drawn.
+#[tokio::test]
+async fn the_month_in_each_read_state_at_150_by_40() {
+    for (name, setup) in read_states() {
+        let screen = setup.shown().await;
+        insta::assert_snapshot!(
+            format!("calendar_month_{name}_150x40"),
+            snapshot(150, 40, |frame| screen.view(frame, &Theme::default()))
         );
     }
 }

@@ -29,6 +29,8 @@ pub(super) struct GridDays<'a> {
     /// Whether a day lies inside a synced window.
     pub(super) synced: &'a dyn Fn(Date) -> bool,
     pub(super) rules: line::Set<'static>,
+    /// The chosen event, drawn out in the cursor's cell.
+    pub(super) chosen: Option<i64>,
 }
 
 /// One drawn week: its first day's place in the grid, its rows, and each grid day's events.
@@ -161,5 +163,6 @@ fn day_of(days: &GridDays<'_>, first: Date, offset: usize) -> Option<Day> {
         cursor: date == days.cursor,
         month_name: date.day() == 1 || offset == 0,
         synced: (days.synced)(date),
+        chosen: (date == days.cursor).then_some(days.chosen).flatten(),
     })
 }

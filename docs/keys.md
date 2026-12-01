@@ -178,13 +178,13 @@ back (`keys: vim · F2 opens the palette`). `[keys]` cannot bind `F2` to another
 
 | Keys | vim preset |
 |---|---|
-| `h` / `l` | Go out / in: `l` opens a thread (list) or a mailbox (sidebar) and unfolds quoted text (reader); `h` goes to the sidebar (list), back to the list (sidebar) or closes the thread (reader). `Tab`, `Enter`, `q` and `Esc` work as before. |
+| `h` / `l` | Go out / in: `l` opens a thread (list) or a mailbox (sidebar) and unfolds quoted text (reader); `h` goes to the sidebar (list), back to the list (sidebar), closes the thread (reader) or goes back to the grid (the calendar's inspector). `Tab`, `Enter`, `q` and `Esc` work as before. |
 | `u` | Undo (`z` is unbound). |
 | `U` | Mark read or unread (`u` in `rail`). |
 | `Z` | Snooze (`h` in `rail`). |
 | `L` | Labels (`l` in `rail`). |
 | `D` | Move to the trash without asking (`list.trash_now`); `d` still asks, and undo still works. In Drafts it asks too, since a discarded draft cannot be undone. |
-| `Ctrl-f` / `Ctrl-b` | One page down / up, beside `PageDown`/`PageUp` and `Ctrl-d`/`Ctrl-u` (also in the reader and the composer). In the calendar, the next / previous month or week. |
+| `Ctrl-f` / `Ctrl-b` | One page down / up, beside `PageDown`/`PageUp` and `Ctrl-d`/`Ctrl-u` (also in the reader, the composer and the calendar's inspector). In the calendar grid, the next / previous month or week. |
 | `N` | Previous message in the reader, beside `p`. |
 
 ### The mutt preset
@@ -204,20 +204,21 @@ Keys follow mutt's index and pager. `d` still asks before trashing, as in `rail`
 | `g` | Reply to everyone (mutt's group reply), beside `R`. |
 | `m` | Write a new message (mutt's mail), beside `c`. |
 | `$` | Sync now, beside `Ctrl-r`. |
-| `=` / `*` | Newest / oldest thread, beside `Home` / `End` (`g g` / `G` in `rail`). In the reader `=` goes to the first line. |
+| `=` / `*` | Newest / oldest thread, beside `Home` / `End` (`g g` / `G` in `rail`). In the reader and the calendar's inspector `=` goes to the first line. |
 | `Ctrl-o` | Open the link the subject names (`g t` in `rail`). |
 | `Z` | Snooze (`h` in `rail`). |
 | `Y` | Labels (neomutt's edit-label; `l` in `rail`). |
 | `h` | Show or hide the headers in the reader (mutt's toggle-weed; `H` in `rail`). |
-| `i` | Close the thread in the reader (mutt's exit from the pager), beside `q` and `Esc`. |
+| `i` | Close the thread in the reader (mutt's exit from the pager), beside `q` and `Esc`. In the calendar's inspector, back to the grid. |
 | `v` | List the attachments in the reader (mutt's view-attachments; `a` in `rail`). |
 | `P` | Load the thread's remote pictures in the reader (`i` in `rail`). |
 | `Ctrl-b` | Open a link in the reader (`g x` in `rail`). |
-| `-` | One page up in the reader, beside `PageUp` and `Ctrl-u`. |
+| `-` | One page up in the reader and the calendar's inspector, beside `PageUp` and `Ctrl-u`. |
 | `D` (composer) | Remove the highlighted attachment (mutt's detach), beside `x`. |
 
 `g` and `*` are single keys here, so no other key starts with them: that is why the top, bottom,
-link and select-all keys move.
+link and select-all keys move. The calendar's inspector has no single `g`, so `g g` still goes to
+its first line.
 
 ### The emacs preset
 
@@ -226,16 +227,16 @@ in the `rail` preset still works.
 
 | Keys | emacs preset |
 |---|---|
-| `Ctrl-n` / `Ctrl-p` | Next / previous line or item (list, sidebar, reader, composer). In the calendar, the same day next / last week. |
+| `Ctrl-n` / `Ctrl-p` | Next / previous line or item (list, sidebar, reader, composer, the calendar's inspector). In the calendar grid, the same day next / last week. |
 | `Ctrl-f` / `Ctrl-b` | Next / previous day in the calendar, beside `l` / `h`. |
 | `n` / `p` | Next / previous thread in the list, as in mu4e and Gnus. In the reader they still go to the next and previous message. |
-| `Ctrl-v` / `Alt-v` | One page down / up (list, sidebar, reader, composer). In the calendar, the next / previous month or week. |
-| `Alt-<` / `Alt->` | Newest / oldest thread in the list; first / last line in the reader; first / last day of the month or week in the calendar. |
+| `Ctrl-v` / `Alt-v` | One page down / up (list, sidebar, reader, composer, the calendar's inspector). In the calendar grid, the next / previous month or week. |
+| `Alt-<` / `Alt->` | Newest / oldest thread in the list; first / last line in the reader and the calendar's inspector; first / last day of the month or week in the calendar grid. |
 | `Ctrl-s` | Filter the list, beside `/`. |
-| `Ctrl-g` | Back out: clear the selection (list), close the thread (reader), close the composer and keep the draft. |
+| `Ctrl-g` | Back out: clear the selection (list), close the thread (reader), close the composer and keep the draft, clear the chosen event (calendar grid), go back to the grid (the calendar's inspector). |
 | `Alt-x` | Open the command palette, beside `:` and `F2`. |
 | `Ctrl-x u` | Undo, beside `z`. |
-| `Ctrl-x o` | Move between the sidebar and the list, beside `Tab`. |
+| `Ctrl-x o` | Move between the sidebar and the list, or the calendar grid and its inspector, beside `Tab`. |
 | `Ctrl-x Ctrl-s` | Save to Drafts in the composer, beside `s`. |
 | `Ctrl-x i` | Attach a file in the composer, beside `a`. |
 | `Ctrl-x k` | Discard the draft in the composer (asks first), beside `d`. |
@@ -254,7 +255,7 @@ before trashing.
 | Keys | gmail preset |
 |---|---|
 | `o` | Open the thread, beside `Enter`. |
-| `u` | Close the thread in the reader (Gmail's back to the list), beside `q` and `Esc`. In the list `u` does nothing: Gmail has no read toggle. |
+| `u` | Close the thread in the reader (Gmail's back to the list), beside `q` and `Esc`. In the calendar's inspector, back to the grid. In the list `u` does nothing: Gmail has no read toggle. |
 | `I` / `U` | Mark read / mark unread (`list.mark_read`, `list.mark_unread`). |
 | `#` | Move to the trash without asking (`list.trash_now`); undo still works. In Drafts it asks too. |
 | `v` | Move to a label or folder, beside `m`. |
@@ -304,12 +305,12 @@ it archives; `fn`-delete trashes.
 | Actions | Take effect in |
 |---|---|
 | `global.*`, `list.*`, `sidebar.*`, `reader.*`, `compose.*` | The mail screen |
-| `global.*`, `list.refresh`, `calendar.*` | The calendar screen |
+| `global.*`, `list.refresh`, `calendar.*`, `event.*` | The calendar screen |
 | `wizard.*` | The setup wizard |
 
 `calendar.switch` (`C`) moves between the mail screen and the calendar screen, from the thread
-list, the sidebar, the reader or the calendar. In the mail and calendar screens `?` lists the keys
-of the view you are in, with `*` after the ones set in `config.toml`.
+list, the sidebar, the reader, the calendar grid or its inspector. In the mail and calendar
+screens `?` lists the keys of the view you are in, with `*` after the ones set in `config.toml`.
 
 ## Every action
 
@@ -337,7 +338,7 @@ action's own description.
 | `list.account_8` | list, sidebar | `8` | Go to account 8's inbox. |  |
 | `list.account_9` | list, sidebar | `9` | Go to account 9's inbox. |  |
 | `list.unified` | list, sidebar | `0` | Go to the unified inbox. |  |
-| `list.refresh` | list, sidebar, reader, calendar | `ctrl-r` | Sync now; reconnect to the daemon. |  |
+| `list.refresh` | list, sidebar, reader, calendar, event | `ctrl-r` | Sync now; reconnect to the daemon. |  |
 | `list.down` | list | `j` `down` | Next thread. |  |
 | `list.up` | list | `k` `up` | Previous thread. |  |
 | `list.page_down` | list | `pagedown` `ctrl-d` | One page down. |  |
@@ -420,7 +421,7 @@ action's own description.
 | `wizard.toggle` | wizard | `space` | Tick or untick the checkbox. |  |
 | `wizard.retry` | wizard | `r` | Retry after an error. |  |
 | `wizard.copy_url` | wizard | `c` | Copy the URL shown. |  |
-| `calendar.switch` | list, sidebar, reader, calendar | `C` | Switch between mail and calendar. |  |
+| `calendar.switch` | list, sidebar, reader, calendar, event | `C` | Switch between mail and calendar. |  |
 | `calendar.left` | calendar | `h` `left` | Previous day. | `Ctrl-b` too in the `emacs` preset. |
 | `calendar.right` | calendar | `l` `right` | Next day. | `Ctrl-f` too in the `emacs` preset. |
 | `calendar.up` | calendar | `k` `up` | Same day last week. | `Ctrl-p` too in the `emacs` preset. |
@@ -433,5 +434,18 @@ action's own description.
 | `calendar.go_to` | calendar | `g d` | Go to a date. | Takes `2026-03-08`, `mar 8`, `8 march 2027`, `fri`, `next fri`, `tomorrow` or `next week`. See [Moving around](calendar.md#moving-around). |
 | `calendar.month` | calendar | `m` | Show the month. |  |
 | `calendar.week` | calendar | `w` | Show the week. | Weeks start on Monday. |
+| `calendar.next_event` | calendar, event | `J` | Choose the next event of the day. | With nothing chosen, `J` takes the day's first event. It stops at the last. |
+| `calendar.prev_event` | calendar, event | `K` | Choose the previous event of the day. | With nothing chosen, `K` takes the day's last event. It stops at the first. |
+| `calendar.open` | calendar | `enter` | Choose the first event if none is chosen, then focus the inspector. | On a day with no events it opens the inspector, which says why. Below the split width the inspector opens over the whole calendar. |
+| `calendar.focus` | calendar, event | `tab` | Move between the grid and the inspector. | `Ctrl-x o` too in the `emacs` preset. |
+| `calendar.unchoose` | calendar | `esc` | Clear the chosen event. | Moving to another day clears it too; `m` and `w` keep it. `Ctrl-g` too in the `emacs` preset. |
+| `calendar.join` | calendar, event | `g j` | Open the chosen event's join link. | Asks first, as mail's links do. Rail opens only `https` join links. |
+| `event.back` | event | `q` `esc` | Back to the grid. | `q` goes back here instead of quitting. `h` too in `vim`, `Ctrl-g` in `emacs`, `i` in `mutt`, `u` in `gmail`. |
+| `event.down` | event | `j` `down` | Next line. | `Ctrl-n` too in the `emacs` preset. |
+| `event.up` | event | `k` `up` | Previous line. | `Ctrl-p` too in the `emacs` preset. |
+| `event.page_down` | event | `pagedown` `space` `ctrl-d` | One page down. | `Ctrl-f` too in `vim`, `Ctrl-v` in `emacs`. |
+| `event.page_up` | event | `pageup` `ctrl-u` | One page up. | `Ctrl-b` too in `vim`, `Alt-v` in `emacs`, `-` in `mutt`. |
+| `event.top` | event | `home` `g g` | First line. | `Alt-<` too in `emacs`, `=` in `mutt`. |
+| `event.bottom` | event | `end` `G` | Last line. | `Alt->` too in the `emacs` preset. |
 <!-- actions:end -->
 

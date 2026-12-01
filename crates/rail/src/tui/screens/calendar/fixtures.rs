@@ -6,10 +6,11 @@ use std::sync::Arc;
 use crossterm::event::KeyCode;
 use jiff::civil;
 use jiff::tz::TimeZone;
-use rail_core::calendar::model::{EventStatus, Response};
+use rail_core::calendar::model::{EventStatus, Response, Role};
 use rail_core::config::Icons;
 use rail_core::ops::{
-    AccountSyncStatus, CalendarInfo, CalendarSyncStatus, EventSummary, EventWhen, SyncPhase,
+    AccountSyncStatus, AttendeeInfo, CalendarInfo, CalendarSyncStatus, EventDetail, EventSummary,
+    EventWhen, SyncPhase,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -19,8 +20,11 @@ use super::{CalendarContext, CalendarScreen};
 use crate::tui::app::Msg;
 use crate::tui::clock::Clock;
 use crate::tui::data::{DaemonEvent, FakeCalendar};
+use crate::tui::effects::Opener;
 use crate::tui::screen::Screen;
-use crate::tui::test_util::{NOW, calendar_ctx, key, render_lines, settle, status, work_and_home};
+use crate::tui::test_util::{
+    NOW, calendar_ctx, key, recording_opener, render_lines, settle, status, work_and_home,
+};
 use crate::tui::theme::Theme;
 use crate::tui::theme::choice::ColorDepth;
 
@@ -116,6 +120,36 @@ pub(super) fn october() -> Vec<EventSummary> {
     events
 }
 
+/// One guest of an event, as 06's `calendar.event` gives it.
+pub(super) fn attendee(
+    address: &str,
+    name: Option<&str>,
+    response: Response,
+    role: Role,
+) -> AttendeeInfo {
+    AttendeeInfo {
+        address: address.into(),
+        name: name.map(Into::into),
+        role,
+        response,
+    }
+}
+
+/// 06's `calendar.event` answer for `event`, its description whole and no attendee left out.
+pub(super) fn detail(
+    event: EventSummary,
+    body: Option<&str>,
+    attendees: Vec<AttendeeInfo>,
+) -> EventDetail {
+    EventDetail {
+        event,
+        body: body.map(Into::into),
+        body_cut: false,
+        attendees,
+        attendees_left_out: 0,
+    }
+}
+
 /// Calendar `id` of `account`, its window covering the UTC dates `[from, to)`.
 pub(super) fn calendar(
     id: i64,
@@ -176,6 +210,8 @@ pub(super) struct Setup {
     pub(super) events: Vec<EventSummary>,
     pub(super) calendars: Vec<CalendarInfo>,
     pub(super) answers: Answers,
+    /// The browser a join link goes to.
+    pub(super) opener: Opener,
 }
 
 impl Setup {
@@ -188,6 +224,7 @@ impl Setup {
             events: october(),
             calendars: vec![calendar(1, "work", Some(BLUE), WIDE)],
             answers: Answers::Whole,
+            opener: recording_opener().0,
         }
     }
 
@@ -203,6 +240,11 @@ impl Setup {
     /// The screen, its statuses in, shown, and its reads answered as `answers` says; every
     /// later read gets the same answers.
     pub(super) async fn shown(self) -> CalendarScreen {
+        self.shown_with_fake().await.0
+    }
+
+    /// `shown`, with the fake calendar, so that a test can change what later reads answer.
+    pub(super) async fn shown_with_fake(self) -> (CalendarScreen, Arc<FakeCalendar>) {
         let fake = Arc::new(FakeCalendar::default());
         let truncated = matches!(self.answers, Answers::Truncated);
         fake.set_events(self.events, truncated);
@@ -216,13 +258,14 @@ impl Setup {
             icons: self.icons,
             clock: self.clock,
             depth: self.depth,
-            ..calendar_ctx(fake)
+            opener: self.opener,
+            ..calendar_ctx(fake.clone())
         };
         let mut screen = CalendarScreen::new(ctx, work_and_home());
         screen.daemon(&DaemonEvent::Connected(statuses()));
         let effects = screen.start();
         settle(&mut screen, effects).await;
-        screen
+        (screen, fake)
     }
 }
 
