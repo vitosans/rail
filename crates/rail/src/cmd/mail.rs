@@ -146,6 +146,7 @@ fn calendar_context(
         split_threshold: config.general.split_threshold,
         link: CalendarLink::new(daemon_link::connector(paths)),
         depth,
+        field_keys: config.general.field_keys,
     }
 }
 

@@ -2,8 +2,8 @@
 //! and a text field keep `C`, no session ask leaves the session, a new keymap reaches the
 //! calendar, the calendar's `Ctrl-r` reaches the daemon through mail, a calendar pass while
 //! mail is shown is read on the calendar's next showing, the calendar keeps its view and cursor
-//! while mail is shown, and the calendar's go-to prompt takes the view, switch and quit keys as
-//! text.
+//! while mail is shown, mail's `:field-keys` reaches the calendar's fields at its next showing,
+//! and the calendar's go-to prompt takes the view, switch and quit keys as text.
 
 use std::sync::Arc;
 
@@ -249,6 +249,26 @@ async fn the_calendar_keeps_its_view_and_cursor_while_mail_is_shown() {
     let text = screen_text(&f.session);
     assert!(text.contains("Calendar · 6 Oct to 12 Oct 2025"), "{text}");
     assert!(text.contains("▸SAT 11"), "{text}");
+}
+
+/// The calendar was shown with readline's keys; mail's `:field-keys` then switches to vi's, and
+/// at the calendar's next showing its palette edits with them, as mail's does: the first `Esc`
+/// goes to normal mode and only the second closes it.
+#[tokio::test]
+async fn mails_field_keys_reach_the_calendars_palette_at_its_next_showing() {
+    let mut f = started().await;
+    type_text(&mut f, "CC:field-keys").await;
+    press(&mut f, KeyCode::Enter).await;
+    press(&mut f, KeyCode::Char('C')).await;
+    assert_eq!(f.session.shown(), Shown::Calendar);
+    press(&mut f, KeyCode::Char(':')).await;
+    press(&mut f, KeyCode::Esc).await;
+    assert!(
+        f.session.captures_text(),
+        "the first Esc goes to normal mode"
+    );
+    press(&mut f, KeyCode::Esc).await;
+    assert!(!f.session.captures_text(), "the second closes the palette");
 }
 
 /// One key through the shell, as the terminal sends it, so its quit check runs: every effect,

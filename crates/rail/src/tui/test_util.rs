@@ -543,8 +543,8 @@ pub fn work_and_home() -> Vec<AccountEntry> {
     ]
 }
 
-/// A calendar context: a fixed clock in UTC, the default keymap and glyphs, hints and clock on,
-/// and `fake` answering its daemon calls.
+/// A calendar context: a fixed clock in UTC, the default keymap, glyphs and field keys, hints
+/// and clock on, and `fake` answering its daemon calls.
 pub fn calendar_ctx(fake: Arc<FakeCalendar>) -> CalendarContext {
     CalendarContext {
         keymap: keymap(),
@@ -555,6 +555,7 @@ pub fn calendar_ctx(fake: Arc<FakeCalendar>) -> CalendarContext {
         split_threshold: SPLIT_THRESHOLD,
         link: CalendarLink::fake(fake),
         depth: ColorDepth::TrueColor,
+        field_keys: rail_core::config::FieldKeys::Readline,
     }
 }
 

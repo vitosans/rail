@@ -1,11 +1,13 @@
 //! The grid's keys through the screen: the cursor starts on today, each key moves it as its row
-//! in `docs/keys.md` says, `m` and `w` switch the view and keep it, `g d` asks for a day and
-//! refuses one it cannot read, and none of them acts before a calendar has synced.
+//! in `docs/keys.md` says, `m` and `w` switch the view and keep it, `g d` asks for a day,
+//! refuses one it cannot read and edits with `general.field_keys`, and none of them acts before
+//! a calendar has synced.
 
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::civil::{Date, date};
+use rail_core::config::FieldKeys;
 use rail_core::ops::{AccountSyncStatus, CalendarSyncStatus, SyncPhase};
 
 use super::CalendarScreen;
@@ -196,6 +198,34 @@ fn a_day_the_prompt_cannot_read_is_refused_in_place_with_examples() {
     assert_eq!(screen.nav.cursor, Some(TODAY));
     let text = screen_text(&screen);
     assert!(text.contains(TRY_DAY), "{text}");
+}
+
+/// The go-to line edits with the field keys in force, as mail's filter does: `Ctrl-w` takes
+/// the last word with readline's keys and keeps it with basic's, and with vi's the first `Esc`
+/// goes to normal mode, where `bdw` takes the word, and the prompt stays open.
+#[test]
+fn the_go_to_prompt_edits_with_the_field_keys_in_force() {
+    let tomorrow = date(2025, 10, 11);
+    for (keys, cursor) in [(FieldKeys::Readline, tomorrow), (FieldKeys::Basic, TODAY)] {
+        let mut screen = shown(Some(synced()));
+        screen.ctx.field_keys = keys;
+        press(&mut screen, &[char_key('g'), char_key('d')]);
+        type_text(&mut screen, "tomorrow junk");
+        press(&mut screen, &[ctrl('w'), key(KeyCode::Enter)]);
+        assert_eq!(screen.nav.cursor, Some(cursor), "{keys:?}");
+        let refused = keys == FieldKeys::Basic;
+        assert_eq!(screen.captures_text(), refused, "{keys:?}");
+    }
+    let mut screen = shown(Some(synced()));
+    screen.ctx.field_keys = FieldKeys::Vi;
+    press(&mut screen, &[char_key('g'), char_key('d')]);
+    type_text(&mut screen, "tomorrow junk");
+    press(&mut screen, &[key(KeyCode::Esc)]);
+    assert!(screen.captures_text(), "the first Esc goes to normal mode");
+    type_text(&mut screen, "bdw");
+    press(&mut screen, &[key(KeyCode::Enter)]);
+    assert_eq!(screen.nav.cursor, Some(tomorrow));
+    assert_eq!(screen.nav.view, GridView::Month, "w was typed, not read");
 }
 
 #[test]

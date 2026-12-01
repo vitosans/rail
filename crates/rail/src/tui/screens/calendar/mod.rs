@@ -20,7 +20,7 @@ mod week;
 use std::sync::Arc;
 
 use crossterm::event::KeyEvent;
-use rail_core::config::{Icons, TimeFormat};
+use rail_core::config::{FieldKeys, Icons, TimeFormat};
 
 use self::frame::Body;
 use self::nav::{Nav, is_grid_key};
@@ -42,12 +42,14 @@ const VIEWS: [View; 2] = [View::Calendar, View::Global];
 /// What `z` says until the calendar has something to undo.
 const NOTHING_TO_UNDO: &str = "Nothing to undo";
 
-/// The mail screen's display settings, which the calendar follows each time it is shown.
+/// The mail screen's display settings and field keys, which the calendar follows each time it
+/// is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Presentation {
     pub hints: bool,
     pub show_clock: bool,
     pub time: TimeFormat,
+    pub field_keys: FieldKeys,
 }
 
 /// What the calendar screen is built with.
@@ -62,6 +64,8 @@ pub struct CalendarContext {
     pub link: CalendarLink,
     /// The terminal's colours: a calendar's own `#rrggbb` shows only with 24-bit colour.
     pub depth: ColorDepth,
+    /// `general.field_keys`: how the palette's and the go-to prompt's lines edit.
+    pub field_keys: FieldKeys,
 }
 
 pub struct CalendarScreen {
@@ -95,11 +99,12 @@ impl CalendarScreen {
         }
     }
 
-    /// Take the mail screen's hints, clock and time format.
+    /// Take the mail screen's hints, clock, time format and field keys.
     pub fn follow(&mut self, shown: Presentation) {
         self.ctx.hints = shown.hints;
         self.ctx.show_clock = shown.show_clock;
         self.ctx.clock.set_format(shown.time);
+        self.ctx.field_keys = shown.field_keys;
     }
 
     /// The keys it reads now.
@@ -134,6 +139,7 @@ impl CalendarScreen {
             return self.sign_in_key(key);
         }
         if let Some(modal) = self.modal.as_mut() {
+            modal.use_field_keys(self.ctx.field_keys);
             let outcome = modal.key(key);
             return self.modal_outcome(outcome);
         }
