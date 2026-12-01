@@ -8,8 +8,8 @@ use jiff::civil::Date;
 
 /// The days of a week, a grid row.
 pub(super) const WEEK_DAYS: usize = 7;
-/// The days Agenda lists from its anchor, clin's 30. The list scrolls, so it holds a month
-/// where 06's CLI agenda, which prints everything at once, gives a week.
+/// The days Agenda lists from its anchor. The list scrolls, so it holds a month where
+/// `rail calendar agenda`, which prints everything at once, gives a week by default.
 pub(super) const AGENDA_DAYS: usize = 30;
 /// A short date with its year, `1 Jun 2026`.
 const DAY_MONTH_YEAR: &str = "%-d %b %Y";

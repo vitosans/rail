@@ -164,6 +164,31 @@ fn each_kind_of_event_gives_its_range() {
     }
 }
 
+/// A timed event that covers a day from its midnight to the next reads `all day` there, as one
+/// running through it does, not `00:00-00:00`, `from 00:00` or `to 00:00`; one from midnight
+/// that ends on the day keeps its range.
+#[test]
+fn a_timed_event_covering_the_day_from_midnight_reads_all_day() {
+    let offsite = timed(5, "UTC", "2025-10-10T00:00", "2025-10-11T00:00", "Offsite");
+    let retreat = timed(6, "UTC", "2025-10-10T00:00", "2025-10-12T00:00", "Retreat");
+    let night = timed(
+        7,
+        "UTC",
+        "2025-10-10T00:00",
+        "2025-10-10T09:00",
+        "Night shift",
+    );
+    let cases = [
+        (&offsite, date(2025, 10, 10), " ● all day     Offsite"),
+        (&retreat, date(2025, 10, 10), " ● all day     Retreat"),
+        (&retreat, date(2025, 10, 11), " ● all day     Retreat"),
+        (&night, date(2025, 10, 10), " ● 00:00-09:00 Night shift"),
+    ];
+    for (event, day, expected) in cases {
+        assert_eq!(row(event, day, COLS, TimeFormat::H24), expected, "{day}");
+    }
+}
+
 #[test]
 fn in_12_hour_time_the_ranges_keep_one_column() {
     let late = timed(2, "UTC", "2025-10-09T22:00", "2025-10-11T01:00", "Late");

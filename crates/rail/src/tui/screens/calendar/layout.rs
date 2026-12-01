@@ -19,8 +19,8 @@ use crate::tui::theme::Theme;
 pub(super) const INSPECTOR_COLS: u16 = 44;
 /// The inspector goes beside the grid only while the grid keeps this many columns.
 pub(super) const MIN_GRID_COLS: u16 = 64;
-/// The inspector's day list takes this share of its rows, in percent, near clin's 42%: the
-/// heading and 7 rows at 90×24, 11 at 150×40.
+/// The inspector's day list takes this share of its rows, in percent: the heading and 7 rows
+/// at 90×24, 11 at 150×40, and the larger part, below the rule, goes to the details.
 pub(super) const INSPECTOR_LIST_PERCENT: u32 = 40;
 /// Under this many inspector rows a list would show its heading and at most one event, so the
 /// list and the rule drop and the chosen event's details take the rows.

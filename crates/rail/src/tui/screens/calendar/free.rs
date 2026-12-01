@@ -11,8 +11,8 @@ use rail_core::ops::{EventSummary, EventWhen};
 
 use super::cell::faded;
 
-/// Where Day's free time starts unless an event starts earlier: clin's first hour, a working
-/// morning's start, so the night before it does not show as free.
+/// Where Day's free time starts unless an event starts earlier: a working morning's start, so
+/// the night before it does not show as free.
 pub(super) const DAY_FROM_HOUR: i8 = 7;
 /// Where Day's free time ends unless an event ends later: a working day's end, so the evening
 /// after it does not show as free.

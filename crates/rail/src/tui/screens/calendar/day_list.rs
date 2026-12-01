@@ -218,6 +218,9 @@ fn range(event: &EventSummary, day: Date, clock: &Clock) -> String {
     let (Some(from), Some(to)) = (start_of(day), day.tomorrow().ok().and_then(start_of)) else {
         return ALL_DAY.to_string();
     };
+    if *starts_at <= from && *ends_at >= to {
+        return ALL_DAY.to_string();
+    }
     let time = |at: i64| clock.compact_time(at);
     match (*starts_at >= from, *ends_at <= to) {
         (true, true) => times(*starts_at, *ends_at, clock),
