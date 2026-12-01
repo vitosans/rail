@@ -24,6 +24,10 @@ pub enum ProviderError {
     /// The message, or what was asked for, is gone (Gmail: HTTP 404).
     #[error("the mail provider no longer has it")]
     NotFound,
+    /// A calendar write was refused because the provider's copy changed after Rail read it
+    /// (HTTP 409 or 412): read it again before writing.
+    #[error("the provider's copy changed after Rail read it")]
+    Conflict,
     /// The delta cursor is too old; the engine resyncs in full. An expected path.
     #[error("the sync cursor expired; a full resync is needed")]
     CursorExpired,
@@ -59,7 +63,7 @@ impl ProviderError {
             Self::Transient { detail, .. }
             | Self::Permanent { detail, .. }
             | Self::NeedsAuth { detail } => *detail = Some(text),
-            Self::NotFound | Self::CursorExpired | Self::PageTokenRejected => {}
+            Self::NotFound | Self::Conflict | Self::CursorExpired | Self::PageTokenRejected => {}
         }
         self
     }
@@ -77,6 +81,7 @@ impl ProviderError {
             Self::Transient { .. } => "transient",
             Self::Permanent { .. } => "permanent",
             Self::NotFound => "not_found",
+            Self::Conflict => "conflict",
             Self::CursorExpired => "cursor_expired",
             Self::PageTokenRejected => "page_token_rejected",
             Self::NeedsAuth { .. } => "needs_auth",
@@ -88,7 +93,7 @@ impl ProviderError {
             Self::Transient { detail, .. }
             | Self::Permanent { detail, .. }
             | Self::NeedsAuth { detail } => detail.as_deref(),
-            Self::NotFound | Self::CursorExpired | Self::PageTokenRejected => None,
+            Self::NotFound | Self::Conflict | Self::CursorExpired | Self::PageTokenRejected => None,
         }
     }
 }
@@ -100,6 +105,7 @@ impl From<ProviderError> for OpError {
             ProviderError::NotFound => ErrorCode::NotFound,
             ProviderError::NeedsAuth { .. } => ErrorCode::Auth,
             ProviderError::Permanent { .. }
+            | ProviderError::Conflict
             | ProviderError::CursorExpired
             | ProviderError::PageTokenRejected => ErrorCode::Provider,
         };
@@ -134,6 +140,7 @@ mod tests {
                 "permanent",
             ),
             (ProviderError::NotFound, ErrorClass::Permanent, "not_found"),
+            (ProviderError::Conflict, ErrorClass::Permanent, "conflict"),
             (
                 ProviderError::CursorExpired,
                 ErrorClass::Permanent,
@@ -168,5 +175,18 @@ mod tests {
         });
         assert_eq!(auth.code, ErrorCode::Auth);
         assert!(auth.hint.unwrap().contains("rail account login"));
+    }
+
+    #[test]
+    fn a_conflict_is_a_provider_refusal_in_rails_words_with_no_detail() {
+        let conflict = ProviderError::Conflict.with_detail("Precondition Failed".to_string());
+        assert_eq!(conflict, ProviderError::Conflict);
+        assert_eq!(conflict.detail(), None);
+        let op = OpError::from(conflict);
+        assert_eq!(op.code, ErrorCode::Provider);
+        assert_eq!(op.class, ErrorClass::Permanent);
+        assert_eq!(op.message, "the provider's copy changed after Rail read it");
+        assert!(op.detail.is_none());
+        assert!(op.hint.is_none());
     }
 }

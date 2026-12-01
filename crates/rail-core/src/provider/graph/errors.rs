@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::provider::ProviderError;
+use crate::provider::calendar::changed_or_gone;
 use crate::provider::limits::MAX_ERROR_TEXT;
 
 /// A 403 that names access or consent.
@@ -106,6 +107,12 @@ pub(crate) fn refusal(status: u16, retry_after: Option<Duration>, body: &[u8]) -
         },
     };
     Refusal::Failed(error)
+}
+
+/// `refusal` for Graph's calendar, which reads a changed or gone event as `changed_or_gone`
+/// does; every other answer reads as Graph's.
+pub(crate) fn calendar_refusal(status: u16, retry_after: Option<Duration>, body: &[u8]) -> Refusal {
+    changed_or_gone(status).map_or_else(|| refusal(status, retry_after, body), Refusal::Failed)
 }
 
 /// An error of a delta request: there a 410, or one of Graph's sync-state codes, means Graph

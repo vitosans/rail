@@ -1,8 +1,10 @@
 //! A scripted calendar for engine tests: calendars and events in memory, each read served in
 //! pages of `page_size` the way a provider pages, injected failures per page, a record of calls,
-//! an optional delay per read with a count of the reads under way, and a switch that makes a
-//! read panic. A read returns the events that overlap its window, compared as Google's
-//! `timeMin` and `timeMax` do; an all-day event's dates are read at midnight UTC.
+//! an optional delay per call with a count of the calls under way, and a switch that makes a
+//! call panic. A read returns the events that overlap its window, compared as Google's
+//! `timeMin` and `timeMax` do; an all-day event's dates are read at midnight UTC. An answer to
+//! an invitation is recorded, fails when an error is queued for it, and otherwise shows on the
+//! events it covers.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -12,17 +14,27 @@ use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 
+use crate::calendar::change::ChangeScope;
 use crate::calendar::model::{
-    CalendarWindow, EventStatus, EventTime, RemoteCalendar, RemoteEvent, Response,
+    Answer, CalendarWindow, EventStatus, EventTime, RemoteCalendar, RemoteEvent, Response,
 };
 use crate::provider::ProviderError;
-use crate::provider::calendar::CalendarProvider;
+use crate::provider::calendar::{CalendarProvider, EventTarget};
 
 /// A read the mock serves: the calendar list, or one calendar's events.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CalendarCall {
     Calendars,
     Events(String),
+}
+
+/// One `respond` call, as the mock received it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RespondCall {
+    pub target: EventTarget,
+    pub answer: Answer,
+    pub comment: Option<String>,
+    pub notify: bool,
 }
 
 pub(crate) struct CalendarBook {
@@ -37,13 +49,17 @@ pub(crate) struct CalendarBook {
     pub calls: Vec<(CalendarCall, Option<CalendarWindow>)>,
     /// Pages served, across reads.
     pub pages_served: usize,
-    /// How long each read takes before it is served.
+    /// How long each call takes before it is served.
     pub delay: Duration,
-    /// Reads under way now, and the most seen at once.
+    /// Calls under way now, and the most seen at once.
     pub in_flight: usize,
     pub max_in_flight: usize,
-    /// Every read panics (the lock released first), as a bug in a calendar task would.
+    /// Every call panics (the lock released first), as a bug in a calendar task would.
     pub panic: bool,
+    /// Every `respond` call, in order (failed ones too).
+    pub responds: Vec<RespondCall>,
+    /// Errors for the next `respond` calls, one per call, apart from the read failures.
+    pub respond_failures: VecDeque<ProviderError>,
 }
 
 impl Default for CalendarBook {
@@ -59,6 +75,8 @@ impl Default for CalendarBook {
             in_flight: 0,
             max_in_flight: 0,
             panic: false,
+            responds: Vec::new(),
+            respond_failures: VecDeque::new(),
         }
     }
 }
@@ -108,7 +126,16 @@ impl MockCalendar {
         self.lock().calls.clone()
     }
 
-    /// Count the read as under way for the book's `delay`; panic when the book says so.
+    /// Fail the next `respond` call not already given an error.
+    pub(crate) fn fail_respond(&self, error: ProviderError) {
+        self.lock().respond_failures.push_back(error);
+    }
+
+    pub(crate) fn responds(&self) -> Vec<RespondCall> {
+        self.lock().responds.clone()
+    }
+
+    /// Count the call as under way for the book's `delay`; panic when the book says so.
     async fn take_time(&self) {
         let (delay, panic) = {
             let mut book = self.lock();
@@ -194,6 +221,30 @@ impl CalendarBook {
         self.pages_served += 1;
         Ok(())
     }
+
+    /// Set `answer` as the user's on the events `target` covers: its occurrence, or every
+    /// occurrence of its series. `NotFound` when the calendar or the event is not the mock's.
+    fn answer(&mut self, target: &EventTarget, answer: Answer) -> Result<(), ProviderError> {
+        let addressed = target.addressed()?;
+        let known = self
+            .calendars
+            .iter()
+            .any(|calendar| calendar.remote_id == target.calendar_remote);
+        let events = self
+            .events
+            .get_mut(&target.calendar_remote)
+            .filter(|_| known)
+            .ok_or(ProviderError::NotFound)?;
+        let mut found = false;
+        for event in events.iter_mut().filter(|event| match target.scope {
+            ChangeScope::One => event.remote_id == addressed,
+            ChangeScope::Series => event.series_remote.as_deref() == Some(addressed),
+        }) {
+            event.my_response = Response::from(answer);
+            found = true;
+        }
+        found.then_some(()).ok_or(ProviderError::NotFound)
+    }
 }
 
 /// Whether `time` overlaps `window`: it ends after the window starts and starts before the
@@ -246,5 +297,26 @@ impl CalendarProvider for MockCalendar {
             .iter()
             .any(|calendar| calendar.remote_id == calendar_remote);
         known.then_some(found).ok_or(ProviderError::NotFound)
+    }
+
+    async fn respond(
+        &self,
+        target: &EventTarget,
+        answer: Answer,
+        comment: Option<&str>,
+        notify: bool,
+    ) -> Result<(), ProviderError> {
+        self.take_time().await;
+        let mut book = self.lock();
+        book.responds.push(RespondCall {
+            target: target.clone(),
+            answer,
+            comment: comment.map(str::to_string),
+            notify,
+        });
+        if let Some(error) = book.respond_failures.pop_front() {
+            return Err(error);
+        }
+        book.answer(target, answer)
     }
 }

@@ -4,10 +4,11 @@
 use std::sync::Arc;
 
 use crate::auth::ItemIdCache;
+use crate::calendar::change::ChangeScope;
 use crate::config::{AccountConfig, AccountKind, Config, General, SecretsBackend};
 use crate::paths::Paths;
 use crate::provider::ProviderError;
-use crate::provider::calendar::https_link;
+use crate::provider::calendar::{EventTarget, https_link};
 use crate::provider::tokens::{AccessTokens, GrantedToken};
 use crate::sync::manager::ProviderRequest;
 use crate::sync::providers::{gmail_for, graph_for};
@@ -85,6 +86,40 @@ async fn a_granted_token_is_handed_out_as_is_and_a_refusal_needs_a_new_login() {
         "{refreshed:?}"
     );
     assert_eq!(granted.token().await, Ok("fresh-access".to_string()));
+}
+
+#[test]
+fn a_target_addresses_its_occurrence_or_its_series_and_refuses_a_series_with_no_id() {
+    // Arrange
+    let one = EventTarget {
+        calendar_remote: "home".to_string(),
+        event_remote: "e1_20261203T090000Z".to_string(),
+        series_remote: Some("e1".to_string()),
+        scope: ChangeScope::One,
+    };
+    let series = EventTarget {
+        scope: ChangeScope::Series,
+        ..one.clone()
+    };
+    let lone = EventTarget {
+        series_remote: None,
+        ..series.clone()
+    };
+
+    // Act
+    let addressed = [&one, &series, &lone].map(EventTarget::addressed);
+
+    // Assert
+    assert_eq!(
+        addressed,
+        [
+            Ok("e1_20261203T090000Z"),
+            Ok("e1"),
+            Err(ProviderError::permanent(
+                "a change to the whole series names no series"
+            )),
+        ]
+    );
 }
 
 /// A user name or password before the host is how a link shows one site and opens another:

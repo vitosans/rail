@@ -109,7 +109,7 @@ fn graph_calendar_for(
     }
     let api = mail.sibling(
         api_root(root, "Microsoft Graph")?,
-        Dialect::Graph,
+        Dialect::GraphCalendar,
         SiblingQuota::Shared,
     );
     Ok(Some(Arc::new(GraphCalendar::new(api))))
@@ -136,7 +136,7 @@ pub(crate) fn calendar_probe(
         AccountKind::M365 => {
             let root = api_root(graph_url.unwrap_or(GRAPH_API), "Microsoft Graph")?;
             let api = ApiClient::new(api_http_client()?, root, tokens)
-                .with_dialect(Dialect::Graph)
+                .with_dialect(Dialect::GraphCalendar)
                 .with_concurrency(GRAPH_CONCURRENCY)
                 .with_quota(Quota::new(GRAPH_QUOTA_PER_MINUTE, GRAPH_QUOTA_BURST));
             Arc::new(GraphCalendar::new(api))
@@ -184,7 +184,11 @@ mod tests {
     use crate::auth::ItemIdCache;
     use crate::config::{Config, General, SecretsBackend};
     use crate::paths::Paths;
+    use crate::provider::ProviderError;
+    use crate::provider::tokens::FixedTokens;
     use crate::test_support::sample_account;
+    use reqwest::StatusCode;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn request(account: AccountConfig, paths: Paths) -> ProviderRequest {
         ProviderRequest {
@@ -247,5 +251,32 @@ mod tests {
         bad.graph_url = Some("not a url".into());
         assert!(graph_for(bad).is_err());
         assert!(syncs(AccountKind::Gmail) && syncs(AccountKind::M365));
+    }
+
+    #[tokio::test]
+    async fn each_microsoft_365_calendar_client_reads_a_changed_copy_as_a_conflict() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::path("/v1.0/me/calendars"))
+            .respond_with(ResponseTemplate::new(StatusCode::PRECONDITION_FAILED))
+            .mount(&server)
+            .await;
+        let root = format!("{}/v1.0/", server.uri());
+        let tmp = tempfile::tempdir().unwrap();
+        let account = AccountConfig {
+            kind: AccountKind::M365,
+            calendar: true,
+            ..sample_account()
+        };
+        let syncing = request(account, Paths::all_in(tmp.path()));
+        let base = Url::parse(&root).unwrap();
+        let mail = ApiClient::new(api_http_client().unwrap(), base, FixedTokens::new(["t"]))
+            .with_dialect(Dialect::Graph);
+        let calendar = graph_calendar_for(&syncing, &mail, &root).unwrap();
+        let probe = calendar_probe(AccountKind::M365, "t".into(), None, Some(&root)).unwrap();
+        for client in [calendar.expect("its calendar is on"), probe] {
+            let error = client.calendars().await.unwrap_err();
+            assert_eq!(error, ProviderError::Conflict);
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 }

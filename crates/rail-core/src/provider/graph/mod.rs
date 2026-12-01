@@ -12,6 +12,7 @@ mod body;
 mod calendar;
 mod calendar_map;
 mod calendar_wire;
+mod calendar_write;
 mod cursor;
 mod dates;
 mod delta;
@@ -36,6 +37,8 @@ mod body_tests;
 mod calendar_event_tests;
 #[cfg(test)]
 mod calendar_tests;
+#[cfg(test)]
+mod calendar_write_tests;
 #[cfg(test)]
 mod delta_tests;
 #[cfg(test)]

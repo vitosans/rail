@@ -1,21 +1,59 @@
-//! Calendar reads: an account's own calendars and the events of a time window, over the same
-//! token source and HTTP layer as its mail. A read collects every page before it returns, and
-//! one failed page fails the whole read: the store deletes what a read does not return, so a
-//! partial answer would delete events that still exist.
+//! Calendar reads and answers to invitations: an account's own calendars, the events of a time
+//! window, and the user's answer to one event, over the same token source and HTTP layer as its
+//! mail. A read collects every page before it returns, and one failed page fails the whole read:
+//! the store deletes what a read does not return, so a partial read would delete events that
+//! still exist.
 
 use std::collections::HashSet;
 
 use url::Url;
 
 use super::ProviderError;
-use crate::calendar::model::{Attendee, CalendarWindow, RemoteCalendar, RemoteEvent, Response};
+use crate::calendar::change::ChangeScope;
+use crate::calendar::model::{
+    Answer, Attendee, CalendarWindow, RemoteCalendar, RemoteEvent, Response,
+};
 
 /// The most pages one read follows. A read with more fails rather than return part of itself.
 pub const MAX_CALENDAR_PAGES: usize = 100;
 /// The name of a calendar the provider gave none.
 pub const NO_NAME: &str = "(no name)";
+/// HTTP 409 Conflict.
+const CONFLICT: u16 = 409;
+/// HTTP 410 Gone.
+const GONE: u16 = 410;
+/// HTTP 412 Precondition Failed: an `If-Match` that no longer matches.
+const PRECONDITION_FAILED: u16 = 412;
 
-/// One account's calendars, read through its provider's API. Object-safe, like `Provider`.
+/// The event a write is for: the occurrence the user acted on, its calendar, and its series
+/// when it has one. `scope` says whether the write covers the occurrence or the whole series.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventTarget {
+    pub calendar_remote: String,
+    pub event_remote: String,
+    pub series_remote: Option<String>,
+    pub scope: ChangeScope,
+}
+
+impl EventTarget {
+    /// The id the provider call addresses: the occurrence's for `One`, the series' for
+    /// `Series`.
+    ///
+    /// # Errors
+    ///
+    /// `Permanent` for a `Series` target that names no series.
+    pub fn addressed(&self) -> Result<&str, ProviderError> {
+        match self.scope {
+            ChangeScope::One => Ok(&self.event_remote),
+            ChangeScope::Series => self.series_remote.as_deref().ok_or_else(|| {
+                ProviderError::permanent("a change to the whole series names no series")
+            }),
+        }
+    }
+}
+
+/// One account's calendars, read and answered through its provider's API. Object-safe, like
+/// `Provider`.
 #[async_trait::async_trait]
 pub trait CalendarProvider: Send + Sync {
     /// The account's own calendars: not colleagues', shared mailboxes' or groups'.
@@ -27,6 +65,27 @@ pub trait CalendarProvider: Send + Sync {
         calendar_remote: &str,
         window: CalendarWindow,
     ) -> Result<Vec<RemoteEvent>, ProviderError>;
+    /// Answer the invitation `target` addresses with `answer` and, when given, the user's
+    /// `comment`. `notify` asks the provider to tell the organizer, where the provider lets Rail
+    /// choose. `Ok` both when the answer was sent and when the provider already had it.
+    async fn respond(
+        &self,
+        target: &EventTarget,
+        answer: Answer,
+        comment: Option<&str>,
+        notify: bool,
+    ) -> Result<(), ProviderError>;
+}
+
+/// How the calendar's dialects read two answers that mail's dialects leave as plain refusals: a
+/// write refused because the provider's copy changed after Rail read it (HTTP 409, 412) is a
+/// conflict, and an event gone for good (410) is not found. `None` for any other status.
+pub(crate) fn changed_or_gone(status: u16) -> Option<ProviderError> {
+    match status {
+        CONFLICT | PRECONDITION_FAILED => Some(ProviderError::Conflict),
+        GONE => Some(ProviderError::NotFound),
+        _ => None,
+    }
 }
 
 /// The next-page tokens (or links) of one read, so that a token sent twice, or a read of more

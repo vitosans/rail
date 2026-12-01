@@ -1,5 +1,6 @@
 //! Event reads through Graph's calendar view against fake Microsoft Graph.
 
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -448,6 +449,31 @@ async fn a_re_read_that_may_pass_later_fails_the_whole_read() {
         matches!(read, Err(ProviderError::Transient { .. })),
         "{read:?}"
     );
+}
+
+#[test]
+fn a_re_read_refused_because_the_event_changed_drops_only_that_event_and_counts_it() {
+    let ((read, requests), log) = logged(async {
+        let server = MockServer::start().await;
+        let view = json!([
+            graph_event("AAMkkept="),
+            moved_event("AAMkclash=", json!(PACIFIC)),
+            moved_event("AAMkstale=", json!(PACIFIC)),
+        ]);
+        mount_view(&server, view).await;
+        let changed = json!({"error": {"code": "ErrorIrresolvableConflict", "message": "changed"}});
+        let clash = ResponseTemplate::new(StatusCode::CONFLICT).set_body_json(changed.clone());
+        mount_reread(&server, "AAMkclash=", clash).await;
+        let stale = ResponseTemplate::new(StatusCode::PRECONDITION_FAILED).set_body_json(changed);
+        mount_reread(&server, "AAMkstale=", stale).await;
+        let read = calendar_at(&server).events(CALENDAR, december()).await;
+        (read, server.received_requests().await.unwrap().len())
+    });
+    assert_eq!(read, Ok(vec![expected_event("AAMkkept=")]));
+    assert_eq!(requests, 3);
+    let warnings: Vec<&str> = log.lines().filter(|l| l.contains(" WARN ")).collect();
+    assert_eq!(warnings.len(), 1, "{log}");
+    assert!(warnings[0].contains("reread_failed=2"), "{log}");
 }
 
 /// One good event, then one of each shape Rail cannot read, each of those titled "SECRET":

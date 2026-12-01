@@ -3,19 +3,22 @@
 
 mod map;
 mod wire;
+mod write;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod write_tests;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 
 use super::ProviderError;
-use super::calendar::{CalendarProvider, Dropped, PageGuard};
+use super::calendar::{CalendarProvider, Dropped, EventTarget, PageGuard};
 use super::http::ApiClient;
-use crate::calendar::model::{CalendarWindow, RemoteCalendar, RemoteEvent};
+use crate::calendar::model::{Answer, CalendarWindow, RemoteCalendar, RemoteEvent};
 
 /// The API root every request is relative to.
 pub const GCAL_API: &str = "https://www.googleapis.com/calendar/v3/";
@@ -116,5 +119,17 @@ impl CalendarProvider for GoogleCalendar {
         }
         dropped.warn("Google Calendar");
         Ok(events)
+    }
+
+    /// `notify` is not used: Rail's write carries no `sendUpdates`, so Google's default
+    /// applies.
+    async fn respond(
+        &self,
+        target: &EventTarget,
+        answer: Answer,
+        comment: Option<&str>,
+        _notify: bool,
+    ) -> Result<(), ProviderError> {
+        self.answer(target, answer, comment).await
     }
 }

@@ -242,6 +242,7 @@ async fn check_history(gmail: &dyn Provider, current: &SyncCursor) {
         Ok(_) => "a change set",
         Err(ProviderError::CursorExpired) => "CursorExpired",
         Err(ProviderError::NotFound) => "NotFound",
+        Err(ProviderError::Conflict) => "Conflict",
         Err(ProviderError::NeedsAuth { .. }) => "NeedsAuth",
         Err(ProviderError::Transient { .. }) => "a transient error",
         Err(ProviderError::Permanent { .. }) => "a permanent error",

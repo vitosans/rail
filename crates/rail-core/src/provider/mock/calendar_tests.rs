@@ -1,13 +1,19 @@
 //! The calendar mock plays a provider's calendar reads: pages, the window, a calendar it does
-//! not have, injected failures and the record of calls.
+//! not have, injected failures and the record of calls. It records answers to invitations,
+//! fails them on request, and shows a sent answer on the next read.
+
+use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::civil::date;
 
 use super::MockProvider;
-use super::calendar::{CalendarCall, MockCalendar, all_day_event, own_calendar, timed_event};
-use crate::calendar::model::{CalendarWindow, RemoteEvent};
-use crate::provider::calendar::CalendarProvider;
+use super::calendar::{
+    CalendarCall, MockCalendar, RespondCall, all_day_event, own_calendar, timed_event,
+};
+use crate::calendar::change::ChangeScope;
+use crate::calendar::model::{Answer, CalendarWindow, RemoteEvent, Response};
+use crate::provider::calendar::{CalendarProvider, EventTarget};
 use crate::provider::{Provider, ProviderError};
 
 const HOUR: i64 = 3_600;
@@ -137,4 +143,223 @@ async fn a_provider_hands_out_its_calendar_only_when_it_has_one() {
     let handed = provider.calendar().expect("the provider has a calendar");
     assert_eq!(handed.calendars().await.unwrap(), [own_calendar("home")]);
     assert_eq!(mock.calls(), [(CalendarCall::Calendars, None)]);
+}
+
+/// The occurrence `remote` of the calendar "home", answered on its own.
+fn occurrence(remote: &str) -> EventTarget {
+    EventTarget {
+        calendar_remote: "home".into(),
+        event_remote: remote.into(),
+        series_remote: None,
+        scope: ChangeScope::One,
+    }
+}
+
+/// The user's answer to each event of the day in "home", in the order they were seeded.
+async fn answers(mock: &MockCalendar) -> Vec<Response> {
+    let events = mock.events("home", the_day()).await.unwrap();
+    events.iter().map(|event| event.my_response).collect()
+}
+
+#[tokio::test]
+async fn a_respond_call_is_recorded_and_its_answer_shows_on_the_next_read() {
+    let mock = home_with_two_events();
+    let note = "Away \"that\" week";
+    let sent = mock
+        .respond(&occurrence("a"), Answer::Declined, Some(note), true)
+        .await;
+    assert_eq!(sent, Ok(()));
+    let call = RespondCall {
+        target: occurrence("a"),
+        answer: Answer::Declined,
+        comment: Some(note.to_string()),
+        notify: true,
+    };
+    assert_eq!(mock.responds(), [call]);
+    assert_eq!(
+        answers(&mock).await,
+        [Response::Declined, Response::Accepted]
+    );
+}
+
+#[tokio::test]
+async fn a_queued_respond_error_is_returned_once_and_leaves_the_reads_alone() {
+    let mock = home_with_two_events();
+    let busy = ProviderError::transient("the calendar server is busy");
+    mock.fail_respond(busy.clone());
+    let target = occurrence("a");
+    let first = mock.respond(&target, Answer::Tentative, None, false).await;
+    assert_eq!(first, Err(busy));
+    assert_eq!(
+        answers(&mock).await,
+        [Response::Accepted, Response::Accepted],
+        "a failed call answers nothing, and the read is not failed"
+    );
+    let second = mock.respond(&target, Answer::Tentative, None, false).await;
+    assert_eq!(second, Ok(()));
+    assert_eq!(
+        answers(&mock).await,
+        [Response::Tentative, Response::Accepted]
+    );
+    assert_eq!(mock.responds().len(), 2, "the failed call is recorded too");
+}
+
+#[tokio::test]
+async fn a_series_answer_shows_on_every_occurrence_of_the_series() {
+    let mock = MockCalendar::new();
+    mock.seed_calendar(own_calendar("home"));
+    let start = midnight();
+    for (remote, series) in [
+        ("s_1", Some("s")),
+        ("lone", None),
+        ("s_2", Some("s")),
+        ("t_1", Some("t")),
+    ] {
+        let event = RemoteEvent {
+            series_remote: series.map(str::to_string),
+            ..timed_event(remote, start + HOUR, start + 2 * HOUR)
+        };
+        mock.seed_event("home", event);
+    }
+    let series = EventTarget {
+        series_remote: Some("s".into()),
+        scope: ChangeScope::Series,
+        ..occurrence("s_2")
+    };
+    let sent = mock.respond(&series, Answer::Tentative, None, true).await;
+    assert_eq!(sent, Ok(()));
+    let (tentative, accepted) = (Response::Tentative, Response::Accepted);
+    assert_eq!(
+        answers(&mock).await,
+        [tentative, accepted, tentative, accepted]
+    );
+}
+
+#[tokio::test]
+async fn a_respond_to_what_the_mock_lacks_or_to_a_series_with_no_id_fails_and_is_recorded() {
+    let mock = home_with_two_events();
+    let unknown_event = occurrence("zz");
+    let unknown_calendar = EventTarget {
+        calendar_remote: "work".into(),
+        ..occurrence("a")
+    };
+    let no_series = EventTarget {
+        scope: ChangeScope::Series,
+        ..occurrence("a")
+    };
+    for target in [&unknown_event, &unknown_calendar] {
+        let sent = mock.respond(target, Answer::Declined, None, true).await;
+        assert_eq!(sent, Err(ProviderError::NotFound), "{target:?}");
+    }
+    let sent = mock.respond(&no_series, Answer::Declined, None, true).await;
+    assert!(
+        matches!(sent, Err(ProviderError::Permanent { .. })),
+        "{sent:?}"
+    );
+    assert_eq!(mock.responds().len(), 3);
+    assert_eq!(
+        answers(&mock).await,
+        [Response::Accepted, Response::Accepted]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_respond_call_takes_the_books_time_and_counts_as_under_way() {
+    let mock = home_with_two_events();
+    mock.with(|book| book.delay = Duration::from_secs(1));
+    let (event_a, event_b) = (occurrence("a"), occurrence("b"));
+    let started = tokio::time::Instant::now();
+    let (first, second) = tokio::join!(
+        mock.respond(&event_a, Answer::Declined, None, true),
+        mock.respond(&event_b, Answer::Declined, None, true),
+    );
+    assert_eq!((first, second), (Ok(()), Ok(())));
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    let flights = mock.with(|book| (book.in_flight, book.max_in_flight));
+    assert_eq!(flights, (0, 2));
+}
+
+#[tokio::test]
+async fn a_queued_respond_error_waits_for_a_respond_and_fails_no_read() {
+    let mock = home_with_two_events();
+    let busy = ProviderError::transient("the calendar server is busy");
+    mock.fail_respond(busy.clone());
+
+    assert_eq!(mock.calendars().await, Ok(vec![own_calendar("home")]));
+    let read = mock.events("home", the_day()).await;
+    assert_eq!(read.as_deref().map(ids), Ok(vec!["a", "b"]));
+
+    let sent = mock
+        .respond(&occurrence("a"), Answer::Accepted, None, true)
+        .await;
+    assert_eq!(sent, Err(busy));
+}
+
+#[tokio::test]
+async fn a_queued_read_failure_waits_for_a_read_and_fails_no_respond() {
+    let mock = home_with_two_events();
+    let down = ProviderError::transient("the calendar server is down");
+    mock.fail_next(CalendarCall::Events("home".into()), down.clone());
+
+    let sent = mock
+        .respond(&occurrence("a"), Answer::Declined, None, true)
+        .await;
+    assert_eq!(sent, Ok(()));
+
+    assert_eq!(mock.events("home", the_day()).await, Err(down));
+    assert_eq!(
+        answers(&mock).await,
+        [Response::Declined, Response::Accepted]
+    );
+}
+
+#[tokio::test]
+async fn queued_respond_errors_come_back_in_the_order_they_were_queued() {
+    let mock = home_with_two_events();
+    let busy = ProviderError::transient("the calendar server is busy");
+    let refused = ProviderError::permanent("the calendar refused the answer");
+    mock.fail_respond(busy.clone());
+    mock.fail_respond(refused.clone());
+    let target = occurrence("a");
+
+    let first = mock.respond(&target, Answer::Accepted, None, true).await;
+    let second = mock.respond(&target, Answer::Accepted, None, true).await;
+    let third = mock.respond(&target, Answer::Accepted, None, true).await;
+
+    assert_eq!((first, second, third), (Err(busy), Err(refused), Ok(())));
+}
+
+#[tokio::test]
+async fn a_tentative_answer_with_no_note_that_tells_no_one_is_recorded_as_sent() {
+    let mock = home_with_two_events();
+
+    let sent = mock
+        .respond(&occurrence("b"), Answer::Tentative, None, false)
+        .await;
+
+    assert_eq!(sent, Ok(()));
+    let call = RespondCall {
+        target: occurrence("b"),
+        answer: Answer::Tentative,
+        comment: None,
+        notify: false,
+    };
+    assert_eq!(mock.responds(), [call]);
+}
+
+#[tokio::test]
+async fn an_event_held_under_a_calendar_the_mock_does_not_list_cannot_be_answered() {
+    let mock = home_with_two_events();
+    let start = midnight();
+    mock.seed_event("unlisted", timed_event("u", start + HOUR, start + 2 * HOUR));
+    let unlisted = EventTarget {
+        calendar_remote: "unlisted".into(),
+        ..occurrence("u")
+    };
+
+    let sent = mock.respond(&unlisted, Answer::Declined, None, true).await;
+
+    assert_eq!(sent, Err(ProviderError::NotFound));
+    let kept = mock.with(|book| book.events["unlisted"][0].my_response);
+    assert_eq!(kept, Response::Accepted);
 }

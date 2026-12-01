@@ -18,7 +18,7 @@ use url::Url;
 
 use super::ProviderError;
 use super::google_errors::google_refusal;
-use super::graph::errors::{Refusal, refusal};
+use super::graph::errors::{Refusal, calendar_refusal, refusal};
 use super::tokens::{AccessTokens, RefreshFlight};
 
 /// The largest answer Rail reads; a `format=full` message of Gmail's 25 MB limit in base64
@@ -45,6 +45,9 @@ pub enum Dialect {
     GoogleCalendar,
     /// Microsoft Graph: `{"error":{"code","message"}}`, and immutable ids on every request.
     Graph,
+    /// Microsoft Graph's calendar: Graph's, but a changed copy (HTTP 409, 412) is a conflict and
+    /// a gone one (410) is not found.
+    GraphCalendar,
 }
 
 /// Graph's preference for ids that survive a move between folders. It applies only to the
@@ -57,14 +60,14 @@ impl Dialect {
         match self {
             Self::Google => "Gmail",
             Self::GoogleCalendar => "Google Calendar",
-            Self::Graph => "Microsoft 365",
+            Self::Graph | Self::GraphCalendar => "Microsoft 365",
         }
     }
 
     /// The `Prefer` header of a request asking for `extra`, if it has one.
     fn prefer(self, extra: &[&str]) -> Option<String> {
         let mut all: Vec<&str> = Vec::new();
-        if self == Self::Graph {
+        if matches!(self, Self::Graph | Self::GraphCalendar) {
             all.push(IMMUTABLE_IDS);
         }
         all.extend_from_slice(extra);
@@ -231,13 +234,15 @@ pub struct ApiClient {
 }
 
 /// One request the loop sends: GET with a query, or another method with an optional JSON body;
-/// the preferences it adds to its dialect's, and the permits it takes (`u32::MAX`: all).
+/// the preferences it adds to its dialect's, the permits it takes (`u32::MAX`: all), and the
+/// entity tag the provider's copy must still have (`If-Match`), if any.
 struct Outgoing<'a> {
     method: reqwest::Method,
     query: &'a [(&'a str, String)],
     body: Option<Vec<u8>>,
     prefer: &'a [&'a str],
     weight: u32,
+    if_match: Option<&'a str>,
 }
 
 /// A JSON answer, or why one that arrived could not be read.
@@ -394,6 +399,7 @@ impl ApiClient {
             body: None,
             prefer,
             weight: 1,
+            if_match: None,
         };
         let name = self.dialect.name();
         let Some(bytes) = self.send(&url, &outgoing, cost).await? else {
@@ -428,6 +434,7 @@ impl ApiClient {
             body: Some(body.unwrap_or_default()),
             prefer: &[],
             weight: 1,
+            if_match: None,
         };
         self.send(&url, &outgoing, cost).await.map(|_| ())
     }
@@ -444,7 +451,8 @@ impl ApiClient {
         retries: bool,
     ) -> Result<Option<Vec<u8>>, ProviderError> {
         let encoded = encode(body)?.unwrap_or_default();
-        self.request_encoded(reqwest::Method::POST, path, Some(encoded), cost, retries)
+        let method = reqwest::Method::POST;
+        self.request_encoded(method, path, Some(encoded), None, cost, retries)
             .await
     }
 
@@ -459,7 +467,30 @@ impl ApiClient {
         retries: bool,
     ) -> Result<Option<Vec<u8>>, ProviderError> {
         let encoded = encode(body)?;
-        self.request_encoded(method, path, encoded, cost, retries)
+        self.request_encoded(method, path, encoded, None, cost, retries)
+            .await
+    }
+
+    /// `request_bytes` on condition that the provider's copy still has the entity tag
+    /// `if_match` (sent as `If-Match` on every try): a copy changed since it was read answers
+    /// HTTP 412. A tag that cannot be a header value is refused before any request.
+    pub(crate) async fn request_if_match(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+        if_match: &str,
+        cost: u32,
+        retries: bool,
+    ) -> Result<Option<Vec<u8>>, ProviderError> {
+        // Checked here: a header reqwest cannot build fails the send, which reads as unreachable.
+        reqwest::header::HeaderValue::from_str(if_match).map_err(|_| {
+            ProviderError::permanent(
+                "the provider gave this item a version tag Rail cannot send back",
+            )
+        })?;
+        let encoded = encode(body)?;
+        self.request_encoded(method, path, encoded, Some(if_match), cost, retries)
             .await
     }
 
@@ -468,6 +499,7 @@ impl ApiClient {
         method: reqwest::Method,
         path: &str,
         body: Option<Vec<u8>>,
+        if_match: Option<&str>,
         cost: u32,
         retries: bool,
     ) -> Result<Option<Vec<u8>>, ProviderError> {
@@ -478,6 +510,7 @@ impl ApiClient {
             body,
             prefer: &[],
             weight: 1,
+            if_match,
         };
         if retries {
             return self.send(&url, &outgoing, cost).await;
@@ -504,6 +537,7 @@ impl ApiClient {
             body: encode(Some(body))?,
             prefer: &[],
             weight: u32::MAX,
+            if_match: None,
         };
         self.send(&url, &outgoing, cost).await
     }
@@ -621,6 +655,9 @@ impl ApiClient {
         if let Some(prefer) = self.dialect.prefer(outgoing.prefer) {
             request = request.header("Prefer", prefer);
         }
+        if let Some(tag) = outgoing.if_match {
+            request = request.header(reqwest::header::IF_MATCH, tag);
+        }
         if let Some(body) = &outgoing.body {
             request = request
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -719,6 +756,7 @@ fn classify(
             google_refusal(dialect, status, retry_after, &body)
         }
         Dialect::Graph => refusal(status.as_u16(), retry_after, &body),
+        Dialect::GraphCalendar => calendar_refusal(status.as_u16(), retry_after, &body),
     };
     match refused {
         Refusal::Unauthorized(detail) => Attempt::Unauthorized(detail),
@@ -737,3 +775,7 @@ mod tests;
 #[cfg(test)]
 #[path = "http_sibling_tests.rs"]
 mod sibling_tests;
+
+#[cfg(test)]
+#[path = "http_calendar_tests.rs"]
+mod calendar_tests;

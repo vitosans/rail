@@ -10,6 +10,7 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 
 use super::ProviderError;
+use super::calendar::changed_or_gone;
 use super::graph::errors::Refusal;
 use super::http::Dialect;
 use super::limits::MAX_ERROR_TEXT;
@@ -56,7 +57,7 @@ impl Said {
         let parsed: GoogleErrorBody = serde_json::from_slice(body).unwrap_or_default();
         let details: &[GoogleReason] = match dialect {
             Dialect::GoogleCalendar => &parsed.error.details,
-            Dialect::Google | Dialect::Graph => &[],
+            Dialect::Google | Dialect::Graph | Dialect::GraphCalendar => &[],
         };
         let reasons = parsed
             .error
@@ -86,6 +87,11 @@ pub(crate) fn google_refusal(
 ) -> Refusal {
     let said = Said::read(dialect, body);
     let code = status.as_u16();
+    if dialect == Dialect::GoogleCalendar
+        && let Some(error) = changed_or_gone(code)
+    {
+        return Refusal::Failed(error);
+    }
     let error = match code {
         401 => return Refusal::Unauthorized(said.message),
         404 => ProviderError::NotFound,

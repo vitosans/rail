@@ -1,5 +1,5 @@
 //! The account's own calendars and their events through Graph v1.0, over a sibling of the
-//! mail `ApiClient`.
+//! mail `ApiClient`. Answers to invitations are sent by `calendar_write`.
 
 use serde::de::DeserializeOwned;
 
@@ -8,9 +8,9 @@ use super::calendar_wire::{CalendarWire, EventEnds, EventWire};
 use super::errors::CONSENT_MESSAGE;
 use super::wire::Page;
 use super::{COST_REQUEST, graph_id};
-use crate::calendar::model::{CalendarWindow, EventTime, RemoteCalendar, RemoteEvent};
+use crate::calendar::model::{Answer, CalendarWindow, EventTime, RemoteCalendar, RemoteEvent};
 use crate::provider::ProviderError;
-use crate::provider::calendar::{CalendarProvider, DropReason, Dropped, PageGuard};
+use crate::provider::calendar::{CalendarProvider, DropReason, Dropped, EventTarget, PageGuard};
 use crate::provider::http::ApiClient;
 
 /// The calendar fields Rail reads.
@@ -26,12 +26,12 @@ const UTC_TIMES: &str = "outlook.timezone=\"UTC\"";
 /// A view's bodies as plain text.
 const TEXT_BODY: &str = "outlook.body-content-type=\"text\"";
 
-/// A 403 on a calendar read that names access or consent.
+/// A 403 on a calendar read or answer that names access or consent.
 pub const GRAPH_CALENDAR_CONSENT: &str = "Microsoft 365 refused calendar access: an administrator may need to add Calendars.ReadWrite and consent again (see docs/calendar.md)";
 
 /// One Microsoft 365 account's calendars.
 pub struct GraphCalendar {
-    api: ApiClient,
+    pub(super) api: ApiClient,
 }
 
 impl GraphCalendar {
@@ -41,7 +41,7 @@ impl GraphCalendar {
     }
 
     /// GET `path` with `query` and `prefer`, a calendar refusal named as one.
-    async fn get<T: DeserializeOwned>(
+    pub(super) async fn get<T: DeserializeOwned>(
         &self,
         path: &str,
         query: &[(&str, String)],
@@ -107,7 +107,9 @@ impl GraphCalendar {
         let path = format!("me/events/{id}");
         match self.get::<EventEnds>(&path, &query, &[&own_zone]).await {
             Ok(ends) => Ok(map::reread_dates(&ends)),
-            Err(ProviderError::NotFound) => Ok(Err(DropReason::RereadFailed)),
+            Err(ProviderError::NotFound | ProviderError::Conflict) => {
+                Ok(Err(DropReason::RereadFailed))
+            }
             Err(ProviderError::Permanent { message, .. }) if message != GRAPH_CALENDAR_CONSENT => {
                 Ok(Err(DropReason::RereadFailed))
             }
@@ -118,7 +120,7 @@ impl GraphCalendar {
 
 /// `error` with the calendar's consent wording where Graph's refusal named access or consent;
 /// Graph's own code and message stay as the detail.
-fn on_calendar(error: ProviderError) -> ProviderError {
+pub(super) fn on_calendar(error: ProviderError) -> ProviderError {
     match error {
         ProviderError::Permanent { message, detail } if message == CONSENT_MESSAGE => {
             ProviderError::Permanent {
@@ -167,5 +169,15 @@ impl CalendarProvider for GraphCalendar {
         }
         dropped.warn("Microsoft 365");
         Ok(events)
+    }
+
+    async fn respond(
+        &self,
+        target: &EventTarget,
+        answer: Answer,
+        comment: Option<&str>,
+        notify: bool,
+    ) -> Result<(), ProviderError> {
+        self.answer(target, answer, comment, notify).await
     }
 }

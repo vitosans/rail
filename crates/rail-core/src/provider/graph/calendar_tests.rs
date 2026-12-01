@@ -10,6 +10,7 @@ use super::fixtures::{ROOT, api_at};
 use crate::calendar::model::{CalendarWindow, RemoteCalendar};
 use crate::provider::ProviderError;
 use crate::provider::calendar::CalendarProvider;
+use crate::provider::http::Dialect;
 
 pub(super) const CALENDAR: &str = "AAMkADcal1=";
 
@@ -21,7 +22,9 @@ pub(super) fn december() -> CalendarWindow {
 }
 
 pub(super) fn calendar_at(server: &MockServer) -> GraphCalendar {
-    GraphCalendar::new(api_at(&format!("{}{ROOT}/", server.uri())))
+    GraphCalendar::new(
+        api_at(&format!("{}{ROOT}/", server.uri())).with_dialect(Dialect::GraphCalendar),
+    )
 }
 
 #[tokio::test]
