@@ -14,6 +14,22 @@ mod apply_single_tests;
 pub mod calendar;
 #[cfg(test)]
 mod calendar_events_tests;
+pub mod calendar_outbox;
+#[cfg(test)]
+mod calendar_outbox_claim_tests;
+mod calendar_outbox_clear;
+#[cfg(test)]
+mod calendar_outbox_clear_tests;
+mod calendar_outbox_row;
+#[cfg(test)]
+mod calendar_outbox_send_tests;
+#[cfg(test)]
+mod calendar_outbox_tests;
+#[cfg(test)]
+mod calendar_outbox_undo_tests;
+pub mod calendar_overlay;
+#[cfg(test)]
+mod calendar_overlay_tests;
 #[cfg(test)]
 mod calendar_tests;
 mod calendar_view;

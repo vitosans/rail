@@ -217,7 +217,7 @@ fn date_in(r: &Row<'_>, column: usize) -> rusqlite::Result<Date> {
 }
 
 /// A stored value this build does not name.
-fn unknown(column: usize, name: &str) -> rusqlite::Error {
+pub(super) fn unknown(column: usize, name: &str) -> rusqlite::Error {
     rusqlite::Error::InvalidColumnType(column, name.into(), Type::Text)
 }
 

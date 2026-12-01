@@ -22,7 +22,8 @@ use crate::ops::{
 use crate::provider::ProviderError;
 use crate::provider::google_errors::GCAL_DISABLED;
 use crate::store::Store;
-use crate::store::calendar::CalendarWrite;
+use crate::store::calendar::{CalendarOutcome, CalendarWrite};
+use crate::sync::WriterHandle;
 use crate::sync::providers::calendar_probe;
 
 /// The command that turns the Calendar API on in a Google Cloud project. The hint for a
@@ -200,12 +201,28 @@ pub(super) async fn disable(
         .blocking(move || Ok(Store::open_reader(&db)?.account_id(&address)?))
         .await?;
     // Nothing to delete when the store never had the account.
-    if let Some(account_id) = account_id {
-        writer
-            .calendar(CalendarWrite::Forget { account_id })
-            .await?;
+    let dropped = match account_id {
+        Some(account_id) => forget(&writer, account_id).await?,
+        None => 0,
+    };
+    Ok(CalendarDisableResponse {
+        account: name,
+        dropped,
+    })
+}
+
+/// Delete the account's calendar rows through the writer; how many of its calendar changes
+/// were dropped unsent.
+async fn forget(writer: &WriterHandle, account_id: i64) -> Result<usize, OpError> {
+    match writer
+        .calendar(CalendarWrite::Forget { account_id })
+        .await?
+    {
+        CalendarOutcome::Forgot { dropped } => Ok(dropped),
+        _ => Err(OpError::internal(
+            "the calendar forget answered something else",
+        )),
     }
-    Ok(CalendarDisableResponse { account: name })
 }
 
 /// Under the config lock: the account `who` names, without `calendar`; its name and address.

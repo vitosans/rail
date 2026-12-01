@@ -9,6 +9,7 @@ pub mod attachment_image;
 pub mod attachments;
 pub mod body;
 pub mod calendar;
+pub mod calendar_write;
 pub mod confirm;
 pub mod daemon;
 pub mod drafts;
@@ -71,6 +72,7 @@ pub use calendar::{
     EventSpan, EventSummary, EventWhen, MAX_EVENT_DAYS, MAX_EVENTS, MAX_LINE_CHARS, Organizer,
     cut_body, cut_line, day_synced,
 };
+pub use calendar_write::{WriteKind, WriteMark, WriteState};
 pub use confirm::{ConfirmPlan, MAX_NAME_CHARS, plan_digest, shown};
 pub use daemon::{
     BrowserEnv, DaemonInfo, DaemonInfoRequest, DaemonStopRequest, DaemonStopResponse, HelloRequest,

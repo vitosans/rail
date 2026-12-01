@@ -20,6 +20,7 @@ use crate::ops::{
 use crate::paths::Paths;
 use crate::store::Store;
 use crate::store::calendar::{EventDetailRow, EventRow};
+use crate::store::calendar_overlay::ShownEvent;
 
 pub(super) async fn list(
     call: Call,
@@ -127,10 +128,10 @@ fn events_in(
     let calendars = readable(&config, &store, request.account.as_deref())?;
     let ids = wanted(&calendars, request.calendars.as_deref());
     let (from, to) = span.instants();
-    let mut rows = store.events_overlapping(from, to, span.from, span.to, &ids)?;
+    let mut rows = store.events_shown(from, to, span.from, span.to, &ids)?;
     // The store orders across the whole span; a reply orders day by day in the caller's zone.
-    rows.sort_by_cached_key(|row| order_key(row, &span.zone));
-    let summaries = rows.into_iter().map(EventSummary::from).collect();
+    rows.sort_by_cached_key(|row| order_key(&row.event, &span.zone));
+    let summaries = rows.into_iter().map(summary).collect();
     let (events, truncated) = fill_capped(summaries, MAX_EVENTS, REPLY_BUDGET_BYTES);
     Ok(CalendarEventsResponse { events, truncated })
 }
@@ -147,15 +148,32 @@ fn order_key(row: &EventRow, zone: &TimeZone) -> (Date, bool, i64, i64) {
     }
 }
 
+/// An event of a list reply, with its outbox mark.
+fn summary(shown: ShownEvent) -> EventSummary {
+    EventSummary {
+        write: shown.write,
+        ..EventSummary::from(shown.event)
+    }
+}
+
 fn event_in(paths: &Paths, id: i64) -> Result<EventDetail, OpError> {
     let (config, store) = open(paths)?;
     let calendars = readable(&config, &store, None)?;
-    let detail = store
-        .event_detail(id)?
-        .filter(|detail| calendars.iter().any(|c| c.id == detail.event.calendar_id))
+    let shown = store
+        .event_shown(id)?
+        .filter(|shown| {
+            let calendar_id = shown.detail.event.calendar_id;
+            calendars.iter().any(|c| c.id == calendar_id)
+        })
         .ok_or_else(|| OpError::not_found(format!("no calendar event #{id}")))?;
-    let attendees = store.event_attendees(id)?;
-    Ok(detail_reply(detail, attendees))
+    let reply = detail_reply(shown.detail, shown.attendees);
+    Ok(EventDetail {
+        event: EventSummary {
+            write: shown.write,
+            ..reply.event
+        },
+        ..reply
+    })
 }
 
 /// The reply for one event: its body cut to `BODY_REPLY_BYTES`, its attendees in the store's

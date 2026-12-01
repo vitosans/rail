@@ -74,6 +74,33 @@ impl Response {
     }
 }
 
+/// The user's answer to an invitation: the three a provider accepts. On the wire, as in a
+/// queued change, it is its `as_str` name, which is also its `Response`'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Accepted,
+    Tentative,
+    Declined,
+}
+
+impl Answer {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        Response::from(self).as_str()
+    }
+}
+
+impl From<Answer> for Response {
+    fn from(answer: Answer) -> Self {
+        match answer {
+            Answer::Accepted => Self::Accepted,
+            Answer::Tentative => Self::Tentative,
+            Answer::Declined => Self::Declined,
+        }
+    }
+}
+
 /// Whether an event takes place. On the wire, as in the store, it is its `as_str` name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

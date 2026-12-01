@@ -48,6 +48,7 @@ fn base(id: i64, summary: &str) -> EventSummary {
             start_date: String::new(),
             end_date: String::new(),
         },
+        write: None,
     }
 }
 

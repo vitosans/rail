@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 
 use rusqlite::{Transaction, TransactionBehavior, params};
 
+use super::calendar_outbox::{self, CalendarOutboxOutcome, CalendarOutboxWrite};
+use super::calendar_outbox_clear;
 use super::outbox::json;
 use super::{Store, StoreError};
 use crate::calendar::model::{Attendee, CalendarWindow, EventTime, RemoteCalendar, RemoteEvent};
@@ -33,6 +35,8 @@ pub enum CalendarWrite {
     },
     /// Delete the account's calendars, their events and attendees (the calendar is turned off).
     Forget { account_id: i64 },
+    /// A write to the calendar outbox.
+    Outbox(CalendarOutboxWrite),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,11 +44,11 @@ pub enum CalendarOutcome {
     /// The store's id of each calendar written, in the order given.
     Calendars(Vec<i64>),
     /// How many events the write stored, and how many of the calendar's others it deleted.
-    Events {
-        stored: usize,
-        deleted: usize,
-    },
-    Forgot,
+    Events { stored: usize, deleted: usize },
+    /// How many of the account's calendar writes were dropped unsent.
+    Forgot { dropped: usize },
+    /// Boxed: a claimed or failed row is many times the size of every other outcome.
+    Outbox(Box<CalendarOutboxOutcome>),
 }
 
 /// Upsert the account's `calendars` by remote id and delete its others; the stored ids, in the
@@ -58,6 +62,7 @@ pub(crate) fn replace_calendars(
     for calendar in calendars {
         ids.push(upsert_calendar(tx, account_id, calendar)?);
     }
+    calendar_outbox_clear::clear_removed(tx, account_id, &ids)?;
     tx.execute(
         "DELETE FROM calendars
          WHERE account_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
@@ -114,6 +119,7 @@ pub(crate) fn replace_events(
          WHERE calendar_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
         params![calendar_id, json(&kept)],
     )?;
+    calendar_outbox_clear::clear_sent(tx, calendar_id)?;
     tx.execute(
         "UPDATE calendars SET window_start = ?2, window_end = ?3, synced_at = ?4 WHERE id = ?1",
         params![
@@ -266,8 +272,13 @@ impl Store {
                 CalendarOutcome::Events { stored, deleted }
             }
             CalendarWrite::Forget { account_id } => {
+                let dropped = calendar_outbox::forget(&tx, *account_id)?;
                 forget(&tx, *account_id)?;
-                CalendarOutcome::Forgot
+                CalendarOutcome::Forgot { dropped }
+            }
+            CalendarWrite::Outbox(write) => {
+                let outcome = calendar_outbox::outbox_write(&tx, write, now)?;
+                CalendarOutcome::Outbox(Box::new(outcome))
             }
         };
         tx.commit()?;

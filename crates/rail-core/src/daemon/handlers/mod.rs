@@ -11,6 +11,10 @@ mod body;
 mod calendar_access;
 #[cfg(test)]
 mod calendar_access_tests;
+#[cfg(test)]
+mod calendar_disable_tests;
+#[cfg(test)]
+mod calendar_outbox_tests;
 mod calendar_read;
 #[cfg(test)]
 mod calendar_read_event_tests;

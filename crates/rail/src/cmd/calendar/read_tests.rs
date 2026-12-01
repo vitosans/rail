@@ -77,6 +77,7 @@ fn timed(id: i64, summary: &str, start: Timestamp, end: Timestamp) -> EventSumma
         organizer: None,
         join_url: None,
         recurring: false,
+        write: None,
     }
 }
 

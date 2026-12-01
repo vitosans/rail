@@ -14,7 +14,7 @@ use jiff::tz::TimeZone;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{OpError, Untrusted, yes};
+use super::{OpError, Untrusted, WriteMark, yes};
 use crate::calendar::model::{Attendee, EventStatus, EventTime, Response, Role};
 use crate::store::calendar::{CalendarRow, EventRow};
 
@@ -60,6 +60,10 @@ pub struct CalendarDisableRequest {
 pub struct CalendarDisableResponse {
     /// The account's name, as `config.toml` has it.
     pub account: String,
+    /// How many of the account's calendar changes were dropped before they were known to be
+    /// sent: queued, sending or failed.
+    #[serde(default)]
+    pub dropped: usize,
 }
 
 /// `calendar.list`: the stored calendars of the accounts with their calendar on.
@@ -146,6 +150,10 @@ pub struct EventSummary {
     pub join_url: Option<Untrusted<String>>,
     /// One occurrence of a recurring event.
     pub recurring: bool,
+    /// The newest change queued for the event, when it has one. A queued or sent answer is
+    /// already drawn in `my_response`; a failed one only marks the event.
+    #[serde(default)]
+    pub write: Option<WriteMark>,
 }
 
 /// When an event happens.
@@ -252,6 +260,7 @@ impl fmt::Debug for EventSummary {
             .field("organizer", &self.organizer)
             .field("join_url_len", &length(self.join_url.as_ref()))
             .field("recurring", &self.recurring)
+            .field("write", &self.write)
             .finish_non_exhaustive()
     }
 }
@@ -374,6 +383,7 @@ impl From<EventRow> for EventSummary {
                 .filter(|url| url.chars().nth(MAX_LINE_CHARS).is_none())
                 .map(Untrusted::new),
             recurring: row.series_remote.is_some(),
+            write: None,
         }
     }
 }

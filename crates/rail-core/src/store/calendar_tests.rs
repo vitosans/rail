@@ -445,7 +445,7 @@ fn forget_deletes_only_that_accounts_calendars_events_and_attendees() {
 
     let outcome = store.calendar_write(&CalendarWrite::Forget { account_id: 1 }, NOW);
 
-    assert_eq!(outcome.unwrap(), CalendarOutcome::Forgot);
+    assert_eq!(outcome.unwrap(), CalendarOutcome::Forgot { dropped: 0 });
     assert!(calendar_ids(&store, 1).is_empty());
     for (calendar_id, event_id) in work.into_iter().zip(gone) {
         assert_eq!(

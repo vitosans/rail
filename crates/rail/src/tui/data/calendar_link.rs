@@ -339,6 +339,7 @@ impl FakeCalendar {
         let result = self.disable.lock().unwrap().take().unwrap_or_else(|| {
             Ok(CalendarDisableResponse {
                 account: account.clone(),
+                dropped: 0,
             })
         });
         send(sink, CalendarEvent::Disabled { account, result });
