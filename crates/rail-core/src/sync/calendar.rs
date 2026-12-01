@@ -25,7 +25,8 @@ use crate::store::{Store, StoreError};
 pub const CALENDAR_PAST_DAYS: i64 = 31;
 /// Whole UTC days after today's that a pass reads.
 pub const CALENDAR_FUTURE_DAYS: i64 = 183;
-/// The shortest wait between passes, whatever mail's poll interval.
+/// The shortest wait between timed passes, whatever mail's poll interval. A wake (`sync.now`, a
+/// login) starts a pass at once, as it does mail's.
 pub const CALENDAR_POLL_FLOOR: Duration = Duration::from_secs(5 * 60);
 
 /// Why a pass that got an empty calendar list failed.
