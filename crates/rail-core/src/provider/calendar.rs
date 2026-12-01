@@ -67,11 +67,14 @@ pub(crate) fn known_zone(name: &str) -> Option<String> {
     jiff::tz::TimeZone::get(name).ok().map(|_| name.to_string())
 }
 
-/// `text` as a link the user may open: `https://` with a host, else `None`.
+/// `text` as a link the user may open: `https://` with a host and no user name or password,
+/// else `None`. A user name before the host is how a link reads as one site and opens another
+/// (`https://meet.google.com@evil.example/` opens `evil.example`).
 pub(crate) fn https_link(text: &str) -> Option<String> {
     let url = Url::parse(text).ok()?;
-    (url.scheme() == "https" && url.host_str().is_some_and(|host| !host.is_empty()))
-        .then(|| url.to_string())
+    let has_host = url.host_str().is_some_and(|host| !host.is_empty());
+    let has_credentials = !url.username().is_empty() || url.password().is_some();
+    (url.scheme() == "https" && has_host && !has_credentials).then(|| url.to_string())
 }
 
 /// An address as Rail keys it: lower-cased in ASCII; `None` when empty.

@@ -141,7 +141,9 @@ including one hidden in the provider's own calendar list. With no calendar to re
     missing.
 - **`show <id>`:** the event whose number `agenda` printed after `#`: its summary, then `When:`,
   `Where:`, `Organizer:`, `Your response:` and `Join:` (each only when the event has it), the
-  attendees with their answers, and the description. It ends with the `#` number.
+  attendees with their answers, and the description. It ends with the `#` number. `Join:` is
+  the meeting's `https://` link; a link of another kind, or one with a user name or password
+  before the host (`https://meet.google.com@example.com/` opens `example.com`), is left out.
 
 Times are in the system's time zone: `TZ`, or the system setting. `agenda` and `show` need the
 zone's IANA name, such as `America/Los_Angeles`. A zone given as a POSIX rule

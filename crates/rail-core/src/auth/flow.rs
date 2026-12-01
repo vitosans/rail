@@ -102,14 +102,18 @@ pub fn missing_calendar_scopes(kind: AccountKind, granted: Option<&[String]>) ->
     calendar_scopes(kind)
         .iter()
         .copied()
-        .filter(|scope| !granted.iter().any(|entry| grants(entry, scope)))
+        .filter(|scope| !granted.iter().any(|entry| grants(kind, entry, scope)))
         .collect()
 }
 
-/// Whether a granted `entry` is `scope`, ignoring ASCII case: the whole URI, or its part after
-/// the last `/` (Microsoft may answer `Calendars.ReadWrite` for the full URI). Never a prefix
-/// match, so `Calendars.ReadWrite.Shared` is not `Calendars.ReadWrite`.
-fn grants(entry: &str, scope: &str) -> bool {
+/// Whether a granted `entry` is `scope`. Google answers with the whole URI, so only that,
+/// exactly, counts. Microsoft may answer `Calendars.ReadWrite` for the full URI, in any case, so
+/// its grant counts as the whole URI or the part after the last `/`, ignoring ASCII case. Never
+/// a prefix match, so `Calendars.ReadWrite.Shared` is not `Calendars.ReadWrite`.
+fn grants(kind: AccountKind, entry: &str, scope: &str) -> bool {
+    if !matches!(kind, AccountKind::M365) {
+        return entry == scope;
+    }
     let short = scope.rsplit_once('/').map_or(scope, |(_, name)| name);
     entry.eq_ignore_ascii_case(scope) || entry.eq_ignore_ascii_case(short)
 }
@@ -508,6 +512,25 @@ mod tests {
             [events],
             "a longer scope with the same start is a different scope"
         );
+    }
+
+    /// Google names its scopes by the whole URI, exactly; only Microsoft answers with the short
+    /// or re-cased form, so only Microsoft's grant is read loosely.
+    #[test]
+    fn a_google_grant_counts_only_the_exact_scope_uri() {
+        // Arrange
+        let events = "https://www.googleapis.com/auth/calendar.events";
+        let list = "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
+        let short = strings(&["calendar.events", "calendar.calendarlist.readonly"]);
+        let recased = strings(&[&events.to_uppercase(), &list.to_uppercase()]);
+
+        // Act
+        let missing_short = missing_calendar_scopes(AccountKind::Gmail, Some(&short));
+        let missing_recased = missing_calendar_scopes(AccountKind::Gmail, Some(&recased));
+
+        // Assert
+        assert_eq!(missing_short, [events, list]);
+        assert_eq!(missing_recased, [events, list]);
     }
 
     #[test]

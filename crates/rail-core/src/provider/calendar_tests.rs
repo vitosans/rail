@@ -1,5 +1,5 @@
-//! An account's calendar client, built beside its mail provider, and the token an enable
-//! probe reads with.
+//! An account's calendar client, built beside its mail provider, the token an enable
+//! probe reads with, and the meeting-link check both providers' mappers share.
 
 use std::sync::Arc;
 
@@ -7,6 +7,7 @@ use crate::auth::ItemIdCache;
 use crate::config::{AccountConfig, AccountKind, Config, General, SecretsBackend};
 use crate::paths::Paths;
 use crate::provider::ProviderError;
+use crate::provider::calendar::https_link;
 use crate::provider::tokens::{AccessTokens, GrantedToken};
 use crate::sync::manager::ProviderRequest;
 use crate::sync::providers::{gmail_for, graph_for};
@@ -84,4 +85,21 @@ async fn a_granted_token_is_handed_out_as_is_and_a_refusal_needs_a_new_login() {
         "{refreshed:?}"
     );
     assert_eq!(granted.token().await, Ok("fresh-access".to_string()));
+}
+
+/// A user name or password before the host is how a link shows one site and opens another:
+/// `https://meet.google.com@evil.example/x` opens `evil.example`.
+#[test]
+fn a_meeting_link_with_a_user_or_password_is_not_offered() {
+    // Arrange
+    let disguised = "https://meet.google.com@evil.example/x";
+    let with_password = "https://user:pw@meet.google.com/x";
+    let empty_password = "https://:pw@meet.google.com/x";
+    let plain = "https://meet.google.com/abc-defg-hij";
+
+    // Act
+    let links = [disguised, with_password, empty_password, plain].map(https_link);
+
+    // Assert
+    assert_eq!(links, [None, None, None, Some(plain.to_string())]);
 }
