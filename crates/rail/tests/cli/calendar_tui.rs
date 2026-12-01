@@ -2,7 +2,8 @@
 //! account's calendar on and the mocked Google Calendar of `calendar_read` beside the mocked
 //! Gmail, `C` shows the calendar screen, whose month grid `w` turns to its week and `m` back.
 //! `J` chooses the day's event and `Enter` opens it in the inspector with its attendees, `q`
-//! goes back to the grid, `C` again the inbox, and Rail quits cleanly.
+//! goes back to the grid, `d` shows the day and `A` the agenda, `C` again the inbox, and Rail
+//! quits cleanly.
 
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -130,6 +131,14 @@ async fn shift_c_shows_the_calendar_and_shift_c_again_the_inbox() {
     type_keys(&mut keys, b"q");
     wait_shown("the grid's hints", &output, |rows| {
         shows(rows, "Enter open") && !shows(rows, "Attendees:")
+    });
+    // Day names today in the header; Agenda names its first and last days there, and heads
+    // today's events with `, TODAY`.
+    type_keys(&mut keys, b"d");
+    wait_shown("the day", &output, |rows| titled(rows, "Today, "));
+    type_keys(&mut keys, b"A");
+    wait_shown("the agenda", &output, |rows| {
+        titled(rows, " to ") && shows(rows, ", TODAY") && shows(rows, EVENT)
     });
     type_keys(&mut keys, b"C");
     wait_shown("the inbox again", &output, |rows| {

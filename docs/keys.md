@@ -309,8 +309,9 @@ it archives; `fn`-delete trashes.
 | `wizard.*` | The setup wizard |
 
 `calendar.switch` (`C`) moves between the mail screen and the calendar screen, from the thread
-list, the sidebar, the reader, the calendar grid or its inspector. In the mail and calendar
-screens `?` lists the keys of the view you are in, with `*` after the ones set in `config.toml`.
+list, the sidebar, the reader, the calendar's grid, its Day or Agenda list, or its inspector. In
+the mail and calendar screens `?` lists the keys of the view you are in, with `*` after the ones
+set in `config.toml`.
 
 ## Every action
 
@@ -422,23 +423,25 @@ action's own description.
 | `wizard.retry` | wizard | `r` | Retry after an error. |  |
 | `wizard.copy_url` | wizard | `c` | Copy the URL shown. |  |
 | `calendar.switch` | list, sidebar, reader, calendar, event | `C` | Switch between mail and calendar. |  |
-| `calendar.left` | calendar | `h` `left` | Previous day. | `Ctrl-b` too in the `emacs` preset. |
-| `calendar.right` | calendar | `l` `right` | Next day. | `Ctrl-f` too in the `emacs` preset. |
-| `calendar.up` | calendar | `k` `up` | Same day last week. | `Ctrl-p` too in the `emacs` preset. |
-| `calendar.down` | calendar | `j` `down` | Same day next week. | `Ctrl-n` too in the `emacs` preset. |
-| `calendar.prev_period` | calendar | `pageup` `ctrl-u` | Previous month or week. | A month back keeps the day inside the month: 31 March goes to 28 February. `Ctrl-b` too in `vim`, `Alt-v` in `emacs`. |
-| `calendar.next_period` | calendar | `pagedown` `ctrl-d` | Next month or week. | `Ctrl-f` too in `vim`, `Ctrl-v` in `emacs`. |
-| `calendar.first` | calendar | `home` `g g` | First day of the month or week. | `Alt-<` too in the `emacs` preset. |
-| `calendar.last` | calendar | `end` `G` | Last day of the month or week. | `Alt->` too in the `emacs` preset. |
-| `calendar.today` | calendar | `t` | Go to today. |  |
-| `calendar.go_to` | calendar | `g d` | Go to a date. | Takes `2026-03-08`, `mar 8`, `8 march 2027`, `fri`, `next fri`, `tomorrow` or `next week`. See [Moving around](calendar.md#moving-around). |
+| `calendar.left` | calendar | `h` `left` | Previous day; in Agenda, the previous day with events. | In Agenda it chooses that day's first event, and stops at the first day of the 30. `Ctrl-b` too in the `emacs` preset. |
+| `calendar.right` | calendar | `l` `right` | Next day; in Agenda, the next day with events. | In Agenda it chooses that day's first event, and stops at the last day of the 30. `Ctrl-f` too in the `emacs` preset. |
+| `calendar.up` | calendar | `k` `up` | Same day last week; previous event in Day and Agenda. | In Agenda it goes on to the day before. `Ctrl-p` too in the `emacs` preset. |
+| `calendar.down` | calendar | `j` `down` | Same day next week; next event in Day and Agenda. | In Agenda it goes on to the next day, and the cursor's day follows the chosen event. `Ctrl-n` too in the `emacs` preset. |
+| `calendar.prev_period` | calendar | `pageup` `ctrl-u` | Previous month, week or day; 30 days back in Agenda. | A month back keeps the day inside the month: 31 March goes to 28 February. `Ctrl-b` too in `vim`, `Alt-v` in `emacs`. |
+| `calendar.next_period` | calendar | `pagedown` `ctrl-d` | Next month, week or day; 30 days on in Agenda. | `Ctrl-f` too in `vim`, `Ctrl-v` in `emacs`. |
+| `calendar.first` | calendar | `home` `g g` | First day of month or week; first event in Day, Agenda. | `Alt-<` too in the `emacs` preset. |
+| `calendar.last` | calendar | `end` `G` | Last day of month or week; last event in Day, Agenda. | `Alt->` too in the `emacs` preset. |
+| `calendar.today` | calendar | `t` | Go to today. | In Agenda the 30 days start today. |
+| `calendar.go_to` | calendar | `g d` | Go to a date. | Takes `2026-03-08`, `mar 8`, `8 march 2027`, `fri`, `next fri`, `tomorrow` or `next week`. In Agenda the 30 days start on that date. See [Moving around](calendar.md#moving-around). |
 | `calendar.month` | calendar | `m` | Show the month. |  |
 | `calendar.week` | calendar | `w` | Show the week. | Weeks start on Monday. |
-| `calendar.next_event` | calendar, event | `J` | Choose the next event of the day. | With nothing chosen, `J` takes the day's first event. It stops at the last. |
-| `calendar.prev_event` | calendar, event | `K` | Choose the previous event of the day. | With nothing chosen, `K` takes the day's last event. It stops at the first. |
-| `calendar.open` | calendar | `enter` | Choose the first event if none is chosen, then focus the inspector. | On a day with no events it opens the inspector, which says why. Below the split width the inspector opens over the whole calendar. |
-| `calendar.focus` | calendar, event | `tab` | Move between the grid and the inspector. | `Ctrl-x o` too in the `emacs` preset. |
-| `calendar.unchoose` | calendar | `esc` | Clear the chosen event. | Moving to another day clears it too; `m` and `w` keep it. `Ctrl-g` too in the `emacs` preset. |
+| `calendar.day` | calendar | `d` | Show the day. | All-day events first, then the timed ones, with `free` rows between them. |
+| `calendar.agenda` | calendar | `A` | Show the agenda: 30 days from the cursor's day. | Days with no events are left out. |
+| `calendar.next_event` | calendar, event | `J` | Choose the next event of the day. | With nothing chosen, `J` takes the day's first event. It stops at the last. In Agenda it does what `j` does. |
+| `calendar.prev_event` | calendar, event | `K` | Choose the previous event of the day. | With nothing chosen, `K` takes the day's last event. It stops at the first. In Agenda it does what `k` does. |
+| `calendar.open` | calendar | `enter` | Choose an event if none is chosen; focus the inspector. | It chooses the day's first event, and in Agenda the event `j` would. On a day with no events it opens the inspector, which says why. Below the split width the inspector opens over the whole calendar. |
+| `calendar.focus` | calendar, event | `tab` | Move between the grid and the inspector. | In Day and Agenda, between the list and the inspector. `Ctrl-x o` too in the `emacs` preset. |
+| `calendar.unchoose` | calendar | `esc` | Clear the chosen event. | Moving to another day clears it too, unless the key chooses an event there, as Agenda's keys do; `m`, `w`, `d` and `A` keep it. `Ctrl-g` too in the `emacs` preset. |
 | `calendar.join` | calendar, event | `g j` | Open the chosen event's join link. | Asks first, as mail's links do. Rail opens only `https` join links. |
 | `event.back` | event | `q` `esc` | Back to the grid. | `q` goes back here instead of quitting. `h` too in `vim`, `Ctrl-g` in `emacs`, `i` in `mutt`, `u` in `gmail`. |
 | `event.down` | event | `j` `down` | Next line. | `Ctrl-n` too in the `emacs` preset. |

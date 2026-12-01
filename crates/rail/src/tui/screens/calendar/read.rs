@@ -1,5 +1,6 @@
 //! The reads behind the grid, through `CalendarLink`: `calendar.list` for the colours, windows
-//! and accounts, and `calendar.events` for the shown month or week. Reads go out only while
+//! and accounts, and `calendar.events` for the shown month or week, Day's week or Agenda's
+//! days. Reads go out only while
 //! there is a grid: the body is `Events` and the daemon is connected. 07's states and a lost
 //! daemon read nothing, and the grid's coming (or return) reads. A read is also sent when the
 //! shown range changes, when an account's calendar pass completes while the grid is shown (a
@@ -19,9 +20,10 @@ use rail_core::ops::{
 use ratatui::style::Color;
 
 use super::CalendarScreen;
-use super::dates::range;
+use super::dates::{GridView, agenda_range, range};
 use super::frame::Body;
 use super::glyphs::slot_color;
+use super::nav::ListView;
 use super::status::calendar_of;
 use crate::tui::app::Effect;
 use crate::tui::screens::mail::DaemonState;
@@ -52,6 +54,8 @@ pub(super) struct Held {
     pub(super) events: Vec<EventSummary>,
     /// The last read of this range failed; the events of the one before stay.
     failed: bool,
+    /// The read that gave the events was cut short: the range may hold more.
+    truncated: bool,
 }
 
 /// What the calendar has read and asked for.
@@ -90,9 +94,15 @@ impl CalendarScreen {
         self.ctx.clock.zone().iana_name().map(str::to_string)
     }
 
-    /// The days the grid shows now, `[from, to)`.
+    /// The days read for the grid or list shown now, `[from, to)`: the month or week, Day's
+    /// Monday-to-Sunday week (a move inside it reads nothing), or Agenda's days.
     pub(super) fn shown_range(&self) -> Option<(Date, Date)> {
-        range(self.cursor()?, self.nav.view)
+        let cursor = self.cursor()?;
+        match self.nav.list {
+            None => range(cursor, self.nav.view),
+            Some(ListView::Day) => range(cursor, GridView::Week),
+            Some(ListView::Agenda(anchor)) => agenda_range(anchor),
+        }
     }
 
     /// The calendar is shown: the first time, or after a pass completed or the grid came
@@ -224,11 +234,11 @@ impl CalendarScreen {
             let text = format!("Showing the first {} events", answer.events.len());
             self.status.notify(text, self.tick);
         }
-        let events = answer.events;
         self.reads.held = Some(Held {
             range,
-            events,
+            events: answer.events,
             failed: false,
+            truncated: answer.truncated,
         });
         self.keep_choice();
     }
@@ -258,6 +268,13 @@ impl CalendarScreen {
             _ if self.reads.events_id.is_some() => RangeRead::Reading,
             _ => RangeRead::NotRead,
         }
+    }
+
+    /// The shown range's events are all there are: its last read gave them whole. A failed
+    /// re-read's kept copy and a read cut short are not.
+    pub(super) fn read_whole(&self) -> bool {
+        let held = self.reads.held.as_ref();
+        self.range_read() == RangeRead::Read && held.is_some_and(|held| !held.truncated)
     }
 
     /// Something is held for the shown range.
@@ -322,6 +339,7 @@ impl Held {
             range,
             events: Vec::new(),
             failed: true,
+            truncated: false,
         }
     }
 }

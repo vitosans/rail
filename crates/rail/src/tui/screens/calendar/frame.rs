@@ -1,8 +1,8 @@
 //! Drawing the calendar screen through mail's own draw code: the header, one body pane, the
 //! hint bar, the open modal and the sign-in box over it. It boxes from mail's split threshold,
-//! as mail does, so parts drop at the same sizes as mail's. Over the grid the header names the
-//! shown month or week and the hint bar gives the grid's keys; at split widths the inspector
-//! (`inspector.rs`) takes the columns on the grid's right.
+//! as mail does, so parts drop at the same sizes as mail's. Over the grid, or Day's or Agenda's
+//! list in its place, the header names the shown month, week, day or days and the hint bar gives
+//! the grid's keys; at split widths the inspector (`inspector.rs`) takes the columns on the right.
 
 use jiff::civil::Date;
 use rail_core::ops::EventSummary;
@@ -13,10 +13,11 @@ use ratatui::widgets::{Paragraph, Wrap};
 
 use super::CalendarScreen;
 use super::cell::Look;
-use super::dates::{GridView, title};
+use super::dates::{GridView, agenda_title, day_title, title};
 use super::glyphs::GridGlyphs;
 use super::layout::{self as grid_layout, Drawn, box_style, grid_lines, join_box};
 use super::month::{GridDays, month_grid};
+use super::nav::ListView;
 use super::status::{account_part, calendar_of, summary};
 use super::week::week_grid;
 use crate::tui::keys::{Action, View};
@@ -73,16 +74,16 @@ impl CalendarScreen {
         }
     }
 
-    /// `Calendar` on the left (with mail's bar when the header is not boxed), over the grid
-    /// followed by the shown month or week and the read's note; the calendar summary on the
-    /// right, no search slot.
+    /// `Calendar` on the left (with mail's bar when the header is not boxed), over the grid or a
+    /// list followed by its title and the read's note; the calendar summary on the right, no
+    /// search slot.
     fn header(&self, boxed: bool, body: Body) -> Header {
         let glyphs = Glyphs::of(self.ctx.icons);
         let bar = if boxed { "" } else { glyphs.bar };
         let mut left = format!("{bar}Calendar");
         if let (Body::Events, Some(cursor)) = (body, self.cursor()) {
             left.push_str(TITLE_SEP);
-            left.push_str(&title(cursor, self.nav.view));
+            left.push_str(&self.shown_title(cursor));
             if let Some(note) = self.read_note() {
                 left.push_str(TITLE_SEP);
                 left.push_str(note);
@@ -105,6 +106,15 @@ impl CalendarScreen {
                 .show_clock
                 .then(|| self.ctx.clock.short(self.ctx.clock.now())),
             icons: self.ctx.icons,
+        }
+    }
+
+    /// The header's title for what is shown: the month or week, the day, or Agenda's days.
+    fn shown_title(&self, cursor: Date) -> String {
+        match self.nav.list {
+            None => title(cursor, self.nav.view),
+            Some(ListView::Day) => day_title(cursor, self.ctx.clock.today() == Some(cursor)),
+            Some(ListView::Agenda(anchor)) => agenda_title(anchor),
         }
     }
 
@@ -201,7 +211,8 @@ impl CalendarScreen {
         }
     }
 
-    /// The month or week holding the cursor in `area`, the read events placed on it.
+    /// The month or week holding the cursor in `area`, the read events placed on it, or Day's or
+    /// Agenda's list in its place.
     fn grid(&self, area: Rect, theme: &Theme) -> Drawn {
         let (Some(cursor), Some(today)) = (self.cursor(), self.ctx.clock.today()) else {
             return Drawn::default();
@@ -215,6 +226,17 @@ impl CalendarScreen {
             color_of: &color_of,
             view: self.nav.view,
         };
+        if let Some(list) = self.nav.list {
+            let (cols, rows) = (area.width, area.height);
+            let lines = match list {
+                ListView::Day => self.day_lines(cursor, cols, rows, &look),
+                ListView::Agenda(anchor) => self.agenda_lines(anchor, cols, rows, &look),
+            };
+            return Drawn {
+                lines,
+                ..Drawn::default()
+            };
+        }
         let days = GridDays {
             cursor,
             today,
@@ -260,8 +282,8 @@ impl CalendarScreen {
     }
 
     /// `? help` last. While the inspector has focus the Event view's keys; else `C mail` first
-    /// (the way back cannot be guessed), and over the grid `Enter open`, the other view, today
-    /// and the go-to prompt.
+    /// (the way back cannot be guessed), and over the grid or a list `Enter open`, the other view
+    /// (`w week` over Month, else `m month`), today and the go-to prompt.
     fn hints(&self, body: Body) -> Vec<Hint> {
         let keys = &self.ctx.keymap;
         let word = |key: String, word: &str| Hint {
@@ -279,9 +301,9 @@ impl CalendarScreen {
                 hint(Action::EventBack, "back"),
             ]
         } else if body == Body::Events {
-            let other = match self.nav.view {
-                GridView::Month => hint(Action::CalendarWeek, "week"),
-                GridView::Week => hint(Action::CalendarMonth, "month"),
+            let other = match (self.nav.view, self.nav.list) {
+                (GridView::Month, None) => hint(Action::CalendarWeek, "week"),
+                _ => hint(Action::CalendarMonth, "month"),
             };
             vec![
                 hint(Action::CalendarSwitch, "mail"),

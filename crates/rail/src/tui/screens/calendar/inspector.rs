@@ -2,9 +2,10 @@
 //! (`details.rs`), a rule between them. Beside the grid at split widths it is boxed where the
 //! frame boxes, its rule joined to the box; below them it opens over the whole body while it has
 //! focus. The list takes `INSPECTOR_LIST_PERCENT` of the rows and the details the rest; under
-//! `MIN_LIST_ROWS` rows the details show alone. The details scroll by the Event view's keys, a
-//! scrollbar on their right, and their muted lines are restyled once the text is drawn. With
-//! nothing chosen on a day with events, the details say how to choose.
+//! `MIN_LIST_ROWS` rows, and in Day and Agenda, whose body is the list, the details show alone.
+//! The details scroll by the Event view's keys, a scrollbar on their right, and their muted lines
+//! are restyled once the text is drawn. With nothing chosen but an event to choose (in Agenda,
+//! any of its days'), the details say how to choose.
 
 use rail_core::ops::EventSummary;
 use ratatui::Frame;
@@ -49,7 +50,7 @@ impl CalendarScreen {
         }
         let focused = self.choice.focused;
         let inside = self.pane(frame, area, theme, boxed, focused);
-        let [list, rule, details] = parts(inside);
+        let [list, rule, details] = parts(inside, self.nav.list.is_none());
         frame.render_widget(Paragraph::new(self.list_lines(list, theme)), list);
         let rules = grid_lines(self.ctx.icons);
         let across = rules.horizontal.repeat(usize::from(rule.width));
@@ -109,11 +110,11 @@ impl CalendarScreen {
         mute(buf, text_area, &lines, scroll.offset(), theme.muted);
     }
 
-    /// The chosen event's details; with nothing chosen on a day with events, how to choose. An
+    /// The chosen event's details; with nothing chosen but an event to choose, how to choose. An
     /// event that left the day while a new range is read keeps the details its answer gave.
     fn details_now(&self, cols: usize) -> Vec<DetailLine> {
         if self.choice.id.is_none() {
-            if self.day_events().is_empty() {
+            if !self.can_choose() {
                 return Vec::new();
             }
             return vec![self.choose_hint()];
@@ -147,11 +148,12 @@ impl CalendarScreen {
 }
 
 /// The list's, the rule's and the details' rectangles in `area`, top to bottom. The list takes
-/// `INSPECTOR_LIST_PERCENT` of the rows and the rule one; under `MIN_LIST_ROWS` rows neither
-/// shows and the details take them all.
-fn parts(area: Rect) -> [Rect; 3] {
+/// `INSPECTOR_LIST_PERCENT` of the rows and the rule one; without the list, as in Day and Agenda
+/// whose body is the list, or under `MIN_LIST_ROWS` rows, neither shows and the details take
+/// them all.
+fn parts(area: Rect, with_list: bool) -> [Rect; 3] {
     let share = u32::from(area.height) * INSPECTOR_LIST_PERCENT / PERCENT;
-    let list_rows = if area.height < MIN_LIST_ROWS {
+    let list_rows = if !with_list || area.height < MIN_LIST_ROWS {
         0
     } else {
         u16::try_from(share).unwrap_or(area.height)

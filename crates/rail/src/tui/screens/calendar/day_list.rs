@@ -20,7 +20,7 @@ use crate::tui::text::{fit, pad, width};
 /// What follows the heading's day on today.
 const TODAY: &str = ", TODAY";
 /// What a day with no window holding it says under its heading.
-const NOT_SYNCED: &str = "Rail has not synced this day.";
+pub(super) const NOT_SYNCED: &str = "Rail has not synced this day.";
 /// What a day with no rows says, by where the range's read stands.
 const READING: &str = "Reading…";
 const NOT_READ: &str = "Not read.";
@@ -63,7 +63,7 @@ pub(super) fn day_list(
     } else {
         let room = rows.saturating_sub(lines.len());
         let chosen = (list.chosen).and_then(|id| list.events.iter().position(|e| e.id == id));
-        let first = chosen.map_or(0, |at| (at + 1).saturating_sub(room));
+        let first = first_shown(chosen, room);
         let shown = list.events.iter().skip(first).take(room);
         lines.extend(shown.map(|event| event_row(event, list, cols, look)));
     }
@@ -71,8 +71,14 @@ pub(super) fn day_list(
     lines
 }
 
+/// The first of a list's rows to show in `room` rows: the top, unless the `chosen` row would be
+/// below the room, and then the row that puts it on the last line.
+pub(super) fn first_shown(chosen: Option<usize>, room: usize) -> usize {
+    chosen.map_or(0, |at| (at + 1).saturating_sub(room))
+}
+
 /// The range's state as an empty day says it.
-fn empty_note(read: RangeRead) -> &'static str {
+pub(super) fn empty_note(read: RangeRead) -> &'static str {
     match read {
         RangeRead::Reading => READING,
         RangeRead::NotRead => NOT_READ,
@@ -81,7 +87,7 @@ fn empty_note(read: RangeRead) -> &'static str {
 }
 
 /// `WED 8 OCT`, and `, TODAY` on today, in muted bold.
-fn heading(list: &DayList<'_>, cols: usize, look: &Look<'_>) -> Line<'static> {
+pub(super) fn heading(list: &DayList<'_>, cols: usize, look: &Look<'_>) -> Line<'static> {
     let mut text = list.day.strftime("%a %-d %b").to_string().to_uppercase();
     if list.today {
         text.push_str(TODAY);
@@ -90,13 +96,20 @@ fn heading(list: &DayList<'_>, cols: usize, look: &Look<'_>) -> Line<'static> {
     Line::from(Span::styled(pad(&text, cols), style))
 }
 
-fn note(text: &str, cols: usize, look: &Look<'_>) -> Line<'static> {
+/// A muted line of `text`, `cols` wide.
+pub(super) fn note(text: &str, cols: usize, look: &Look<'_>) -> Line<'static> {
     Line::from(Span::styled(pad(text, cols), look.theme.muted))
+}
+
+/// Whether a range shows in the `left` columns after a row's mark and slot: it does while the
+/// summary keeps `MIN_SUMMARY_COLS`.
+pub(super) fn shows_range(left: usize, clock: &Clock) -> bool {
+    left >= RANGE_GAPS + range_cols(clock) + MIN_SUMMARY_COLS
 }
 
 /// One event's row: the mark, the slot, the range while the summary keeps `MIN_SUMMARY_COLS`,
 /// the summary, then the location in what is left.
-fn event_row(
+pub(super) fn event_row(
     event: &EventSummary,
     list: &DayList<'_>,
     cols: usize,
@@ -108,7 +121,7 @@ fn event_row(
     let mark = take(if chosen { look.glyphs.cursor } else { " " }, &mut left);
     let slot = take(look.glyphs.slot(event), &mut left);
     let range_cols = range_cols(look.clock);
-    let lead = if left >= RANGE_GAPS + range_cols + MIN_SUMMARY_COLS {
+    let lead = if shows_range(left, look.clock) {
         let range = pad(&range(event, list.day, look.clock), range_cols);
         take(&format!(" {range} "), &mut left)
     } else {
@@ -175,8 +188,15 @@ fn row_styles(event: &EventSummary, chosen: bool, focused: bool, look: &Look<'_>
 /// The columns a range takes at most, 11 in 24h and 13 in 12h: two times and the hyphen between
 /// them. It follows the clock's time format, so it is a function here and not one of
 /// `layout.rs`'s sizes, which depend on the area only.
-fn range_cols(clock: &Clock) -> usize {
+pub(super) fn range_cols(clock: &Clock) -> usize {
     2 * clock.compact_cols() + HYPHEN_COLS
+}
+
+/// `09:00-09:15`: two instants in the clock's zone. In 12h the first keeps its pad, so that the
+/// hyphens line up.
+pub(super) fn times(from: i64, to: i64, clock: &Clock) -> String {
+    let to = clock.compact_time(to);
+    format!("{}-{}", clock.compact_time(from), to.trim_start())
 }
 
 /// `event`'s range on `day`, in the clock's zone: `09:00-09:15` when it starts and ends on the
@@ -200,7 +220,7 @@ fn range(event: &EventSummary, day: Date, clock: &Clock) -> String {
     };
     let time = |at: i64| clock.compact_time(at);
     match (*starts_at >= from, *ends_at <= to) {
-        (true, true) => format!("{}-{}", time(*starts_at), time(*ends_at).trim_start()),
+        (true, true) => times(*starts_at, *ends_at, clock),
         (true, false) => format!("from {}", time(*starts_at).trim_start()),
         (false, true) => format!("to {}", time(*ends_at).trim_start()),
         (false, false) => ALL_DAY.to_string(),

@@ -11,6 +11,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [What Rail cuts](#what-rail-cuts)
 - [The Calendar screen](#the-calendar-screen)
   - [Moving around](#moving-around)
+  - [Day and Agenda](#day-and-agenda)
   - [The inspector](#the-inspector)
 - [Turning it off](#turning-it-off)
 
@@ -182,9 +183,9 @@ What it shows:
 
 - **The body:** `Loading…` until the daemon answers, then how to turn a calendar on while no
   account has it on, or `Waiting for the first calendar sync…` until a calendar that is on has
-  synced once. From then on, a month or a week of the events Rail stored: see
-  [Moving around](#moving-around). On a wide terminal [the inspector](#the-inspector) sits
-  beside it.
+  synced once. From then on, a month, a week, a day or 30 days of the events Rail stored: see
+  [Moving around](#moving-around) and [Day and Agenda](#day-and-agenda). On a wide terminal
+  [the inspector](#the-inspector) sits beside it.
 - **The header:** the daemon's state when it is not connected, else the account whose calendar is
   worst off (`work ! needs login`, `work ! sync failed`, `⟳ Syncing work`), else
   `● Synced 12:39`, the time of the oldest last sync.
@@ -194,8 +195,8 @@ What it shows:
   `work - no sync yet`. While the inspector has focus its keys replace the grid's and `C mail`:
   `J/K event  g j join  q back  ? help`.
 - **Its keys:** `?` lists them, `:` opens the palette, `Ctrl-r` syncs now (or reconnects to the
-  daemon) and `q` quits Rail; in the inspector `q` goes back to the grid instead. The hints, the
-  clock and the time format follow the mail screen's.
+  daemon) and `q` quits Rail; in the inspector `q` goes back to the grid or list instead. The
+  hints, the clock and the time format follow the mail screen's.
 
 The palette turns an account's calendar on or off:
 
@@ -210,9 +211,12 @@ The palette turns an account's calendar on or off:
 ### Moving around
 
 The screen shows a month, or with `w` a week; weeks run Monday to Sunday, and `m` goes back to
-the month. A cursor (`▸`) sits on one day, today at first, and the grid always shows the month or
-week that holds it: step past the last day and the next month or week appears. `m` and `w` keep
-the cursor's day, and so does going to mail and back.
+the month. `d` and `A` show the cursor's day and the agenda as lists instead (see
+[Day and Agenda](#day-and-agenda)). A cursor (`▸`) sits on one day, today at first, and the grid
+always shows the month or week that holds it: step past the last day and the next month or week
+appears. `m`, `w`, `d` and `A` keep the cursor's day, and so does going to mail and back.
+
+In the month and the week:
 
 | Keys | The cursor goes to |
 |---|---|
@@ -256,6 +260,61 @@ bar says `Showing the first N events`.
 Days are in the system's time zone, and like `agenda` the grid needs its IANA name: without one,
 the screen says to start Rail with `TZ` set.
 
+### Day and Agenda
+
+`d` lists the cursor's day in the grid's place, and `A` the agenda: the events of 30 days,
+starting on the cursor's day. `m` and `w` go back to the grid on the cursor's day. The list
+scrolls to keep the chosen event in view. The inspector, beside the list or opened over it, shows
+only the chosen event's details; it works as [the inspector](#the-inspector) says, with the list
+in the grid's place.
+
+The header names the day (`Calendar · Friday 10 October 2025`, or
+`Calendar · Today, Friday 10 October 2025` on today) or the agenda's first and last days
+(`Calendar · 8 Oct to 6 Nov 2025`, or `20 Dec 2025 to 18 Jan 2026` across a year), then the
+notes the grid's header adds.
+
+| Keys | In Day | In Agenda |
+|---|---|---|
+| `j` / `k`, `↓` / `↑` | Choose the next / previous event, as `J` / `K` do. | Choose the next / previous event, on into the next or previous day; `J` / `K` do the same. |
+| `h` / `l`, `←` / `→` | The previous / next day. | Choose the first event of the previous / next day that has events. |
+| `PageUp` / `PageDown`, `Ctrl-u` / `Ctrl-d` | The previous / next day. | The 30 days before / after. |
+| `Home` / `End`, `g g` / `G` | Choose the day's first / last event. | Choose the first / last event of the 30 days. |
+| `t` | Today. | The 30 days from today. |
+| `g d` | The day you type. | The 30 days from the day you type. |
+| `Enter` | As over the grid. | With nothing chosen, choose the event `j` would, then focus the inspector. |
+
+In Agenda the cursor's day follows the chosen event, so `m`, `w` or `d` then shows that event's
+day. With nothing chosen, `j`, `J` and `l` take the first event on or after the cursor's day, and
+`k`, `K` and `h` the last one before it, or the nearest the other way when there is none. The
+choice stops at the first and last events of the 30 days: only the page keys, `t` and `g d`
+change the days shown, and they clear the choice as moving to another day does.
+
+What Day lists:
+
+- **The all-day events,** then the timed ones by start, in rows like the inspector's.
+- **`free` rows** in the gaps between the times you are busy: `07:00-09:30 free`, muted. They run
+  from 07:00, or the first busy time if it is earlier, to 18:00, or the last busy time if it is
+  later. Busy means a timed event that is neither declined nor cancelled; one that began
+  yesterday is busy until it ends, and all-day events are not busy. Rail does not keep whether
+  the provider shows an event as busy or free, so a `free` row says only that no such event is
+  there. A declined event in free time comes after the `free` row that holds it, its `✗` saying
+  why the time is free.
+- **No `free` rows** on a day with no busy time, nor when Rail cannot know the time is free: on a
+  day no calendar's last pass covered, while the day is read, when the read failed and the list
+  shows the events Rail read before, or when the events were cut (`Showing the first N events`).
+- **`Rail has not synced this day.`** first, when no calendar's last pass covered the day, and
+  `No events.`, `Reading…` or `Not read.` when there are no rows.
+
+What Agenda lists:
+
+- **A heading per day that has events,** `WED 8 OCT`, with `, TODAY` on today, then its events.
+  An event over several days shows under each of them. Days with no events are left out.
+- **One line for a run of days** no calendar's last pass covered:
+  `Rail has not synced 20 Oct to 24 Oct 2025.`, or one date. Such a day that has events keeps its
+  heading, then `Rail has not synced this day.` and its events.
+- **`No events in these 30 days.`**, `Reading…` or `Not read.` when there are no rows, after any
+  run lines.
+
 ### The inspector
 
 The inspector lists the cursor's day and, under a rule, shows the details of one event you
@@ -263,8 +322,8 @@ choose. When the terminal is at least [`split_threshold`](configuration.md#gener
 (140 unless set) and the grid keeps 64 columns beside it, the inspector sits on the right, 44
 columns wide. On a narrower terminal it stays hidden until `Enter` or `Tab` opens it over the
 whole calendar, and `Tab`, `q` or `Esc` closes it. The list takes about two fifths of the
-inspector's rows and the details the rest; with fewer than six rows inside the inspector, only
-the details show.
+inspector's rows and the details the rest; with fewer than six rows inside the inspector, and in
+[Day and Agenda](#day-and-agenda), only the details show.
 
 | Keys | What they do |
 |---|---|
@@ -277,7 +336,8 @@ the details show.
 | `g j` | Join the chosen event's meeting. |
 
 The focused pane has the focus colour on its border, and the grid's cursor stays drawn while the
-inspector has focus. Moving to another day clears the choice; `m` and `w` keep it. The chosen
+inspector has focus. Moving to another day clears the choice, unless the key chooses an event
+there, as Agenda's keys do; `m`, `w`, `d` and `A` keep it. The chosen
 event's summary is bold in the accent colour in the cursor's day. The keys are the
 `calendar.*` and `event.*` actions, and the presets add their own (see
 [Keys](keys.md#every-action)).

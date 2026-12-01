@@ -1,9 +1,11 @@
 //! The chosen event and where focus is. `J` and `K` choose within the cursor's day, in 06's
 //! order (`place.rs`), and stop at its ends; with nothing chosen `J` takes the first and `K` the
-//! last. `Enter` chooses the first when none is, then focuses the inspector; `Tab` moves focus
-//! between the grid and the inspector, and `q` or `Esc` in the inspector go back. A move to
-//! another day clears the choice, `m` and `w` keep it, and `Esc` in the grid clears it. A range
-//! re-read that no longer has the event on the day clears it without a notice.
+//! last. In Agenda they choose across its days, and the cursor's day follows (`list_keys.rs`).
+//! `Enter` chooses the first when none is (in Agenda the row `j` would), then focuses the
+//! inspector; `Tab` moves focus between the grid and the inspector, and `q` or `Esc` in the
+//! inspector go back. A move to another day clears the choice, `m`, `w`, `d` and `A` keep it, and
+//! `Esc` in the grid clears it. A range re-read that no longer has the event on the day clears it
+//! without a notice.
 
 use std::cell::Cell;
 
@@ -13,6 +15,8 @@ use super::CalendarScreen;
 use super::details::Read;
 use super::frame::Body;
 use super::layout::beside;
+use super::list_keys::Move;
+use super::nav::ListView;
 use super::place::by_day;
 use crate::tui::app::Effect;
 use crate::tui::keys::{Action, View};
@@ -142,8 +146,7 @@ impl CalendarScreen {
             Action::CalendarPrevEvent => self.step_choice(false),
             Action::CalendarOpen => {
                 if self.choice.id.is_none() {
-                    let first = self.day_events().first().map(|event| event.id);
-                    self.set_choice(first);
+                    self.choose_on_open();
                 }
                 self.choice.focused = true;
             }
@@ -160,10 +163,22 @@ impl CalendarScreen {
         self.read_event_if_due()
     }
 
+    /// `Enter` with nothing chosen: the day's first event, or in Agenda the row `j` would take.
+    fn choose_on_open(&mut self) {
+        if matches!(self.nav.list, Some(ListView::Agenda(_))) {
+            return self.agenda_move(Move::Next);
+        }
+        let first = self.day_events().first().map(|event| event.id);
+        self.set_choice(first);
+    }
+
     /// `J` (`forward`) or `K`: the next or previous event of the day, stopping at its ends; from
-    /// nothing, the first or the last. While a new range is read the day lists nothing, and the
-    /// choice stays.
-    fn step_choice(&mut self, forward: bool) {
+    /// nothing, the first or the last. In Agenda, the next or previous row across days
+    /// (`list_keys.rs`). While a new range is read the day lists nothing, and the choice stays.
+    pub(super) fn step_choice(&mut self, forward: bool) {
+        if matches!(self.nav.list, Some(ListView::Agenda(_))) {
+            return self.agenda_move(if forward { Move::Next } else { Move::Prev });
+        }
         let ids: Vec<i64> = self.day_events().iter().map(|event| event.id).collect();
         if ids.is_empty() {
             return;
@@ -183,7 +198,7 @@ impl CalendarScreen {
 
     /// Choose `id`; a new choice shows its details from the top, and an answer to a request for
     /// the one before is stale.
-    fn set_choice(&mut self, id: Option<i64>) {
+    pub(super) fn set_choice(&mut self, id: Option<i64>) {
         if id != self.choice.id {
             self.choice.id = id;
             self.choice.scroll = ScrollPanel::default();

@@ -41,6 +41,10 @@ All notable changes to Rail are recorded here. The format follows
   where, the organizer, your answer, the join link, the attendees with their answers, and the
   description. `g j` joins the meeting after asking, as a link in mail does, and opens only
   `https://` links. See [Calendar](docs/calendar.md#the-inspector).
+- **Day and agenda views.** `d` lists the cursor's day, all-day events first, then the timed ones
+  with `free` rows for the time between them; `A` lists the events of 30 days under a heading per
+  day. In both, `j` and `k` choose the next or previous event, across days in the agenda, and the
+  inspector shows its details. See [Calendar](docs/calendar.md#day-and-agenda).
 
 ### Changed
 

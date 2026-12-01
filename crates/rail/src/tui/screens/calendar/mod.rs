@@ -4,16 +4,20 @@
 //! mail through the session, which also hands it the daemon's statuses.
 
 mod access;
+mod agenda;
 mod cell;
 mod choice;
 mod dates;
+mod day;
 mod day_list;
 mod details;
 mod frame;
+mod free;
 mod glyphs;
 mod inspector;
 mod join;
 mod layout;
+mod list_keys;
 mod month;
 mod nav;
 mod palette;
@@ -287,6 +291,8 @@ impl Screen for CalendarScreen {
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
+mod agenda_tests;
+#[cfg(test)]
 mod cell_tests;
 #[cfg(test)]
 mod choice_tests;
@@ -295,11 +301,15 @@ mod dates_tests;
 #[cfg(test)]
 mod day_list_tests;
 #[cfg(test)]
+mod day_tests;
+#[cfg(test)]
 mod details_body_tests;
 #[cfg(test)]
 mod details_tests;
 #[cfg(test)]
 mod fixtures;
+#[cfg(test)]
+mod free_tests;
 #[cfg(test)]
 mod glyphs_tests;
 #[cfg(test)]
@@ -314,6 +324,14 @@ mod inspector_tests;
 mod join_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod list_draw_tests;
+#[cfg(test)]
+mod list_keys_tests;
+#[cfg(test)]
+mod list_snapshot_tests;
+#[cfg(test)]
+mod list_view_tests;
 #[cfg(test)]
 mod month_tests;
 #[cfg(test)]

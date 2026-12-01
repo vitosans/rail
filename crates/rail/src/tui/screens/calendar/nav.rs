@@ -1,6 +1,8 @@
 //! The date cursor and the view. The calendar keys move the cursor by a day, a week, a month or
-//! week, to the first or last day, to today or to a typed date, or switch between Month and
-//! Week; the grid always shows the month or week holding the cursor.
+//! week, to the first or last day, to today or to a typed date, or switch between Month, Week,
+//! Day and Agenda; the grid always shows the month or week holding the cursor. In Day and Agenda
+//! the cursor keys act on the list instead (`list_keys.rs`), and in Agenda `t` and `g d` start
+//! its days on the day they go to.
 
 use jiff::civil::Date;
 
@@ -17,12 +19,24 @@ const GO_TO_TITLE: &str = "Go to a date";
 const GO_TO_LABEL: &str = "Date: ";
 const GO_TO_HINT: &str = "Enter go · Esc cancel";
 
-/// Where the cursor is and which grid shows it.
+/// A list shown in the grid's place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListView {
+    /// The cursor's day, with its free time.
+    Day,
+    /// `AGENDA_DAYS` days from the anchor, the cursor's day when Agenda opened.
+    Agenda(Date),
+}
+
+/// Where the cursor is and which grid or list shows it.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Nav {
     /// Set to today on the first showing, then kept across switches.
     pub(super) cursor: Option<Date>,
+    /// The grid shown, or shown again when a list gives way to it.
     pub(super) view: GridView,
+    /// The list shown in the grid's place, if any.
+    pub(super) list: Option<ListView>,
 }
 
 impl Nav {
@@ -40,18 +54,32 @@ impl Nav {
             _ => None,
         }
     }
+
+    /// What `action` shows, or `None` when it shows nothing.
+    fn shown_by(action: Action) -> Option<Shown> {
+        match action {
+            Action::CalendarMonth => Some(Shown::Grid(GridView::Month)),
+            Action::CalendarWeek => Some(Shown::Grid(GridView::Week)),
+            Action::CalendarDay => Some(Shown::Day),
+            Action::CalendarAgenda => Some(Shown::Agenda),
+            _ => None,
+        }
+    }
+}
+
+/// What `m`, `w`, `d` and `A` show.
+#[derive(Debug, Clone, Copy)]
+enum Shown {
+    Grid(GridView),
+    Day,
+    Agenda,
 }
 
 /// Whether `action` is one of the grid's keys: they act only while the grid is shown.
 pub(super) fn is_grid_key(action: Action) -> bool {
     Nav::step_of(action).is_some()
-        || matches!(
-            action,
-            Action::CalendarToday
-                | Action::CalendarGoTo
-                | Action::CalendarMonth
-                | Action::CalendarWeek
-        )
+        || Nav::shown_by(action).is_some()
+        || matches!(action, Action::CalendarToday | Action::CalendarGoTo)
 }
 
 impl CalendarScreen {
@@ -73,19 +101,32 @@ impl CalendarScreen {
         let Some(cursor) = self.cursor() else {
             return Vec::new();
         };
-        let moved = match action {
-            Action::CalendarToday => self.ctx.clock.today(),
-            Action::CalendarMonth => {
-                self.nav.view = GridView::Month;
-                Some(cursor)
+        if let Some(shown) = Nav::shown_by(action) {
+            self.show(shown, cursor);
+            return self.go_to(Some(cursor));
+        }
+        match (Nav::step_of(action), self.nav.list) {
+            (Some(towards), Some(list)) => self.list_step(list, towards, cursor),
+            (Some(towards), None) => self.go_to(step(cursor, towards, self.nav.view)),
+            (None, _) => self.go_to_day(self.ctx.clock.today()),
+        }
+    }
+
+    /// Show `shown`, keeping the cursor's day and the choice. Agenda's days start on the
+    /// cursor's day when it opens; `A` in Agenda keeps them.
+    fn show(&mut self, shown: Shown, cursor: Date) {
+        match shown {
+            Shown::Grid(view) => {
+                self.nav.view = view;
+                self.nav.list = None;
             }
-            Action::CalendarWeek => {
-                self.nav.view = GridView::Week;
-                Some(cursor)
+            Shown::Day => self.nav.list = Some(ListView::Day),
+            Shown::Agenda => {
+                if !matches!(self.nav.list, Some(ListView::Agenda(_))) {
+                    self.nav.list = Some(ListView::Agenda(cursor));
+                }
             }
-            _ => Nav::step_of(action).and_then(|s| step(cursor, s, self.nav.view)),
-        };
-        self.go_to(moved)
+        }
     }
 
     /// Move the cursor to `day` (a step past the dates jiff handles stays put); another day
@@ -117,6 +158,6 @@ impl CalendarScreen {
     /// The day the go-to prompt's `text` names, read against today as `Enter` was pressed.
     pub(super) fn go_to_typed(&mut self, text: &str) -> Vec<Effect> {
         let today = self.ctx.clock.today();
-        self.go_to(today.and_then(|today| parse_day(text, today)))
+        self.go_to_day(today.and_then(|today| parse_day(text, today)))
     }
 }
