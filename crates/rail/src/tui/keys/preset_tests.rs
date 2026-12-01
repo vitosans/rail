@@ -479,3 +479,97 @@ fn ctrl_r_refreshes_in_the_calendar_too() {
         Resolved::Action(Action::ListRefresh)
     );
 }
+
+/// A view key that shares a key with a Global one hides the Global key without a word, which
+/// `Keymap::check` does not catch: no calendar key may take one in any preset.
+#[test]
+fn no_calendar_key_hides_a_global_key_in_any_preset() {
+    let in_view = |view: View| {
+        Action::ALL
+            .iter()
+            .copied()
+            .filter(move |a| a.views().contains(&view))
+    };
+    for &preset in KeymapPreset::ALL {
+        let text = format!("[general]\nkeymap = \"{}\"\n", preset.as_str());
+        let map = configured(&text).unwrap();
+        for calendar in in_view(View::Calendar) {
+            for global in in_view(View::Global) {
+                for ours in map.bindings(calendar) {
+                    for theirs in map.bindings(global) {
+                        assert!(
+                            !ours.clashes(theirs),
+                            "{}: {} and {} share a key",
+                            preset.as_str(),
+                            calendar.id(),
+                            global.id()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_calendar_grid_keys_resolve_in_rails_own_keymap() {
+    let map = configured("").unwrap();
+    let named = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    let chord = |a: char, b: char| vec![char_key(a), char_key(b)];
+    let cases = [
+        (vec![char_key('h')], Action::CalendarLeft),
+        (vec![named(KeyCode::Right)], Action::CalendarRight),
+        (vec![char_key('k')], Action::CalendarUp),
+        (vec![named(KeyCode::Down)], Action::CalendarDown),
+        (vec![ctrl('u')], Action::CalendarPrevPeriod),
+        (vec![named(KeyCode::PageDown)], Action::CalendarNextPeriod),
+        (chord('g', 'g'), Action::CalendarFirst),
+        (vec![char_key('G')], Action::CalendarLast),
+        (vec![char_key('t')], Action::CalendarToday),
+        (chord('g', 'd'), Action::CalendarGoTo),
+        (vec![char_key('m')], Action::CalendarMonth),
+        (vec![char_key('w')], Action::CalendarWeek),
+    ];
+    for (keys, action) in cases {
+        assert_eq!(
+            resolve(&map, View::Calendar, &keys),
+            Resolved::Action(action),
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
+fn vim_pages_the_calendar_with_ctrl_f_and_ctrl_b() {
+    let map = configured("[general]\nkeymap = \"vim\"\n").unwrap();
+    assert_eq!(
+        resolve(&map, View::Calendar, &[ctrl('f')]),
+        Resolved::Action(Action::CalendarNextPeriod)
+    );
+    assert_eq!(
+        resolve(&map, View::Calendar, &[ctrl('b')]),
+        Resolved::Action(Action::CalendarPrevPeriod)
+    );
+}
+
+#[test]
+fn emacs_moves_the_calendar_cursor_as_it_moves_the_list() {
+    let map = configured("[general]\nkeymap = \"emacs\"\n").unwrap();
+    let cases = [
+        (ctrl('b'), Action::CalendarLeft),
+        (ctrl('f'), Action::CalendarRight),
+        (ctrl('p'), Action::CalendarUp),
+        (ctrl('n'), Action::CalendarDown),
+        (alt('v'), Action::CalendarPrevPeriod),
+        (ctrl('v'), Action::CalendarNextPeriod),
+        (alt('<'), Action::CalendarFirst),
+        (alt('>'), Action::CalendarLast),
+    ];
+    for (key, action) in cases {
+        assert_eq!(
+            resolve(&map, View::Calendar, &[key]),
+            Resolved::Action(action),
+            "{key:?}"
+        );
+    }
+}

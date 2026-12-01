@@ -10,6 +10,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
 - [Reading your calendar](#reading-your-calendar)
   - [What Rail cuts](#what-rail-cuts)
 - [The Calendar screen](#the-calendar-screen)
+  - [Moving around](#moving-around)
 - [Turning it off](#turning-it-off)
 
 ## Turning it on
@@ -176,15 +177,17 @@ the thread list, the sidebar and the reader; a text field takes `C` as text, and
 it. The key is the `calendar.switch` action, so `[keys]` can move it (see
 [Keys](keys.md#where-actions-work)).
 
-The screen does not list events yet; `rail calendar agenda` does. What it shows:
+What it shows:
 
 - **The body:** `Loading…` until the daemon answers, then how to turn a calendar on while no
   account has it on, or `Waiting for the first calendar sync…` until a calendar that is on has
-  synced once.
+  synced once. From then on, a month or a week of the events Rail stored: see
+  [Moving around](#moving-around).
 - **The header:** the daemon's state when it is not connected, else the account whose calendar is
   worst off (`work ! needs login`, `work ! sync failed`, `⟳ Syncing work`), else
   `● Synced 12:39`, the time of the oldest last sync.
-- **The key bar:** `C mail` and `? help`, then each account with its calendar on and its state:
+- **The key bar:** `C mail`, the grid's keys once a calendar has synced (`w week` or `m month`,
+  `t today`, `g d go to`) and `? help`, then each account with its calendar on and its state:
   `work ✓`, `work ⟳`, `work ! needs login`, `work ! sync failed` or `work - no sync yet`.
 - **Its keys:** `?` lists them, `:` opens the palette, `Ctrl-r` syncs now (or reconnects to the
   daemon) and `q` quits Rail. The hints, the clock and the time format follow the mail screen's.
@@ -198,6 +201,55 @@ The palette turns an account's calendar on or off:
   the next sync. Quitting Rail leaves the sign-in to finish or time out.
 - **Turn the calendar off for `<account>`** asks first, then does what `rail calendar disable`
   does.
+
+### Moving around
+
+The screen shows a month, or with `w` a week; weeks run Monday to Sunday, and `m` goes back to
+the month. A cursor (`▸`) sits on one day, today at first, and the grid always shows the month or
+week that holds it: step past the last day and the next month or week appears. `m` and `w` keep
+the cursor's day, and so does going to mail and back.
+
+| Keys | The cursor goes to |
+|---|---|
+| `h` / `l`, `←` / `→` | The previous / next day. |
+| `k` / `j`, `↑` / `↓` | The same day last / next week. |
+| `PageUp` / `PageDown`, `Ctrl-u` / `Ctrl-d` | The same day in the previous / next month or week. A month keeps the day inside it: back from 31 March is 28 February. |
+| `Home` / `End`, `g g` / `G` | The first / last day of the month or week. |
+| `t` | Today. |
+| `g d` | The day you type. |
+
+The `vim` and `emacs` presets add keys (see [Keys](keys.md#the-vim-preset)), and `[keys]` can move
+any of them: they are the `calendar.*` actions.
+
+`g d` asks for a day in snooze's words: `2026-03-08`, `mar 8`, `8 march 2027`, `fri`, `next fri`,
+`tomorrow` or `next week` (its Monday). A day given without its year is the next one from today,
+so `mar 8` in December is next March's; a weekday is today on that weekday. A day given with its
+year is that day, even a past one. `Enter` goes there in the view shown. Text Rail cannot read
+stays in the box with examples, and `Esc` closes it. While the box is open every key is text, so
+`q` does not quit and `C` does not switch.
+
+What a day shows:
+
+- **Its number**, with the month's name on the 1st and on the grid's first day. Today's is bold,
+  with `today` after it where that fits.
+- **Its events**, all-day ones first, then by start, each after a mark that gives your answer:
+  `●` accepted, yours, or nothing to answer; `?` not answered; `◐` tentative; `✗` declined or
+  cancelled. With `icons = "ascii"` they are `*`, `?`, `/` and `x`, and the cursor is `>`. The
+  mark takes the calendar's colour in a terminal with 24-bit colour, and the account's otherwise.
+  A timed event shows its start time on its first day only: in the week always, with the
+  summary on the next line when the column is narrow, and in the month where the cell is wide
+  enough. When the events do not fit, the last line says `+N more`.
+- **`not synced`** under the number, when no calendar's last pass covered the day: its events may
+  be missing (see [Syncing](#syncing)).
+
+The header names the month (`Calendar · October 2025`) or the week
+(`Calendar · 6 Oct to 12 Oct 2025`), and adds ` · reading…` while Rail reads the days shown,
+` · no events` when they hold none, and ` · not read` when the read failed; the key bar then says
+why. With more events than one answer carries (see [What Rail cuts](#what-rail-cuts)), the key
+bar says `Showing the first N events`.
+
+Days are in the system's time zone, and like `agenda` the grid needs its IANA name: without one,
+the screen says to start Rail with `TZ` set.
 
 ## Turning it off
 

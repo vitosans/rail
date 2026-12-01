@@ -104,6 +104,11 @@ fn text(screen: &CalendarScreen) -> String {
 async fn the_palette_offers_on_for_an_account_without_and_off_for_one_with() {
     let (mut screen, _) = screen(Icons::Unicode);
     press(&mut screen, KeyCode::Char(':')).await;
+    // The grid's actions come first in the palette, so the filter brings the commands up. It
+    // matches the commands' ids (`calendar-on`, `calendar-off`), which their search holds.
+    for c in "calendar-o".chars() {
+        press(&mut screen, KeyCode::Char(c)).await;
+    }
     let shown = render_lines(150, 40, |frame| screen.view(frame, &Theme::default())).join("\n");
     assert!(shown.contains("Turn the calendar off for work"), "{shown}");
     assert!(shown.contains("Turn the calendar on for home"), "{shown}");

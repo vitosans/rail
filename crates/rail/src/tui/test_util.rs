@@ -554,6 +554,7 @@ pub fn calendar_ctx(fake: Arc<FakeCalendar>) -> CalendarContext {
         show_clock: true,
         split_threshold: SPLIT_THRESHOLD,
         link: CalendarLink::fake(fake),
+        depth: ColorDepth::TrueColor,
     }
 }
 

@@ -64,20 +64,23 @@ impl Session {
             Shown::Mail => self.show_calendar(),
             Shown::Calendar => {
                 self.shown = Shown::Mail;
+                self.calendar.hidden();
                 Vec::new()
             }
         }
     }
 
-    /// The calendar takes mail's display settings each time; it starts the first time.
+    /// The calendar takes mail's display settings each time; it starts the first time, and
+    /// later reads what changed while it was hidden.
     fn show_calendar(&mut self) -> Vec<Effect> {
         self.shown = Shown::Calendar;
         self.calendar.follow(self.mail.presentation());
-        if self.calendar_started {
-            return Vec::new();
-        }
-        self.calendar_started = true;
-        let effects = self.calendar.start();
+        let effects = if self.calendar_started {
+            self.calendar.showing()
+        } else {
+            self.calendar_started = true;
+            self.calendar.start()
+        };
         self.after_calendar(effects)
     }
 
@@ -141,13 +144,12 @@ impl Session {
             Shown::Mail => self.calendar.defers_quit(),
             Shown::Calendar => self.mail.defers_quit(),
         };
+        let mut effects = Vec::new();
         if hidden_defers && !self.shown_screen().defers_quit() && self.quits(key) {
-            self.shown = match self.shown {
-                Shown::Mail => Shown::Calendar,
-                Shown::Calendar => Shown::Mail,
-            };
+            effects = self.switch();
         }
-        self.send_shown(Msg::Key(key))
+        effects.extend(self.send_shown(Msg::Key(key)));
+        effects
     }
 
     fn quits(&self, key: KeyEvent) -> bool {
@@ -178,16 +180,19 @@ impl Screen for Session {
             Msg::Tick => self.send_both(Msg::Tick, Msg::Tick),
             Msg::Resize(w, h) => self.send_both(Msg::Resize(w, h), Msg::Resize(w, h)),
             Msg::Task(TaskResult::Mail(event)) => {
+                let mut calendar = Vec::new();
                 if let MailEvent::Daemon(
                     daemon @ (DaemonEvent::Connected(_)
                     | DaemonEvent::Progress(_)
                     | DaemonEvent::Lost(_)),
                 ) = &event
                 {
-                    self.calendar.daemon(daemon);
+                    calendar = self.calendar.daemon(daemon);
                 }
                 let effects = self.mail.update(Msg::Task(TaskResult::Mail(event)));
-                self.after_mail(effects)
+                let mut effects = self.after_mail(effects);
+                effects.extend(self.after_calendar(calendar));
+                effects
             }
             // A sign-in's or disable's answer is the calendar's, shown or not.
             Msg::Task(TaskResult::Calendar(event)) => {

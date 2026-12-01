@@ -17,6 +17,8 @@ pub const PASSED: &str = "That time has passed.";
 pub const TOO_FAR: &str = "That is more than a year away.";
 /// What a time too close to now says: the daemon would refuse it by the time it arrived.
 pub const SOON: &str = "That is too soon.";
+/// What the calendar's go-to prompt shows for text it cannot read as a day.
+pub const TRY_DAY: &str = "Try mar 8, 2026-03-08, fri, tomorrow or next week.";
 /// Seconds past the daemon's minute that a time must be: its clock may tick on, or past a second,
 /// before the request arrives.
 const SLACK_SECS: i64 = 15;
@@ -111,6 +113,17 @@ pub fn parse_snooze(text: &str, clock: &Clock) -> Result<i64, &'static str> {
         .or_else(|| moment(&words, now.date(), clock))
         .ok_or(TRY)?;
     ahead(at, clock.now())
+}
+
+/// The day `text` names in the calendar's go-to prompt, in a snooze's day words: the first date
+/// they give from `today` on (`mar 8` is next year's once this year's has passed), or the last
+/// when none is, so a past day given with its year is that day.
+pub fn parse_day(text: &str, today: Date) -> Option<Date> {
+    let text = text.to_ascii_lowercase().replace(',', " ");
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let (dates, _) = days(&words, today)?;
+    let ahead = dates.iter().copied().find(|day| *day >= today);
+    ahead.or_else(|| dates.last().copied())
 }
 
 /// `at` as a snooze's end at `now`: passed, too soon (the daemon wants a minute, and the request
@@ -693,5 +706,17 @@ mod tests {
                 ("next week", MIDNIGHT + 3 * DAY + 7 * HOUR),
             ],
         );
+    }
+
+    #[test]
+    fn a_typed_day_is_the_first_from_today_or_a_past_one_given_with_its_year() {
+        let monday = Date::constant(2026, 11, 30);
+        let read = |text| parse_day(text, monday);
+        assert_eq!(read("mar 8"), Some(Date::constant(2027, 3, 8)));
+        assert_eq!(read("2025-03-08"), Some(Date::constant(2025, 3, 8)));
+        assert_eq!(read("8 march 2025"), Some(Date::constant(2025, 3, 8)));
+        assert_eq!([read("mon"), read("this mon")], [Some(monday); 2]);
+        assert_eq!(read("next mon"), Some(Date::constant(2026, 12, 7)));
+        assert_eq!([read("feb 30"), read("blah")], [None; 2]);
     }
 }

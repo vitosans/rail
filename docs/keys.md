@@ -184,7 +184,7 @@ back (`keys: vim · F2 opens the palette`). `[keys]` cannot bind `F2` to another
 | `Z` | Snooze (`h` in `rail`). |
 | `L` | Labels (`l` in `rail`). |
 | `D` | Move to the trash without asking (`list.trash_now`); `d` still asks, and undo still works. In Drafts it asks too, since a discarded draft cannot be undone. |
-| `Ctrl-f` / `Ctrl-b` | One page down / up, beside `PageDown`/`PageUp` and `Ctrl-d`/`Ctrl-u` (also in the reader and the composer). |
+| `Ctrl-f` / `Ctrl-b` | One page down / up, beside `PageDown`/`PageUp` and `Ctrl-d`/`Ctrl-u` (also in the reader and the composer). In the calendar, the next / previous month or week. |
 | `N` | Previous message in the reader, beside `p`. |
 
 ### The mutt preset
@@ -226,10 +226,11 @@ in the `rail` preset still works.
 
 | Keys | emacs preset |
 |---|---|
-| `Ctrl-n` / `Ctrl-p` | Next / previous line or item (list, sidebar, reader, composer). |
+| `Ctrl-n` / `Ctrl-p` | Next / previous line or item (list, sidebar, reader, composer). In the calendar, the same day next / last week. |
+| `Ctrl-f` / `Ctrl-b` | Next / previous day in the calendar, beside `l` / `h`. |
 | `n` / `p` | Next / previous thread in the list, as in mu4e and Gnus. In the reader they still go to the next and previous message. |
-| `Ctrl-v` / `Alt-v` | One page down / up (list, sidebar, reader, composer). |
-| `Alt-<` / `Alt->` | Newest / oldest thread in the list; first / last line in the reader. |
+| `Ctrl-v` / `Alt-v` | One page down / up (list, sidebar, reader, composer). In the calendar, the next / previous month or week. |
+| `Alt-<` / `Alt->` | Newest / oldest thread in the list; first / last line in the reader; first / last day of the month or week in the calendar. |
 | `Ctrl-s` | Filter the list, beside `/`. |
 | `Ctrl-g` | Back out: clear the selection (list), close the thread (reader), close the composer and keep the draft. |
 | `Alt-x` | Open the command palette, beside `:` and `F2`. |
@@ -420,5 +421,17 @@ action's own description.
 | `wizard.retry` | wizard | `r` | Retry after an error. |  |
 | `wizard.copy_url` | wizard | `c` | Copy the URL shown. |  |
 | `calendar.switch` | list, sidebar, reader, calendar | `C` | Switch between mail and calendar. |  |
+| `calendar.left` | calendar | `h` `left` | Previous day. | `Ctrl-b` too in the `emacs` preset. |
+| `calendar.right` | calendar | `l` `right` | Next day. | `Ctrl-f` too in the `emacs` preset. |
+| `calendar.up` | calendar | `k` `up` | Same day last week. | `Ctrl-p` too in the `emacs` preset. |
+| `calendar.down` | calendar | `j` `down` | Same day next week. | `Ctrl-n` too in the `emacs` preset. |
+| `calendar.prev_period` | calendar | `pageup` `ctrl-u` | Previous month or week. | A month back keeps the day inside the month: 31 March goes to 28 February. `Ctrl-b` too in `vim`, `Alt-v` in `emacs`. |
+| `calendar.next_period` | calendar | `pagedown` `ctrl-d` | Next month or week. | `Ctrl-f` too in `vim`, `Ctrl-v` in `emacs`. |
+| `calendar.first` | calendar | `home` `g g` | First day of the month or week. | `Alt-<` too in the `emacs` preset. |
+| `calendar.last` | calendar | `end` `G` | Last day of the month or week. | `Alt->` too in the `emacs` preset. |
+| `calendar.today` | calendar | `t` | Go to today. |  |
+| `calendar.go_to` | calendar | `g d` | Go to a date. | Takes `2026-03-08`, `mar 8`, `8 march 2027`, `fri`, `next fri`, `tomorrow` or `next week`. See [Moving around](calendar.md#moving-around). |
+| `calendar.month` | calendar | `m` | Show the month. |  |
+| `calendar.week` | calendar | `w` | Show the week. | Weeks start on Monday. |
 <!-- actions:end -->
 

@@ -199,6 +199,18 @@ actions! {
     WizardRetry => "wizard.retry", [Wizard], ["r"], "Retry after an error";
     WizardCopyUrl => "wizard.copy_url", [Wizard], ["c"], "Copy the URL shown";
     CalendarSwitch => "calendar.switch", [List, Sidebar, Reader, Calendar], ["C"], "Switch between mail and calendar";
+    CalendarLeft => "calendar.left", [Calendar], ["h", "left"], "Previous day";
+    CalendarRight => "calendar.right", [Calendar], ["l", "right"], "Next day";
+    CalendarUp => "calendar.up", [Calendar], ["k", "up"], "Same day last week";
+    CalendarDown => "calendar.down", [Calendar], ["j", "down"], "Same day next week";
+    CalendarPrevPeriod => "calendar.prev_period", [Calendar], ["pageup", "ctrl-u"], "Previous month or week";
+    CalendarNextPeriod => "calendar.next_period", [Calendar], ["pagedown", "ctrl-d"], "Next month or week";
+    CalendarFirst => "calendar.first", [Calendar], ["home", "g g"], "First day of the month or week";
+    CalendarLast => "calendar.last", [Calendar], ["end", "G"], "Last day of the month or week";
+    CalendarToday => "calendar.today", [Calendar], ["t"], "Go to today";
+    CalendarGoTo => "calendar.go_to", [Calendar], ["g d"], "Go to a date";
+    CalendarMonth => "calendar.month", [Calendar], ["m"], "Show the month";
+    CalendarWeek => "calendar.week", [Calendar], ["w"], "Show the week";
 }
 
 impl Action {

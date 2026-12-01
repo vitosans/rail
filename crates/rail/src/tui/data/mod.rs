@@ -39,7 +39,7 @@ use rail_core::store::view::{HtmlBody, LabelChoices, ThreadDetail, ThreadKey};
 
 pub use calendar_link::{CalendarEvent, CalendarLink};
 #[cfg(test)]
-pub use calendar_link::{FakeCalendar, FakeCalendarCall};
+pub use calendar_link::{FakeCalendar, FakeCalendarCall, FakeRead};
 pub use daemon_link::SaveCall;
 pub use daemon_link::{ApplyCall, DaemonLink};
 #[cfg(test)]

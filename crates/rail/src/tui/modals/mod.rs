@@ -122,6 +122,10 @@ pub enum Command {
     CalendarOff {
         account: String,
     },
+    /// The calendar's go-to prompt's answer: the day `text` names, read again at `Enter`.
+    CalendarGoTo {
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +148,7 @@ pub enum Modal {
     Picker(Picker),
     Help(Help),
     Errors(ErrorList),
-    /// The one-line name prompt behind `S` and `r`.
+    /// The one-line prompt behind `S`, `r` and the calendar's `g d`.
     Prompt(TextPrompt),
 }
 

@@ -1,16 +1,25 @@
 //! The session's routing: `C` and the palette entry switch both ways, a modal, a waiting chord
 //! and a text field keep `C`, no session ask leaves the session, a new keymap reaches the
-//! calendar, and the calendar's `Ctrl-r` reaches the daemon through mail.
+//! calendar, the calendar's `Ctrl-r` reaches the daemon through mail, a calendar pass while
+//! mail is shown is read on the calendar's next showing, the calendar keeps its view and cursor
+//! while mail is shown, and the calendar's go-to prompt takes the view, switch and quit keys as
+//! text.
+
+use std::sync::Arc;
 
 use crossterm::event::KeyCode;
+use rail_core::ops::{AccountSyncStatus, CalendarSyncStatus, SyncPhase};
 use rail_core::paths::Paths;
 
 use super::session::{Session, Shown};
-use crate::tui::app::{Effect, Msg};
-use crate::tui::data::FakeCall;
+use crate::tui::app::{self, App, Effect, Msg, TaskResult};
+use crate::tui::data::{DaemonEvent, FakeCall, FakeRead, MailEvent};
 use crate::tui::keys::Action;
 use crate::tui::screen::Screen;
-use crate::tui::test_util::{ctrl, key, render_lines, session, settle};
+use crate::tui::snooze::TRY_DAY;
+use crate::tui::test_util::{
+    NOW, RecordingClipboard, ctrl, key, render_lines, session, settle, status,
+};
 use crate::tui::theme::Theme;
 
 struct Fixture {
@@ -172,4 +181,140 @@ async fn the_calendar_returns_no_cancel_all_while_turning_a_calendar_on() {
     let text = screen_text(&f.session);
     assert!(text.contains("Calendar on for home"), "{text}");
     assert!(!seen.iter().any(|e| e == "CancelAll"), "{seen:?}");
+}
+
+/// Work with its calendar synced `passes` times.
+fn synced(passes: u64) -> AccountSyncStatus {
+    AccountSyncStatus {
+        calendar: Some(CalendarSyncStatus {
+            calendars: 1,
+            passes_completed: passes,
+            last_success_at: Some(NOW - 60),
+            ..CalendarSyncStatus::default()
+        }),
+        ..status("work", "w@example.com", SyncPhase::Idle)
+    }
+}
+
+#[tokio::test]
+async fn a_pass_while_mail_is_shown_reads_the_calendar_on_its_next_showing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut session, fake, calendar) = session(&Paths::all_in(tmp.path()));
+    *fake.statuses.lock().unwrap() = vec![synced(1)];
+    let effects = session.start();
+    settle(&mut session, effects).await;
+    let mut f = Fixture {
+        _tmp: tmp,
+        session,
+        fake,
+    };
+    let reads = || calendar.reads.lock().unwrap().len();
+    assert_eq!(reads(), 0, "nothing before the first showing");
+    press(&mut f, KeyCode::Char('C')).await;
+    assert_eq!(reads(), 2, "the calendars and the month");
+    press(&mut f, KeyCode::Char('C')).await;
+    let pass = DaemonEvent::Progress(Box::new(synced(2)));
+    let effects = f
+        .session
+        .update(Msg::Task(TaskResult::Mail(MailEvent::Daemon(pass))));
+    settle(&mut f.session, effects).await;
+    assert_eq!(reads(), 2, "mail is shown: nothing read yet");
+    press(&mut f, KeyCode::Char('C')).await;
+    let after: Vec<FakeRead> = calendar.reads.lock().unwrap()[2..].to_vec();
+    assert!(
+        matches!(
+            after.as_slice(),
+            [FakeRead::List { id: 3 }, FakeRead::Events { id: 4, .. }]
+        ),
+        "{after:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_calendar_keeps_its_view_and_cursor_while_mail_is_shown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut session, fake, _) = session(&Paths::all_in(tmp.path()));
+    *fake.statuses.lock().unwrap() = vec![synced(1)];
+    let effects = session.start();
+    settle(&mut session, effects).await;
+    let mut f = Fixture {
+        _tmp: tmp,
+        session,
+        fake,
+    };
+    type_text(&mut f, "Cwl").await;
+    assert!(screen_text(&f.session).contains("▸SAT 11"));
+    type_text(&mut f, "CC").await;
+    assert_eq!(f.session.shown(), Shown::Calendar);
+    let text = screen_text(&f.session);
+    assert!(text.contains("Calendar · 6 Oct to 12 Oct 2025"), "{text}");
+    assert!(text.contains("▸SAT 11"), "{text}");
+}
+
+/// One key through the shell, as the terminal sends it, so its quit check runs: every effect,
+/// after the jobs it started have settled.
+async fn shell_key(shell: &mut App<Session>, code: KeyCode) -> Vec<String> {
+    let effects = app::update(shell, Msg::Key(key(code)));
+    let names = effects.iter().map(|e| format!("{e:?}")).collect();
+    settle(&mut shell.screen, effects).await;
+    names
+}
+
+async fn shell_text(shell: &mut App<Session>, text: &str) -> Vec<String> {
+    let mut seen = Vec::new();
+    for c in text.chars() {
+        seen.extend(shell_key(shell, KeyCode::Char(c)).await);
+    }
+    seen
+}
+
+/// `g d`, then `word` key by key: the prompt keeps every key, so nothing quits or switches.
+async fn ask_day(shell: &mut App<Session>, word: &str) {
+    shell_text(shell, "gd").await;
+    let seen = shell_text(shell, word).await;
+    assert!(shell.screen.captures_text(), "{word:?}: the prompt is open");
+    assert!(!shell.quit, "{word:?}: {seen:?}");
+    assert!(!seen.iter().any(|e| e == "Quit"), "{word:?}: {seen:?}");
+    assert_eq!(shell.screen.shown(), Shown::Calendar, "{word:?}");
+}
+
+/// The go-to words hold the view keys (`m` in `mar 8` and `tomorrow`, `w` in `tomorrow` and
+/// `next week`), and `qC` the quit key and the switch to mail: typed into the prompt, none
+/// switches the view or the screen or quits, and `Enter` moves the cursor to the day read.
+#[tokio::test]
+async fn the_go_to_prompt_takes_view_screen_and_quit_keys_as_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut session, fake, _) = session(&Paths::all_in(tmp.path()));
+    *fake.statuses.lock().unwrap() = vec![synced(1)];
+    let effects = session.start();
+    settle(&mut session, effects).await;
+    let mut shell = App::new(session, Box::new(RecordingClipboard(Arc::default())));
+    shell_text(&mut shell, "Cw").await;
+    for (word, week, cursor) in [
+        ("mar 8", "Calendar · 2 Mar to 8 Mar 2026", "▸SUN 8"),
+        ("tomorrow", "Calendar · 6 Oct to 12 Oct 2025", "▸SAT 11"),
+    ] {
+        ask_day(&mut shell, word).await;
+        shell_key(&mut shell, KeyCode::Enter).await;
+        let text = screen_text(&shell.screen);
+        assert!(text.contains(week), "{word:?}, still Week: {text}");
+        assert!(text.contains(cursor), "{word:?}: {text}");
+    }
+    shell_text(&mut shell, "m").await;
+    ask_day(&mut shell, "next week").await;
+    shell_key(&mut shell, KeyCode::Enter).await;
+    let text = screen_text(&shell.screen);
+    assert!(
+        text.contains("Calendar · October 2025"),
+        "still Month: {text}"
+    );
+    assert!(text.contains("▸13"), "{text}");
+    ask_day(&mut shell, "qC").await;
+    shell_key(&mut shell, KeyCode::Enter).await;
+    assert!(shell.screen.captures_text(), "not a day: the prompt stays");
+    assert!(screen_text(&shell.screen).contains(TRY_DAY));
+    shell_key(&mut shell, KeyCode::Esc).await;
+    assert!(!shell.screen.captures_text());
+    let seen = shell_text(&mut shell, "q").await;
+    assert!(shell.quit, "with the prompt closed, q quits: {seen:?}");
 }

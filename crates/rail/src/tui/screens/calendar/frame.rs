@@ -1,14 +1,24 @@
 //! Drawing the calendar screen through mail's own draw code: the header, one body pane, the
 //! hint bar, the open modal and the sign-in box over it. It boxes from mail's split threshold,
-//! as mail does, so parts drop at the same sizes as mail's.
+//! as mail does, so parts drop at the same sizes as mail's. Over the grid the header names the
+//! shown month or week and the hint bar gives the grid's keys; at split widths the grid leaves
+//! 09's inspector its columns on the right.
 
+use jiff::civil::Date;
+use rail_core::ops::EventSummary;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 
 use super::CalendarScreen;
+use super::cell::Look;
+use super::dates::{GridView, title};
+use super::glyphs::GridGlyphs;
+use super::layout::{self as grid_layout, Drawn, grid_lines, join_box};
+use super::month::{GridDays, month_grid};
 use super::status::{account_part, calendar_of, summary};
+use super::week::week_grid;
 use crate::tui::keys::Action;
 use crate::tui::screens::mail::header::{Header, Slot, render_header};
 use crate::tui::screens::mail::hints::{Bar, Hint, render_hints};
@@ -16,16 +26,25 @@ use crate::tui::screens::mail::{Glyphs, layout};
 use crate::tui::text::escape;
 use crate::tui::theme::Theme;
 
-/// What the body says before 08 draws the events.
+/// What goes between the header's parts, as mail's header joins its own.
+const TITLE_SEP: &str = " · ";
+/// The body when the clock's zone has no IANA name, and how to give it one.
+const NO_ZONE_NAME: &str = "Rail can't tell your time zone's name.";
+const START_WITH_TZ: &str = "Start it with `TZ` set, for example `TZ=Europe/Berlin`.";
+
+/// What the body shows: one of 07's states, or the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Body {
+pub(super) enum Body {
     /// The daemon has not sent its statuses yet.
     Loading,
     /// No account has its calendar on.
     NoneOn,
     /// Every calendar that is on waits for its first pass.
     FirstSync,
-    /// At least one calendar has synced: the events are 08's.
+    /// A calendar has synced, but the clock's zone has no IANA name, which `calendar.events`
+    /// needs: nothing is read, and the body says how to start Rail.
+    NoZoneName,
+    /// At least one calendar has synced: the grid.
     Events,
 }
 
@@ -34,11 +53,17 @@ impl CalendarScreen {
         let area = frame.area();
         let boxed = layout::bordered(area.width, self.ctx.split_threshold);
         let parts = layout::areas(area, false, boxed, self.ctx.hints);
-        let header = self.header(layout::header_boxed(parts.header));
+        let body = self.body();
+        let header = self.header(layout::header_boxed(parts.header), body);
         render_header(frame, parts.header, theme, &header);
-        let inside = self.pane(frame, parts.body, theme, boxed);
-        self.render_body(frame, inside, theme);
-        render_hints(frame, parts.hints, theme, &self.bar(theme), self.ctx.icons);
+        self.render_body(frame, parts.body, theme, boxed);
+        render_hints(
+            frame,
+            parts.hints,
+            theme,
+            &self.bar(theme, body),
+            self.ctx.icons,
+        );
         if let Some(modal) = &self.modal {
             modal.render(frame, area, theme);
         }
@@ -47,13 +72,23 @@ impl CalendarScreen {
         }
     }
 
-    /// `Calendar` on the left (with mail's bar when the header is not boxed), the calendar
-    /// summary on the right, no search slot.
-    fn header(&self, boxed: bool) -> Header {
+    /// `Calendar` on the left (with mail's bar when the header is not boxed), over the grid
+    /// followed by the shown month or week and the read's note; the calendar summary on the
+    /// right, no search slot.
+    fn header(&self, boxed: bool, body: Body) -> Header {
         let glyphs = Glyphs::of(self.ctx.icons);
         let bar = if boxed { "" } else { glyphs.bar };
+        let mut left = format!("{bar}Calendar");
+        if let (Body::Events, Some(cursor)) = (body, self.cursor()) {
+            left.push_str(TITLE_SEP);
+            left.push_str(&title(cursor, self.nav.view));
+            if let Some(note) = self.read_note() {
+                left.push_str(TITLE_SEP);
+                left.push_str(note);
+            }
+        }
         Header {
-            left: format!("{bar}Calendar"),
+            left,
             selected: None,
             more: false,
             slot: Slot::None,
@@ -84,7 +119,7 @@ impl CalendarScreen {
         inside
     }
 
-    fn body(&self) -> Body {
+    pub(super) fn body(&self) -> Body {
         if !self.read {
             return Body::Loading;
         }
@@ -97,12 +132,14 @@ impl CalendarScreen {
             Body::NoneOn
         } else if on.iter().all(|c| c.last_success_at.is_none()) {
             Body::FirstSync
+        } else if self.ctx.clock.zone().iana_name().is_none() {
+            Body::NoZoneName
         } else {
             Body::Events
         }
     }
 
-    fn render_body(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
+    fn render_body(&self, frame: &mut Frame, area: Rect, theme: &Theme, boxed: bool) {
         let lines = match self.body() {
             Body::Loading => vec![Line::styled("Loading…", theme.muted)],
             Body::NoneOn => {
@@ -122,26 +159,83 @@ impl CalendarScreen {
                 "Waiting for the first calendar sync…",
                 theme.muted,
             )],
-            Body::Events => return,
+            Body::NoZoneName => vec![
+                Line::styled(NO_ZONE_NAME, theme.error),
+                Line::styled(START_WITH_TZ, theme.error),
+            ],
+            Body::Events => return self.render_grid(frame, area, theme, boxed),
         };
-        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+        let inside = self.pane(frame, area, theme, boxed);
+        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inside);
     }
 
-    /// `C mail` first (the way back cannot be guessed), then `? help`; on the right each
-    /// account whose calendar is on, in its colour.
-    fn bar(&self, theme: &Theme) -> Bar<'_> {
+    /// The grid in its rectangle, boxed and focused where the frame boxes, its rules joined
+    /// to the box. At split widths the columns on its right are 09's inspector's.
+    fn render_grid(&self, frame: &mut Frame, area: Rect, theme: &Theme, boxed: bool) {
+        let (grid, _inspector) = grid_layout::split(area, self.ctx.split_threshold);
+        let inside = self.pane(frame, grid, theme, boxed);
+        let drawn = self.grid(inside, theme);
+        let filled = drawn.lines.len() == usize::from(inside.height);
+        frame.render_widget(Paragraph::new(drawn.lines), inside);
+        if inside != grid && filled {
+            let rules = grid_lines(self.ctx.icons);
+            join_box(
+                frame.buffer_mut(),
+                grid,
+                &drawn.joins,
+                &rules,
+                theme.border_focus,
+            );
+        }
+    }
+
+    /// The month or week holding the cursor in `area`, the read events placed on it.
+    fn grid(&self, area: Rect, theme: &Theme) -> Drawn {
+        let (Some(cursor), Some(today)) = (self.cursor(), self.ctx.clock.today()) else {
+            return Drawn::default();
+        };
+        let color_of = |event: &EventSummary| self.slot_of(event, theme);
+        let synced = |day: Date| self.day_is_synced(day);
+        let look = Look {
+            theme,
+            glyphs: GridGlyphs::of(self.ctx.icons),
+            clock: &self.ctx.clock,
+            color_of: &color_of,
+            view: self.nav.view,
+        };
+        let days = GridDays {
+            cursor,
+            today,
+            events: self.drawn_events(),
+            zone: self.ctx.clock.zone(),
+            synced: &synced,
+            rules: grid_lines(self.ctx.icons),
+        };
+        match self.nav.view {
+            GridView::Month => month_grid(&days, area.width, area.height, &look),
+            GridView::Week => week_grid(&days, area.width, area.height, &look),
+        }
+    }
+
+    /// `C mail` first (the way back cannot be guessed); over the grid the other view, today
+    /// and the go-to prompt; then `? help`. On the right each account whose calendar is on, in
+    /// its colour.
+    fn bar(&self, theme: &Theme, body: Body) -> Bar<'_> {
         let glyphs = Glyphs::of(self.ctx.icons);
-        let key = |a: Action| self.ctx.keymap.label(a);
-        let hints = vec![
-            Hint {
-                key: key(Action::CalendarSwitch),
-                word: "mail".to_string(),
-            },
-            Hint {
-                key: key(Action::GlobalHelp),
-                word: "help".to_string(),
-            },
-        ];
+        let hint = |action: Action, word: &str| Hint {
+            key: self.ctx.keymap.label(action),
+            word: word.to_string(),
+        };
+        let mut hints = vec![hint(Action::CalendarSwitch, "mail")];
+        if body == Body::Events {
+            hints.push(match self.nav.view {
+                GridView::Month => hint(Action::CalendarWeek, "week"),
+                GridView::Week => hint(Action::CalendarMonth, "month"),
+            });
+            hints.push(hint(Action::CalendarToday, "today"));
+            hints.push(hint(Action::CalendarGoTo, "go to"));
+        }
+        hints.push(hint(Action::GlobalHelp, "help"));
         let right = self
             .accounts
             .iter()

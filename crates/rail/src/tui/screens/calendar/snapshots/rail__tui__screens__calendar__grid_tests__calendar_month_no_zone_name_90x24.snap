@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/grid_tests.rs
+expression: "snapshot(90, 24, |frame| screen.view(frame, &Theme::default()))"
+---
+▍Calendar                                                           ● Synced 14:39 │ 14:40
+Rail can't tell your time zone's name.
+Start it with `TZ` set, for example `TZ=Europe/Berlin`.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+C mail  ? help                                                                    ● work ✓

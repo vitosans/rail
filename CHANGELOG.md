@@ -29,8 +29,13 @@ All notable changes to Rail are recorded here. The format follows
   [Calendar](docs/calendar.md#reading-your-calendar).
 - **The calendar screen.** `C` switches between the mail screen and a new calendar screen,
   which shows each account's calendar sync in its header and key bar, and whose palette turns an
-  account's calendar on (signing in from a box that `Esc` cancels) or off (asking first). It does
-  not list events yet. See [Calendar](docs/calendar.md#the-calendar-screen).
+  account's calendar on (signing in from a box that `Esc` cancels) or off (asking first). See
+  [Calendar](docs/calendar.md#the-calendar-screen).
+- **Month and week views.** The calendar screen shows the events of a month, or with `w` a week,
+  each after a mark that gives your answer, in its calendar's colour or its account's. A date
+  cursor moves by day and week (`h` `j` `k` `l`) and by month or week (`PageUp`, `PageDown`);
+  `t` goes to today and `g d` to a day you type, such as `mar 8` or `next fri`. See
+  [Calendar](docs/calendar.md#moving-around).
 
 ### Changed
 

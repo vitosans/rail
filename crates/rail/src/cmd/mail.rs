@@ -61,7 +61,7 @@ pub async fn run(paths: &Paths, text: &str, config: &Config) -> color_eyre::Resu
         accounts.clone(),
     )
     .with_panic_on_key(test_hooks::mail_panic());
-    let calendar_ctx = calendar_context(paths, config, keymap.clone());
+    let calendar_ctx = calendar_context(paths, config, keymap.clone(), depth);
     let calendar = CalendarScreen::new(calendar_ctx, accounts);
     let screen = Session::new(mail, calendar);
     // The screen is dropped (it removes the files `o` wrote) before a signal may kill Rail.
@@ -129,9 +129,14 @@ fn context(
     }
 }
 
-/// The calendar screen's settings (it follows the mail screen's once shown) and its own link to
-/// the same daemon as mail's.
-fn calendar_context(paths: &Paths, config: &Config, keymap: Arc<Keymap>) -> CalendarContext {
+/// The calendar screen's settings (it follows the mail screen's once shown), its own link to
+/// the same daemon as mail's, and the colour depth mail's theme was built for.
+fn calendar_context(
+    paths: &Paths,
+    config: &Config,
+    keymap: Arc<Keymap>,
+    depth: ColorDepth,
+) -> CalendarContext {
     CalendarContext {
         keymap,
         clock: Clock::system(config.general.time),
@@ -140,6 +145,7 @@ fn calendar_context(paths: &Paths, config: &Config, keymap: Arc<Keymap>) -> Cale
         show_clock: config.general.clock,
         split_threshold: config.general.split_threshold,
         link: CalendarLink::new(daemon_link::connector(paths)),
+        depth,
     }
 }
 

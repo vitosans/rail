@@ -68,6 +68,8 @@ impl CalendarScreen {
                 }
                 Err(error) => self.failed(&error),
             },
+            CalendarEvent::Listed { id, result } => self.listed(id, result),
+            CalendarEvent::Events { id, range, result } => self.events_read(id, range, result),
         }
         Vec::new()
     }

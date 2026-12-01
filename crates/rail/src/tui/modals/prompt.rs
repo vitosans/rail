@@ -1,6 +1,6 @@
 //! The one-line name prompt: `S` saves the filter in force under a name, `r` renames a saved
-//! search. `Enter` runs `check` and refuses in place, so a clashing or malformed name never
-//! reaches the daemon; `Esc` cancels.
+//! search, and the calendar's `g d` asks for a day. `Enter` runs `check` and refuses in place,
+//! so a clashing or malformed name never reaches the daemon; `Esc` cancels.
 
 use std::fmt;
 
@@ -25,7 +25,7 @@ pub type Make = Box<dyn Fn(String) -> Command + Send>;
 
 /// The prompt box's width, its border included.
 pub const PROMPT_WIDTH: u16 = 56;
-/// The hint under the line, replaced by a refusal.
+/// The hint under the line, replaced by a refusal, unless the prompt is given its own.
 const HINT: &str = "Enter save · Esc cancel";
 
 /// A one-line text prompt that validates before it closes.
@@ -39,6 +39,8 @@ pub struct TextPrompt {
     make: Make,
     /// The last refusal, shown in place of the hint row.
     refusal: Option<String>,
+    /// The hint row: `HINT`, or what `with_hint` gave.
+    hint: &'static str,
 }
 
 impl fmt::Debug for TextPrompt {
@@ -68,7 +70,14 @@ impl TextPrompt {
             check,
             make,
             refusal: None,
+            hint: HINT,
         }
+    }
+
+    /// The prompt with `hint` under its line, for a prompt whose `Enter` does not save.
+    pub fn with_hint(mut self, hint: &'static str) -> Self {
+        self.hint = hint;
+        self
     }
 
     /// Show `reason` in place of the hint row and keep the box open.
@@ -121,7 +130,7 @@ impl TextPrompt {
         let cols = usize::from(area.width.min(PROMPT_WIDTH).saturating_sub(2)).max(1);
         let (hint, style) = match &self.refusal {
             Some(reason) => (wrap(&escape(reason), cols), theme.error),
-            None => (vec![HINT.to_string()], theme.muted),
+            None => (vec![self.hint.to_string()], theme.muted),
         };
         let height = u16::try_from(hint.len() + 4).unwrap_or(u16::MAX);
         let inner = boxed(frame, area, PROMPT_WIDTH, height, &self.title, theme);

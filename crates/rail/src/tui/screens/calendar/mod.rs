@@ -4,15 +4,27 @@
 //! mail through the session, which also hands it the daemon's statuses.
 
 mod access;
+mod cell;
+mod dates;
 mod frame;
+mod glyphs;
+mod layout;
+mod month;
+mod nav;
 mod palette;
+mod place;
+mod read;
 mod status;
+mod week;
 
 use std::sync::Arc;
 
 use crossterm::event::KeyEvent;
 use rail_core::config::{Icons, TimeFormat};
 
+use self::frame::Body;
+use self::nav::{Nav, is_grid_key};
+use self::read::Reads;
 use crate::tui::app::{Effect, Msg, SessionAsk, TaskResult};
 use crate::tui::clock::Clock;
 use crate::tui::data::{CalendarLink, DaemonEvent};
@@ -22,6 +34,7 @@ use crate::tui::screen::Screen;
 use crate::tui::screens::mail::{AccountEntry, DaemonState, StatusBar};
 use crate::tui::text::escape;
 use crate::tui::theme::Theme;
+use crate::tui::theme::choice::ColorDepth;
 
 /// The keys the calendar reads, its own view's first.
 const VIEWS: [View; 2] = [View::Calendar, View::Global];
@@ -47,6 +60,8 @@ pub struct CalendarContext {
     /// Mail's `split_threshold`: the calendar boxes its frame from the same width.
     pub split_threshold: u16,
     pub link: CalendarLink,
+    /// The terminal's colours: a calendar's own `#rrggbb` shows only with 24-bit colour.
+    pub depth: ColorDepth,
 }
 
 pub struct CalendarScreen {
@@ -60,6 +75,8 @@ pub struct CalendarScreen {
     sign_in: Option<SignIn>,
     chord: Chord,
     tick: usize,
+    nav: Nav,
+    reads: Reads,
 }
 
 impl CalendarScreen {
@@ -73,6 +90,8 @@ impl CalendarScreen {
             sign_in: None,
             chord: Chord::default(),
             tick: 0,
+            nav: Nav::default(),
+            reads: Reads::default(),
         }
     }
 
@@ -93,8 +112,9 @@ impl CalendarScreen {
         self.ctx.keymap = keymap;
     }
 
-    /// The daemon's statuses and its link, as the mail screen gets them.
-    pub fn daemon(&mut self, event: &DaemonEvent) {
+    /// The daemon's statuses and its link, as the mail screen gets them; a calendar pass that
+    /// completed reads the shown range again.
+    pub fn daemon(&mut self, event: &DaemonEvent) -> Vec<Effect> {
         match event {
             DaemonEvent::Connected(statuses) => {
                 self.status.connected(statuses.clone());
@@ -106,6 +126,7 @@ impl CalendarScreen {
             }
             DaemonEvent::Refreshed(_) | DaemonEvent::Woke(_) => {}
         }
+        self.passes_seen()
     }
 
     fn on_key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -141,6 +162,9 @@ impl CalendarScreen {
             }
             Action::CalendarSwitch => vec![Effect::Session(SessionAsk::Switch)],
             Action::ListRefresh => self.refresh(),
+            // The grid's keys wait for the grid: over 07's states they would move a cursor
+            // nobody sees.
+            grid if is_grid_key(grid) && self.body() == Body::Events => self.navigate(grid),
             _ => Vec::new(),
         }
     }
@@ -169,6 +193,7 @@ impl CalendarScreen {
                 match command {
                     Command::Palette(target) => self.run_palette(target),
                     Command::CalendarOff { account } => self.turn_off(account),
+                    Command::CalendarGoTo { text } => self.go_to_typed(&text),
                     // Mail's questions and pickers: the calendar opens none of them.
                     _ => Vec::new(),
                 }
@@ -209,9 +234,10 @@ impl Screen for CalendarScreen {
         self.render(frame, theme);
     }
 
-    /// Nothing to read yet: 08 reads the shown range here, on the calendar's first showing.
+    /// The first showing: the cursor starts on today, and the reads begin.
     fn start(&mut self) -> Vec<Effect> {
-        Vec::new()
+        self.cursor_to_today();
+        self.showing()
     }
 
     fn captures_text(&self) -> bool {
@@ -235,4 +261,26 @@ impl Screen for CalendarScreen {
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
+mod cell_tests;
+#[cfg(test)]
+mod dates_tests;
+#[cfg(test)]
+mod fixtures;
+#[cfg(test)]
+mod glyphs_tests;
+#[cfg(test)]
+mod grid_tests;
+#[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
+mod month_tests;
+#[cfg(test)]
+mod nav_tests;
+#[cfg(test)]
+mod place_tests;
+#[cfg(test)]
+mod read_tests;
+#[cfg(test)]
 mod view_tests;
+#[cfg(test)]
+mod week_tests;

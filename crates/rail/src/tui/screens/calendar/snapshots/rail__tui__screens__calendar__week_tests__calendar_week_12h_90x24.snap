@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/week_tests.rs
+expression: "snapshot(90, 24, |frame| screen.view(frame, &Theme::default()))"
+---
+▍Calendar · 6 Oct to 12 Oct 2025                              ● Synced 12:39 pm │ 12:40 pm
+ MON 6      │ TUE 7      │ WED 8      │ THU 9      │▸FRI 10     │ SAT 11     │ SUN 12
+● 8:00a     │◐ 8:00a     │? 8:00a     │✗ 8:00a     │● 9:00a     │            │
+ Design rev…│ Book club  │ Budget sync│ Vendor call│ Standup    │            │
+● 9:00a     │● 9:00a     │● 9:00a     │● 9:00a     │●12:00p     │            │
+ Standup    │ Standup    │ Standup    │ Standup    │ Lunch      │            │
+            │            │            │            │● 2:00p     │            │
+            │            │            │            │ Retro      │            │
+            │            │            │            │● 4:00p     │            │
+            │            │            │            │ Drinks     │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+C mail  m month  t today  g d go to  ? help                                       ● work ✓

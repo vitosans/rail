@@ -4,10 +4,14 @@
 
 use std::fmt;
 
+use jiff::civil::Date;
 use rail_core::daemon::Connector;
-use rail_core::ops::op::{CalendarDisable, CalendarEnableBegin, PendingCancel, PendingWait};
+use rail_core::ops::op::{
+    CalendarDisable, CalendarEnableBegin, CalendarEvents, CalendarList, PendingCancel, PendingWait,
+};
 use rail_core::ops::{
     BeginResponse, CalendarDisableRequest, CalendarDisableResponse, CalendarEnableRequest,
+    CalendarEventsRequest, CalendarEventsResponse, CalendarListRequest, CalendarListResponse,
     CancelRequest, OpError, PendingId, WaitRequest, WaitResponse,
 };
 
@@ -35,9 +39,20 @@ pub enum CalendarEvent {
         account: String,
         result: Result<CalendarDisableResponse, OpError>,
     },
+    /// `calendar.list`, request `id`.
+    Listed {
+        id: u64,
+        result: Result<CalendarListResponse, OpError>,
+    },
+    /// `calendar.events` for the days `[range.0, range.1)`, request `id`.
+    Events {
+        id: u64,
+        range: (Date, Date),
+        result: Result<CalendarEventsResponse, OpError>,
+    },
 }
 
-/// Names and outcomes only: the sign-in address stays out of the log.
+/// Names and outcomes only: the sign-in address and the events stay out of the log.
 impl fmt::Debug for CalendarEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (name, ok) = match self {
@@ -45,6 +60,8 @@ impl fmt::Debug for CalendarEvent {
             Self::Waited { result, .. } => ("Waited", result.is_ok()),
             Self::Cancelled { result } => ("Cancelled", result.is_ok()),
             Self::Disabled { result, .. } => ("Disabled", result.is_ok()),
+            Self::Listed { result, .. } => ("Listed", result.is_ok()),
+            Self::Events { result, .. } => ("Events", result.is_ok()),
         };
         f.debug_struct(name).field("ok", &ok).finish()
     }
@@ -146,10 +163,47 @@ impl CalendarLink {
             Link::Fake(fake) => job(move |sink| async move { fake.disable(&sink, account) }),
         }
     }
+
+    /// Read every stored calendar of the accounts with their calendar on, as request `id`.
+    pub fn list(&self, id: u64) -> Effect {
+        match self.link.clone() {
+            Link::Daemon(connector) => job(move |sink| async move {
+                let request = CalendarListRequest { account: None };
+                let result = connector.call::<CalendarList>(&request).await;
+                send(&sink, CalendarEvent::Listed { id, result });
+            }),
+            #[cfg(test)]
+            Link::Fake(fake) => job(move |sink| async move { fake.list(&sink, id) }),
+        }
+    }
+
+    /// Read every calendar's events on the local days `[range.0, range.1)` in the zone named
+    /// `time_zone`, as request `id`.
+    pub fn events(&self, id: u64, range: (Date, Date), time_zone: String) -> Effect {
+        let request = CalendarEventsRequest {
+            from: range.0.to_string(),
+            to: range.1.to_string(),
+            time_zone,
+            account: None,
+            calendars: None,
+        };
+        match self.link.clone() {
+            Link::Daemon(connector) => job(move |sink| async move {
+                let result = connector.call::<CalendarEvents>(&request).await;
+                send(&sink, CalendarEvent::Events { id, range, result });
+            }),
+            #[cfg(test)]
+            Link::Fake(fake) => {
+                job(move |sink| async move { fake.events(&sink, id, range, request) })
+            }
+        }
+    }
 }
 
 /// A scripted daemon for the calendar screen's tests: it records each call and answers with
-/// what a test set, or a sign-in that begins and finishes, and a disable that succeeds.
+/// what a test set, or a sign-in that begins and finishes, and a disable that succeeds. Reads
+/// are recorded apart, in `reads`, and answered with the set events and calendars (none until
+/// set), a set failure, or nothing while held.
 #[cfg(test)]
 #[derive(Default)]
 pub struct FakeCalendar {
@@ -157,6 +211,33 @@ pub struct FakeCalendar {
     pub begin: std::sync::Mutex<Option<Result<BeginResponse, OpError>>>,
     pub finish: std::sync::Mutex<Option<Result<WaitResponse, OpError>>>,
     pub disable: std::sync::Mutex<Option<Result<CalendarDisableResponse, OpError>>>,
+    pub reads: std::sync::Mutex<Vec<FakeRead>>,
+    answers: std::sync::Mutex<FakeAnswers>,
+}
+
+/// One read the fake was asked for.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FakeRead {
+    List {
+        id: u64,
+    },
+    Events {
+        id: u64,
+        range: (Date, Date),
+        time_zone: String,
+    },
+}
+
+/// What the fake's reads answer.
+#[cfg(test)]
+#[derive(Default)]
+struct FakeAnswers {
+    events: Vec<rail_core::ops::EventSummary>,
+    truncated: bool,
+    calendars: Vec<rail_core::ops::CalendarInfo>,
+    failure: Option<String>,
+    held: bool,
 }
 
 #[cfg(test)]
@@ -230,5 +311,71 @@ impl FakeCalendar {
             })
         });
         send(sink, CalendarEvent::Disabled { account, result });
+    }
+
+    /// The events every later `calendar.events` answers, and whether they are cut short.
+    pub fn set_events(&self, events: Vec<rail_core::ops::EventSummary>, truncated: bool) {
+        let mut answers = self.answers.lock().unwrap();
+        answers.events = events;
+        answers.truncated = truncated;
+    }
+
+    /// The calendars every later `calendar.list` answers.
+    pub fn set_calendars(&self, calendars: Vec<rail_core::ops::CalendarInfo>) {
+        self.answers.lock().unwrap().calendars = calendars;
+    }
+
+    /// Every later read fails with `message`.
+    pub fn fail_reads(&self, message: &str) {
+        self.answers.lock().unwrap().failure = Some(message.into());
+    }
+
+    /// Every later read is recorded and left unanswered; a test answers it by hand.
+    pub fn hold_reads(&self) {
+        self.answers.lock().unwrap().held = true;
+    }
+
+    /// The set failure, or `None` while reads are held: then nothing is sent.
+    fn read_answer<T>(&self, ok: impl FnOnce(&FakeAnswers) -> T) -> Option<Result<T, OpError>> {
+        let answers = self.answers.lock().unwrap();
+        if answers.held {
+            return None;
+        }
+        Some(match &answers.failure {
+            Some(message) => Err(OpError::internal(message.clone())),
+            None => Ok(ok(&answers)),
+        })
+    }
+
+    fn list(&self, sink: &TaskSink, id: u64) {
+        self.reads.lock().unwrap().push(FakeRead::List { id });
+        let answer = self.read_answer(|a| CalendarListResponse {
+            calendars: a.calendars.clone(),
+        });
+        if let Some(result) = answer {
+            send(sink, CalendarEvent::Listed { id, result });
+        }
+    }
+
+    fn events(
+        &self,
+        sink: &TaskSink,
+        id: u64,
+        range: (Date, Date),
+        request: CalendarEventsRequest,
+    ) {
+        let time_zone = request.time_zone;
+        self.reads.lock().unwrap().push(FakeRead::Events {
+            id,
+            range,
+            time_zone,
+        });
+        let answer = self.read_answer(|a| CalendarEventsResponse {
+            events: a.events.clone(),
+            truncated: a.truncated,
+        });
+        if let Some(result) = answer {
+            send(sink, CalendarEvent::Events { id, range, result });
+        }
     }
 }

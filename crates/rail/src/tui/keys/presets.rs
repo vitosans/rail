@@ -9,8 +9,9 @@ use super::Action;
 type Overrides = &'static [(Action, &'static [&'static str])];
 
 /// vim's habits: `h` goes out and `l` goes in (list, sidebar, reader), `u` undoes, and
-/// `Ctrl-f`/`Ctrl-b` page. What those keys did moves to capitals: snooze to `Z`, labels to
-/// `L`, read or unread to `U`. `D` trashes without asking; `d` still asks.
+/// `Ctrl-f`/`Ctrl-b` page (in the calendar, a month or week). What those keys did moves to
+/// capitals: snooze to `Z`, labels to `L`, read or unread to `U`. `D` trashes without asking;
+/// `d` still asks.
 const VIM: Overrides = &[
     (Action::GlobalUndo, &["u"]),
     (Action::ListOpen, &["enter", "l"]),
@@ -37,6 +38,11 @@ const VIM: Overrides = &[
         &["pagedown", "space", "ctrl-f", "ctrl-d"],
     ),
     (Action::ComposePageUp, &["pageup", "ctrl-b", "ctrl-u"]),
+    (Action::CalendarPrevPeriod, &["pageup", "ctrl-u", "ctrl-b"]),
+    (
+        Action::CalendarNextPeriod,
+        &["pagedown", "ctrl-d", "ctrl-f"],
+    ),
 ];
 
 /// mutt's index and pager habits: `s` saves (moves), `F` flags (stars), `N` toggles new
@@ -79,8 +85,10 @@ const MUTT: Overrides = &[
 /// `Ctrl-g` backs out and `Alt-x` opens the palette. `Ctrl-x` starts the rest: `Ctrl-x u`
 /// undoes, `Ctrl-x o` moves between the sidebar and the list, and in the composer `Ctrl-x
 /// Ctrl-s` saves to Drafts, `Ctrl-x i` attaches and `Ctrl-x k` discards (asking first). In the
-/// list `n` and `p` go to the next and previous thread, as in mu4e and Gnus. `Ctrl-c` quits
-/// Rail everywhere, so no `Ctrl-c` chord is bound.
+/// list `n` and `p` go to the next and previous thread, as in mu4e and Gnus. The calendar
+/// mirrors the list: `Ctrl-b`/`Ctrl-f`/`Ctrl-p`/`Ctrl-n` move the day, `Ctrl-v`/`Alt-v` the
+/// month or week, `Alt-<`/`Alt->` go to its first and last day. `Ctrl-c` quits Rail
+/// everywhere, so no `Ctrl-c` chord is bound.
 const EMACS: Overrides = &[
     (Action::GlobalPalette, &[":", "f2", "alt-x"]),
     (Action::GlobalUndo, &["z", "ctrl-x u"]),
@@ -118,6 +126,17 @@ const EMACS: Overrides = &[
         &["pagedown", "space", "ctrl-d", "ctrl-v"],
     ),
     (Action::ComposePageUp, &["pageup", "ctrl-u", "alt-v"]),
+    (Action::CalendarLeft, &["h", "left", "ctrl-b"]),
+    (Action::CalendarRight, &["l", "right", "ctrl-f"]),
+    (Action::CalendarUp, &["k", "up", "ctrl-p"]),
+    (Action::CalendarDown, &["j", "down", "ctrl-n"]),
+    (Action::CalendarPrevPeriod, &["pageup", "ctrl-u", "alt-v"]),
+    (
+        Action::CalendarNextPeriod,
+        &["pagedown", "ctrl-d", "ctrl-v"],
+    ),
+    (Action::CalendarFirst, &["home", "g g", "alt-<"]),
+    (Action::CalendarLast, &["end", "G", "alt->"]),
 ];
 
 /// Gmail's web shortcuts: `o` opens, `u` goes back to the list, `Shift-i`/`Shift-u` mark read
