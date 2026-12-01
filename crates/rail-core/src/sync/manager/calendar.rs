@@ -1,17 +1,20 @@
 //! An account's calendar task beside its engine and outbox worker: started when the account's
-//! provider has a calendar (the calendar is on), on the engine's stop signal.
+//! provider has a calendar (the calendar is on), on the engine's stop signal. One that ends on
+//! its own (a panic) is started again alone, after its own backoff; mail's engine runs on.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{Notify, watch};
+use tokio::time::Instant;
 
 use super::SyncManager;
-use super::parts::{CalendarHandle, PlannedAccount};
+use super::parts::{CalendarHandle, Engines, PlannedAccount, calendar_stopped, retry_delay};
 use crate::auth::unix_now;
 use crate::ops::CalendarSyncStatus;
 use crate::provider::Provider;
-use crate::sync::calendar::{CalendarParts, CalendarTask};
+use crate::sync::calendar::CalendarParts;
 use crate::sync::writer::WriterHandle;
 
 impl SyncManager {
@@ -31,8 +34,7 @@ impl SyncManager {
         self.board.update(&address, |s| {
             s.calendar = Some(CalendarSyncStatus::default());
         });
-        let wake = Arc::new(Notify::new());
-        let task = CalendarTask::new(CalendarParts {
+        let parts = CalendarParts {
             address,
             name: planned.account.name.clone(),
             account_id,
@@ -40,13 +42,42 @@ impl SyncManager {
             writer,
             db,
             board: self.board.clone(),
-            wake: wake.clone(),
+            wake: Arc::new(Notify::new()),
             poll_interval: planned.settings.poll_interval,
             clock: Arc::new(unix_now),
-        });
-        Some(CalendarHandle {
-            wake,
-            task: tokio::spawn(task.run(stopped)),
-        })
+        };
+        Some(CalendarHandle::start(parts, stopped))
     }
+
+    /// Notice calendar tasks that ended on their own (a panic) and start each again alone once
+    /// `retry_delay` of its restarts has passed. Only the calendar's status says so; mail's
+    /// engine and status are not touched. A task of an engine told to stop is left alone.
+    pub(super) fn check_calendars(&self, engines: &mut Engines) {
+        let now = Instant::now();
+        for (address, running) in &mut engines.running {
+            let Some(calendar) = running.calendar.as_mut() else {
+                continue;
+            };
+            if !calendar.task.is_finished() || calendar.stopping() {
+                continue;
+            }
+            match calendar.retry_at {
+                Some(at) if at <= now => calendar.restart(),
+                Some(_) => {}
+                None => {
+                    calendar.restarts = calendar.restarts.saturating_add(1);
+                    let wait = retry_delay(calendar.restarts);
+                    calendar.retry_at = Some(now + wait);
+                    tracing::error!(account = %running.name, wait_secs = wait.as_secs(), "the calendar task ended on its own; it starts again after its backoff");
+                    let next = unix_now().saturating_add(whole_seconds(wait));
+                    self.board.update(address, |s| calendar_stopped(s, next));
+                }
+            }
+        }
+    }
+}
+
+/// `wait` in whole seconds, as the status's unix times count.
+fn whole_seconds(wait: Duration) -> i64 {
+    i64::try_from(wait.as_secs()).unwrap_or(i64::MAX)
 }

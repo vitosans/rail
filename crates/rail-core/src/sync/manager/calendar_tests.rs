@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use super::parts::stop_engine;
+use tokio::time::Instant;
+
+use super::parts::{Engines, stop_engine};
 use super::retry_delay;
 use super::tests::{context, until};
 use crate::daemon::DaemonContext;
@@ -86,48 +88,95 @@ async fn a_calendar_that_is_on_runs_beside_the_engine_and_stops_with_it() {
     ctx.sync.shutdown(Duration::from_secs(5)).await;
 }
 
-/// 05 #10: a calendar task that ends on its own (a panic) is noticed like an engine that does:
-/// the account stops with the code "calendar", waits its backoff, and starts again with its
-/// calendar.
-#[tokio::test]
-async fn a_calendar_task_that_panics_is_noticed_and_started_again() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mock = calendar();
-    mock.with(|book| book.panic = true);
-    let ctx = context(&tmp, &MockProvider::new().with_calendar(mock.clone()));
-    ctx.sync.reconcile(&ctx).await;
-    let stopped = tokio::time::timeout(Duration::from_secs(10), async {
+/// When the account's ended calendar task waits to start again, with mail's engine running:
+/// how long it still had to wait. It is then due at once.
+fn calendar_wait_made_due(engines: &mut Engines) -> Option<Duration> {
+    let running = engines
+        .running
+        .get_mut(ADDRESS)
+        .expect("mail's engine runs");
+    assert!(!running.task.is_finished(), "mail's engine runs");
+    let calendar = running.calendar.as_mut().expect("a calendar task");
+    let retry_at = calendar.retry_at?;
+    let now = Instant::now();
+    calendar.retry_at = Some(now);
+    Some(retry_at.saturating_duration_since(now))
+}
+
+/// Check the engines until the ended calendar task is noticed; see `calendar_wait_made_due`.
+async fn calendar_restart_made_due(ctx: &DaemonContext) -> Duration {
+    tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             ctx.sync.check_engines().await;
-            let status = ctx.sync.board().get(ADDRESS).unwrap();
-            if status.phase == SyncPhase::Stopped {
-                return status;
+            if let Some(wait) = calendar_wait_made_due(&mut *ctx.sync.engines.lock().await) {
+                return wait;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
-    .expect("the ended calendar task was noticed");
-    assert_eq!(stopped.last_error.map(|e| e.code), Some("calendar".into()));
-    assert!(!stopped.calendar.expect("still on").pass_running);
-    {
-        let mut engines = ctx.sync.engines.lock().await;
-        assert!(engines.running.is_empty());
-        assert_eq!(engines.attempts.get(ADDRESS), Some(&1));
-        let failed = engines
-            .failed
-            .get_mut(ADDRESS)
-            .expect("waiting to start again");
-        let wait = failed.retry_at - tokio::time::Instant::now();
-        let backoff = retry_delay(1).saturating_sub(Duration::from_secs(10));
-        assert!(wait > backoff, "{wait:?}");
-        failed.retry_at = tokio::time::Instant::now();
-    }
+    .expect("the ended calendar task was noticed")
+}
 
+/// 05 #10, changed after review (user decision, 2026-11-30): a calendar task that ends on its
+/// own (a panic) starts again alone, after its own backoff. Mail's engine keeps running and
+/// mail's status never shows the calendar's failure; the calendar's status does, with the code
+/// "calendar".
+#[tokio::test]
+async fn a_calendar_task_that_panics_starts_again_alone_after_its_backoff() {
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = calendar();
+    mock.with(|book| book.panic = true);
+    let ctx = context(&tmp, &MockProvider::new().with_calendar(mock.clone()));
+    ctx.sync.reconcile(&ctx).await;
+
+    // Act
+    let wait = calendar_restart_made_due(&ctx).await;
+    let noticed = ctx.sync.board().get(ADDRESS).unwrap();
+
+    // Assert
+    let backoff = retry_delay(1).saturating_sub(Duration::from_secs(10));
+    assert!(wait > backoff, "{wait:?}");
+    assert_ne!(noticed.phase, SyncPhase::Stopped);
+    assert_eq!(noticed.last_error, None);
+    let calendar = noticed.calendar.expect("still on");
+    assert_eq!(calendar.last_error.map(|e| e.code), Some("calendar".into()));
+    assert!(!calendar.pass_running);
+    assert!(calendar.next_attempt_at.is_some());
+
+    // Act: the bug is gone, and the next check starts the calendar task again
     mock.with(|book| book.panic = false);
-    ctx.sync.refresh_if_changed(&ctx).await;
-    let back = calendar_until(&ctx, passed(1)).await;
+    ctx.sync.check_engines().await;
+    let back = calendar_until(&ctx, |c| passed(1)(c) && c.last_error.is_none()).await;
+
+    // Assert
     assert_eq!((back.calendars, back.events), (1, 1));
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+/// A calendar task that keeps panicking waits longer before each start (`retry_delay`, as a
+/// failed engine start does), while mail's engine passes as usual.
+#[tokio::test]
+async fn a_calendar_task_that_keeps_panicking_waits_longer_each_time() {
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = calendar();
+    mock.with(|book| book.panic = true);
+    let ctx = context(&tmp, &MockProvider::new().with_calendar(mock.clone()));
+    ctx.sync.reconcile(&ctx).await;
+
+    // Act
+    let first = calendar_restart_made_due(&ctx).await;
+    let second = calendar_restart_made_due(&ctx).await;
+    let mail = until(&ctx, |s| s.passes_completed >= 1).await;
+
+    // Assert
+    let slack = Duration::from_secs(10);
+    assert!(first > retry_delay(1).saturating_sub(slack), "{first:?}");
+    assert!(first <= retry_delay(1), "{first:?}");
+    assert!(second > retry_delay(2).saturating_sub(slack), "{second:?}");
+    assert_eq!(mail.last_error, None);
     ctx.sync.shutdown(Duration::from_secs(5)).await;
 }
 

@@ -21,6 +21,7 @@ use crate::ops::{AccountSyncStatus, ErrorCode, M365_LABELS, OpError, SyncErrorIn
 use crate::provider::Provider;
 use crate::provider::http::RetryObserver;
 use crate::store::{Store, SyncStateRow};
+use crate::sync::calendar::{CalendarParts, CalendarTask};
 use crate::sync::status::StatusBoard;
 use crate::sync::writer::{WriterHandle, WriterTask};
 
@@ -87,18 +88,47 @@ pub(super) struct Running {
     pub(super) calendar: Option<CalendarHandle>,
 }
 
-/// A running calendar task: it stops with the engine, on the same stop signal.
+/// A running calendar task: it stops with the engine, on the same stop signal. One that ends on
+/// its own (a panic) is started again alone, from the same parts (`check_calendars`).
 pub(super) struct CalendarHandle {
     pub(super) wake: Arc<Notify>,
     pub(super) task: JoinHandle<()>,
+    parts: CalendarParts,
+    stopped: watch::Receiver<bool>,
+    /// How many times the task was started again since the engine started.
+    pub(super) restarts: u32,
+    /// When a task that ended on its own starts again; `None` while it runs.
+    pub(super) retry_at: Option<Instant>,
+}
+
+impl CalendarHandle {
+    /// Start a calendar task from `parts`; it stops on `stopped`, the engine's stop signal.
+    pub(super) fn start(parts: CalendarParts, stopped: watch::Receiver<bool>) -> Self {
+        let task = tokio::spawn(CalendarTask::new(parts.clone()).run(stopped.clone()));
+        Self {
+            wake: parts.wake.clone(),
+            task,
+            parts,
+            stopped,
+            restarts: 0,
+            retry_at: None,
+        }
+    }
+
+    /// True when the engine was told to stop, so an ended task is not started again.
+    pub(super) fn stopping(&self) -> bool {
+        *self.stopped.borrow()
+    }
+
+    /// Start the task again from the same parts; the old one ended on its own.
+    pub(super) fn restart(&mut self) {
+        let task = CalendarTask::new(self.parts.clone()).run(self.stopped.clone());
+        self.task = tokio::spawn(task);
+        self.retry_at = None;
+    }
 }
 
 impl Running {
-    /// True when the account's calendar task ended on its own.
-    pub(super) fn calendar_ended(&self) -> bool {
-        self.calendar.as_ref().is_some_and(|c| c.task.is_finished())
-    }
-
     /// What wakes the account's calendar task, when it has one.
     pub(super) fn calendar_wake(&self) -> Option<Arc<Notify>> {
         self.calendar.as_ref().map(|c| c.wake.clone())
@@ -344,6 +374,28 @@ pub(super) fn stopped_by(status: &mut AccountSyncStatus, code: &str, error: &OpE
         message: error.message.clone(),
         at: unix_now(),
         detail: error.detail.clone(),
+    });
+}
+
+/// Mark the calendar part of a status whose calendar task ended on its own, with the code
+/// "calendar" and when it starts again; mail's part is not touched.
+pub(super) fn calendar_stopped(status: &mut AccountSyncStatus, next_attempt_at: i64) {
+    let Some(calendar) = status.calendar.as_mut() else {
+        return;
+    };
+    let error = OpError::new(
+        ErrorCode::Internal,
+        ErrorClass::Transient,
+        "this account's calendar sync stopped unexpectedly; it starts again shortly",
+    );
+    calendar.pass_running = false;
+    calendar.next_attempt_at = Some(next_attempt_at);
+    calendar.last_error = Some(SyncErrorInfo {
+        code: "calendar".to_string(),
+        class: Some(error.class),
+        message: error.message,
+        at: unix_now(),
+        detail: error.detail,
     });
 }
 

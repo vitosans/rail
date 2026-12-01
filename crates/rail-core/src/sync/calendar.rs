@@ -56,6 +56,8 @@ pub fn window_at(now: i64) -> Option<CalendarWindow> {
     })
 }
 
+/// What a calendar task is made from; cloned to start the task again after it ended on its own.
+#[derive(Clone)]
 pub struct CalendarParts {
     /// The account's lowercase address: its key on the board.
     pub address: String,
