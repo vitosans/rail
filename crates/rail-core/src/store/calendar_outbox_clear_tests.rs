@@ -299,6 +299,31 @@ fn an_occurrence_that_keeps_its_own_answer_after_a_series_answer_reads_as_stored
     assert_eq!(rows(&store), 0, "each row shows on its own occurrence");
 }
 
+/// Two answers, each to its own occurrence of one series: neither answers for the other's
+/// occurrence, so the re-read that shows the newer clears it while the older one waits.
+#[test]
+fn answers_to_two_occurrences_of_one_series_clear_on_their_own() {
+    let (mut store, [primary, _]) = store_with_two_calendars();
+    let accept = respond("t1", "e1", ChangeScope::One, Answer::Accepted);
+    let decline = respond("t2", "e2", ChangeScope::One, Answer::Declined);
+    let older = send(&mut store, accept);
+    let newer = send(&mut store, decline);
+    let reread = vec![
+        occurrence("e1", Response::NeedsAction),
+        occurrence("e2", Response::Declined),
+    ];
+    write_events(&mut store, primary, reread);
+    assert!(exists(&store, older), "e1 does not show its answer yet");
+    assert!(!exists(&store, newer), "e2 shows its answer");
+    assert_eq!(
+        answers(&store, primary),
+        vec![
+            ("e1".into(), Response::Accepted),
+            ("e2".into(), Response::Declined),
+        ]
+    );
+}
+
 #[test]
 fn a_removed_calendar_takes_its_sent_rows_and_leaves_the_rest() {
     let (mut store, _) = store_with_two_calendars();
