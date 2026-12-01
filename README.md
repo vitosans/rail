@@ -89,7 +89,8 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   In setup fields, bracketed paste inserts text at the cursor and ignores control characters.
 - **A calendar per account, off until you turn it on.** `rail calendar enable` asks Google or
   Microsoft for the calendar permissions; `rail calendar disable` turns it off again and deletes
-  what Rail stored.
+  what Rail stored. `rail calendar list`, `agenda` and `show` print what it synced, in your time
+  zone.
 - **Tokens kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI
   agent.

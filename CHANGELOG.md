@@ -22,6 +22,11 @@ All notable changes to Rail are recorded here. The format follows
   keeps what was stored for it. `rail sync` wakes it too, and `rail doctor` shows a `calendar`
   line under the account's `sync` line that fails the check when the calendar needs a login or
   its sync failed for good. See [Calendar](docs/calendar.md#syncing).
+- **Reading the calendar from the command line.** `rail calendar list` prints each calendar and
+  when it last synced, `rail calendar agenda [--from <date>] [--days <n>]` the coming days' events
+  in the system's time zone, and `rail calendar show <id>` one event with its attendees and
+  description. They read what sync stored and never ask Google or Microsoft. See
+  [Calendar](docs/calendar.md#reading-your-calendar).
 
 ### Changed
 

@@ -151,7 +151,39 @@ pub enum CalendarCommand {
         /// Account name or email address.
         account: String,
     },
+    /// List the calendars of each account with its calendar on, and when each last synced.
+    List {
+        /// Only this account (name or address).
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Print the events of the coming days, day by day, in the system's time zone.
+    Agenda {
+        /// The first day, YYYY-MM-DD (default: today).
+        #[arg(long)]
+        from: Option<jiff::civil::Date>,
+        /// How many days, 1 to 60.
+        #[arg(
+            long,
+            default_value_t = DEFAULT_AGENDA_DAYS,
+            value_parser = clap::value_parser!(u8).range(1..=MAX_AGENDA_DAYS)
+        )]
+        days: u8,
+        /// Only this account (name or address).
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Print one event: when and where, the organizer, the attendees and the description.
+    Show {
+        /// The event's number, the `#` one `rail calendar agenda` prints.
+        id: i64,
+    },
 }
+
+/// `rail calendar agenda`'s default `--days`.
+const DEFAULT_AGENDA_DAYS: u8 = 7;
+/// `rail calendar agenda`'s largest `--days`.
+const MAX_AGENDA_DAYS: i64 = 60;
 
 /// The flag form needs a provider, `--address` and `--client-id`; every other flag needs
 /// `--address`. Without `--address` the wizard opens. The combinations are checked in
@@ -226,5 +258,43 @@ mod tests {
             Some(Command::Search { limit, .. }) => assert_eq!(limit, 20),
             other => panic!("{other:?}"),
         }
+    }
+
+    fn agenda(args: &[&str]) -> Result<(Option<jiff::civil::Date>, u8), clap::Error> {
+        let parsed = Cli::try_parse_from(["rail", "calendar", "agenda"].iter().chain(args))?;
+        match parsed.command {
+            Some(Command::Calendar {
+                command: CalendarCommand::Agenda { from, days, .. },
+            }) => Ok((from, days)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_agenda_runs_1_to_60_days_and_7_by_default() {
+        assert!(agenda(&["--days", "0"]).is_err());
+        assert!(agenda(&["--days", "61"]).is_err());
+        assert_eq!(agenda(&["--days", "1"]).unwrap().1, 1);
+        assert_eq!(agenda(&["--days", "60"]).unwrap().1, 60);
+        assert_eq!(agenda(&[]).unwrap(), (None, 7));
+    }
+
+    #[test]
+    fn an_agenda_starts_on_a_date_written_yyyy_mm_dd() {
+        let from = agenda(&["--from", "2026-11-30"]).unwrap().0;
+        assert_eq!(from, Some(jiff::civil::date(2026, 11, 30)));
+        assert!(agenda(&["--from", "30/11/2026"]).is_err());
+    }
+
+    #[test]
+    fn show_takes_an_event_id() {
+        let parsed = Cli::try_parse_from(["rail", "calendar", "show", "812"]).unwrap();
+        match parsed.command {
+            Some(Command::Calendar {
+                command: CalendarCommand::Show { id },
+            }) => assert_eq!(id, 812),
+            other => panic!("{other:?}"),
+        }
+        assert!(Cli::try_parse_from(["rail", "calendar", "show", "x"]).is_err());
     }
 }

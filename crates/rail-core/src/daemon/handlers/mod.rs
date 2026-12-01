@@ -11,6 +11,11 @@ mod body;
 mod calendar_access;
 #[cfg(test)]
 mod calendar_access_tests;
+mod calendar_read;
+#[cfg(test)]
+mod calendar_read_event_tests;
+#[cfg(test)]
+mod calendar_read_tests;
 pub(super) mod draft_files;
 mod drafts;
 mod drafts_gmail;
@@ -23,6 +28,9 @@ mod pending;
 mod presets;
 mod remote_image;
 mod remove;
+mod reply_budget;
+#[cfg(test)]
+mod reply_budget_tests;
 mod saved;
 mod secrets;
 mod snooze;
@@ -72,5 +80,8 @@ pub(crate) fn registry() -> Registry {
     registry.register::<op::SavedSearchRemove, _, _>(saved::remove);
     registry.register::<op::CalendarEnableBegin, _, _>(calendar_access::enable_begin);
     registry.register::<op::CalendarDisable, _, _>(calendar_access::disable);
+    registry.register::<op::CalendarList, _, _>(calendar_read::list);
+    registry.register::<op::CalendarEvents, _, _>(calendar_read::events);
+    registry.register::<op::CalendarEvent, _, _>(calendar_read::event);
     registry
 }

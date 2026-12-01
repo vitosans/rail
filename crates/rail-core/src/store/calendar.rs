@@ -13,7 +13,7 @@ use super::outbox::json;
 use super::{Store, StoreError};
 use crate::calendar::model::{Attendee, CalendarWindow, EventTime, RemoteCalendar, RemoteEvent};
 
-pub use super::calendar_view::{CalendarRow, EventRow};
+pub use super::calendar_view::{CalendarRow, EventDetailRow, EventRow};
 
 /// One calendar write for the writer thread.
 #[derive(Debug, Clone, PartialEq, Eq)]

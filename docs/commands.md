@@ -24,6 +24,7 @@ Every `rail` command, its flags and its exit codes.
 | `rail account list` | Lists accounts and whether their tokens are stored. |
 | `rail account remove <account>` | Removes an account's config entry and tokens. |
 | `rail calendar enable <account>`, `disable <account>` | Turns an account's calendar on or off. |
+| `rail calendar list`, `agenda`, `show <id>` | Lists the calendars, prints the coming days' events, or one event. |
 | `rail secrets set` | Changes where tokens are kept. |
 | `rail sync` | Wakes the sync and shows progress. |
 | `rail search <query>` | Searches the store and each account's server. |
@@ -60,8 +61,15 @@ Where the `--client-id` and the rest come from: [Account setup](accounts.md).
 |---|---|
 | `rail calendar enable <account>` | Logs in again to the account (name or address), asking for the calendar permissions as well as mail's, reads its calendar list once, then sets `calendar = true` for it in `config.toml`. Prints the sign-in URL; Ctrl-C cancels. If the sign-in, the permissions or the read fail, nothing changes and it exits 1. |
 | `rail calendar disable <account>` | Removes `calendar` from the account and deletes its stored calendars and events; its tokens stay. Safe to run again. |
+| `rail calendar list [--account <account>]` | One line per calendar of each account with its calendar on: the account, the name, `primary` and `read-only` when they apply, and when it last synced. |
+| `rail calendar agenda [--from <YYYY-MM-DD>] [--days <1-60>] [--account <account>]` | The events of `--days` days (default 7) from `--from` (default today), under a heading per day, in the system's time zone: `09:00-09:30  <summary>  <your answer>  #<id>`. A day no pass covered says `(not synced)`. Too many events for one answer end with `Showing the first N events; …`. |
+| `rail calendar show <id>` | One event (the `#` number `agenda` prints): when, where, the organizer, your answer, the join link, the attendees and the description. An unknown number exits 1 with `no calendar event #<id>`. |
 
-The permissions, and what a Microsoft administrator may need to do first: [Calendar](calendar.md).
+`list` and `agenda` with no calendar to read print a note and exit 0. `agenda` and `show` need the
+system time zone's IANA name; without one they ask you to set `TZ` and exit 1.
+
+The permissions, what a Microsoft administrator may need to do first, and what a read leaves out:
+[Calendar](calendar.md).
 
 ## `rail secrets set`
 

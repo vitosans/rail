@@ -30,6 +30,8 @@ mod attachment_content_tests;
 #[cfg(test)]
 mod attachments_tests;
 #[cfg(test)]
+mod calendar_tests;
+#[cfg(test)]
 mod drafts_tests;
 #[cfg(test)]
 mod snooze_tests;
@@ -62,7 +64,13 @@ pub use body::{
     BodyFetchRequest, BodyFetchResponse, BodyFetchResult, BodyOutcome, MAX_BODY_FETCH,
     MAX_MESSAGE_ID_CHARS,
 };
-pub use calendar::{CalendarDisableRequest, CalendarDisableResponse, CalendarEnableRequest};
+pub use calendar::{
+    ATTENDEE_REPLY_BYTES, AttendeeInfo, BODY_REPLY_BYTES, CalendarDisableRequest,
+    CalendarDisableResponse, CalendarEnableRequest, CalendarEventRequest, CalendarEventsRequest,
+    CalendarEventsResponse, CalendarInfo, CalendarListRequest, CalendarListResponse, EventDetail,
+    EventSpan, EventSummary, EventWhen, MAX_EVENT_DAYS, MAX_EVENTS, MAX_LINE_CHARS, Organizer,
+    cut_body, cut_line, day_synced,
+};
 pub use confirm::{ConfirmPlan, MAX_NAME_CHARS, plan_digest, shown};
 pub use daemon::{
     BrowserEnv, DaemonInfo, DaemonInfoRequest, DaemonStopRequest, DaemonStopResponse, HelloRequest,

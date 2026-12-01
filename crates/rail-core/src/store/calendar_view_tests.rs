@@ -10,7 +10,8 @@ use super::calendar::EventRow;
 use super::calendar_events_tests::{
     all_day, at, full, store_with_two_calendars, timed, write_events,
 };
-use crate::calendar::model::{EventStatus, EventTime, RemoteEvent, Response};
+use super::calendar_tests::NOW;
+use crate::calendar::model::{EventStatus, EventTime, RemoteEvent, Response, Role};
 
 /// `America/Los_Angeles` as a POSIX rule, so no time zone database is needed.
 const LOS_ANGELES: &str = "PST8PDT,M3.2.0,M11.1.0";
@@ -252,4 +253,62 @@ fn a_span_lists_all_day_events_by_date_then_timed_ones_by_start_each_with_its_co
             join_url: Some("https://meet.example.com/abc".into()),
         }
     );
+}
+
+/// The store id of the calendar's event `remote`.
+fn event_id(store: &Store, calendar_id: i64, remote: &str) -> i64 {
+    store
+        .conn()
+        .query_row(
+            "SELECT id FROM events WHERE calendar_id = ?1 AND remote_id = ?2",
+            rusqlite::params![calendar_id, remote],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_detail_read_carries_the_body_and_the_attendees_in_the_order_written() {
+    let (mut store, [cal, _]) = store_with_two_calendars();
+    let events = vec![full("meeting"), timed("plain", NOW, NOW + 60)];
+    assert_eq!(write_events(&mut store, cal, events), (2, 0));
+    let (meeting, plain) = (
+        event_id(&store, cal, "meeting"),
+        event_id(&store, cal, "plain"),
+    );
+
+    let detail = store
+        .event_detail(meeting)
+        .unwrap()
+        .expect("a stored event");
+    assert_eq!(detail.event.id, meeting);
+    assert_eq!(detail.event.calendar_id, cal);
+    assert_eq!(detail.event.series_remote.as_deref(), Some("weekly"));
+    assert_eq!(detail.body.as_deref(), Some("Agenda\nfirst"));
+    let guests = store.event_attendees(meeting).unwrap();
+    let seen: Vec<_> = guests
+        .iter()
+        .map(|g| (g.address.as_str(), g.name.as_deref(), g.role, g.response))
+        .collect();
+    let expected = [
+        (
+            "dana@example.com",
+            Some("DANA@EXAMPLE.COM"),
+            Role::Required,
+            Response::Organizer,
+        ),
+        (
+            "w@example.com",
+            Some("W@EXAMPLE.COM"),
+            Role::Optional,
+            Response::NeedsAction,
+        ),
+    ];
+    assert_eq!(seen, expected);
+
+    assert_eq!(store.event_detail(plain).unwrap().unwrap().body, None);
+    assert_eq!(store.event_attendees(plain).unwrap(), Vec::new());
+    let never = meeting.max(plain) + 1;
+    assert_eq!(store.event_detail(never).unwrap(), None);
+    assert_eq!(store.event_attendees(never).unwrap(), Vec::new());
 }

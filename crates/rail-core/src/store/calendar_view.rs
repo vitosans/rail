@@ -1,4 +1,5 @@
-//! The calendar's reads: an account's calendars, and the events that overlap a span.
+//! The calendar's reads: an account's calendars, the events that overlap a span, and one event
+//! with its body and attendees.
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -7,7 +8,7 @@ use rusqlite::{Row, params};
 
 use super::outbox::json;
 use super::{Store, StoreError};
-use crate::calendar::model::{EventStatus, EventTime, Response};
+use crate::calendar::model::{Attendee, EventStatus, EventTime, Response, Role};
 
 const CALENDAR_COLUMNS: &str = "id, account_id, remote_id, name, color, is_primary, can_write, \
     selected, time_zone, window_start, window_end, synced_at";
@@ -115,7 +116,55 @@ impl Store {
         )?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    /// One event with its body, or `None` when no event has the id.
+    ///
+    /// # Errors
+    /// The store could not be read, or holds a value this build does not know.
+    pub fn event_detail(&self, id: i64) -> Result<Option<EventDetailRow>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {EVENT_COLUMNS}, body FROM events WHERE id = ?1"
+        ))?;
+        let mut rows = stmt.query_map([id], |r| {
+            Ok(EventDetailRow {
+                event: read_event(r)?,
+                body: r.get(BODY_COLUMN)?,
+            })
+        })?;
+        Ok(rows.next().transpose()?)
+    }
+
+    /// The event's attendees, in the order the provider listed them; none for an unknown id.
+    ///
+    /// # Errors
+    /// The store could not be read, or holds a value this build does not know.
+    pub fn event_attendees(&self, event_id: i64) -> Result<Vec<Attendee>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT address, name, role, response FROM event_attendees WHERE event_id = ?1
+             ORDER BY rowid",
+        )?;
+        let rows = stmt.query_map([event_id], |r| {
+            let (role, response): (String, String) = (r.get(2)?, r.get(3)?);
+            Ok(Attendee {
+                address: r.get(0)?,
+                name: r.get(1)?,
+                role: Role::parse(&role).ok_or_else(|| unknown(2, "role"))?,
+                response: Response::parse(&response).ok_or_else(|| unknown(3, "response"))?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
 }
+
+/// One stored event and its body, which only a read of the one event carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventDetailRow {
+    pub event: EventRow,
+    pub body: Option<String>,
+}
+
+/// The column after `EVENT_COLUMNS` in `event_detail`'s SELECT.
+const BODY_COLUMN: usize = 17;
 
 const EVENT_COLUMNS: &str = "id, calendar_id, remote_id, series_remote, summary, location, \
     all_day, starts_at, ends_at, start_date, end_date, time_zone, status, my_response, \

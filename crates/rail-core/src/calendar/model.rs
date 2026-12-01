@@ -5,6 +5,8 @@
 
 use jiff::Timestamp;
 use jiff::civil::Date;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// When an event happens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,8 +29,10 @@ pub struct CalendarWindow {
     pub to: Timestamp,
 }
 
-/// An answer to an invitation: the user's own (`events.my_response`) or an attendee's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// An answer to an invitation: the user's own (`events.my_response`) or an attendee's. On the
+/// wire, as in the store, it is its `as_str` name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Response {
     /// Nothing to answer, or the provider says nothing.
     None,
@@ -70,8 +74,9 @@ impl Response {
     }
 }
 
-/// Whether an event takes place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Whether an event takes place. On the wire, as in the store, it is its `as_str` name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum EventStatus {
     Confirmed,
     Tentative,
@@ -100,8 +105,9 @@ impl EventStatus {
     }
 }
 
-/// How an attendee is invited.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How an attendee is invited. On the wire, as in the store, it is its `as_str` name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     Required,
     Optional,

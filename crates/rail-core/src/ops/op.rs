@@ -17,7 +17,11 @@ use super::attachments::{
     AttachmentOpenRequest, AttachmentOpenResponse, AttachmentSaveRequest, AttachmentSaveResponse,
 };
 use super::body::{BodyFetchRequest, BodyFetchResponse};
-use super::calendar::{CalendarDisableRequest, CalendarDisableResponse, CalendarEnableRequest};
+use super::calendar::{
+    CalendarDisableRequest, CalendarDisableResponse, CalendarEnableRequest, CalendarEventRequest,
+    CalendarEventsRequest, CalendarEventsResponse, CalendarListRequest, CalendarListResponse,
+    EventDetail,
+};
 use super::daemon::{
     DaemonInfo, DaemonInfoRequest, DaemonStopRequest, DaemonStopResponse, HelloRequest,
     HelloResponse,
@@ -77,10 +81,13 @@ pub mod names {
     pub const ATTACHMENT_IMAGE: &str = "attachment.image";
     pub const CALENDAR_ENABLE_BEGIN: &str = "calendar.enable.begin";
     pub const CALENDAR_DISABLE: &str = "calendar.disable";
+    pub const CALENDAR_LIST: &str = "calendar.list";
+    pub const CALENDAR_EVENTS: &str = "calendar.events";
+    pub const CALENDAR_EVENT: &str = "calendar.event";
     pub const IMAGE_REMOTE: &str = "image.remote";
 
     /// Every user operation, in the order of the specs' tables.
-    pub const ALL: [&str; 34] = [
+    pub const ALL: [&str; 37] = [
         STATUS,
         ACCOUNTS_LIST,
         PRESETS_LIST,
@@ -114,6 +121,9 @@ pub mod names {
         ATTACHMENT_IMAGE,
         CALENDAR_ENABLE_BEGIN,
         CALENDAR_DISABLE,
+        CALENDAR_LIST,
+        CALENDAR_EVENTS,
+        CALENDAR_EVENT,
         IMAGE_REMOTE,
     ];
 
@@ -363,6 +373,27 @@ operation!(
     names::CALENDAR_DISABLE,
     CalendarDisableRequest,
     CalendarDisableResponse
+);
+operation!(
+    /// The stored calendars of the accounts with their calendar on. Terminal-only.
+    CalendarList,
+    names::CALENDAR_LIST,
+    CalendarListRequest,
+    CalendarListResponse
+);
+operation!(
+    /// The stored events that overlap a span of local days, earliest first. Terminal-only.
+    CalendarEvents,
+    names::CALENDAR_EVENTS,
+    CalendarEventsRequest,
+    CalendarEventsResponse
+);
+operation!(
+    /// One stored event with its description and attendees. Terminal-only.
+    CalendarEvent,
+    names::CALENDAR_EVENT,
+    CalendarEventRequest,
+    EventDetail
 );
 operation!(
     /// Write one picture a mail names by its web address into Rail's image cache for the

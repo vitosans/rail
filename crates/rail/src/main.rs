@@ -73,6 +73,13 @@ async fn calendar(paths: &Paths, command: CalendarCommand) -> color_eyre::Result
         CalendarCommand::Disable { account } => {
             cmd::calendar::access::disable(paths, &account).await
         }
+        CalendarCommand::List { account } => cmd::calendar::read::list(paths, account).await,
+        CalendarCommand::Agenda {
+            from,
+            days,
+            account,
+        } => cmd::calendar::read::agenda(paths, from, days, account).await,
+        CalendarCommand::Show { id } => cmd::calendar::read::show(paths, id).await,
     }
 }
 

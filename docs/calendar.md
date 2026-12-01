@@ -7,6 +7,8 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [Google](#google)
   - [Microsoft](#microsoft)
 - [Syncing](#syncing)
+- [Reading your calendar](#reading-your-calendar)
+  - [What Rail cuts](#what-rail-cuts)
 - [Turning it off](#turning-it-off)
 
 ## Turning it on
@@ -103,6 +105,66 @@ While the daemon runs, each account with its calendar on syncs it beside its mai
 - **Its status:** `rail doctor` shows a `calendar` line under the account's `sync` line, with the
   number of calendars and events stored and when they last synced. A login it needs, or an error
   that will not mend by itself, fails the check; any other error is a warning.
+
+## Reading your calendar
+
+```sh
+rail calendar list [--account <account>]
+rail calendar agenda [--from <YYYY-MM-DD>] [--days <1-60>] [--account <account>]
+rail calendar show <id>
+```
+
+They print what the last pass stored, for the accounts with their calendar on (or the one
+`--account` names), and never ask Google or Microsoft. Every calendar of the account is read,
+including one hidden in the provider's own calendar list. With no calendar to read yet, `list` and
+`agenda` say how to turn one on and exit 0; a calendar just turned on shows after its first pass.
+
+- **`list`:** one line per calendar: the account, the calendar's name, `primary` and `read-only`
+  when they apply, then `synced 3 min ago` (or `just now`, `2 h ago`, `4 days ago`) or
+  `not synced yet`.
+- **`agenda`:** `--days` days (7 unless given, at most 60) from `--from` (today unless given).
+  Each day has a heading, `Mon 2026-11-30`, then its events:
+
+  ```text
+  Mon 2026-11-30
+    all day      Offsite  #812
+    09:00-09:30  Standup  accepted  #813
+    23:00-Tue 01:00  Late call  organizer  #814
+  ```
+
+  - The answer is yours: `organizer`, `accepted`, `tentative`, `declined` or `needs reply`, or
+    `cancelled` for a cancelled event. An event with nothing to answer shows none.
+  - An event that runs past midnight is listed under each day it touches; a time on another day
+    carries that day's name.
+  - `(not synced)` under a day means no calendar's last pass covered it: the day is outside the
+    window Rail syncs (see [Syncing](#syncing)), or no pass has finished yet. Its events may be
+    missing.
+- **`show <id>`:** the event whose number `agenda` printed after `#`: its summary, then `When:`,
+  `Where:`, `Organizer:`, `Your response:` and `Join:` (each only when the event has it), the
+  attendees with their answers, and the description. It ends with the `#` number.
+
+Times are in the system's time zone: `TZ`, or the system setting. `agenda` and `show` need the
+zone's IANA name, such as `America/Los_Angeles`. A zone given as a POSIX rule
+(`TZ=PST8PDT,M3.2.0,M11.1.0`) has none, and they ask you to set `TZ` to a name.
+
+Text from the provider is printed escaped: a control or invisible formatting character shows as
+its code (`\u{1b}`), so an event cannot move the cursor, colour the terminal or hide text. On an
+agenda line a summary is cut to 120 characters with `…`.
+
+### What Rail cuts
+
+One answer from the daemon carries at most 1 MiB, so a calendar read keeps within it:
+
+- **An agenda with too many events** shows the earliest ones, at most 10,000, stops after the day
+  of the last one shown, and ends with `Showing the first N events; use --days or --account to
+  see the rest.` Fewer days, or one account, shows the rest.
+- **A long field** (a summary, a location, a name or an address) is cut to 1,024 characters
+  ending in `…`. A join link longer than that is left out instead, since a cut link opens the
+  wrong page.
+- **A long description** is cut to fit 256 KiB; `show` ends it with
+  `(the description goes on; Rail shows the first 256 KiB)`.
+- **The attendees** are shown in the provider's order until they fill 256 KiB; `show` ends the list
+  with `and N more attendees Rail does not show`.
 
 ## Turning it off
 
