@@ -111,6 +111,18 @@ async fn the_palette_offers_on_for_an_account_without_and_off_for_one_with() {
 }
 
 #[tokio::test]
+async fn typing_the_words_shown_finds_the_calendar_on_and_off_entries() {
+    let (mut screen, _) = screen(Icons::Unicode);
+    press(&mut screen, KeyCode::Char(':')).await;
+    for c in "turn the calendar".chars() {
+        press(&mut screen, KeyCode::Char(c)).await;
+    }
+    let shown = render_lines(150, 40, |frame| screen.view(frame, &Theme::default())).join("\n");
+    assert!(shown.contains("Turn the calendar off for work"), "{shown}");
+    assert!(shown.contains("Turn the calendar on for home"), "{shown}");
+}
+
+#[tokio::test]
 async fn turning_the_calendar_on_signs_in_waits_and_says_so() {
     let (mut screen, fake) = screen(Icons::Unicode);
     run_palette(&mut screen, "calendar-on home").await;

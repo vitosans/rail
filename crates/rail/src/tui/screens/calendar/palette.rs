@@ -38,9 +38,10 @@ impl CalendarScreen {
                 } else {
                     ("on", "calendar-on", Target::CalendarOn { account })
                 };
+                let text = format!("Turn the calendar {word} for {}", a.label);
                 PaletteEntry {
-                    text: format!("Turn the calendar {word} for {}", a.label),
-                    search: format!("{id} {} {} {}", a.label, a.name, a.address),
+                    search: format!("{id} {text} {} {} {}", a.label, a.name, a.address),
+                    text,
                     key: String::new(),
                     target,
                 }
