@@ -33,7 +33,7 @@ const TITLE_SEP: &str = " · ";
 const NO_ZONE_NAME: &str = "Rail can't tell your time zone's name.";
 const START_WITH_TZ: &str = "Start it with `TZ` set, for example `TZ=Europe/Berlin`.";
 
-/// What the body shows: one of 07's states, or the grid.
+/// What the body shows: one of the states without a grid, or the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Body {
     /// The daemon has not sent its statuses yet.

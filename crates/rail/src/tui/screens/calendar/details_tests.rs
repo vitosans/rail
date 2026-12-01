@@ -1,6 +1,6 @@
-//! The inspector's details as lines, before wrapping: the mock-up's event line by line, each
-//! form of the when line, the organizer and answer lines, a join link kept to one row, and the
-//! notes while the read is out or after it failed. `details_body_tests.rs` has the rest.
+//! The inspector's details as lines, before wrapping: Budget sync line by line, each form of the
+//! when line, the organizer and answer lines, a join link kept to one row, and the notes while
+//! the read is out or after it failed. `details_body_tests.rs` has the rest.
 
 use jiff::tz::TimeZone;
 use rail_core::calendar::model::{EventStatus, Response, Role};
@@ -74,7 +74,7 @@ pub(super) fn from(lines: &[String], at: usize) -> Vec<&str> {
     lines.iter().skip(at).map(String::as_str).collect()
 }
 
-/// The design brief's 150×40 mock-up: Budget sync, read.
+/// Budget sync, read, as the details show it at 150×40.
 fn budget_sync() -> EventDetail {
     let event = EventSummary {
         recurring: true,
@@ -111,7 +111,7 @@ fn budget_sync() -> EventDetail {
 }
 
 #[test]
-fn the_mock_ups_event_reads_line_by_line() {
+fn budget_sync_reads_line_by_line() {
     let detail = budget_sync();
     let work = CalendarInfo {
         name: "Work".into(),

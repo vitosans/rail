@@ -1,5 +1,6 @@
-//! The calendar screen's frame in each state 07 draws, in both glyph sets at the two snapshot
-//! sizes, at sizes too small for any part, and its own keys: `z`, `?` and `q`.
+//! The calendar screen's frame in each state (loading, none on, the first sync, a login needed,
+//! the daemon lost), in both glyph sets at the two snapshot sizes, at sizes too small for any
+//! part, and its own keys: `z`, `?` and `q`.
 
 use std::sync::Arc;
 

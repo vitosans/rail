@@ -1,5 +1,5 @@
-//! The Month grid's lines: the design brief's 90×24 mock-up of October 2025, and a short,
-//! narrow grid dropping the weekday row and every rule.
+//! The Month grid's lines: October 2025 at 90×24, and a short, narrow grid dropping the weekday
+//! row and every rule.
 
 use jiff::civil::date;
 use jiff::tz::TimeZone;
@@ -18,7 +18,7 @@ use crate::tui::test_util::NOW;
 use crate::tui::text::pad;
 use crate::tui::theme::Theme;
 
-/// The mock-up's cell width at 90 columns.
+/// The Month grid's cell width at 90 columns.
 const CELL: usize = 12;
 
 fn draw(events: &[EventSummary], width: u16, height: u16) -> Vec<String> {
@@ -50,7 +50,7 @@ fn row(cells: [&str; WEEK_DAYS]) -> String {
 }
 
 #[test]
-fn october_at_90_by_24_reads_as_the_mock_up() {
+fn october_reads_line_by_line_at_90_by_24() {
     let drawn = draw(&october(), 90, 22);
     let rule = vec!["─".repeat(CELL); WEEK_DAYS].join("┼");
     let blank = row([""; WEEK_DAYS]);

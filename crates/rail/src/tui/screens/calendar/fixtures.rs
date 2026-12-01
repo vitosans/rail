@@ -61,7 +61,7 @@ pub(super) fn at(tz: &str, wall: &str) -> i64 {
         .as_second()
 }
 
-/// Wall times in `tz` as 06's Unix seconds.
+/// Wall times in `tz` as the Unix seconds of `EventWhen::Timed`.
 pub(super) fn timed(id: i64, tz: &str, start: &str, end: &str, summary: &str) -> EventSummary {
     EventSummary {
         when: EventWhen::Timed {
@@ -95,8 +95,8 @@ fn answered(mut event: EventSummary, response: Response) -> EventSummary {
     event
 }
 
-/// The design brief's October 2025 mock-up, in UTC: a two-day offsite, the daily standups, one
-/// event of each response at 08:00, and a Friday of four.
+/// October 2025's events, in UTC: a two-day offsite, the daily standups, one event of each
+/// response at 08:00, and a Friday of four.
 pub(super) fn october() -> Vec<EventSummary> {
     let at = |id, day: &str, summary| {
         let (start, end) = (
@@ -120,7 +120,7 @@ pub(super) fn october() -> Vec<EventSummary> {
     events
 }
 
-/// One guest of an event, as 06's `calendar.event` gives it.
+/// One guest of an event, as `calendar.event` gives it.
 pub(super) fn attendee(
     address: &str,
     name: Option<&str>,
@@ -135,7 +135,7 @@ pub(super) fn attendee(
     }
 }
 
-/// 06's `calendar.event` answer for `event`, its description whole and no attendee left out.
+/// The `calendar.event` answer for `event`, its description whole and no attendee left out.
 pub(super) fn detail(
     event: EventSummary,
     body: Option<&str>,
@@ -215,7 +215,7 @@ pub(super) struct Setup {
 }
 
 impl Setup {
-    /// October 2025 as the mock-up has it, work's calendar blue and synced around it.
+    /// October 2025's events, work's calendar blue and synced around them.
     pub(super) fn october() -> Self {
         Self {
             icons: Icons::Unicode,

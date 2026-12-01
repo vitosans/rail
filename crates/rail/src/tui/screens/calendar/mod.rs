@@ -181,7 +181,7 @@ impl CalendarScreen {
             }
             Action::CalendarSwitch => vec![Effect::Session(SessionAsk::Switch)],
             Action::ListRefresh => self.refresh(),
-            // The grid's keys wait for the grid: over 07's states they would move a cursor
+            // The grid's keys wait for the grid: over any other `Body` they would move a cursor
             // nobody sees.
             grid if is_grid_key(grid) && self.body() == Body::Events => self.navigate(grid),
             choice if is_choice_key(choice) && self.body() == Body::Events => self.choose(choice),

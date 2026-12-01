@@ -1,5 +1,5 @@
-//! Day's and Agenda's keys: 08's cursor keys act on the list. In Day `h`/`l` and the period keys
-//! move a day, `j`/`k` do what 09a's `J`/`K` do within it, and the first and last keys choose its
+//! Day's and Agenda's keys: the grid's cursor keys act on the list. In Day `h`/`l` and the period
+//! keys move a day, `j`/`k` do what `J`/`K` do within it, and the first and last keys choose its
 //! first and last events. In Agenda the rows are the window's events, one per event and day, and
 //! the keys choose among them: `j`/`k` (and `J`/`K`) the next or previous row across days, `h`/`l`
 //! the first row of the day before or after that has events, and the first and last keys the
@@ -38,7 +38,7 @@ impl Move {
 }
 
 impl CalendarScreen {
-    /// One of 08's cursor keys in Day or Agenda.
+    /// One of the grid's cursor keys in Day or Agenda.
     pub(super) fn list_step(&mut self, list: ListView, step: Step, cursor: Date) -> Vec<Effect> {
         match (list, agenda_move_of(step)) {
             (ListView::Day, _) => match step {
@@ -111,7 +111,8 @@ impl CalendarScreen {
         }
     }
 
-    /// Agenda's rows, `(day, event id)`, in its order: by day, then in 06's order.
+    /// Agenda's rows, `(day, event id)`, in its order: by day, then in the order `calendar.events`
+    /// gives.
     fn agenda_rows(&self) -> Vec<(Date, i64)> {
         let Some(ListView::Agenda(anchor)) = self.nav.list else {
             return Vec::new();
@@ -130,7 +131,7 @@ impl CalendarScreen {
     }
 }
 
-/// The Agenda move of one of 08's cursor keys; the period keys move the window instead.
+/// The Agenda move of one of the grid's cursor keys; the period keys move the window instead.
 fn agenda_move_of(step: Step) -> Option<Move> {
     match step {
         Step::Down => Some(Move::Next),

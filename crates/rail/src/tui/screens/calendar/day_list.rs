@@ -1,9 +1,10 @@
-//! The inspector's day list: the cursor's day as a heading, then a row per event in 06's order
-//! (`place.rs`). A row is the cursor mark on the chosen event, the slot, the event's range on
-//! the day, its summary and its location, padded to the list's width. The range drops when the
-//! summary would keep fewer than `MIN_SUMMARY_COLS`, and the location is cut before the summary.
-//! A day not synced says so under the heading; a day with no rows says why. The rows scroll to
-//! keep the chosen one in view. Every provider string is escaped by `fit` and `pad`.
+//! The inspector's day list: the cursor's day as a heading, then a row per event in the order
+//! `calendar.events` gives (`place.rs`). A row is the cursor mark on the chosen event, the slot,
+//! the event's range on the day, its summary and its location, padded to the list's width. The
+//! range drops when the summary would keep fewer than `MIN_SUMMARY_COLS`, and the location is cut
+//! before the summary. A day not synced says so under the heading; a day with no rows says why.
+//! The rows scroll to keep the chosen one in view. Every provider string is escaped by `fit` and
+//! `pad`.
 
 use jiff::civil::Date;
 use rail_core::ops::{EventSummary, EventWhen};
@@ -37,7 +38,7 @@ pub(super) struct DayList<'a> {
     pub(super) day: Date,
     pub(super) today: bool,
     pub(super) synced: bool,
-    /// The day's events, in 06's order.
+    /// The day's events, in the order `calendar.events` gives.
     pub(super) events: &'a [&'a EventSummary],
     /// Where the shown range's read stands: an empty day says it.
     pub(super) read: RangeRead,

@@ -1,5 +1,5 @@
-//! The calendar's view keys: `d` opens Day and `A` opens Agenda in every preset, beside 08's `m`
-//! and `w`.
+//! The calendar's view keys: `d` opens Day and `A` opens Agenda in every preset, beside `m` for
+//! Month and `w` for Week.
 
 use std::path::Path;
 

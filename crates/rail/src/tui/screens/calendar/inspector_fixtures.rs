@@ -1,6 +1,6 @@
 //! The inspector's tests' helpers: where its rows and columns are at 150×40 and 90×24, its
-//! drawn rows, the mock-up's chosen event as `calendar.event` gives it, the October screen
-//! drawn beside the grid, and one snapshot at either size.
+//! drawn rows, Budget sync as `calendar.event` gives it, the October screen drawn beside the grid,
+//! and one snapshot at either size.
 
 use std::sync::Arc;
 
@@ -72,7 +72,7 @@ pub(super) fn october_event(id: i64) -> EventSummary {
     })
 }
 
-/// Budget sync, the mock-up's chosen event, as `calendar.event` gives it.
+/// Budget sync, the event the snapshots choose, as `calendar.event` gives it.
 pub(super) fn budget_sync() -> EventDetail {
     let event = EventSummary {
         recurring: true,

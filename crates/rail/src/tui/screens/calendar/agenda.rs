@@ -1,7 +1,7 @@
 //! Agenda: `AGENDA_DAYS` days from its anchor as one list in the grid's rectangle. Each day with
-//! events has 09a's heading over 09a's rows (`day_list.rs`), and an event over several days shows
-//! on each with its range there. A synced day with no events is left out, so the list holds a
-//! month of events in a screen. A run of days not synced and with no events is one line, so a
+//! events has the day list's heading over its rows (`day_list.rs`), and an event over several days
+//! shows on each with its range there. A synced day with no events is left out, so the list holds
+//! a month of events in a screen. A run of days not synced and with no events is one line, so a
 //! window that ends early does not fill the list with notes; a day not synced but with events
 //! breaks the run, its heading over the note and its rows. A window with no events gives its runs,
 //! then why it is empty. The chosen row is the chosen event's on the cursor's day, where the

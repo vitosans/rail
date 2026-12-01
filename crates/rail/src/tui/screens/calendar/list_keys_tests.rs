@@ -1,10 +1,11 @@
-//! Day's and Agenda's keys, view by view as 09b's table has them. In Day `h`/`l` and the period
-//! keys move a day, `j`/`k` move the chosen event within it, the first and last keys choose its
-//! first and last events, and `t` goes to today. In Agenda `j`/`k` (and `J`/`K`) cross days with
-//! the cursor's day following, `h`/`l` jump to the first event of the day before or after with
-//! events, all of them stopping at the window's ends; with nothing chosen each move key lands on
-//! a row and `Enter` chooses what `j` would; the period keys, `t` and `g d` move the window and
-//! the cursor; and the list scrolls to keep the chosen row in view.
+//! Day's and Agenda's keys, view by view as the Day and Agenda table in `docs/calendar.md` has
+//! them. In Day `h`/`l` and the period keys move a day, `j`/`k` move the chosen event within it,
+//! the first and last keys choose its first and last events, and `t` goes to today. In Agenda
+//! `j`/`k` (and `J`/`K`) cross days with the cursor's day following, `h`/`l` jump to the first
+//! event of the day before or after with events, all of them stopping at the window's ends; with
+//! nothing chosen each move key lands on a row and `Enter` chooses what `j` would; the period
+//! keys, `t` and `g d` move the window and the cursor; and the list scrolls to keep the chosen
+//! row in view.
 
 use crossterm::event::KeyCode;
 use jiff::civil::{Date, date};

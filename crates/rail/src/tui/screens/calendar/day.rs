@@ -3,7 +3,8 @@
 //! timed events, with the day's free time (`free.rs`) between them as muted `free` rows, by start;
 //! a free row comes before an event that starts with it. Free rows show only on a synced day whose
 //! range was read whole, and only where a range fits, as without their times they mean nothing. A
-//! day with no events says why, as 09a's day list does. The event rows are 09a's (`day_list.rs`).
+//! day with no events says why, as the inspector's day list does. The event rows are the day
+//! list's (`day_list.rs`).
 
 use jiff::civil::Date;
 use rail_core::ops::EventSummary;

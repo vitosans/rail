@@ -1,8 +1,9 @@
 //! `g j` (`calendar.join`): the chosen event's join link, through mail's "Open this link?"
 //! question. The link is the provider's: `safe_link` must take it and its scheme must be https
-//! (04 stores only https links, but the store is not trusted), and only `y` hands it to the
-//! browser. Any other link gets mail's refusal, escaped. Nothing chosen, or no link, gives a
-//! notice instead; a chosen event not in hand while a new range is read gives nothing.
+//! (the provider read keeps only https links, through `https_link`, but the store is not
+//! trusted), and only `y` hands it to the browser. Any other link gets mail's refusal, escaped.
+//! Nothing chosen, or no link, gives a notice instead; a chosen event not in hand while a new
+//! range is read gives nothing.
 
 use url::Url;
 

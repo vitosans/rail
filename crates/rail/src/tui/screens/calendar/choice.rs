@@ -1,11 +1,11 @@
-//! The chosen event and where focus is. `J` and `K` choose within the cursor's day, in 06's
-//! order (`place.rs`), and stop at its ends; with nothing chosen `J` takes the first and `K` the
-//! last. In Agenda they choose across its days, and the cursor's day follows (`list_keys.rs`).
-//! `Enter` chooses the first when none is (in Agenda the row `j` would), then focuses the
-//! inspector; `Tab` moves focus between the grid and the inspector, and `q` or `Esc` in the
-//! inspector go back. A move to another day clears the choice, `m`, `w`, `d` and `A` keep it, and
-//! `Esc` in the grid clears it. A range re-read that no longer has the event on the day clears it
-//! without a notice.
+//! The chosen event and where focus is. `J` and `K` choose within the cursor's day, in the order
+//! `calendar.events` gives (`place.rs`), and stop at its ends; with nothing chosen `J` takes the
+//! first and `K` the last. In Agenda they choose across its days, and the cursor's day follows
+//! (`list_keys.rs`). `Enter` chooses the first when none is (in Agenda the row `j` would), then
+//! focuses the inspector; `Tab` moves focus between the grid and the inspector, and `q` or `Esc`
+//! in the inspector go back. A move to another day clears the choice, `m`, `w`, `d` and `A` keep
+//! it, and `Esc` in the grid clears it. A range re-read that no longer has the event on the day
+//! clears it without a notice.
 
 use std::cell::Cell;
 
@@ -120,7 +120,7 @@ impl CalendarScreen {
         }
     }
 
-    /// The cursor's day's events, in 06's order.
+    /// The cursor's day's events, in the order `calendar.events` gives.
     pub(super) fn day_events(&self) -> Vec<&EventSummary> {
         let Some(cursor) = self.cursor() else {
             return Vec::new();

@@ -1,6 +1,6 @@
 //! Day's and Agenda's snapshots at 90×24 and 150×40: each look, and the states that do not look
-//! alike. Day shows Friday 10 October with nothing chosen, as the mock-up does; Agenda opens on
-//! Wednesday 8 October with Budget sync chosen.
+//! alike. Day shows Friday 10 October with nothing chosen; Agenda opens on Wednesday 8 October
+//! with Budget sync chosen.
 
 use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
@@ -17,7 +17,7 @@ fn keys(text: &str) -> Vec<KeyCode> {
     text.chars().map(KeyCode::Char).collect()
 }
 
-/// October's events and Monday 13's standup, as the Agenda mock-up has them.
+/// October's events and Monday 13's standup.
 fn october_and_monday() -> Vec<EventSummary> {
     let mut events = october();
     events.push(timed(

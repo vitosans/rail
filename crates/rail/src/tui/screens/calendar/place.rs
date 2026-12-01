@@ -2,7 +2,7 @@
 //! event's own, where `[start, end)` overlaps `[day start, next day start)`. All-day dates are
 //! taken as they are, end exclusive; a zero-length event lands on its start day. A timed event
 //! shows its start on its first day only and joins the all-day group on later days. Within a
-//! day the order is 06's: all-day first, then by start, then by id.
+//! day the order is the one `calendar.events` gives: all-day first, then by start, then by id.
 
 use jiff::Timestamp;
 use jiff::ToSpan;
@@ -20,8 +20,9 @@ pub(super) struct Placed<'a> {
     order: i64,
 }
 
-/// The events on each of the `days` days from `from`, each day in 06's order. An event whose
-/// dates or instants jiff cannot read lands nowhere: 06 checked them when it stored them.
+/// The events on each of the `days` days from `from`, each day in the order `calendar.events`
+/// gives. An event whose dates or instants jiff cannot read lands nowhere: the provider read
+/// checked them before the sync stored them.
 pub(super) fn by_day<'a>(
     events: &'a [EventSummary],
     zone: &TimeZone,

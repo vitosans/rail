@@ -1,7 +1,7 @@
 //! The reads behind the grid, through `CalendarLink`: `calendar.list` for the colours, windows
 //! and accounts, and `calendar.events` for the shown month or week, Day's week or Agenda's
 //! days. Reads go out only while
-//! there is a grid: the body is `Events` and the daemon is connected. 07's states and a lost
+//! there is a grid: the body is `Events` and the daemon is connected. Any other `Body` and a lost
 //! daemon read nothing, and the grid's coming (or return) reads. A read is also sent when the
 //! shown range changes, when an account's calendar pass completes while the grid is shown (a
 //! pass while hidden marks the reads stale, and the next showing reads), and on the first
@@ -297,7 +297,7 @@ impl CalendarScreen {
         }
     }
 
-    /// Whether a drawn calendar's window holds the whole local `day` (06's `day_synced`, with
+    /// Whether a drawn calendar's window holds the whole local `day` (`day_synced`, with
     /// every calendar `calendar.list` gave). Before the first list nothing is known, and no day
     /// is called unsynced.
     pub(super) fn day_is_synced(&self, day: Date) -> bool {

@@ -1,7 +1,7 @@
 //! The grid's reads against the scripted daemon: what the first showing reads, a read per
 //! range change and none within a range, a stale answer dropped, a pass re-reading when shown
 //! and marking stale when hidden, the failure, truncated and empty answers, a zone with no
-//! IANA name reading nothing, and no read without a grid (07's states, a lost daemon) until
+//! IANA name reading nothing, and no read without a grid (any other `Body`, a lost daemon) until
 //! the grid comes.
 
 use std::sync::Arc;

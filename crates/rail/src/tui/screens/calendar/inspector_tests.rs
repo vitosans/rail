@@ -1,7 +1,7 @@
 //! The inspector in the calendar's frame: beside the grid at split widths and over the whole
 //! body when opened below them, the breakpoint, which pane's box and joins carry the focus, the
 //! details' scroll keys and their ASCII scrollbar, the chosen event's line in the grid, the
-//! hint bar by focus, sizes too small for the inspector, and the mock-up's snapshots. Its
+//! hint bar by focus, sizes too small for the inspector, and the October screen's snapshots. Its
 //! states are in `inspector_states_tests.rs`.
 
 use crossterm::event::KeyCode;
@@ -22,7 +22,7 @@ use crate::tui::test_util::NOW;
 use crate::tui::theme::Theme;
 
 #[tokio::test]
-async fn beside_the_grid_the_inspector_draws_the_mock_up() {
+async fn beside_the_grid_the_inspector_draws_the_day_list_a_rule_and_the_details() {
     let (mut screen, fake) = beside(Setup::october()).await;
     fake.set_event(budget_sync());
     let wednesday = [KeyCode::Char('h'), KeyCode::Char('h')];
@@ -263,8 +263,8 @@ async fn the_inspector_draws_at_sizes_too_small_for_it() {
     }
 }
 
-/// The mock-up's chosen event in each look: Wednesday's Budget sync, by `Enter`, opened at
-/// 90×24 and beside the grid at 150×40.
+/// The chosen event in each look: Wednesday's Budget sync, by `Enter`, opened at 90×24 and
+/// beside the grid at 150×40.
 #[tokio::test]
 async fn the_inspector_in_each_look_at_both_sizes() {
     let wednesday = [KeyCode::Char('h'), KeyCode::Char('h'), KeyCode::Enter];

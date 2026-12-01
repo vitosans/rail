@@ -1,6 +1,6 @@
-//! The inspector's day list: the heading, each row as the mock-up draws it, the range forms,
-//! what drops as the columns shrink, the row styles with focus and without, the list's states
-//! and its scrolling to the chosen row.
+//! The inspector's day list: the heading, each row at 150×40, the range forms, what drops as the
+//! columns shrink, the row styles with focus and without, the list's states and its scrolling to
+//! the chosen row.
 
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
@@ -30,7 +30,7 @@ fn wednesday() -> Date {
     date(2025, 10, 8)
 }
 
-/// The mock-up's chosen event: Budget sync in Room 4, waiting for an answer.
+/// The chosen event: Budget sync in Room 4, waiting for an answer.
 fn budget() -> EventSummary {
     EventSummary {
         location: Some("Room 4".into()),
@@ -95,7 +95,7 @@ fn style_of(line: &Line<'_>, text: &str) -> Option<Style> {
 }
 
 #[test]
-fn the_rows_read_as_the_mock_up_draws_them() {
+fn each_row_shows_its_mark_range_and_summary_across_the_width() {
     let (budget, standup) = (budget(), standup());
     let events = [&budget, &standup];
     let chosen = DayList {

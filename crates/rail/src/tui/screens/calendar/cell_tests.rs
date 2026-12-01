@@ -1,4 +1,4 @@
-//! One day's cell: its day line as the mock-up draws it, `today` dropped in narrow cells, the
+//! One day's cell: its day line in a 12-column cell, `today` dropped in narrow cells, the
 //! overflow line, the `not synced` line, the time threshold, escaped summaries, and the styles.
 
 use jiff::civil::{Date, date};
@@ -71,7 +71,7 @@ fn texts(lines: &[Line<'_>]) -> Vec<String> {
 }
 
 #[test]
-fn the_day_line_reads_as_the_mock_up_draws_it() {
+fn the_day_line_names_the_month_on_its_first_day_and_marks_today() {
     let first = Day {
         month_name: true,
         tone: Tone::Other,

@@ -2,7 +2,7 @@
 //! come from the `EventSummary` in hand until `calendar.event` answers; its answer replaces
 //! them and adds the attendees and the description. A line whose value is absent is left out.
 //! Every provider string is escaped, the description split into lines first because `escape`
-//! also escapes line breaks. The words are 06's `rail calendar show`'s.
+//! also escapes line breaks. The words are `rail calendar show`'s.
 
 use rail_core::calendar::model::{EventStatus, Response, Role};
 use rail_core::ops::{
@@ -15,7 +15,7 @@ use crate::tui::text::{escape, expand_tabs, fit};
 
 /// A date in the when line: `Wed 8 Oct 2025`.
 const DATE: &str = "%a %-d %b %Y";
-/// What an empty summary reads, as in 06's `show` (mail's drafts write `(no subject)`).
+/// What an empty summary reads, as in `rail calendar show` (mail's drafts write `(no subject)`).
 pub(super) const NO_TITLE: &str = "(no title)";
 /// An attendee line's answer column: `needs reply`, the longest word.
 const WORD_COLS: usize = 11;
@@ -101,7 +101,7 @@ pub(super) fn title(summary: &Untrusted<String>) -> String {
     present(Some(summary)).map_or_else(|| NO_TITLE.to_string(), escape)
 }
 
-/// The lines an `EventSummary` gives, in the design brief's order.
+/// The lines an `EventSummary` gives, in the order the details show them.
 fn summary_lines(event: &EventSummary, source: &Source<'_>) -> Vec<String> {
     let cancelled = event.status == EventStatus::Cancelled;
     let calendar = source.calendar.map(|calendar| {
@@ -175,7 +175,7 @@ fn answer_line(response: Response) -> Option<String> {
     }
 }
 
-/// An answer's word, as 06's `show` writes it; an attendee's `none` is `no answer`.
+/// An answer's word, as `rail calendar show` writes it; an attendee's `none` is `no answer`.
 fn word(response: Response) -> &'static str {
     match response {
         Response::None => "no answer",
