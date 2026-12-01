@@ -99,6 +99,8 @@ pub(super) struct CalendarHandle {
     pub(super) restarts: u32,
     /// When a task that ended on its own starts again; `None` while it runs.
     pub(super) retry_at: Option<Instant>,
+    /// When the current task started, in unix seconds of the parts' clock.
+    pub(super) started_at: i64,
 }
 
 impl CalendarHandle {
@@ -108,6 +110,7 @@ impl CalendarHandle {
         Self {
             wake: parts.wake.clone(),
             task,
+            started_at: (parts.clock)(),
             parts,
             stopped,
             restarts: 0,
@@ -120,10 +123,17 @@ impl CalendarHandle {
         *self.stopped.borrow()
     }
 
+    /// How long the current task ran, by the parts' clock; zero if the clock went back.
+    pub(super) fn ran_for(&self) -> Duration {
+        let secs = (self.parts.clock)().saturating_sub(self.started_at);
+        Duration::from_secs(u64::try_from(secs).unwrap_or(0))
+    }
+
     /// Start the task again from the same parts; the old one ended on its own.
     pub(super) fn restart(&mut self) {
         let task = CalendarTask::new(self.parts.clone()).run(self.stopped.clone());
         self.task = tokio::spawn(task);
+        self.started_at = (self.parts.clock)();
         self.retry_at = None;
     }
 }
@@ -442,8 +452,8 @@ pub(super) fn read_config(path: &std::path::Path) -> (ConfigStamp, Result<Config
     (stamp, config)
 }
 
-/// The writer's restart count once it has run for `healthy_for`: a writer that stayed up an
-/// hour starts the count again.
+/// A restart count once its task (the writer, or a calendar task) has run for `healthy_for`:
+/// one that stayed up `WRITER_HEALTHY` (an hour) starts the count again.
 pub(super) fn restarts_after(restarts: u32, healthy_for: Option<Duration>) -> u32 {
     if healthy_for.is_some_and(|d| d >= super::WRITER_HEALTHY) {
         0

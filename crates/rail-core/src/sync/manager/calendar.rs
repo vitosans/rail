@@ -10,7 +10,9 @@ use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 
 use super::SyncManager;
-use super::parts::{CalendarHandle, Engines, PlannedAccount, calendar_stopped, retry_delay};
+use super::parts::{
+    CalendarHandle, Engines, PlannedAccount, calendar_stopped, restarts_after, retry_delay,
+};
 use crate::auth::unix_now;
 use crate::ops::CalendarSyncStatus;
 use crate::provider::Provider;
@@ -65,7 +67,9 @@ impl SyncManager {
                 Some(at) if at <= now => calendar.restart(),
                 Some(_) => {}
                 None => {
-                    calendar.restarts = calendar.restarts.saturating_add(1);
+                    let ran_for = Some(calendar.ran_for());
+                    calendar.restarts =
+                        restarts_after(calendar.restarts, ran_for).saturating_add(1);
                     let wait = retry_delay(calendar.restarts);
                     calendar.retry_at = Some(now + wait);
                     tracing::error!(account = %running.name, wait_secs = wait.as_secs(), "the calendar task ended on its own; it starts again after its backoff");

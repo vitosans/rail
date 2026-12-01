@@ -6,8 +6,8 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::parts::{Engines, stop_engine};
-use super::retry_delay;
 use super::tests::{context, until};
+use super::{WRITER_HEALTHY, retry_delay};
 use crate::daemon::DaemonContext;
 use crate::ops::{CalendarSyncStatus, SyncPhase};
 use crate::paths::Paths;
@@ -177,6 +177,44 @@ async fn a_calendar_task_that_keeps_panicking_waits_longer_each_time() {
     assert!(first <= retry_delay(1), "{first:?}");
     assert!(second > retry_delay(2).saturating_sub(slack), "{second:?}");
     assert_eq!(mail.last_error, None);
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+/// A calendar task that ran `WRITER_HEALTHY` (an hour) before it ended starts its count again,
+/// as the writer does: it waits the first backoff, not the next one.
+#[tokio::test]
+async fn a_calendar_task_that_ran_an_hour_before_it_panicked_waits_the_first_backoff() {
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = calendar();
+    mock.with(|book| book.panic = true);
+    let ctx = context(&tmp, &MockProvider::new().with_calendar(mock.clone()));
+    ctx.sync.reconcile(&ctx).await;
+    calendar_restart_made_due(&ctx).await;
+    ctx.sync.check_engines().await;
+    {
+        let mut engines = ctx.sync.engines.lock().await;
+        let running = engines
+            .running
+            .get_mut(ADDRESS)
+            .expect("mail's engine runs");
+        let calendar = running.calendar.as_mut().expect("a calendar task");
+        assert_eq!(
+            (calendar.restarts, calendar.retry_at),
+            (1, None),
+            "started again"
+        );
+        let healthy = i64::try_from(WRITER_HEALTHY.as_secs()).unwrap();
+        calendar.started_at -= healthy + 1;
+    }
+
+    // Act
+    let wait = calendar_restart_made_due(&ctx).await;
+
+    // Assert
+    let slack = Duration::from_secs(10);
+    assert!(wait > retry_delay(1).saturating_sub(slack), "{wait:?}");
+    assert!(wait <= retry_delay(1), "{wait:?}");
     ctx.sync.shutdown(Duration::from_secs(5)).await;
 }
 
