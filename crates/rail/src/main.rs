@@ -83,6 +83,12 @@ async fn calendar(paths: &Paths, command: CalendarCommand) -> color_eyre::Result
         CalendarCommand::Queue { account } => cmd::calendar::queue::queue(paths, account).await,
         CalendarCommand::Undo { rows } => cmd::calendar::queue::undo(paths, &rows).await,
         CalendarCommand::Retry { row } => cmd::calendar::queue::retry(paths, &row).await,
+        CalendarCommand::Rsvp {
+            id,
+            answer,
+            series,
+            note,
+        } => cmd::calendar::rsvp::rsvp(paths, id, answer.into(), series, note).await,
     }
 }
 

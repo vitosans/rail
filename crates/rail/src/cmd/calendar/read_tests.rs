@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use rail_core::calendar::model::{EventStatus, Response, Role};
 use rail_core::ops::{
     AttendeeInfo, CalendarEventsResponse, CalendarInfo, EventDetail, EventSummary, EventWhen,
-    Organizer, Untrusted,
+    Organizer, Untrusted, WriteKind, WriteMark, WriteState,
 };
 
 use super::*;
@@ -343,6 +343,99 @@ fn detail(event: EventSummary) -> EventDetail {
     }
 }
 
+/// `event` with a queued change of `kind` in `state`, row 14.
+fn marked(event: EventSummary, kind: WriteKind, state: WriteState) -> EventSummary {
+    EventSummary {
+        write: Some(WriteMark {
+            row: 14,
+            kind,
+            state,
+        }),
+        ..event
+    }
+}
+
+#[test]
+fn an_agenda_line_marks_an_answer_not_sent_yet_after_its_word() {
+    let mon = "2026-11-30";
+    let sync = |id: i64, hour: i8| on_day(id, "Sync", mon, (hour, 0), (hour, 30));
+    let respond = WriteKind::Respond;
+    let cancelled = EventSummary {
+        status: EventStatus::Cancelled,
+        ..marked(sync(6, 13), respond, WriteState::Queued)
+    };
+    let events = vec![
+        marked(sync(1, 8), respond, WriteState::Queued),
+        marked(
+            answered(sync(2, 9), Response::Declined),
+            respond,
+            WriteState::Sending,
+        ),
+        marked(
+            answered(sync(3, 10), Response::Tentative),
+            respond,
+            WriteState::Failed,
+        ),
+        marked(sync(4, 11), respond, WriteState::Sent),
+        marked(sync(5, 12), WriteKind::Update, WriteState::Queued),
+        cancelled,
+    ];
+
+    let lines = agenda_of(&synced_all(), events, false, (mon, "2026-12-01"));
+
+    let tails: Vec<&str> = (lines.iter())
+        .filter_map(|line| line.split("Sync  ").nth(1))
+        .collect();
+    assert_eq!(
+        tails,
+        [
+            "accepted (queued)  #1",
+            "declined (sending)  #2",
+            "tentative (not sent)  #3",
+            "accepted  #4",
+            "accepted  #5",
+            "cancelled  #6",
+        ]
+    );
+}
+
+#[test]
+fn show_marks_an_answer_not_sent_yet_on_its_response_line() {
+    let sync = on_day(12, "Sync", "2026-11-30", (9, 0), (9, 30));
+    let response_line = |event: EventSummary| {
+        let lines = detail_lines(&detail(event), &los_angeles()).unwrap();
+        lines
+            .into_iter()
+            .find(|line| line.starts_with("Your response: "))
+    };
+    let respond = |state| marked(sync.clone(), WriteKind::Respond, state);
+    let cases = [
+        (respond(WriteState::Queued), "accepted (queued)"),
+        (respond(WriteState::Sending), "accepted (sending)"),
+        (respond(WriteState::Failed), "accepted (not sent)"),
+        (respond(WriteState::Sent), "accepted"),
+        (
+            marked(sync.clone(), WriteKind::Delete, WriteState::Queued),
+            "accepted",
+        ),
+    ];
+    for (event, words) in cases {
+        let line = response_line(event);
+        assert_eq!(line, Some(format!("Your response: {words}")));
+    }
+
+    let cancelled = EventSummary {
+        status: EventStatus::Cancelled,
+        ..respond(WriteState::Queued)
+    };
+    let lines = detail_lines(&detail(cancelled), &los_angeles()).unwrap();
+    assert_eq!(lines[0], "Sync (cancelled)");
+    assert!(
+        lines.contains(&"Your response: accepted (queued)".to_string()),
+        "{lines:?}"
+    );
+}
+
 #[test]
 fn show_prints_labelled_lines_the_attendees_and_the_escaped_body_then_the_id() {
     let event = EventSummary {
@@ -457,7 +550,7 @@ fn the_commands_page_names_list_agenda_and_show() {
         "/../../docs/commands.md"
     ))
     .expect("docs/commands.md at the workspace root");
-    for command in ["list", "agenda", "show"] {
+    for command in ["list", "agenda", "show", "rsvp"] {
         let named = format!("`rail calendar {command}");
         assert!(docs.contains(&named), "docs/commands.md lacks {named}`");
     }

@@ -95,7 +95,10 @@ fn queued(paths: &Paths, account: Option<&str>) -> Result<CalendarWritesResponse
 }
 
 /// `write` through the store's writer, and the outbox's answer.
-async fn outbox(call: &Call, write: CalendarOutboxWrite) -> Result<CalendarOutboxOutcome, OpError> {
+pub(super) async fn outbox(
+    call: &Call,
+    write: CalendarOutboxWrite,
+) -> Result<CalendarOutboxOutcome, OpError> {
     let writer = call.ctx.sync.writer(&call.ctx).await?;
     match writer.calendar(CalendarWrite::Outbox(write)).await? {
         CalendarOutcome::Outbox(outcome) => Ok(*outcome),
@@ -103,6 +106,6 @@ async fn outbox(call: &Call, write: CalendarOutboxWrite) -> Result<CalendarOutbo
     }
 }
 
-fn unexpected() -> OpError {
+pub(super) fn unexpected() -> OpError {
     OpError::internal("the store answered a calendar outbox write unexpectedly")
 }

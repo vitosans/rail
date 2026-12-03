@@ -23,8 +23,8 @@ use super::calendar::{
     EventDetail,
 };
 use super::calendar_write::{
-    CalendarRetryRequest, CalendarRetryResponse, CalendarUndoRequest, CalendarUndoResponse,
-    CalendarWritesRequest, CalendarWritesResponse,
+    CalendarRespondRequest, CalendarRetryRequest, CalendarRetryResponse, CalendarUndoRequest,
+    CalendarUndoResponse, CalendarWritesRequest, CalendarWritesResponse, RespondOutcome,
 };
 use super::daemon::{
     DaemonInfo, DaemonInfoRequest, DaemonStopRequest, DaemonStopResponse, HelloRequest,
@@ -91,10 +91,11 @@ pub mod names {
     pub const CALENDAR_WRITES: &str = "calendar.writes";
     pub const CALENDAR_UNDO: &str = "calendar.undo";
     pub const CALENDAR_RETRY: &str = "calendar.retry";
+    pub const CALENDAR_RESPOND: &str = "calendar.respond";
     pub const IMAGE_REMOTE: &str = "image.remote";
 
     /// Every user operation, in the order of the specs' tables.
-    pub const ALL: [&str; 40] = [
+    pub const ALL: [&str; 41] = [
         STATUS,
         ACCOUNTS_LIST,
         PRESETS_LIST,
@@ -134,6 +135,7 @@ pub mod names {
         CALENDAR_WRITES,
         CALENDAR_UNDO,
         CALENDAR_RETRY,
+        CALENDAR_RESPOND,
         IMAGE_REMOTE,
     ];
 
@@ -427,6 +429,14 @@ operation!(
     names::CALENDAR_RETRY,
     CalendarRetryRequest,
     CalendarRetryResponse
+);
+operation!(
+    /// Answer an invitation on a stored event: queue the answer, with an optional note, for
+    /// the account's calendar task to send. Terminal-only.
+    CalendarRespond,
+    names::CALENDAR_RESPOND,
+    CalendarRespondRequest,
+    RespondOutcome
 );
 operation!(
     /// Write one picture a mail names by its web address into Rail's image cache for the

@@ -3,3 +3,4 @@
 pub mod access;
 pub mod queue;
 pub mod read;
+pub mod rsvp;

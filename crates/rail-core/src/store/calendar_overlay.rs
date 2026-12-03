@@ -185,12 +185,29 @@ impl Store {
     /// # Errors
     /// The store could not be read, or holds a value this build does not know.
     pub fn event_shown(&self, id: i64) -> Result<Option<ShownDetail>, StoreError> {
+        self.event_shown_without(id, &[])
+    }
+
+    /// `event_shown` with the outbox rows whose ids are in `left_out` not drawn: the event as
+    /// it reads without them. An answer is judged this way on a second try of the same
+    /// request, without the rows the first try queued.
+    ///
+    /// # Errors
+    /// The store could not be read, or holds a value this build does not know.
+    pub fn event_shown_without(
+        &self,
+        id: i64,
+        left_out: &[i64],
+    ) -> Result<Option<ShownDetail>, StoreError> {
         let Some(detail) = self.event_detail(id)? else {
             return Ok(None);
         };
         let mut attendees = self.event_attendees(id)?;
         let calendar_id = detail.event.calendar_id;
-        let (answer, write) = draw(&detail.event, &self.overlay_rows(&[calendar_id])?);
+        let rows: Vec<Overlay> = (self.overlay_rows(&[calendar_id])?.into_iter())
+            .filter(|row| !left_out.contains(&row.row))
+            .collect();
+        let (answer, write) = draw(&detail.event, &rows);
         if let (Some(answer), Some(own)) = (answer, self.own_address(calendar_id)?) {
             attendees = attendees_answered(attendees, &own, answer);
         }

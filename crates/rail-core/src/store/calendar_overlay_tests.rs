@@ -309,3 +309,40 @@ fn an_unknown_event_is_none() {
     let (store, _) = store_with_two_calendars();
     assert_eq!(store.event_shown(99).unwrap(), None);
 }
+
+/// How an answer is judged on a second try of the same request: the event without the rows
+/// the first try queued, every other row still drawn over it.
+#[test]
+fn an_event_shown_without_some_rows_draws_only_the_others() {
+    let (mut store, [primary, _]) = store_with_two_calendars();
+    write_events(&mut store, primary, vec![full("e1")]);
+    let older = queue(&mut store, "t1", "e1", ChangeScope::One, Answer::Tentative);
+    let newer = queue(
+        &mut store,
+        "t2",
+        "e1",
+        ChangeScope::Series,
+        Answer::Declined,
+    );
+    let id = event_id(&store, primary, "e1");
+    let without = |left_out: &[i64]| store.event_shown_without(id, left_out).unwrap();
+    let response = |left_out: &[i64]| without(left_out).expect("stored").detail.event.my_response;
+    let marked = |left_out: &[i64]| without(left_out).expect("stored").write;
+    let queued = |row| Some(mark(row, WriteState::Queued));
+
+    assert_eq!(response(&[]), Response::Declined);
+    assert_eq!(response(&[newer]), Response::Tentative);
+    assert_eq!(response(&[older]), Response::Declined);
+    assert_eq!(response(&[older, newer]), Response::NeedsAction);
+    assert_eq!(marked(&[newer]), queued(older));
+    assert_eq!(marked(&[older]), queued(newer));
+    assert_eq!(marked(&[older, newer]), None);
+    let guests: Vec<Response> = (without(&[newer]).expect("stored").attendees.iter())
+        .map(|guest| guest.response)
+        .collect();
+    assert_eq!(guests, [Response::Organizer, Response::Tentative]);
+    let seen = store.event_shown(id).unwrap().expect("stored");
+    let drawn_newest = (seen.detail.event.my_response, seen.write);
+    assert_eq!(drawn_newest, (Response::Declined, queued(newer)));
+    assert_eq!(store.event_shown_without(99, &[newer]).unwrap(), None);
+}

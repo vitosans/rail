@@ -92,7 +92,7 @@ pub(super) fn calendar_off(name: &str) -> OpError {
 /// The stored calendars of the accounts a read covers, account by account in config order,
 /// each account's in the order the store first saw them. Every calendar is read, shown in the
 /// provider's own list or not.
-fn readable(
+pub(super) fn readable(
     config: &Config,
     store: &Store,
     account: Option<&str>,

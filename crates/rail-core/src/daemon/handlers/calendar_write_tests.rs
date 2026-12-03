@@ -6,21 +6,24 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::Timestamp;
+
 use super::calendar_read_tests::{WORK, account};
 use crate::accounts::find_account;
 use crate::calendar::change::{CalendarChange, ChangeScope};
-use crate::calendar::model::Answer;
+use crate::calendar::model::{Answer, CalendarWindow, RemoteEvent, Response};
 use crate::config::{AccountConfig, Config, load};
 use crate::daemon::{Connector, DaemonClient, MAX_FRAME_BYTES, ServeConfig, retry_safe};
-use crate::ops::op::{CalendarRetry, CalendarUndo, CalendarWrites};
+use crate::ops::op::{CalendarRespond, CalendarRetry, CalendarUndo, CalendarWrites};
 use crate::ops::{
-    CalendarQueueDepth, CalendarRetryRequest, CalendarRetryResponse, CalendarSyncStatus,
-    CalendarUndoRequest, CalendarUndoResponse, CalendarWritesRequest, CalendarWritesResponse,
-    ErrorCode, MAX_UNDO_ROWS, OpError, RowToken, WriteState, names,
+    CalendarQueueDepth, CalendarRespondRequest, CalendarRetryRequest, CalendarRetryResponse,
+    CalendarSyncStatus, CalendarUndoRequest, CalendarUndoResponse, CalendarWritesRequest,
+    CalendarWritesResponse, ErrorCode, MAX_UNDO_ROWS, OpError, RespondOutcome, RespondTarget,
+    RowToken, WriteState, names,
 };
 use crate::paths::Paths;
 use crate::provider::mock::MockProvider;
-use crate::provider::mock::calendar::{MockCalendar, own_calendar};
+use crate::provider::mock::calendar::{MockCalendar, own_calendar, timed_event};
 use crate::store::Store;
 use crate::store::calendar::{CalendarOutcome, CalendarWrite};
 use crate::store::calendar_outbox::{
@@ -127,6 +130,39 @@ impl Seeder {
         let failure = Failure::Permanent("refused".into());
         self.write(CalendarOutboxWrite::Fail { id: row, failure });
         row
+    }
+
+    /// The account's calendar "primary" holding the invitation "e", not answered; its id.
+    fn invitation(&mut self, account_id: i64) -> i64 {
+        let calendars = vec![own_calendar("primary")];
+        let list = CalendarWrite::Calendars {
+            account_id,
+            calendars,
+        };
+        let Ok(CalendarOutcome::Calendars(ids)) = self.store.calendar_write(&list, NOW) else {
+            panic!("a calendars write answers its ids");
+        };
+        let at = |second: i64| Timestamp::from_second(second).unwrap();
+        let window = CalendarWindow {
+            from: at(NOW - WEEK),
+            to: at(NOW + WEEK),
+        };
+        let invited = RemoteEvent {
+            my_response: Response::NeedsAction,
+            ..timed_event("e", NOW + HOUR, NOW + 2 * HOUR)
+        };
+        let (calendar_id, events) = (ids[0], vec![invited]);
+        let held = CalendarWrite::Events {
+            calendar_id,
+            window,
+            events,
+        };
+        self.store.calendar_write(&held, NOW).unwrap();
+        let query = "SELECT id FROM events WHERE remote_id = 'e'";
+        self.store
+            .conn()
+            .query_row(query, [], |r| r.get(0))
+            .unwrap()
     }
 
     /// One row of the account in each state, each with its own token and event: pending,
@@ -505,6 +541,30 @@ async fn a_retry_puts_the_new_depth_on_the_board_before_it_answers() {
 }
 
 #[tokio::test]
+async fn an_answer_puts_the_new_depth_on_the_board_before_it_answers() {
+    let (q, board, event) = held_in_a_pass(Seeder::invitation).await;
+    assert_eq!(shown_depth(&board), depth(0, 0, 0), "the task's own depth");
+    let request = CalendarRespondRequest {
+        target: RespondTarget::Event {
+            id: event,
+            series: false,
+        },
+        answer: Answer::Accepted,
+        note: None,
+        grace: true,
+        client_token: "t-answer".into(),
+    };
+
+    let outcome = q.client.call::<CalendarRespond>(&request).await.unwrap();
+
+    assert!(
+        matches!(outcome, RespondOutcome::Queued { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(shown_depth(&board), depth(1, 0, 0), "queued");
+}
+
+#[tokio::test]
 async fn a_long_queue_keeps_its_oldest_rows_within_the_reply_budget() {
     let addresses: Vec<String> = (0..BUSY_ACCOUNTS)
         .map(|n| format!("a{n}@example.com"))
@@ -549,7 +609,7 @@ fn the_three_writes_come_before_image_remote_and_are_retry_safe() {
         names::CALENDAR_UNDO,
         names::CALENDAR_RETRY,
     ];
-    assert_eq!(names::ALL.len(), 40);
+    assert_eq!(names::ALL.len(), 41);
     assert_eq!(names::ALL.last(), Some(&names::IMAGE_REMOTE));
     assert_eq!(names::ALL[36..39], three);
     for name in three {

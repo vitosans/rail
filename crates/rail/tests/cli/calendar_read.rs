@@ -125,13 +125,13 @@ fn rail_at(dir: &tempfile::TempDir, server: &MockServer) -> Command {
 }
 
 /// `rail calendar <args>` against `server`.
-fn calendar(dir: &tempfile::TempDir, server: &MockServer, args: &[&str]) -> Output {
+pub(super) fn calendar(dir: &tempfile::TempDir, server: &MockServer, args: &[&str]) -> Output {
     bounded(rail_at(dir, server).arg("calendar").args(args))
 }
 
 /// The account's calendar on, fresh tokens, and the daemon's first calendar pass done:
 /// `rail calendar list` is asked until it says when the calendar synced. Its last output.
-fn synced(dir: &tempfile::TempDir, server: &MockServer) -> String {
+pub(super) fn synced(dir: &tempfile::TempDir, server: &MockServer) -> String {
     write_config(dir, &format!("{WORK_FILE_BACKEND}calendar = true\n"));
     store_tokens(dir);
     let deadline = Instant::now() + SYNC_LIMIT;
@@ -150,7 +150,7 @@ fn synced(dir: &tempfile::TempDir, server: &MockServer) -> String {
 }
 
 /// The agenda of `days` days from `from`, which must succeed.
-fn agenda(dir: &tempfile::TempDir, server: &MockServer, from: Date, days: u8) -> String {
+pub(super) fn agenda(dir: &tempfile::TempDir, server: &MockServer, from: Date, days: u8) -> String {
     let (from, days) = (from.to_string(), days.to_string());
     let out = calendar(dir, server, &["agenda", "--from", &from, "--days", &days]);
     assert!(out.status.success(), "{out:?}");
@@ -158,7 +158,7 @@ fn agenda(dir: &tempfile::TempDir, server: &MockServer, from: Date, days: u8) ->
 }
 
 /// The id at the end of the agenda line that holds `summary`.
-fn id_of(agenda: &str, summary: &str) -> String {
+pub(super) fn id_of(agenda: &str, summary: &str) -> String {
     let line = agenda
         .lines()
         .find(|line| line.contains(summary))

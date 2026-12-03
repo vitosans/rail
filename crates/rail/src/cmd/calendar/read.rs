@@ -13,7 +13,7 @@ use rail_core::ops::op::{CalendarEvent, CalendarEvents, CalendarList};
 use rail_core::ops::{
     AttendeeInfo, BODY_REPLY_BYTES, CalendarEventRequest, CalendarEventsRequest,
     CalendarEventsResponse, CalendarInfo, CalendarListRequest, EventDetail, EventSummary,
-    EventWhen, MAX_LINE_CHARS, Organizer, Untrusted, day_synced,
+    EventWhen, MAX_LINE_CHARS, Organizer, Untrusted, WriteKind, WriteMark, WriteState, day_synced,
 };
 use rail_core::paths::Paths;
 
@@ -342,7 +342,7 @@ fn agenda_line(event: &EventSummary, occurs: Occurs, day: &LocalDay, zone: &Time
         format!("{time:<TIME_COLUMN$}"),
         summary_text(&event.summary, SUMMARY_CHARS),
     ];
-    parts.extend(response_word(event).map(String::from));
+    parts.extend(response_word(event));
     parts.push(format!("#{}", event.id));
     format!("  {}", parts.join("  "))
 }
@@ -365,12 +365,36 @@ pub(super) fn summary_text(summary: &Untrusted<String>, max_chars: usize) -> Str
 }
 
 /// What an agenda line says of the account's answer: `cancelled` for a cancelled event, else
-/// its own answer, or nothing when there is none.
-fn response_word(event: &EventSummary) -> Option<&'static str> {
+/// its own answer with its mark (`marked_answer`), or nothing when there is none.
+fn response_word(event: &EventSummary) -> Option<String> {
     if event.status == EventStatus::Cancelled {
-        return Some("cancelled");
+        return Some("cancelled".to_string());
     }
-    answer(event.my_response)
+    marked_answer(event)
+}
+
+/// The account's answer, then the mark of a queued answer not sent yet: `accepted (queued)`.
+fn marked_answer(event: &EventSummary) -> Option<String> {
+    answer(event.my_response).map(|word| format!("{word}{}", answer_mark(event.write)))
+}
+
+/// Where a queued answer to the event is, while it is not sent: ` (queued)`, ` (sending)` or
+/// ` (not sent)`; nothing once it is sent, or for a change that is not an answer.
+fn answer_mark(write: Option<WriteMark>) -> &'static str {
+    let Some(WriteMark {
+        kind: WriteKind::Respond,
+        state,
+        ..
+    }) = write
+    else {
+        return "";
+    };
+    match state {
+        WriteState::Queued => " (queued)",
+        WriteState::Sending => " (sending)",
+        WriteState::Failed => " (not sent)",
+        WriteState::Sent => "",
+    }
 }
 
 fn answer(response: Response) -> Option<&'static str> {
@@ -399,7 +423,7 @@ fn detail_lines(detail: &EventDetail, zone: &TimeZone) -> color_eyre::Result<Vec
         )),
         (event.location.as_ref()).map(|at| format!("Where: {}", line_text(at))),
         (event.organizer.as_ref()).map(|who| format!("Organizer: {}", organizer_text(who))),
-        answer(event.my_response).map(|word| format!("Your response: {word}")),
+        marked_answer(event).map(|word| format!("Your response: {word}")),
         (event.join_url.as_ref()).map(|url| format!("Join: {}", line_text(url))),
     ];
     let mut lines = vec![title];

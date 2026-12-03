@@ -42,6 +42,7 @@ fn the_registry_serves_exactly_the_implemented_operations() {
         names::CALENDAR_EVENT,
         names::CALENDAR_EVENTS,
         names::CALENDAR_LIST,
+        names::CALENDAR_RESPOND,
         names::CALENDAR_RETRY,
         names::CALENDAR_UNDO,
         names::CALENDAR_WRITES,

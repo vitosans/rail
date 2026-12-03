@@ -69,6 +69,7 @@ fn every_operation_name_is_unique_and_matches_its_marker() {
         CalendarWrites::NAME,
         CalendarUndo::NAME,
         CalendarRetry::NAME,
+        CalendarRespond::NAME,
         ImageRemote::NAME,
     ];
     assert_eq!(markers, names::ALL);
@@ -117,6 +118,7 @@ fn every_request_and_response_has_an_object_schema() {
         object_schemas::<CalendarWrites>(),
         object_schemas::<CalendarUndo>(),
         object_schemas::<CalendarRetry>(),
+        object_schemas::<CalendarRespond>(),
         object_schemas::<ImageRemote>(),
     ];
     for (request, response) in all {

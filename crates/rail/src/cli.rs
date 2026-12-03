@@ -198,6 +198,27 @@ pub enum CalendarCommand {
         #[arg(allow_negative_numbers = true)]
         row: String,
     },
+    /// Answer an invitation. The answer is queued and sent at once; `rail calendar undo`
+    /// takes it back until it goes out.
+    Rsvp {
+        /// The event's number, the `#` one `rail calendar agenda` prints.
+        id: i64,
+        answer: RsvpArg,
+        /// Answer every occurrence of the event's series.
+        #[arg(long)]
+        series: bool,
+        /// A note to the organizer: one line of at most 500 characters.
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+/// The answers `rail calendar rsvp` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum RsvpArg {
+    Accept,
+    Tentative,
+    Decline,
 }
 
 /// `rail calendar agenda`'s default `--days`.
@@ -316,5 +337,52 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(Cli::try_parse_from(["rail", "calendar", "show", "x"]).is_err());
+    }
+
+    fn rsvp_of(args: &[&str]) -> (i64, RsvpArg, bool, Option<String>) {
+        let parsed = Cli::try_parse_from([&["rail", "calendar", "rsvp"], args].concat()).unwrap();
+        match parsed.command {
+            Some(Command::Calendar {
+                command:
+                    CalendarCommand::Rsvp {
+                        id,
+                        answer,
+                        series,
+                        note,
+                    },
+            }) => (id, answer, series, note),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn rsvp_takes_an_event_id_one_of_three_answers_and_the_series_and_note_flags() {
+        assert_eq!(
+            rsvp_of(&["812", "accept"]),
+            (812, RsvpArg::Accept, false, None)
+        );
+        assert_eq!(
+            rsvp_of(&["812", "tentative", "--series"]),
+            (812, RsvpArg::Tentative, true, None)
+        );
+        let late = Some("running late".to_string());
+        assert_eq!(
+            rsvp_of(&["812", "decline", "--note", "running late"]),
+            (812, RsvpArg::Decline, false, late)
+        );
+    }
+
+    #[test]
+    fn rsvp_refuses_a_fourth_answer_and_names_the_three() {
+        let refused =
+            Cli::try_parse_from(["rail", "calendar", "rsvp", "812", "maybe"]).unwrap_err();
+
+        assert_eq!(refused.kind(), clap::error::ErrorKind::InvalidValue);
+        let words = refused.to_string();
+        for answer in ["accept", "tentative", "decline"] {
+            assert!(words.contains(answer), "{words}");
+        }
+        assert!(Cli::try_parse_from(["rail", "calendar", "rsvp", "812"]).is_err());
+        assert!(Cli::try_parse_from(["rail", "calendar", "rsvp", "x", "accept"]).is_err());
     }
 }

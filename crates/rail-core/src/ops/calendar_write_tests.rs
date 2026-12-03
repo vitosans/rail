@@ -5,11 +5,14 @@
 use serde_json::json;
 
 use super::{
-    CalendarQueueDepth, CalendarRetryRequest, CalendarSyncStatus, CalendarUndoRequest,
-    CalendarWritesRequest, MAX_LINE_CHARS, QueuedWrite, Untrusted, WriteScope,
+    CalendarQueueDepth, CalendarRespondRequest, CalendarRetryRequest, CalendarSyncStatus,
+    CalendarUndoRequest, CalendarWritesRequest, ErrorCode, EventSummary, EventWhen,
+    MAX_CLIENT_TOKEN_CHARS, MAX_LINE_CHARS, MAX_NOTE_CHARS, MAX_RESPOND_TOKEN_CHARS,
+    OCCURRENCE_TOKEN_SUFFIX, QueuedWrite, RespondOutcome, RespondTarget, RowToken, Untrusted,
+    WriteScope, checked_note, respond_refusal,
 };
 use crate::calendar::change::{CalendarChange, ChangeScope};
-use crate::calendar::model::Answer;
+use crate::calendar::model::{Answer, EventStatus, Response};
 use crate::store::calendar_outbox::{CalendarOutboxKind, CalendarOutboxRow, CalendarOutboxState};
 
 #[test]
@@ -206,4 +209,270 @@ fn the_requests_refuse_unknown_fields() {
     assert!(serde_json::from_value::<CalendarRetryRequest>(retry).is_err());
     let every = json!({"row": {"row": 1, "client_token": "t"}, "all": true});
     assert!(serde_json::from_value::<CalendarRetryRequest>(every).is_err());
+}
+
+/// The words of a refused note, in both front ends.
+const BAD_NOTE: &str = "A note is one line of at most 500 characters.";
+
+#[test]
+fn a_note_is_trimmed_and_an_empty_one_is_none() {
+    assert_eq!(checked_note(None), Ok(None));
+    assert_eq!(checked_note(Some("")), Ok(None));
+    assert_eq!(checked_note(Some(" \t \n ")), Ok(None));
+    assert_eq!(
+        checked_note(Some("  running late\t\n")),
+        Ok(Some("running late".to_string()))
+    );
+}
+
+#[test]
+fn a_note_past_500_characters_or_with_a_control_character_inside_is_refused() {
+    assert_eq!(MAX_NOTE_CHARS, 500);
+    let longest = "é".repeat(MAX_NOTE_CHARS);
+    assert_eq!(checked_note(Some(&longest)), Ok(Some(longest.clone())));
+    let too_long = "é".repeat(MAX_NOTE_CHARS + 1);
+    assert_eq!(checked_note(Some(&too_long)), Err(BAD_NOTE));
+    for inside in [
+        "late\tagain",
+        "late\nagain",
+        "late\ragain",
+        "late\u{7}again",
+        "late\u{2028}again",
+        "late\u{2029}again",
+    ] {
+        assert_eq!(checked_note(Some(inside)), Err(BAD_NOTE), "{inside:?}");
+    }
+}
+
+/// A confirmed event the account was invited to and has not answered, at one time.
+fn invitation() -> EventSummary {
+    EventSummary {
+        id: 812,
+        calendar_id: 1,
+        summary: Untrusted::new("Budget sync".to_string()),
+        location: None,
+        when: EventWhen::Timed {
+            starts_at: 1_790_000_000,
+            ends_at: 1_790_001_800,
+            time_zone: None,
+        },
+        status: EventStatus::Confirmed,
+        my_response: Response::NeedsAction,
+        organizer: None,
+        join_url: None,
+        recurring: false,
+        write: None,
+    }
+}
+
+const ORGANIZER: &str = "You organize this event, so there is nothing to answer.";
+const NOT_A_GUEST: &str = "You are not a guest of this event, so there is nothing to answer.";
+const WAS_CANCELLED: &str = "This event was cancelled.";
+const DOES_NOT_REPEAT: &str = "This event does not repeat.";
+
+/// The invitation with `my_response`, `status` and `recurring` as given.
+fn refusable(my_response: Response, status: EventStatus, recurring: bool) -> EventSummary {
+    EventSummary {
+        status,
+        my_response,
+        recurring,
+        ..invitation()
+    }
+}
+
+/// Each event, whether the answer is for its series, and the refusal it gets.
+fn refusal_cases() -> [(EventSummary, bool, Option<&'static str>); 10] {
+    let (confirmed, cancelled) = (EventStatus::Confirmed, EventStatus::Cancelled);
+    let (organizer, guest) = (Response::Organizer, Response::None);
+    [
+        (
+            refusable(organizer, confirmed, true),
+            false,
+            Some(ORGANIZER),
+        ),
+        (
+            refusable(organizer, cancelled, false),
+            true,
+            Some(ORGANIZER),
+        ),
+        (refusable(guest, confirmed, true), false, Some(NOT_A_GUEST)),
+        (refusable(guest, cancelled, false), true, Some(NOT_A_GUEST)),
+        (
+            refusable(Response::Accepted, cancelled, false),
+            true,
+            Some(WAS_CANCELLED),
+        ),
+        (
+            refusable(Response::NeedsAction, cancelled, false),
+            false,
+            Some(WAS_CANCELLED),
+        ),
+        (
+            refusable(Response::NeedsAction, confirmed, false),
+            true,
+            Some(DOES_NOT_REPEAT),
+        ),
+        (
+            refusable(Response::NeedsAction, confirmed, false),
+            false,
+            None,
+        ),
+        (
+            refusable(Response::NeedsAction, confirmed, true),
+            true,
+            None,
+        ),
+        (
+            refusable(Response::Declined, EventStatus::Tentative, false),
+            false,
+            None,
+        ),
+    ]
+}
+
+#[test]
+fn each_refusal_has_its_words_and_the_first_that_applies_is_given() {
+    for (n, (event, series, words)) in refusal_cases().into_iter().enumerate() {
+        assert_eq!(respond_refusal(&event, series), words, "case {n}");
+    }
+}
+
+fn respond(client_token: &str, note: Option<&str>) -> CalendarRespondRequest {
+    CalendarRespondRequest {
+        target: RespondTarget::Event {
+            id: 812,
+            series: false,
+        },
+        answer: Answer::Accepted,
+        note: note.map(str::to_string),
+        grace: true,
+        client_token: client_token.into(),
+    }
+}
+
+#[test]
+fn the_token_leaves_room_for_the_second_rows_suffix() {
+    assert_eq!(MAX_RESPOND_TOKEN_CHARS, 60);
+    assert_eq!(
+        MAX_RESPOND_TOKEN_CHARS + OCCURRENCE_TOKEN_SUFFIX.len(),
+        MAX_CLIENT_TOKEN_CHARS
+    );
+}
+
+#[test]
+fn a_respond_request_takes_a_token_of_60_characters_and_a_good_note_and_quotes_neither() {
+    let longest = "t".repeat(MAX_RESPOND_TOKEN_CHARS);
+    assert_eq!(
+        respond(&longest, Some(" late ")).checked(),
+        Ok(Some("late".into()))
+    );
+    let note = "a\tsecret";
+    let refusals = [
+        (
+            respond(&"t".repeat(61), None),
+            "A client token is at most 60 characters.",
+        ),
+        (
+            respond("bad token!", None),
+            "a client token is 1 to 64 letters, digits, '-' or '_'",
+        ),
+        (
+            respond("", None),
+            "a client token is 1 to 64 letters, digits, '-' or '_'",
+        ),
+        (respond("tok-1", Some(note)), BAD_NOTE),
+    ];
+    for (request, words) in refusals {
+        let refused = request.checked().unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidInput, "{refused:?}");
+        assert_eq!(refused.message, words);
+        let shown = format!("{refused:?}");
+        for secret in ["bad token", "secret", "ttttt"] {
+            assert!(!shown.contains(secret), "{secret} in {shown}");
+        }
+    }
+}
+
+/// The daemon makes a series answer's second token by adding the suffix, so no client token
+/// may end in it.
+#[test]
+fn a_respond_token_may_not_end_in_the_second_rows_suffix_and_is_not_quoted() {
+    for token in ["tok-1-one", "-one"] {
+        let refused = respond(token, None).checked().unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidInput, "{token}");
+        assert_eq!(refused.message, "A client token may not end in -one.");
+        assert!(!format!("{refused:?}").contains("tok-1"), "{refused:?}");
+    }
+    assert_eq!(respond("tok-one-1", None).checked(), Ok(None));
+}
+
+#[test]
+fn a_respond_requests_debug_shows_neither_its_note_nor_its_token() {
+    let shown = format!("{:?}", respond("tok-1234", Some("running late, sorry")));
+    for secret in ["running", "sorry", "tok-1234"] {
+        assert!(!shown.contains(secret), "{secret} in {shown}");
+    }
+    assert!(shown.contains("note_chars: Some(19)"), "{shown}");
+    assert!(shown.contains("Accepted"), "{shown}");
+}
+
+#[test]
+fn a_respond_request_names_its_target_and_refuses_unknown_fields() {
+    let wire = json!({
+        "target": {"kind": "event", "id": 812, "series": true},
+        "answer": "tentative",
+        "client_token": "tok-1",
+    });
+
+    let request: CalendarRespondRequest = serde_json::from_value(wire.clone()).unwrap();
+
+    assert_eq!(
+        request.target,
+        RespondTarget::Event {
+            id: 812,
+            series: true
+        }
+    );
+    assert_eq!(request.answer, Answer::Tentative);
+    assert_eq!((request.note, request.grace), (None, false));
+    let mut extra = wire.clone();
+    extra["notify"] = json!(false);
+    assert!(serde_json::from_value::<CalendarRespondRequest>(extra).is_err());
+    let mut odd_target = wire;
+    odd_target["target"]["message"] = json!(4);
+    assert!(serde_json::from_value::<CalendarRespondRequest>(odd_target).is_err());
+}
+
+#[test]
+fn an_outcome_names_itself_and_leaves_out_an_occurrence_it_has_not() {
+    let token = |row: i64, client_token: &str| RowToken {
+        row,
+        client_token: client_token.into(),
+    };
+    let one = RespondOutcome::Queued {
+        row: token(14, "tok"),
+        occurrence: None,
+    };
+    let two = RespondOutcome::Queued {
+        row: token(14, "tok"),
+        occurrence: Some(token(15, "tok-one")),
+    };
+
+    let wires = [&one, &two, &RespondOutcome::Already].map(|o| serde_json::to_value(o).unwrap());
+
+    assert_eq!(
+        wires[0],
+        json!({"outcome": "queued", "row": {"row": 14, "client_token": "tok"}})
+    );
+    assert_eq!(
+        wires[1]["occurrence"],
+        json!({"row": 15, "client_token": "tok-one"})
+    );
+    assert_eq!(wires[2], json!({"outcome": "already"}));
+    for (wire, outcome) in wires.into_iter().zip([one, two, RespondOutcome::Already]) {
+        assert_eq!(
+            serde_json::from_value::<RespondOutcome>(wire).unwrap(),
+            outcome
+        );
+    }
 }

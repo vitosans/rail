@@ -20,6 +20,11 @@ mod calendar_read;
 mod calendar_read_event_tests;
 #[cfg(test)]
 mod calendar_read_tests;
+mod calendar_respond;
+#[cfg(test)]
+mod calendar_respond_check_tests;
+#[cfg(test)]
+mod calendar_respond_tests;
 mod calendar_write;
 #[cfg(test)]
 mod calendar_write_tests;
@@ -93,5 +98,6 @@ pub(crate) fn registry() -> Registry {
     registry.register::<op::CalendarWrites, _, _>(calendar_write::writes);
     registry.register::<op::CalendarUndo, _, _>(calendar_write::undo);
     registry.register::<op::CalendarRetry, _, _>(calendar_write::retry);
+    registry.register::<op::CalendarRespond, _, _>(calendar_respond::respond);
     registry
 }

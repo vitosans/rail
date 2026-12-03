@@ -1,19 +1,80 @@
 //! The calendar's writes as the operations show them: the mark a read puts on an event that
-//! has a change in the calendar outbox, and the queue itself (`calendar.writes`,
-//! `calendar.undo`, `calendar.retry`). Terminal-only: no MCP tool reaches them. A queued
-//! change's note and whether the organizer is told never leave the daemon.
+//! has a change in the calendar outbox, the answer to an invitation (`calendar.respond`), and
+//! the queue itself (`calendar.writes`, `calendar.undo`, `calendar.retry`). Terminal-only: no
+//! MCP tool reaches them. A queued change's note and whether the organizer is told never leave
+//! the daemon.
 
 use std::fmt;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::actions::{OutboxId, RowToken};
-use super::calendar::cut_line;
+use super::actions::{MAX_CLIENT_TOKEN_CHARS, OutboxId, RowToken, checked_token};
+use super::calendar::{EventSummary, cut_line};
+use super::error::OpError;
 use super::untrusted::Untrusted;
 use crate::calendar::change::{CalendarChange, ChangeScope};
-use crate::calendar::model::Answer;
+use crate::calendar::model::{Answer, EventStatus, Response};
 use crate::store::calendar_outbox::{CalendarOutboxKind, CalendarOutboxRow, CalendarOutboxState};
+
+/// The most characters a note to the organizer has: a note is a line, not a letter.
+pub const MAX_NOTE_CHARS: usize = 500;
+/// What ends the token of the second row an answer for a whole series may queue: the row for
+/// the occurrence answered from, when its answer, as a read shows it, is not the one given (a
+/// `needs reply` occurrence included). No client token may end in it.
+pub const OCCURRENCE_TOKEN_SUFFIX: &str = "-one";
+/// The most characters a `calendar.respond` client token has, so the second row's token, the
+/// same with `OCCURRENCE_TOKEN_SUFFIX`, is still one Rail takes.
+pub const MAX_RESPOND_TOKEN_CHARS: usize = MAX_CLIENT_TOKEN_CHARS - OCCURRENCE_TOKEN_SUFFIX.len();
+
+/// The refusal of a note that is too long or not one line.
+const BAD_NOTE: &str = "A note is one line of at most 500 characters.";
+const ORGANIZER: &str = "You organize this event, so there is nothing to answer.";
+const NOT_A_GUEST: &str = "You are not a guest of this event, so there is nothing to answer.";
+const CANCELLED: &str = "This event was cancelled.";
+const DOES_NOT_REPEAT: &str = "This event does not repeat.";
+
+/// `note` as it is sent: trimmed, and `None` when nothing is left. Refused, with the words
+/// both front ends show, past `MAX_NOTE_CHARS` characters or with a line break or another
+/// control character in it (a tab, and the Unicode line and paragraph separators, included).
+///
+/// # Errors
+/// The refusal's words.
+pub fn checked_note(note: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) else {
+        return Ok(None);
+    };
+    if note.chars().count() > MAX_NOTE_CHARS || note.chars().any(breaks_a_line) {
+        return Err(BAD_NOTE);
+    }
+    Ok(Some(note.to_string()))
+}
+
+/// Whether `c` has no place in a one-line note: a control character, or the line or
+/// paragraph separator.
+fn breaks_a_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Why `event`, as a read shows it, cannot be answered (for `series`, for its whole series),
+/// in the words both front ends show; `None` when it can. The organizer's own event, one the
+/// account is not a guest of, a cancelled one, and a series answer to an event that does not
+/// repeat are refused, in that order.
+#[must_use]
+pub fn respond_refusal(event: &EventSummary, series: bool) -> Option<&'static str> {
+    match event.my_response {
+        Response::Organizer => return Some(ORGANIZER),
+        Response::None => return Some(NOT_A_GUEST),
+        Response::NeedsAction | Response::Accepted | Response::Tentative | Response::Declined => {}
+    }
+    if event.status == EventStatus::Cancelled {
+        return Some(CANCELLED);
+    }
+    if series && !event.recurring {
+        return Some(DOES_NOT_REPEAT);
+    }
+    None
+}
 
 /// The newest change queued for an event, whatever its state: a read draws the queued and
 /// sent ones over the stored event, and a failed one only marks it.
@@ -234,4 +295,87 @@ pub struct CalendarRetryRequest {
 pub struct CalendarRetryResponse {
     /// False when the row is not a failed one.
     pub retried: bool,
+}
+
+/// What `calendar.respond` answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RespondTarget {
+    /// A stored event, `EventSummary::id`: the occurrence alone, or with `series` every
+    /// occurrence of its series.
+    Event { id: i64, series: bool },
+}
+
+/// `calendar.respond`: answer an invitation. The answer is queued in the calendar outbox, and
+/// the account's calendar task sends it to the provider.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarRespondRequest {
+    pub target: RespondTarget,
+    pub answer: Answer,
+    /// A note to the organizer: one line of at most `MAX_NOTE_CHARS` characters, trimmed;
+    /// an empty one is none.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Wait `UNDO_GRACE` before sending, so the answer can be taken back.
+    #[serde(default)]
+    pub grace: bool,
+    /// Made by the client, at most `MAX_RESPOND_TOKEN_CHARS`, and not ending in
+    /// `OCCURRENCE_TOKEN_SUFFIX`, which the daemon keeps for a second row's token; a replay
+    /// finds the rows it made.
+    pub client_token: String,
+}
+
+impl CalendarRespondRequest {
+    /// The note to send (`checked_note`), once the token is one Rail takes: `checked_token`'s
+    /// rule, at most `MAX_RESPOND_TOKEN_CHARS`, and not ending in `OCCURRENCE_TOKEN_SUFFIX`.
+    /// Neither the token nor the note is quoted.
+    ///
+    /// # Errors
+    /// `InvalidInput` for a bad token or note.
+    pub fn checked(&self) -> Result<Option<String>, OpError> {
+        checked_token(&self.client_token)?;
+        if self.client_token.len() > MAX_RESPOND_TOKEN_CHARS {
+            return Err(OpError::invalid_input(format!(
+                "A client token is at most {MAX_RESPOND_TOKEN_CHARS} characters."
+            )));
+        }
+        if self.client_token.ends_with(OCCURRENCE_TOKEN_SUFFIX) {
+            return Err(OpError::invalid_input(format!(
+                "A client token may not end in {OCCURRENCE_TOKEN_SUFFIX}."
+            )));
+        }
+        checked_note(self.note.as_deref()).map_err(OpError::invalid_input)
+    }
+}
+
+impl fmt::Debug for CalendarRespondRequest {
+    /// The target, the answer and the grace; the note's length only, and never the token.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CalendarRespondRequest")
+            .field("target", &self.target)
+            .field("answer", &self.answer)
+            .field("note_chars", &self.note.as_ref().map(|n| n.chars().count()))
+            .field("grace", &self.grace)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What `calendar.respond` did. Each outcome is an object named by its `outcome` field, which
+/// the schema states at its top as every operation's answer does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+#[schemars(extend("type" = "object"))]
+pub enum RespondOutcome {
+    /// Queued: `row` is the answer's row, with the token `calendar.undo` must name. For an
+    /// answer to a whole series from an occurrence whose answer, as a read shows it, is not
+    /// the one given (a `needs reply` occurrence included), `occurrence` is a second row, for
+    /// that occurrence alone, sent after the first.
+    Queued {
+        row: RowToken,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        occurrence: Option<RowToken>,
+    },
+    /// The occurrence already has the answer and no note goes with it: nothing was queued.
+    Already,
 }

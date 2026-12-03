@@ -38,7 +38,7 @@ pub(super) struct Running {
 /// What the store holds before a test queues: the account, and the stand-up's store id.
 pub(super) struct Seeded {
     pub(super) account_id: i64,
-    standup: i64,
+    pub(super) standup: i64,
 }
 
 /// 09:00 on the Monday, in Los Angeles.
