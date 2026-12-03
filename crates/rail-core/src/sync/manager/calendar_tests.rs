@@ -1,22 +1,32 @@
 //! The calendar task under the manager: started beside the engine when the account's calendar
 //! is on, and stopped, checked, woken and logged in with it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::parts::{Engines, stop_engine};
 use super::tests::{context, until};
 use super::{WRITER_HEALTHY, retry_delay};
+use crate::calendar::change::{CalendarChange, ChangeScope};
+use crate::calendar::model::Answer;
 use crate::daemon::DaemonContext;
-use crate::ops::{CalendarSyncStatus, SyncPhase};
+use crate::ops::{CalendarQueueDepth, CalendarSyncStatus, SyncPhase};
 use crate::paths::Paths;
 use crate::provider::ProviderError;
 use crate::provider::mock::MockProvider;
 use crate::provider::mock::calendar::{CalendarCall, MockCalendar, own_calendar, timed_event};
 use crate::store::Store;
+use crate::store::calendar::CalendarWrite;
+use crate::store::calendar_outbox::{CalendarOutboxWrite, NewCalendarWrite};
 
 const ADDRESS: &str = "me@example.com";
+/// How long the slow calendar takes to answer each call: longer than any test here waits.
+const SLOW_CALL: Duration = Duration::from_secs(60);
+/// An hour, in seconds.
+const HOUR: i64 = 60 * 60;
 
 /// One calendar with one event in the window.
 fn calendar() -> MockCalendar {
@@ -256,5 +266,160 @@ async fn a_login_clears_the_calendars_needs_auth_and_wakes_it() {
     let resumed = calendar_until(&ctx, passed(2)).await;
     assert!(!resumed.needs_auth, "{resumed:?}");
     assert_eq!(resumed.last_error, None);
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+/// A manager whose calendar task is held in its first pass by the mock's delay, so the task
+/// neither waits for its `queue` nor publishes a depth while a test runs; the account's store
+/// id and the task's `queue`.
+async fn held_in_a_pass(ctx: &DaemonContext) -> (i64, Arc<Notify>) {
+    ctx.sync.reconcile(ctx).await;
+    calendar_until(ctx, |c| c.pass_running).await;
+    let engines = ctx.sync.engines.lock().await;
+    let running = &engines.running[ADDRESS];
+    let queue = running.calendar_queue().expect("a calendar task");
+    (running.account_id, queue)
+}
+
+/// A calendar that answers each call only after `SLOW_CALL`.
+fn slow_calendar() -> MockCalendar {
+    let mock = calendar();
+    mock.with(|book| book.delay = SLOW_CALL);
+    mock
+}
+
+#[tokio::test]
+async fn an_outbox_change_tells_the_calendar_task_even_when_its_depth_did_not_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = context(&tmp, &MockProvider::new().with_calendar(slow_calendar()));
+    let (_, queue) = held_in_a_pass(&ctx).await;
+
+    ctx.sync.calendar_changed(&ctx).await;
+
+    let told = tokio::time::timeout(Duration::from_secs(5), queue.notified()).await;
+    assert!(told.is_ok(), "the task's queue was not notified");
+    let calendar = ctx.sync.board().get(ADDRESS).unwrap().calendar.unwrap();
+    assert_eq!(calendar.writes, CalendarQueueDepth::default());
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn an_outbox_change_puts_the_new_depth_on_the_board() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = context(&tmp, &MockProvider::new().with_calendar(slow_calendar()));
+    let (account_id, _) = held_in_a_pass(&ctx).await;
+    let later = NewCalendarWrite {
+        account_id,
+        change: CalendarChange::Respond {
+            answer: Answer::Declined,
+            comment: None,
+            notify: true,
+        },
+        scope: ChangeScope::One,
+        calendar_remote: "primary".into(),
+        event_id: Some(1),
+        event_remote: Some("standup".into()),
+        series_remote: None,
+        label: "Event standup".into(),
+        starts_at: None,
+        start_date: None,
+        not_before: crate::auth::unix_now() + HOUR,
+        client_token: "t1".into(),
+    };
+    let enqueue = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(later));
+    let writer = ctx.sync.writer(&ctx).await.unwrap();
+    writer.calendar(enqueue).await.unwrap();
+
+    ctx.sync.calendar_changed(&ctx).await;
+
+    let calendar = ctx.sync.board().get(ADDRESS).unwrap().calendar.unwrap();
+    let queued = CalendarQueueDepth {
+        queued: 1,
+        ..CalendarQueueDepth::default()
+    };
+    assert_eq!(calendar.writes, queued);
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+/// Until the account's calendar outbox is empty: its last row was cleared.
+async fn outbox_emptied(ctx: &DaemonContext, account_id: i64) {
+    let db = ctx.paths.db_file();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !Store::open_reader(&db)
+            .unwrap()
+            .calendar_writes(&[account_id])
+            .unwrap()
+            .is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the outbox emptied in time");
+}
+
+#[tokio::test]
+async fn a_queued_answer_is_sent_and_cleared_by_the_read_of_its_calendar() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = calendar();
+    let ctx = context(&tmp, &MockProvider::new().with_calendar(mock.clone()));
+    ctx.sync.reconcile(&ctx).await;
+    calendar_until(&ctx, passed(1)).await;
+    let account_id = ctx.sync.engines.lock().await.running[ADDRESS].account_id;
+    let decline = NewCalendarWrite {
+        account_id,
+        change: CalendarChange::Respond {
+            answer: Answer::Declined,
+            comment: None,
+            notify: false,
+        },
+        scope: ChangeScope::One,
+        calendar_remote: "primary".into(),
+        event_id: Some(1),
+        event_remote: Some("standup".into()),
+        series_remote: None,
+        label: "Event standup".into(),
+        starts_at: None,
+        start_date: None,
+        not_before: crate::auth::unix_now(),
+        client_token: "decline-standup".into(),
+    };
+    let enqueue = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(decline));
+    let writer = ctx.sync.writer(&ctx).await.unwrap();
+    writer.calendar(enqueue).await.unwrap();
+
+    ctx.sync.calendar_changed(&ctx).await;
+    outbox_emptied(&ctx, account_id).await;
+
+    assert_eq!(mock.responds().len(), 1, "sent once");
+    let store = Store::open_reader(&ctx.paths.db_file()).unwrap();
+    let shown: String = store
+        .conn()
+        .query_row(
+            "SELECT my_response FROM events WHERE remote_id = 'standup'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(shown, "declined", "the stored event shows the answer");
+    let calendar = calendar_until(&ctx, |c| c.writes == CalendarQueueDepth::default()).await;
+    assert_eq!(calendar.writes, CalendarQueueDepth::default());
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn an_outbox_change_tells_the_calendar_task_even_when_its_depth_cannot_be_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = context(&tmp, &MockProvider::new().with_calendar(slow_calendar()));
+    let (_, queue) = held_in_a_pass(&ctx).await;
+    let store = Store::open(&ctx.paths.db_file()).unwrap();
+    // The depth read finds no outbox; the task, held in its pass, does not read it.
+    let away = "ALTER TABLE calendar_outbox RENAME TO calendar_outbox_away;";
+    store.conn().execute_batch(away).unwrap();
+
+    ctx.sync.calendar_changed(&ctx).await;
+
+    let told = tokio::time::timeout(Duration::from_secs(5), queue.notified()).await;
+    assert!(told.is_ok(), "the task's queue was not notified");
     ctx.sync.shutdown(Duration::from_secs(5)).await;
 }

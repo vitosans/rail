@@ -21,23 +21,24 @@ use crate::store::Store;
 use crate::store::calendar::{CalendarOutcome, CalendarWrite};
 
 /// Noon UTC on a fixed day.
-const NOW: i64 = 20_000 * DAY_SECS + 12 * 3600;
-const ADDRESS: &str = "me@example.com";
-const ACCOUNT_ID: i64 = 1;
+pub(super) const NOW: i64 = 20_000 * DAY_SECS + 12 * 3600;
+pub(super) const ADDRESS: &str = "me@example.com";
+pub(super) const ACCOUNT_ID: i64 = 1;
 
-struct Harness {
+pub(super) struct Harness {
     _tmp: tempfile::TempDir,
-    db: PathBuf,
-    writer: WriterHandle,
+    pub(super) db: PathBuf,
+    pub(super) writer: WriterHandle,
     _task: WriterTask,
-    board: StatusBoard,
-    mock: MockCalendar,
-    wake: Arc<Notify>,
+    pub(super) board: StatusBoard,
+    pub(super) mock: MockCalendar,
+    pub(super) wake: Arc<Notify>,
+    pub(super) queue: Arc<Notify>,
 }
 
 /// A store with the account, the writer, and the account's status on the board with its
 /// calendar on.
-fn harness() -> Harness {
+pub(super) fn harness() -> Harness {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("rail.db");
     let store = Store::open(&db).unwrap();
@@ -62,6 +63,7 @@ fn harness() -> Harness {
         board,
         mock: MockCalendar::new(),
         wake: Arc::new(Notify::new()),
+        queue: Arc::new(Notify::new()),
     }
 }
 
@@ -102,20 +104,22 @@ impl Harness {
             db: self.db.clone(),
             board: self.board.clone(),
             wake: self.wake.clone(),
+            queue: self.queue.clone(),
+            kind: AccountKind::Gmail,
             poll_interval,
             clock: Arc::new(|| NOW),
         })
     }
 
-    fn status(&self) -> AccountSyncStatus {
+    pub(super) fn status(&self) -> AccountSyncStatus {
         self.board.get(ADDRESS).unwrap()
     }
 
-    fn calendar(&self) -> CalendarSyncStatus {
+    pub(super) fn calendar(&self) -> CalendarSyncStatus {
         self.status().calendar.unwrap()
     }
 
-    fn store(&self) -> Store {
+    pub(super) fn store(&self) -> Store {
         Store::open_reader(&self.db).unwrap()
     }
 
@@ -134,7 +138,7 @@ impl Harness {
 }
 
 /// Every change of the account's calendar status, as the board publishes it.
-fn changes(board: &StatusBoard) -> UnboundedReceiver<CalendarSyncStatus> {
+pub(super) fn changes(board: &StatusBoard) -> UnboundedReceiver<CalendarSyncStatus> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     board.subscribe(Box::new(move |s| {
         s.calendar.clone().is_none_or(|c| tx.send(c).is_ok())
@@ -164,7 +168,7 @@ async fn one_pass(task: &CalendarTask) -> bool {
 
 /// Asserts that every field but `calendar` is still as `mail_status` set it.
 #[track_caller]
-fn assert_mail_untouched(h: &Harness, why: &str) {
+pub(super) fn assert_mail_untouched(h: &Harness, why: &str) {
     let mail = AccountSyncStatus {
         calendar: None,
         ..h.status()
@@ -486,7 +490,7 @@ fn the_poll_is_mails_but_never_under_five_minutes() {
 }
 
 /// The time each pass was recorded, by the paused clock.
-fn recorded(board: &StatusBoard) -> UnboundedReceiver<tokio::time::Instant> {
+pub(super) fn recorded(board: &StatusBoard) -> UnboundedReceiver<tokio::time::Instant> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let seen = std::sync::Mutex::new(0);
     board.subscribe(Box::new(move |s| {

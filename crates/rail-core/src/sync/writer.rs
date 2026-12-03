@@ -31,8 +31,10 @@ enum Job {
         Option<i64>,
         oneshot::Sender<Result<OutboxOutcome, OpError>>,
     ),
+    /// A write, stamped with the caller's time when it has one.
     Calendar(
         CalendarWrite,
+        Option<i64>,
         oneshot::Sender<Result<CalendarOutcome, OpError>>,
     ),
 }
@@ -108,9 +110,31 @@ impl WriterHandle {
     /// # Errors
     /// The write's own, or the writer's when it has stopped.
     pub async fn calendar(&self, write: CalendarWrite) -> Result<CalendarOutcome, OpError> {
+        self.calendar_job(write, None).await
+    }
+
+    /// `calendar`, stamped `now` by the caller's clock instead of the writer's: the calendar
+    /// task decides what is due, and when a row expires, by its own clock, and the store must
+    /// agree with it.
+    ///
+    /// # Errors
+    /// The write's own, or the writer's when it has stopped.
+    pub async fn calendar_at(
+        &self,
+        write: CalendarWrite,
+        now: i64,
+    ) -> Result<CalendarOutcome, OpError> {
+        self.calendar_job(write, Some(now)).await
+    }
+
+    async fn calendar_job(
+        &self,
+        write: CalendarWrite,
+        at: Option<i64>,
+    ) -> Result<CalendarOutcome, OpError> {
         let (reply, answer) = oneshot::channel();
         self.jobs
-            .send(Job::Calendar(write, reply))
+            .send(Job::Calendar(write, at, reply))
             .await
             .map_err(|_| stopped())?;
         answer.await.map_err(|_| stopped())?
@@ -165,9 +189,9 @@ fn run_job(store: &mut Store, job: Job) {
             }
             let _ = reply.send(outcome);
         }
-        Job::Calendar(write, reply) => {
+        Job::Calendar(write, at, reply) => {
             let outcome = store
-                .calendar_write(&write, unix_now())
+                .calendar_write(&write, at.unwrap_or_else(unix_now))
                 .map_err(OpError::from);
             if let Err(error) = &outcome {
                 tracing::warn!(error = %error.message, "a calendar write was rolled back");
@@ -410,6 +434,63 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(claimed, OutboxOutcome::Claimed(Some(_))));
+    }
+
+    /// An answer to queue for account 1.
+    fn queued_answer() -> crate::store::calendar_outbox::NewCalendarWrite {
+        use crate::calendar::change::{CalendarChange, ChangeScope};
+        use crate::calendar::model::Answer;
+        crate::store::calendar_outbox::NewCalendarWrite {
+            account_id: 1,
+            change: CalendarChange::Respond {
+                answer: Answer::Accepted,
+                comment: None,
+                notify: true,
+            },
+            scope: ChangeScope::One,
+            calendar_remote: "primary".into(),
+            event_id: Some(1),
+            event_remote: Some("e1".into()),
+            series_remote: None,
+            label: "Standup".into(),
+            starts_at: None,
+            start_date: None,
+            not_before: 0,
+            client_token: "t".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_calendar_write_given_a_time_is_stamped_with_it() {
+        use crate::store::calendar_outbox::{
+            CalendarOutboxOutcome, CalendarOutboxWrite, MAX_WRITE_AGE,
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("rail.db");
+        account(&db);
+        let (writer, _task) = spawn_writer(&db).unwrap();
+        let at = 1_000_000;
+        let write = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(queued_answer()));
+
+        let outcome = writer.calendar_at(write, at).await.unwrap();
+
+        let CalendarOutcome::Outbox(outcome) = outcome else {
+            panic!("an outbox write answers with its outcome");
+        };
+        let CalendarOutboxOutcome::Enqueued { row } = *outcome else {
+            panic!("an enqueue answers with its row");
+        };
+        let stamped: (i64, i64) = Store::open_reader(&db)
+            .unwrap()
+            .conn()
+            .query_row(
+                "SELECT created_at, expires_at FROM calendar_outbox WHERE id = ?1",
+                [row],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let week = i64::try_from(MAX_WRITE_AGE.as_secs()).unwrap();
+        assert_eq!(stamped, (at, at + week));
     }
 
     #[tokio::test]

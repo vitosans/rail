@@ -14,9 +14,12 @@ use super::parts::{
     CalendarHandle, Engines, PlannedAccount, calendar_stopped, restarts_after, retry_delay,
 };
 use crate::auth::unix_now;
+use crate::daemon::DaemonContext;
 use crate::ops::CalendarSyncStatus;
 use crate::provider::Provider;
+use crate::store::Store;
 use crate::sync::calendar::CalendarParts;
+use crate::sync::calendar_send::publish_depth;
 use crate::sync::writer::WriterHandle;
 
 impl SyncManager {
@@ -45,10 +48,49 @@ impl SyncManager {
             db,
             board: self.board.clone(),
             wake: Arc::new(Notify::new()),
+            queue: Arc::new(Notify::new()),
+            kind: planned.account.kind,
             poll_interval: planned.settings.poll_interval,
             clock: Arc::new(unix_now),
         };
         Some(CalendarHandle::start(parts, stopped))
+    }
+
+    /// After a calendar outbox write: put each calendar task's depth on the board when it
+    /// differs, then tell every task its outbox changed.
+    pub async fn calendar_changed(&self, ctx: &DaemonContext) {
+        let running: Vec<(String, i64, Arc<Notify>)> = {
+            let engines = self.engines.lock().await;
+            engines
+                .running
+                .iter()
+                .filter_map(|(a, r)| Some((a.clone(), r.account_id, r.calendar_queue()?)))
+                .collect()
+        };
+        if running.is_empty() {
+            return;
+        }
+        let (db, board) = (ctx.paths.db_file(), self.board.clone());
+        let accounts: Vec<(String, i64)> =
+            running.iter().map(|(a, id, _)| (a.clone(), *id)).collect();
+        let published = ctx
+            .blocking(move || {
+                let store = Store::open_reader(&db)?;
+                for (address, id) in &accounts {
+                    publish_depth(&board, address, store.calendar_queue_depth(*id)?);
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(error) = published {
+            tracing::warn!(error = %error.message, "could not publish the calendar outbox depth");
+        }
+        // Each task publishes the depth it reads too, in no order with this: a stale depth from
+        // either may land last. Every task is told, even when nothing differed, so it reads
+        // again after this write and puts the store's depth back.
+        for (_, _, queue) in running {
+            queue.notify_one();
+        }
     }
 
     /// Notice calendar tasks that ended on their own (a panic) and start each again alone once

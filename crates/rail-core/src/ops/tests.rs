@@ -66,6 +66,9 @@ fn every_operation_name_is_unique_and_matches_its_marker() {
         CalendarList::NAME,
         CalendarEvents::NAME,
         CalendarEvent::NAME,
+        CalendarWrites::NAME,
+        CalendarUndo::NAME,
+        CalendarRetry::NAME,
         ImageRemote::NAME,
     ];
     assert_eq!(markers, names::ALL);
@@ -111,6 +114,9 @@ fn every_request_and_response_has_an_object_schema() {
         object_schemas::<CalendarList>(),
         object_schemas::<CalendarEvents>(),
         object_schemas::<CalendarEvent>(),
+        object_schemas::<CalendarWrites>(),
+        object_schemas::<CalendarUndo>(),
+        object_schemas::<CalendarRetry>(),
         object_schemas::<ImageRemote>(),
     ];
     for (request, response) in all {

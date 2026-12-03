@@ -67,13 +67,17 @@ pub trait CalendarProvider: Send + Sync {
     ) -> Result<Vec<RemoteEvent>, ProviderError>;
     /// Answer the invitation `target` addresses with `answer` and, when given, the user's
     /// `comment`. `notify` asks the provider to tell the organizer, where the provider lets Rail
-    /// choose. `Ok` both when the answer was sent and when the provider already had it.
+    /// choose. `check_first` says this answer may already have reached the provider (a send
+    /// tried before, or one cut short): a provider that cannot compare the note then takes the
+    /// answer it already holds as this one. `Ok` both when the answer was sent and when the
+    /// provider already had it.
     async fn respond(
         &self,
         target: &EventTarget,
         answer: Answer,
         comment: Option<&str>,
         notify: bool,
+        check_first: bool,
     ) -> Result<(), ProviderError>;
 }
 

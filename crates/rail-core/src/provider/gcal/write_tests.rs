@@ -146,7 +146,7 @@ async fn respond_to(
     answer_patch(&gcal, &at, StatusCode::OK, None).await;
     let sent = gcal
         .provider()
-        .respond(&target("c1", "e1"), answer, note, notify)
+        .respond(&target("c1", "e1"), answer, note, notify, false)
         .await;
     (gcal, sent)
 }
@@ -222,6 +222,25 @@ async fn the_same_answer_with_a_new_note_is_written() {
 }
 
 #[tokio::test]
+async fn a_send_that_may_be_a_repeat_still_compares_the_note_and_writes_a_new_one() {
+    let gcal = Gcal::start().await;
+    let at = event_path("c1", "e1");
+    let before = guests("accepted", Some("old note"));
+    serve_event(&gcal, &at, invited("e1", before)).await;
+    answer_patch(&gcal, &at, StatusCode::OK, None).await;
+    let note = Some("running late");
+
+    let sent = gcal
+        .provider()
+        .respond(&target("c1", "e1"), Answer::Accepted, note, true, true)
+        .await;
+
+    assert_eq!(sent, Ok(()));
+    let written = the_patch_body(&gcal).await;
+    assert_eq!(written, patched(guests("accepted", note)));
+}
+
+#[tokio::test]
 async fn an_event_changed_since_the_read_is_read_again_and_answered_against_its_new_etag() {
     let gcal = Gcal::start().await;
     let at = event_path("c1", "e1");
@@ -243,7 +262,7 @@ async fn an_event_changed_since_the_read_is_read_again_and_answered_against_its_
 
     let sent = gcal
         .provider()
-        .respond(&target("c1", "e1"), Answer::Accepted, None, true)
+        .respond(&target("c1", "e1"), Answer::Accepted, None, true, false)
         .await;
 
     assert_eq!(sent, Ok(()));
@@ -265,7 +284,7 @@ async fn an_event_that_keeps_changing_is_given_up_after_three_tries_until_later(
 
     let sent = gcal
         .provider()
-        .respond(&target("c1", "e1"), Answer::Declined, None, true)
+        .respond(&target("c1", "e1"), Answer::Declined, None, true, false)
         .await;
 
     assert_eq!(sent, Err(ProviderError::transient(KEPT_CHANGING)));
@@ -287,7 +306,7 @@ async fn an_event_that_does_not_list_the_user_as_a_guest_cannot_be_answered() {
 
         let sent = gcal
             .provider()
-            .respond(&target("c1", "e1"), Answer::Accepted, None, true)
+            .respond(&target("c1", "e1"), Answer::Accepted, None, true, false)
             .await;
 
         assert_eq!(sent, Err(ProviderError::permanent(NOT_A_GUEST)), "{event}");
@@ -315,7 +334,7 @@ async fn an_event_gone_or_missing_is_not_found() {
 
         let sent = gcal
             .provider()
-            .respond(&target("c1", "e1"), Answer::Accepted, None, true)
+            .respond(&target("c1", "e1"), Answer::Accepted, None, true, false)
             .await;
 
         assert_eq!(sent, Err(ProviderError::NotFound), "{refused} {status}");
@@ -336,7 +355,7 @@ async fn a_series_answer_reads_and_writes_the_series_event() {
 
     let sent = gcal
         .provider()
-        .respond(&series, Answer::Tentative, None, true)
+        .respond(&series, Answer::Tentative, None, true, false)
         .await;
 
     assert_eq!(sent, Ok(()));
@@ -353,7 +372,7 @@ async fn ids_are_encoded_into_their_own_path_segments() {
 
     let sent = gcal
         .provider()
-        .respond(&encoded, Answer::Accepted, None, true)
+        .respond(&encoded, Answer::Accepted, None, true, false)
         .await;
 
     assert_eq!(sent, Ok(()));
@@ -374,7 +393,13 @@ async fn an_id_that_could_leave_its_path_segment_is_refused_before_any_request()
     ];
     for (calendar, event) in ids {
         let sent = provider
-            .respond(&target(calendar, event), Answer::Accepted, None, true)
+            .respond(
+                &target(calendar, event),
+                Answer::Accepted,
+                None,
+                true,
+                false,
+            )
             .await;
         assert_eq!(
             sent,
@@ -387,7 +412,7 @@ async fn an_id_that_could_leave_its_path_segment_is_refused_before_any_request()
         ..target("c1", "e1")
     };
     let sent = provider
-        .respond(&no_series, Answer::Accepted, None, true)
+        .respond(&no_series, Answer::Accepted, None, true, false)
         .await;
     assert!(
         matches!(sent, Err(ProviderError::Permanent { .. })),
@@ -407,7 +432,7 @@ async fn an_event_sent_without_its_etag_is_not_written() {
 
     let sent = gcal
         .provider()
-        .respond(&target("c1", "e1"), Answer::Accepted, None, true)
+        .respond(&target("c1", "e1"), Answer::Accepted, None, true, false)
         .await;
 
     assert_eq!(sent, Err(ProviderError::permanent(NO_ETAG)));
@@ -424,7 +449,7 @@ async fn a_write_that_meets_a_passing_outage_is_tried_again_with_the_same_tag_an
 
     let sent = gcal
         .provider()
-        .respond(&target("c1", "e1"), Answer::Accepted, None, true)
+        .respond(&target("c1", "e1"), Answer::Accepted, None, true, false)
         .await;
 
     assert_eq!(sent, Ok(()));

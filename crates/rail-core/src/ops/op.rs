@@ -22,6 +22,10 @@ use super::calendar::{
     CalendarEventsRequest, CalendarEventsResponse, CalendarListRequest, CalendarListResponse,
     EventDetail,
 };
+use super::calendar_write::{
+    CalendarRetryRequest, CalendarRetryResponse, CalendarUndoRequest, CalendarUndoResponse,
+    CalendarWritesRequest, CalendarWritesResponse,
+};
 use super::daemon::{
     DaemonInfo, DaemonInfoRequest, DaemonStopRequest, DaemonStopResponse, HelloRequest,
     HelloResponse,
@@ -84,10 +88,13 @@ pub mod names {
     pub const CALENDAR_LIST: &str = "calendar.list";
     pub const CALENDAR_EVENTS: &str = "calendar.events";
     pub const CALENDAR_EVENT: &str = "calendar.event";
+    pub const CALENDAR_WRITES: &str = "calendar.writes";
+    pub const CALENDAR_UNDO: &str = "calendar.undo";
+    pub const CALENDAR_RETRY: &str = "calendar.retry";
     pub const IMAGE_REMOTE: &str = "image.remote";
 
     /// Every user operation, in the order of the specs' tables.
-    pub const ALL: [&str; 37] = [
+    pub const ALL: [&str; 40] = [
         STATUS,
         ACCOUNTS_LIST,
         PRESETS_LIST,
@@ -124,6 +131,9 @@ pub mod names {
         CALENDAR_LIST,
         CALENDAR_EVENTS,
         CALENDAR_EVENT,
+        CALENDAR_WRITES,
+        CALENDAR_UNDO,
+        CALENDAR_RETRY,
         IMAGE_REMOTE,
     ];
 
@@ -394,6 +404,29 @@ operation!(
     names::CALENDAR_EVENT,
     CalendarEventRequest,
     EventDetail
+);
+operation!(
+    /// The calendar outbox of the accounts with their calendar on: every queued, sending,
+    /// sent and failed change, by row. Terminal-only.
+    CalendarWrites,
+    names::CALENDAR_WRITES,
+    CalendarWritesRequest,
+    CalendarWritesResponse
+);
+operation!(
+    /// Take back queued calendar changes that are not being sent yet, or that failed.
+    /// Terminal-only.
+    CalendarUndo,
+    names::CALENDAR_UNDO,
+    CalendarUndoRequest,
+    CalendarUndoResponse
+);
+operation!(
+    /// Queue a failed calendar change again, due now. Terminal-only.
+    CalendarRetry,
+    names::CALENDAR_RETRY,
+    CalendarRetryRequest,
+    CalendarRetryResponse
 );
 operation!(
     /// Write one picture a mail names by its web address into Rail's image cache for the

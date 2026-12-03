@@ -177,7 +177,9 @@ impl CalendarProvider for GraphCalendar {
         answer: Answer,
         comment: Option<&str>,
         notify: bool,
+        check_first: bool,
     ) -> Result<(), ProviderError> {
-        self.answer(target, answer, comment, notify).await
+        self.answer(target, answer, comment, notify, check_first)
+            .await
     }
 }

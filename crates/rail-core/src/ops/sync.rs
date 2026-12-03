@@ -48,8 +48,9 @@ impl SyncPhase {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SyncErrorInfo {
-    /// `transient`, `permanent`, `not_found`, `cursor_expired`, `needs_auth`, `store` or
-    /// `start` (the engine could not start).
+    /// `transient`, `permanent`, `not_found`, `conflict`, `cursor_expired`,
+    /// `page_token_rejected`, `needs_auth`, `store`, `start` (the engine could not start),
+    /// `engine` (the engine ended on its own) or `calendar` (the calendar task did).
     pub code: String,
     /// Whether retrying can help; absent from a status that only remembers the code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +115,19 @@ pub struct CalendarSyncStatus {
     pub next_attempt_at: Option<i64>,
     /// Paused until the account is logged in again.
     pub needs_auth: bool,
+    /// The account's queued calendar changes; zeros in a status written before they were
+    /// counted.
+    #[serde(default)]
+    pub writes: CalendarQueueDepth,
+}
+
+/// An account's calendar outbox: changes waiting to be sent, being sent now, and refused.
+/// Changes sent and waiting for a re-read to show them count nowhere.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CalendarQueueDepth {
+    pub queued: u64,
+    pub sending: u64,
+    pub failed: u64,
 }
 
 impl AccountSyncStatus {

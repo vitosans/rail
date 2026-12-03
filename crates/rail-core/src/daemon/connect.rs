@@ -30,8 +30,10 @@ use crate::paths::{Paths, canonical_dir, create_private_dir};
 /// finds the archive a first try made; a snooze already held only takes the time again),
 /// `snooze.clear` (a thread back already is left alone), `calendar.disable` (a second run
 /// finishes what a first left), `action.undo`, `action.retry` and `draft.discard`. The
-/// calendar reads (`calendar.list`, `calendar.events`, `calendar.event`) only read.
-const RETRY_SAFE: [&str; 28] = [
+/// calendar reads (`calendar.list`, `calendar.events`, `calendar.event`, `calendar.writes`) only
+/// read; `calendar.undo` and `calendar.retry` act only when the row's token matches, so a
+/// second run changes nothing more.
+const RETRY_SAFE: [&str; 31] = [
     names::STATUS,
     names::ACCOUNTS_LIST,
     names::PRESETS_LIST,
@@ -58,6 +60,9 @@ const RETRY_SAFE: [&str; 28] = [
     names::CALENDAR_LIST,
     names::CALENDAR_EVENTS,
     names::CALENDAR_EVENT,
+    names::CALENDAR_WRITES,
+    names::CALENDAR_UNDO,
+    names::CALENDAR_RETRY,
     // Reads that cache: fetching the same picture again changes nothing.
     names::ATTACHMENT_IMAGE,
     names::IMAGE_REMOTE,

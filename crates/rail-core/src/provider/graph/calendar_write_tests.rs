@@ -119,7 +119,7 @@ async fn every_answer_reads_graphs_own_first_then_posts_its_action() {
         let server = fake(EVENT, has("notResponded", Some(true)), StatusCode::ACCEPTED).await;
 
         let sent = writer_at(&server)
-            .respond(&target(EVENT), answer, None, true)
+            .respond(&target(EVENT), answer, None, true, false)
             .await;
 
         assert_eq!(sent, Ok(()), "{action}");
@@ -141,7 +141,7 @@ async fn the_organizer_is_told_only_when_asked_and_when_the_organizer_asked_for_
         let server = fake(EVENT, has("notResponded", requested), StatusCode::ACCEPTED).await;
 
         let sent = writer_at(&server)
-            .respond(&target(EVENT), Answer::Accepted, None, notify)
+            .respond(&target(EVENT), Answer::Accepted, None, notify, false)
             .await;
 
         assert_eq!(sent, Ok(()));
@@ -157,7 +157,7 @@ async fn a_note_is_sent_as_the_comment_word_for_word() {
     let server = fake(EVENT, has("notResponded", Some(true)), StatusCode::ACCEPTED).await;
 
     let sent = writer_at(&server)
-        .respond(&target(EVENT), Answer::Declined, Some(note), true)
+        .respond(&target(EVENT), Answer::Declined, Some(note), true, false)
         .await;
 
     assert_eq!(sent, Ok(()));
@@ -180,7 +180,7 @@ async fn an_answer_graph_already_has_with_no_note_is_not_posted() {
         let server = fake(EVENT, has(word, Some(true)), StatusCode::ACCEPTED).await;
 
         let sent = writer_at(&server)
-            .respond(&target(EVENT), answer, None, true)
+            .respond(&target(EVENT), answer, None, true, false)
             .await;
 
         assert_eq!(sent, Ok(()), "{word}");
@@ -193,7 +193,13 @@ async fn the_same_answer_with_a_note_is_posted() {
     let server = fake(EVENT, has("accepted", Some(true)), StatusCode::ACCEPTED).await;
 
     let sent = writer_at(&server)
-        .respond(&target(EVENT), Answer::Accepted, Some("running late"), true)
+        .respond(
+            &target(EVENT),
+            Answer::Accepted,
+            Some("running late"),
+            true,
+            false,
+        )
         .await;
 
     assert_eq!(sent, Ok(()));
@@ -202,6 +208,38 @@ async fn the_same_answer_with_a_note_is_posted() {
         seen(&server).await,
         [read_of(EVENT), post_of(EVENT, "accept", body)]
     );
+}
+
+/// The answer Graph holds is `held`; `Accepted` is sent with a note and `check_first`.
+/// Returns what the fake saw.
+async fn sent_with_a_note(held: &str, check_first: bool) -> Vec<Seen> {
+    let server = fake(EVENT, has(held, Some(true)), StatusCode::ACCEPTED).await;
+    let note = Some("running late");
+
+    let sent = writer_at(&server)
+        .respond(&target(EVENT), Answer::Accepted, note, true, check_first)
+        .await;
+
+    assert_eq!(sent, Ok(()), "held {held}, check_first {check_first}");
+    seen(&server).await
+}
+
+#[tokio::test]
+async fn a_send_that_may_be_a_repeat_takes_the_held_answer_as_its_own_even_with_a_note() {
+    let body = json!({"sendResponse": true, "comment": "running late"});
+    let posted = [read_of(EVENT), post_of(EVENT, "accept", body)];
+
+    assert_eq!(sent_with_a_note("accepted", true).await, [read_of(EVENT)]);
+    assert_eq!(sent_with_a_note("accepted", false).await, posted);
+}
+
+#[tokio::test]
+async fn a_send_that_may_be_a_repeat_still_posts_an_answer_graph_does_not_hold() {
+    let body = json!({"sendResponse": true, "comment": "running late"});
+
+    let seen = sent_with_a_note("notResponded", true).await;
+
+    assert_eq!(seen, [read_of(EVENT), post_of(EVENT, "accept", body)]);
 }
 
 #[tokio::test]
@@ -219,7 +257,7 @@ async fn a_series_answer_reads_and_posts_to_the_series_master() {
     };
 
     let sent = writer_at(&server)
-        .respond(&series, Answer::Tentative, None, true)
+        .respond(&series, Answer::Tentative, None, true, false)
         .await;
 
     assert_eq!(sent, Ok(()));
@@ -233,7 +271,7 @@ async fn a_post_that_meets_an_outage_is_sent_once() {
     let server = fake(EVENT, has("notResponded", Some(true)), unavailable).await;
 
     let sent = writer_at(&server)
-        .respond(&target(EVENT), Answer::Accepted, None, true)
+        .respond(&target(EVENT), Answer::Accepted, None, true, false)
         .await;
 
     assert!(
@@ -250,7 +288,7 @@ async fn an_event_id_graph_would_not_take_in_a_path_is_refused_before_any_reques
     let writer = writer_at(&server);
     for id in ["", "a/b", "../me", "a?b", "a#b"] {
         let sent = writer
-            .respond(&target(id), Answer::Accepted, None, true)
+            .respond(&target(id), Answer::Accepted, None, true, false)
             .await;
         assert_eq!(sent, Err(ProviderError::permanent(BAD_ID)), "{id:?}");
     }
@@ -259,7 +297,7 @@ async fn an_event_id_graph_would_not_take_in_a_path_is_refused_before_any_reques
         ..target(EVENT)
     };
     let sent = writer
-        .respond(&no_series, Answer::Accepted, None, true)
+        .respond(&no_series, Answer::Accepted, None, true, false)
         .await;
     assert!(
         matches!(sent, Err(ProviderError::Permanent { .. })),
@@ -283,7 +321,7 @@ async fn an_event_gone_before_the_read_is_not_found_and_nothing_is_posted() {
             .await;
 
         let sent = writer_at(&server)
-            .respond(&target(EVENT), Answer::Declined, None, true)
+            .respond(&target(EVENT), Answer::Declined, None, true, false)
             .await;
 
         assert_eq!(sent, Err(ProviderError::NotFound), "{status}");
@@ -310,7 +348,7 @@ async fn a_post_refused_for_access_names_calendar_consent_and_keeps_the_detail()
         .await;
 
     let sent = writer_at(&server)
-        .respond(&target(EVENT), Answer::Accepted, None, true)
+        .respond(&target(EVENT), Answer::Accepted, None, true, false)
         .await;
 
     let consent = ProviderError::Permanent {
@@ -327,7 +365,7 @@ async fn an_accepted_invitation_declined_with_no_note_posts_the_decline_without_
     let server = fake(EVENT, has("accepted", Some(true)), StatusCode::ACCEPTED).await;
 
     let sent = writer_at(&server)
-        .respond(&target(EVENT), Answer::Declined, None, true)
+        .respond(&target(EVENT), Answer::Declined, None, true, false)
         .await;
 
     assert_eq!(sent, Ok(()));
@@ -345,11 +383,60 @@ async fn a_read_with_no_answer_or_a_null_answer_still_posts_the_answer() {
         let server = fake(EVENT, read.clone(), StatusCode::ACCEPTED).await;
 
         let sent = writer_at(&server)
-            .respond(&target(EVENT), Answer::Accepted, None, true)
+            .respond(&target(EVENT), Answer::Accepted, None, true, false)
             .await;
 
         assert_eq!(sent, Ok(()), "{read}");
         let posted = post_of(EVENT, "accept", json!({"sendResponse": true}));
         assert_eq!(seen(&server).await, [read_of(EVENT), posted], "{read}");
+    }
+}
+
+/// A fake whose read of the event `id` finds it gone, and that takes any post.
+async fn gone(id: &str) -> MockServer {
+    let server = MockServer::start().await;
+    let not_found = json!({"error": {
+        "code": "ErrorItemNotFound",
+        "message": "The specified object was not found in the store.",
+    }});
+    Mock::given(method("GET"))
+        .and(path(format!("{ROOT}/me/events/{id}")))
+        .respond_with(ResponseTemplate::new(StatusCode::NOT_FOUND).set_body_json(not_found))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(StatusCode::ACCEPTED))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// Microsoft 365 takes a declined meeting off the attendee's calendar, so a decline that may
+/// be a repeat and finds the event gone is taken as sent, and nothing is posted.
+#[tokio::test]
+async fn a_decline_that_may_be_a_repeat_and_finds_the_event_gone_is_taken_as_sent() {
+    let server = gone(EVENT).await;
+
+    let sent = writer_at(&server)
+        .respond(&target(EVENT), Answer::Declined, None, true, true)
+        .await;
+
+    assert_eq!(sent, Ok(()));
+    assert_eq!(seen(&server).await, [read_of(EVENT)], "nothing posted");
+}
+
+/// Only a decline takes the event off the calendar: another answer that may be a repeat and
+/// finds the event gone is not found, and nothing is posted.
+#[tokio::test]
+async fn another_answer_that_may_be_a_repeat_and_finds_the_event_gone_is_not_found() {
+    for answer in [Answer::Accepted, Answer::Tentative] {
+        let server = gone(EVENT).await;
+
+        let sent = writer_at(&server)
+            .respond(&target(EVENT), answer, None, true, true)
+            .await;
+
+        assert_eq!(sent, Err(ProviderError::NotFound), "{answer:?}");
+        assert_eq!(seen(&server).await, [read_of(EVENT)], "{answer:?}");
     }
 }

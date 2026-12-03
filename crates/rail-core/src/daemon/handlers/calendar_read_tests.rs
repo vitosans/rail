@@ -437,7 +437,7 @@ async fn a_los_angeles_day_runs_from_its_midnight_to_the_next_with_25_or_23_hour
 
 #[test]
 fn the_three_reads_come_before_image_remote_and_are_retry_safe() {
-    assert_eq!(names::ALL.len(), 37);
+    assert_eq!(names::ALL.len(), 40);
     assert_eq!(names::ALL.last(), Some(&names::IMAGE_REMOTE));
     for name in [
         names::CALENDAR_LIST,

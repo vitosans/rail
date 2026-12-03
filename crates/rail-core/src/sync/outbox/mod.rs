@@ -556,7 +556,7 @@ impl Worker {
 }
 
 /// Rail's words for a failure, with the provider's after a colon (kept in `last_error`).
-fn words(error: &ProviderError) -> String {
+pub(super) fn words(error: &ProviderError) -> String {
     match error.detail() {
         Some(detail) => format!("{error}: {detail}"),
         None => error.to_string(),

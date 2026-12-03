@@ -5,6 +5,7 @@ mod backfill;
 pub mod batch;
 pub mod body_fetch;
 pub mod calendar;
+mod calendar_send;
 pub mod engine;
 pub mod manager;
 pub mod outbox;
@@ -14,6 +15,14 @@ pub mod search;
 pub mod status;
 pub mod writer;
 
+#[cfg(test)]
+mod calendar_send_fault_tests;
+#[cfg(test)]
+mod calendar_send_reread_tests;
+#[cfg(test)]
+mod calendar_send_tests;
+#[cfg(test)]
+mod calendar_send_wait_tests;
 #[cfg(test)]
 mod calendar_tests;
 #[cfg(test)]

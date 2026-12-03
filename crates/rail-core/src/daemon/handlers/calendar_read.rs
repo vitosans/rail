@@ -62,7 +62,7 @@ pub(super) async fn event(
 }
 
 /// The config, loaded as `accounts.list` loads it, and a reader on the store.
-fn open(paths: &Paths) -> Result<(Config, Store), OpError> {
+pub(super) fn open(paths: &Paths) -> Result<(Config, Store), OpError> {
     let config = config::load(&paths.config_file())?;
     let store = Store::open_reader(&paths.db_file())?;
     Ok((config, store))
@@ -70,7 +70,7 @@ fn open(paths: &Paths) -> Result<(Config, Store), OpError> {
 
 /// The accounts a read covers: every one with its calendar on, or the one `account` names,
 /// which is refused when its calendar is off.
-fn chosen<'a>(
+pub(super) fn chosen<'a>(
     config: &'a Config,
     account: Option<&str>,
 ) -> Result<Vec<&'a AccountConfig>, OpError> {
@@ -84,7 +84,7 @@ fn chosen<'a>(
     Ok(vec![found])
 }
 
-fn calendar_off(name: &str) -> OpError {
+pub(super) fn calendar_off(name: &str) -> OpError {
     OpError::not_found(format!("the calendar of {name:?} is off"))
         .with_hint(format!("run `rail calendar enable {name}`"))
 }

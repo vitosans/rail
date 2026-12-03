@@ -17,7 +17,8 @@ pub type OutboxId = i64;
 pub type DraftId = i64;
 
 /// A row id with the client token the caller used when it was queued: undo and retry act only
-/// when both match, so a reused row id can never be undone or resent by mistake.
+/// when both match, so a reused row id can never be undone or resent by mistake. It names a
+/// row of the mail outbox or of the calendar outbox; the caller knows which.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RowToken {

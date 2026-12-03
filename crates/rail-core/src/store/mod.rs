@@ -20,6 +20,9 @@ mod calendar_outbox_claim_tests;
 mod calendar_outbox_clear;
 #[cfg(test)]
 mod calendar_outbox_clear_tests;
+mod calendar_outbox_read;
+#[cfg(test)]
+mod calendar_outbox_read_tests;
 mod calendar_outbox_row;
 #[cfg(test)]
 mod calendar_outbox_send_tests;

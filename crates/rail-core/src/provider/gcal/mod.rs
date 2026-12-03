@@ -122,13 +122,15 @@ impl CalendarProvider for GoogleCalendar {
     }
 
     /// `notify` is not used: Rail's write carries no `sendUpdates`, so Google's default
-    /// applies.
+    /// applies. `check_first` is not used either: the read before the write gives the user's
+    /// comment too, so the answer and the note are compared every time.
     async fn respond(
         &self,
         target: &EventTarget,
         answer: Answer,
         comment: Option<&str>,
         _notify: bool,
+        _check_first: bool,
     ) -> Result<(), ProviderError> {
         self.answer(target, answer, comment).await
     }

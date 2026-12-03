@@ -143,10 +143,18 @@ pub(crate) fn enqueue(
     Ok(tx.last_insert_rowid())
 }
 
-/// The account's oldest due pending row that waits for no older one. A row waits while an
-/// older pending or inflight row of the account names the same occurrence or the same series,
-/// so the provider sees one event's changes in the order the user made them; a create waits
-/// for nothing.
+/// The condition, on a row aliased `o`, that it waits for no older row: none of the account's
+/// older pending or inflight rows names the same occurrence or the same series. A create waits
+/// for nothing. `next_due` and `Store::calendar_next_due` share it, so the time the sender
+/// sleeps until is a time a claim can take a row.
+pub(super) const WAITS_FOR_NONE: &str = "(o.kind = 'create' OR NOT EXISTS (
+    SELECT 1 FROM calendar_outbox p
+    WHERE p.account_id = o.account_id AND p.id < o.id
+      AND p.state IN ('pending', 'inflight')
+      AND (p.event_remote = o.event_remote OR p.series_remote = o.series_remote)))";
+
+/// The account's oldest due pending row that waits for no older one (`WAITS_FOR_NONE`), so
+/// the provider sees one event's changes in the order the user made them.
 fn next_due(
     tx: &Transaction,
     account: i64,
@@ -157,12 +165,7 @@ fn next_due(
             &format!(
                 "SELECT {COLUMNS} FROM calendar_outbox o
                  WHERE o.account_id = ?1 AND o.state = 'pending' AND o.not_before <= ?2
-                   AND (o.kind = 'create' OR NOT EXISTS (
-                     SELECT 1 FROM calendar_outbox p
-                     WHERE p.account_id = o.account_id AND p.id < o.id
-                       AND p.state IN ('pending', 'inflight')
-                       AND (p.event_remote = o.event_remote
-                            OR p.series_remote = o.series_remote)))
+                   AND {WAITS_FOR_NONE}
                  ORDER BY o.id LIMIT 1"
             ),
             params![account, now],
@@ -175,9 +178,10 @@ fn next_due(
 /// `inflight_at`, which nothing clears; the row returned carries the value from before this
 /// claim, so the sender knows whether an earlier send may have reached the provider.
 ///
-/// A due row whose `expires_at` has come fails here, unsent and with no attempt counted, and
-/// the claim goes on to the next: the sender never sees it. A claim that answers `None` may so
-/// still have failed rows.
+/// A due row whose `expires_at` has come fails here, not sent again and with no attempt
+/// counted, and the claim goes on to the next: the sender never sees it. Its error says it was
+/// not sent when it was never claimed, and that the earlier try may have reached the calendar
+/// when it was. A claim that answers `None` may so still have failed rows.
 pub(crate) fn claim_next(
     tx: &Transaction,
     account: i64,
@@ -185,7 +189,11 @@ pub(crate) fn claim_next(
 ) -> Result<Option<CalendarOutboxRow>, StoreError> {
     while let Some(row) = next_due(tx, account, now)? {
         if row.expires_at <= now {
-            to_failed(tx, &row, row.attempts, &expired_error())?;
+            let error = match row.inflight_at {
+                None => expired_error(),
+                Some(_) => unconfirmed_error(),
+            };
+            to_failed(tx, &row, row.attempts, &error)?;
             continue;
         }
         tx.execute(
@@ -206,6 +214,17 @@ pub(crate) fn claim_next(
 fn expired_error() -> String {
     let days = MAX_WRITE_AGE.as_secs() / SECONDS_PER_DAY;
     format!("Not sent within {days} days, so Rail did not send it late. Retry to send it now.")
+}
+
+/// The error a row takes when it expires after a claim: that try may have reached the provider
+/// (the row was released for a login, queued again on a restart, or refused for a while), so
+/// the error does not say it was not sent.
+fn unconfirmed_error() -> String {
+    let days = MAX_WRITE_AGE.as_secs() / SECONDS_PER_DAY;
+    format!(
+        "Tried but not confirmed within {days} days, so Rail did not try again. The earlier try \
+         may have reached the calendar. Retry to check and send it."
+    )
 }
 
 fn one(tx: &Transaction, id: i64) -> Result<Option<CalendarOutboxRow>, StoreError> {

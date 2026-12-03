@@ -33,6 +33,8 @@ mod attachments_tests;
 #[cfg(test)]
 mod calendar_tests;
 #[cfg(test)]
+mod calendar_write_tests;
+#[cfg(test)]
 mod drafts_tests;
 #[cfg(test)]
 mod snooze_tests;
@@ -72,7 +74,11 @@ pub use calendar::{
     EventSpan, EventSummary, EventWhen, MAX_EVENT_DAYS, MAX_EVENTS, MAX_LINE_CHARS, Organizer,
     cut_body, cut_line, day_synced,
 };
-pub use calendar_write::{WriteKind, WriteMark, WriteState};
+pub use calendar_write::{
+    CalendarRetryRequest, CalendarRetryResponse, CalendarUndoRequest, CalendarUndoResponse,
+    CalendarWritesRequest, CalendarWritesResponse, QueuedWrite, WriteKind, WriteMark, WriteScope,
+    WriteStart, WriteState,
+};
 pub use confirm::{ConfirmPlan, MAX_NAME_CHARS, plan_digest, shown};
 pub use daemon::{
     BrowserEnv, DaemonInfo, DaemonInfoRequest, DaemonStopRequest, DaemonStopResponse, HelloRequest,
@@ -109,9 +115,9 @@ pub use status::{
     StatusRequest, StatusResponse, TokenState,
 };
 pub use sync::{
-    AccountSyncStatus, AgentSyncNow, CalendarSyncStatus, DEFAULT_SEARCH_LIMIT, HitSource,
-    MAX_QUERY_CHARS, MAX_SEARCH_LIMIT, SearchFailure, SearchHit, SearchRequest, SearchResponse,
-    SyncErrorInfo, SyncNowRequest, SyncNowResponse, SyncPhase, SyncStatusRequest,
+    AccountSyncStatus, AgentSyncNow, CalendarQueueDepth, CalendarSyncStatus, DEFAULT_SEARCH_LIMIT,
+    HitSource, MAX_QUERY_CHARS, MAX_SEARCH_LIMIT, SearchFailure, SearchHit, SearchRequest,
+    SearchResponse, SyncErrorInfo, SyncNowRequest, SyncNowResponse, SyncPhase, SyncStatusRequest,
     SyncStatusResponse, SyncTarget,
 };
 pub use untrusted::{Secret, Untrusted};

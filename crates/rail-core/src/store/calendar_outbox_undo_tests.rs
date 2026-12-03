@@ -12,6 +12,13 @@ const WEEK: i64 = 7 * 24 * 60 * 60;
 
 const EXPIRED: &str = "Not sent within 7 days, so Rail did not send it late. Retry to send it now.";
 
+/// The error of a row that expires after a try that may have reached the provider.
+const UNCONFIRMED: &str = "Tried but not confirmed within 7 days, so Rail did not try again. \
+    The earlier try may have reached the calendar. Retry to check and send it.";
+
+/// The account `answer` queues for.
+const WORK: i64 = 1;
+
 fn token(row: i64, client_token: &str) -> RowToken {
     RowToken {
         row,
@@ -181,6 +188,54 @@ fn a_claim_that_finds_only_expired_rows_answers_with_none() {
     let expired = enqueue(&mut store, answer("t1", "e1", None));
     assert_eq!(claimed_id(&mut store, NOW + WEEK), None);
     assert_eq!(column::<String>(&store, expired, "state"), "failed");
+}
+
+/// A row claimed at `NOW`, put back by `put_back`, and due again when its week is out; the
+/// store and the row.
+fn expired_after_a_claim(put_back: fn(i64) -> CalendarOutboxWrite) -> (Store, i64) {
+    let mut store = store_with_two_accounts();
+    let id = enqueue(&mut store, answer("t1", "e1", None));
+    assert_eq!(claimed_id(&mut store, NOW), Some(id));
+    write(&mut store, put_back(id), NOW);
+    assert_eq!(
+        claimed_id(&mut store, NOW + WEEK),
+        None,
+        "the sender never sees it"
+    );
+    (store, id)
+}
+
+/// The row failed at its expiry with words that say the earlier try may have landed, with no
+/// attempt counted and its first claim kept.
+#[track_caller]
+fn assert_unconfirmed(store: &Store, id: i64) {
+    assert_eq!(column::<String>(store, id, "state"), "failed");
+    assert_eq!(column::<String>(store, id, "last_error"), UNCONFIRMED);
+    assert_eq!(
+        column::<i64>(store, id, "attempts"),
+        0,
+        "no attempt counted"
+    );
+    assert_eq!(
+        column::<Option<i64>>(store, id, "inflight_at"),
+        Some(NOW),
+        "its first claim stays"
+    );
+}
+
+/// A row queued again on a restart may have reached the provider before it: its expiry says
+/// so instead of saying it was not sent.
+#[test]
+fn a_recovered_row_that_expires_says_its_earlier_try_may_have_reached_the_calendar() {
+    let (store, id) = expired_after_a_claim(|_| CalendarOutboxWrite::Recover { account_id: WORK });
+    assert_unconfirmed(&store, id);
+}
+
+/// A row released for a login may have reached the provider before it: its expiry says so.
+#[test]
+fn a_released_row_that_expires_says_its_earlier_try_may_have_reached_the_calendar() {
+    let (store, id) = expired_after_a_claim(|id| CalendarOutboxWrite::Release { id });
+    assert_unconfirmed(&store, id);
 }
 
 /// `account`'s failed row on occurrence `event`, written by hand.

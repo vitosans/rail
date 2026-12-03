@@ -166,7 +166,7 @@ async fn a_respond_call_is_recorded_and_its_answer_shows_on_the_next_read() {
     let mock = home_with_two_events();
     let note = "Away \"that\" week";
     let sent = mock
-        .respond(&occurrence("a"), Answer::Declined, Some(note), true)
+        .respond(&occurrence("a"), Answer::Declined, Some(note), true, false)
         .await;
     assert_eq!(sent, Ok(()));
     let call = RespondCall {
@@ -174,6 +174,7 @@ async fn a_respond_call_is_recorded_and_its_answer_shows_on_the_next_read() {
         answer: Answer::Declined,
         comment: Some(note.to_string()),
         notify: true,
+        check_first: false,
     };
     assert_eq!(mock.responds(), [call]);
     assert_eq!(
@@ -188,14 +189,18 @@ async fn a_queued_respond_error_is_returned_once_and_leaves_the_reads_alone() {
     let busy = ProviderError::transient("the calendar server is busy");
     mock.fail_respond(busy.clone());
     let target = occurrence("a");
-    let first = mock.respond(&target, Answer::Tentative, None, false).await;
+    let first = mock
+        .respond(&target, Answer::Tentative, None, false, false)
+        .await;
     assert_eq!(first, Err(busy));
     assert_eq!(
         answers(&mock).await,
         [Response::Accepted, Response::Accepted],
         "a failed call answers nothing, and the read is not failed"
     );
-    let second = mock.respond(&target, Answer::Tentative, None, false).await;
+    let second = mock
+        .respond(&target, Answer::Tentative, None, false, false)
+        .await;
     assert_eq!(second, Ok(()));
     assert_eq!(
         answers(&mock).await,
@@ -226,7 +231,9 @@ async fn a_series_answer_shows_on_every_occurrence_of_the_series() {
         scope: ChangeScope::Series,
         ..occurrence("s_2")
     };
-    let sent = mock.respond(&series, Answer::Tentative, None, true).await;
+    let sent = mock
+        .respond(&series, Answer::Tentative, None, true, false)
+        .await;
     assert_eq!(sent, Ok(()));
     let (tentative, accepted) = (Response::Tentative, Response::Accepted);
     assert_eq!(
@@ -248,10 +255,14 @@ async fn a_respond_to_what_the_mock_lacks_or_to_a_series_with_no_id_fails_and_is
         ..occurrence("a")
     };
     for target in [&unknown_event, &unknown_calendar] {
-        let sent = mock.respond(target, Answer::Declined, None, true).await;
+        let sent = mock
+            .respond(target, Answer::Declined, None, true, false)
+            .await;
         assert_eq!(sent, Err(ProviderError::NotFound), "{target:?}");
     }
-    let sent = mock.respond(&no_series, Answer::Declined, None, true).await;
+    let sent = mock
+        .respond(&no_series, Answer::Declined, None, true, false)
+        .await;
     assert!(
         matches!(sent, Err(ProviderError::Permanent { .. })),
         "{sent:?}"
@@ -270,8 +281,8 @@ async fn a_respond_call_takes_the_books_time_and_counts_as_under_way() {
     let (event_a, event_b) = (occurrence("a"), occurrence("b"));
     let started = tokio::time::Instant::now();
     let (first, second) = tokio::join!(
-        mock.respond(&event_a, Answer::Declined, None, true),
-        mock.respond(&event_b, Answer::Declined, None, true),
+        mock.respond(&event_a, Answer::Declined, None, true, false),
+        mock.respond(&event_b, Answer::Declined, None, true, false),
     );
     assert_eq!((first, second), (Ok(()), Ok(())));
     assert!(started.elapsed() >= Duration::from_secs(1));
@@ -290,7 +301,7 @@ async fn a_queued_respond_error_waits_for_a_respond_and_fails_no_read() {
     assert_eq!(read.as_deref().map(ids), Ok(vec!["a", "b"]));
 
     let sent = mock
-        .respond(&occurrence("a"), Answer::Accepted, None, true)
+        .respond(&occurrence("a"), Answer::Accepted, None, true, false)
         .await;
     assert_eq!(sent, Err(busy));
 }
@@ -302,7 +313,7 @@ async fn a_queued_read_failure_waits_for_a_read_and_fails_no_respond() {
     mock.fail_next(CalendarCall::Events("home".into()), down.clone());
 
     let sent = mock
-        .respond(&occurrence("a"), Answer::Declined, None, true)
+        .respond(&occurrence("a"), Answer::Declined, None, true, false)
         .await;
     assert_eq!(sent, Ok(()));
 
@@ -322,11 +333,56 @@ async fn queued_respond_errors_come_back_in_the_order_they_were_queued() {
     mock.fail_respond(refused.clone());
     let target = occurrence("a");
 
-    let first = mock.respond(&target, Answer::Accepted, None, true).await;
-    let second = mock.respond(&target, Answer::Accepted, None, true).await;
-    let third = mock.respond(&target, Answer::Accepted, None, true).await;
+    let first = mock
+        .respond(&target, Answer::Accepted, None, true, false)
+        .await;
+    let second = mock
+        .respond(&target, Answer::Accepted, None, true, false)
+        .await;
+    let third = mock
+        .respond(&target, Answer::Accepted, None, true, false)
+        .await;
 
     assert_eq!((first, second, third), (Err(busy), Err(refused), Ok(())));
+}
+
+#[tokio::test]
+async fn a_send_that_may_be_a_repeat_is_recorded_as_one_and_answered_as_any_other() {
+    let mock = home_with_two_events();
+
+    let sent = mock
+        .respond(&occurrence("b"), Answer::Declined, None, true, true)
+        .await;
+
+    assert_eq!(sent, Ok(()));
+    let call = RespondCall {
+        target: occurrence("b"),
+        answer: Answer::Declined,
+        comment: None,
+        notify: true,
+        check_first: true,
+    };
+    assert_eq!(mock.responds(), [call]);
+    assert_eq!(
+        answers(&mock).await,
+        [Response::Accepted, Response::Declined]
+    );
+}
+
+#[tokio::test]
+async fn each_respond_records_how_many_reads_came_before_it() {
+    let mock = home_with_two_events();
+
+    let (a, b) = (occurrence("a"), occurrence("b"));
+    let first = mock.respond(&a, Answer::Declined, None, true, false).await;
+    mock.calendars().await.unwrap();
+    mock.events("home", the_day()).await.unwrap();
+    let second = mock.respond(&b, Answer::Declined, None, true, false).await;
+
+    assert_eq!((first, second), (Ok(()), Ok(())));
+
+    assert_eq!(mock.respond_marks(), [0, 2]);
+    assert_eq!(mock.calls().len(), 2, "a respond is not recorded as a read");
 }
 
 #[tokio::test]
@@ -334,7 +390,7 @@ async fn a_tentative_answer_with_no_note_that_tells_no_one_is_recorded_as_sent()
     let mock = home_with_two_events();
 
     let sent = mock
-        .respond(&occurrence("b"), Answer::Tentative, None, false)
+        .respond(&occurrence("b"), Answer::Tentative, None, false, false)
         .await;
 
     assert_eq!(sent, Ok(()));
@@ -343,6 +399,7 @@ async fn a_tentative_answer_with_no_note_that_tells_no_one_is_recorded_as_sent()
         answer: Answer::Tentative,
         comment: None,
         notify: false,
+        check_first: false,
     };
     assert_eq!(mock.responds(), [call]);
 }
@@ -357,7 +414,9 @@ async fn an_event_held_under_a_calendar_the_mock_does_not_list_cannot_be_answere
         ..occurrence("u")
     };
 
-    let sent = mock.respond(&unlisted, Answer::Declined, None, true).await;
+    let sent = mock
+        .respond(&unlisted, Answer::Declined, None, true, false)
+        .await;
 
     assert_eq!(sent, Err(ProviderError::NotFound));
     let kept = mock.with(|book| book.events["unlisted"][0].my_response);

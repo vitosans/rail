@@ -143,6 +143,12 @@ impl Running {
     pub(super) fn calendar_wake(&self) -> Option<Arc<Notify>> {
         self.calendar.as_ref().map(|c| c.wake.clone())
     }
+
+    /// What tells the account's calendar task that its outbox changed, when it has one. A
+    /// restarted task keeps it.
+    pub(super) fn calendar_queue(&self) -> Option<Arc<Notify>> {
+        self.calendar.as_ref().map(|c| c.parts.queue.clone())
+    }
 }
 
 /// An account with no engine because its start failed (or its engine ended): why, and when

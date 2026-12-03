@@ -35,6 +35,7 @@ pub(crate) struct RespondCall {
     pub answer: Answer,
     pub comment: Option<String>,
     pub notify: bool,
+    pub check_first: bool,
 }
 
 pub(crate) struct CalendarBook {
@@ -58,6 +59,9 @@ pub(crate) struct CalendarBook {
     pub panic: bool,
     /// Every `respond` call, in order (failed ones too).
     pub responds: Vec<RespondCall>,
+    /// For each `respond` call, how many reads `calls` held when it came: its place among the
+    /// reads.
+    pub respond_marks: Vec<usize>,
     /// Errors for the next `respond` calls, one per call, apart from the read failures.
     pub respond_failures: VecDeque<ProviderError>,
 }
@@ -76,6 +80,7 @@ impl Default for CalendarBook {
             max_in_flight: 0,
             panic: false,
             responds: Vec::new(),
+            respond_marks: Vec::new(),
             respond_failures: VecDeque::new(),
         }
     }
@@ -133,6 +138,11 @@ impl MockCalendar {
 
     pub(crate) fn responds(&self) -> Vec<RespondCall> {
         self.lock().responds.clone()
+    }
+
+    /// For each `respond` call, the number of reads made before it.
+    pub(crate) fn respond_marks(&self) -> Vec<usize> {
+        self.lock().respond_marks.clone()
     }
 
     /// Count the call as under way for the book's `delay`; panic when the book says so.
@@ -305,6 +315,7 @@ impl CalendarProvider for MockCalendar {
         answer: Answer,
         comment: Option<&str>,
         notify: bool,
+        check_first: bool,
     ) -> Result<(), ProviderError> {
         self.take_time().await;
         let mut book = self.lock();
@@ -313,7 +324,10 @@ impl CalendarProvider for MockCalendar {
             answer,
             comment: comment.map(str::to_string),
             notify,
+            check_first,
         });
+        let reads = book.calls.len();
+        book.respond_marks.push(reads);
         if let Some(error) = book.respond_failures.pop_front() {
             return Err(error);
         }
