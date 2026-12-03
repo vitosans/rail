@@ -1,7 +1,7 @@
 //! The calendar screen's daemon calls: turning an account's calendar on (a sign-in that asks
-//! for the calendar permissions too, waited on and cancellable) and off, and its reads. Its
-//! connector is a second one to the daemon the mail screen's link reaches; tests use
-//! `FakeCalendar`.
+//! for the calendar permissions too, waited on and cancellable) and off, its reads, and its
+//! queue of changes (`calendar.writes`, `calendar.retry`). Its connector is a second one to the
+//! daemon the mail screen's link reaches; tests use `FakeCalendar`.
 
 use std::fmt;
 
@@ -9,13 +9,14 @@ use jiff::civil::Date;
 use rail_core::daemon::Connector;
 use rail_core::ops::op::{
     CalendarDisable, CalendarEnableBegin, CalendarEvent as EventOp, CalendarEvents, CalendarList,
-    PendingCancel, PendingWait,
+    CalendarRetry, CalendarWrites, PendingCancel, PendingWait,
 };
 use rail_core::ops::{
     BeginResponse, CalendarDisableRequest, CalendarDisableResponse, CalendarEnableRequest,
     CalendarEventRequest, CalendarEventsRequest, CalendarEventsResponse, CalendarListRequest,
-    CalendarListResponse, CancelRequest, EventDetail, OpError, PendingId, WaitRequest,
-    WaitResponse,
+    CalendarListResponse, CalendarRetryRequest, CalendarRetryResponse, CalendarWritesRequest,
+    CalendarWritesResponse, CancelRequest, EventDetail, OpError, OutboxId, PendingId, RowToken,
+    WaitRequest, WaitResponse,
 };
 
 use super::job;
@@ -59,9 +60,19 @@ pub enum CalendarEvent {
         id: u64,
         result: Result<Box<EventDetail>, OpError>,
     },
+    /// `calendar.writes` for every account with its calendar on: the queued changes.
+    Writes {
+        result: Result<CalendarWritesResponse, OpError>,
+    },
+    /// `calendar.retry` of the failed change `row`.
+    Retried {
+        row: OutboxId,
+        result: Result<CalendarRetryResponse, OpError>,
+    },
 }
 
-/// Names and outcomes only: the sign-in address and the events stay out of the log.
+/// Names and outcomes only: the sign-in address, the events and the queued changes' titles and
+/// errors stay out of the log.
 impl fmt::Debug for CalendarEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (name, ok) = match self {
@@ -72,6 +83,8 @@ impl fmt::Debug for CalendarEvent {
             Self::Listed { result, .. } => ("Listed", result.is_ok()),
             Self::Events { result, .. } => ("Events", result.is_ok()),
             Self::Event { result, .. } => ("Event", result.is_ok()),
+            Self::Writes { result } => ("Writes", result.is_ok()),
+            Self::Retried { result, .. } => ("Retried", result.is_ok()),
         };
         f.debug_struct(name).field("ok", &ok).finish()
     }
@@ -221,13 +234,44 @@ impl CalendarLink {
             Link::Fake(fake) => job(move |sink| async move { fake.event(&sink, id, event) }),
         }
     }
+
+    /// Read the queued changes of every account with its calendar on.
+    pub fn writes(&self) -> Effect {
+        let request = CalendarWritesRequest { account: None };
+        match self.link.clone() {
+            Link::Daemon(connector) => job(move |sink| async move {
+                let result = connector.call::<CalendarWrites>(&request).await;
+                send(&sink, CalendarEvent::Writes { result });
+            }),
+            #[cfg(test)]
+            Link::Fake(fake) => job(move |sink| async move { fake.writes(&sink, &request) }),
+        }
+    }
+
+    /// Queue the failed change `row` again, due now.
+    pub fn retry(&self, row: RowToken) -> Effect {
+        match self.link.clone() {
+            Link::Daemon(connector) => job(move |sink| async move {
+                let id = row.row;
+                let result = connector
+                    .call::<CalendarRetry>(&CalendarRetryRequest { row })
+                    .await;
+                send(&sink, CalendarEvent::Retried { row: id, result });
+            }),
+            #[cfg(test)]
+            Link::Fake(fake) => job(move |sink| async move { fake.retry(&sink, &row) }),
+        }
+    }
 }
 
 /// A scripted daemon for the calendar screen's tests: it records each call and answers with
 /// what a test set, or a sign-in that begins and finishes, and a disable that succeeds. Reads
 /// are recorded apart, in `reads`, and answered with the set events and calendars (none until
 /// set), a set failure, or nothing while held. `calendar.event` answers the set detail, else
-/// the set summary with nothing more, else not found; its own failure overrides both.
+/// the set summary with nothing more, else not found; its own failure overrides both. The
+/// queue is apart from the reads: `calendar.writes` and `calendar.retry` are recorded in
+/// `calls`, never held, and answered with the set changes (none until set) or the queue's own
+/// failure, and with the set retry answer once, else a retry that succeeds.
 #[cfg(test)]
 #[derive(Default)]
 pub struct FakeCalendar {
@@ -235,6 +279,8 @@ pub struct FakeCalendar {
     pub begin: std::sync::Mutex<Option<Result<BeginResponse, OpError>>>,
     pub finish: std::sync::Mutex<Option<Result<WaitResponse, OpError>>>,
     pub disable: std::sync::Mutex<Option<Result<CalendarDisableResponse, OpError>>>,
+    /// The next `calendar.retry`'s answer; taken once.
+    pub retry: std::sync::Mutex<Option<Result<CalendarRetryResponse, OpError>>>,
     pub reads: std::sync::Mutex<Vec<FakeRead>>,
     answers: std::sync::Mutex<FakeAnswers>,
 }
@@ -269,8 +315,13 @@ struct FakeAnswers {
     held: bool,
     details: Vec<EventDetail>,
     event_failure: Option<OpError>,
+    writes: Vec<rail_core::ops::QueuedWrite>,
+    writes_truncated: bool,
+    writes_failure: Option<OpError>,
 }
 
+/// One call the fake was asked for, reads aside; `Writes` names the account of the
+/// `calendar.writes` request the daemon would have received, `None` for every account.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FakeCalendarCall {
@@ -278,6 +329,8 @@ pub enum FakeCalendarCall {
     Wait { id: PendingId },
     Cancel { id: PendingId },
     Disable { account: String },
+    Writes { account: Option<String> },
+    Retry { row: RowToken },
 }
 
 #[cfg(test)]
@@ -466,3 +519,51 @@ impl FakeCalendar {
         Some(found.ok_or_else(|| OpError::not_found("no stored event has that id")))
     }
 }
+
+/// The queue's answers.
+#[cfg(test)]
+impl FakeCalendar {
+    /// The changes every later `calendar.writes` answers, and whether the answer is cut short.
+    pub fn set_writes(&self, writes: Vec<rail_core::ops::QueuedWrite>, truncated: bool) {
+        let mut answers = self.answers.lock().unwrap();
+        answers.writes = writes;
+        answers.writes_truncated = truncated;
+    }
+
+    /// Every later `calendar.writes` fails with `message`; `None` lets them answer again.
+    pub fn fail_writes(&self, message: Option<&str>) {
+        self.answers.lock().unwrap().writes_failure = message.map(OpError::internal);
+    }
+
+    fn writes(&self, sink: &TaskSink, request: &CalendarWritesRequest) {
+        let account = request.account.clone();
+        self.record(FakeCalendarCall::Writes { account });
+        let answers = self.answers.lock().unwrap();
+        let result = match &answers.writes_failure {
+            Some(error) => Err(error.clone()),
+            None => Ok(CalendarWritesResponse {
+                writes: answers.writes.clone(),
+                truncated: answers.writes_truncated,
+            }),
+        };
+        drop(answers);
+        send(sink, CalendarEvent::Writes { result });
+    }
+
+    fn retry(&self, sink: &TaskSink, row: &RowToken) {
+        self.record(FakeCalendarCall::Retry { row: row.clone() });
+        let set = self.retry.lock().unwrap().take();
+        let result = set.unwrap_or(Ok(CalendarRetryResponse { retried: true }));
+        send(
+            sink,
+            CalendarEvent::Retried {
+                row: row.row,
+                result,
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "calendar_link_tests.rs"]
+mod tests;

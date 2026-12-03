@@ -36,8 +36,8 @@ pub(super) const SUMMARY_CHARS: usize = 120;
 const NAME_CHARS: usize = 80;
 /// The width of an agenda line's time, `09:00-09:30`.
 const TIME_COLUMN: usize = 11;
-const HEADING: &str = "%a %Y-%m-%d";
-const CLOCK: &str = "%H:%M";
+pub(super) const HEADING: &str = "%a %Y-%m-%d";
+pub(super) const CLOCK: &str = "%H:%M";
 const OTHER_DAY_CLOCK: &str = "%a %H:%M";
 const NO_TITLE: &str = "(no title)";
 const SECS_PER_MINUTE: i64 = 60;
@@ -122,7 +122,7 @@ async fn calendars(
 }
 
 /// The system's zone and its IANA name, or an error that says to set `TZ`.
-fn local_zone() -> color_eyre::Result<(TimeZone, String)> {
+pub(super) fn local_zone() -> color_eyre::Result<(TimeZone, String)> {
     let zone = TimeZone::try_system().map_err(|error| {
         eyre!("Rail could not read the system time zone ({error}); {TZ_ADVICE}")
     })?;
@@ -357,7 +357,7 @@ fn last_day(start: Timestamp, end: Timestamp, zone: &TimeZone) -> Date {
     last.to_zoned_datetime(zone.clone()).date()
 }
 
-fn summary_text(summary: &Untrusted<String>, max_chars: usize) -> String {
+pub(super) fn summary_text(summary: &Untrusted<String>, max_chars: usize) -> String {
     if summary.get().is_empty() {
         return NO_TITLE.to_string();
     }

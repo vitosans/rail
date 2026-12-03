@@ -11,6 +11,7 @@ use super::header::thousands;
 use super::view::Glyphs;
 use crate::tui::clock::Clock;
 use crate::tui::keys::{Action, Keymap};
+use crate::tui::modals::ErrorRow;
 use crate::tui::text::{escape, outside};
 
 /// Ticks (250 ms each) a notice stays: five seconds.
@@ -232,6 +233,15 @@ impl StatusBar {
 
     pub fn errors(&self) -> impl DoubleEndedIterator<Item = &ErrorEntry> {
         self.errors.iter()
+    }
+
+    /// The `:errors` list's rows, newest first, each with its time and any retry.
+    pub fn error_rows(&self, clock: &Clock) -> Vec<ErrorRow> {
+        let rows = self.errors.iter().rev().map(|e| ErrorRow {
+            text: format!("{}  {}", clock.short(e.at), e.text),
+            retry: e.retry.clone(),
+        });
+        rows.collect()
     }
 
     pub(in crate::tui::screens) fn status_of(

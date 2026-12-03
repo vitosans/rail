@@ -1,8 +1,8 @@
 //! The grid's reads against the scripted daemon: what the first showing reads, a read per
-//! range change and none within a range, a stale answer dropped, a pass re-reading when shown
-//! and marking stale when hidden, the failure, truncated and empty answers, a zone with no
-//! IANA name reading nothing, and no read without a grid (any other `Body`, a lost daemon) until
-//! the grid comes.
+//! range change and none within a range, a stale answer dropped, a pass or a change in the
+//! changes waiting to be sent re-reading when shown and marking stale when hidden, the failure,
+//! truncated and empty answers, a zone with no IANA name reading nothing, and no read without a
+//! grid (any other `Body`, a lost daemon) until the grid comes.
 
 use std::sync::Arc;
 
@@ -10,7 +10,8 @@ use crossterm::event::KeyCode;
 use jiff::civil::{Date, date};
 use jiff::tz::{Offset, TimeZone};
 use rail_core::ops::{
-    AccountSyncStatus, CalendarEventsResponse, CalendarSyncStatus, OpError, SyncPhase,
+    AccountSyncStatus, CalendarEventsResponse, CalendarQueueDepth, CalendarSyncStatus, OpError,
+    SyncPhase,
 };
 
 use super::CalendarScreen;
@@ -199,6 +200,51 @@ async fn a_pass_reads_again_when_shown_and_on_the_next_showing_when_hidden() {
     );
     screen.hidden();
     assert!(screen.showing().is_empty(), "nothing new while hidden");
+}
+
+/// Work's status with `passes` passes in and `queued` changes waiting to be sent.
+async fn queued(screen: &mut CalendarScreen, passes: u64, queued: u64) {
+    let mut status = statuses(passes).remove(0);
+    if let Some(calendar) = status.calendar.as_mut() {
+        calendar.writes = CalendarQueueDepth {
+            queued,
+            ..CalendarQueueDepth::default()
+        };
+    }
+    let effects = screen.daemon(&DaemonEvent::Progress(Box::new(status)));
+    settle(screen, effects).await;
+}
+
+fn events_reads(fake: &FakeCalendar) -> usize {
+    let reads = reads(fake);
+    reads
+        .iter()
+        .filter(|r| matches!(r, FakeRead::Events { .. }))
+        .count()
+}
+
+#[tokio::test]
+async fn a_change_in_the_waiting_changes_reads_again_once_and_hidden_on_the_next_showing() {
+    let (mut screen, fake) = screen();
+    let effects = screen.start();
+    settle(&mut screen, effects).await;
+    queued(&mut screen, 1, 1).await;
+    assert_eq!(events_reads(&fake), 2, "a change waiting reads again");
+    queued(&mut screen, 1, 1).await;
+    assert_eq!(events_reads(&fake), 2, "unchanged: no read");
+    queued(&mut screen, 2, 0).await;
+    assert_eq!(
+        events_reads(&fake),
+        3,
+        "a pass and a change together read once"
+    );
+    screen.hidden();
+    queued(&mut screen, 2, 1).await;
+    assert_eq!(events_reads(&fake), 3, "hidden: marked stale only");
+    let effects = screen.showing();
+    settle(&mut screen, effects).await;
+    assert_eq!(events_reads(&fake), 4, "the next showing reads once");
+    assert!(screen.showing().is_empty());
 }
 
 #[tokio::test]

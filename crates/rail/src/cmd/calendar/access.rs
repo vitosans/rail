@@ -6,6 +6,7 @@ use rail_core::ops::op::{CalendarDisable, CalendarEnableBegin};
 use rail_core::ops::{CalendarDisableRequest, CalendarEnableRequest};
 use rail_core::paths::Paths;
 
+use super::queue::dropped_line;
 use crate::cmd::account::{report, saved};
 use crate::cmd::pending::{client, interrupts, show, wait_or_cancel};
 
@@ -47,5 +48,8 @@ pub async fn disable(paths: &Paths, who: &str) -> color_eyre::Result<()> {
         "Calendar off for \"{}\"; its stored calendars and events were removed.",
         disabled.account
     );
+    if disabled.dropped > 0 {
+        println!("{}", dropped_line(disabled.dropped));
+    }
     Ok(())
 }

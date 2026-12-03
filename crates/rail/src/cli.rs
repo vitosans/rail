@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand, ValueEnum};
+use rail_core::ops::MAX_UNDO_ROWS;
 
 /// Modern email. Native to your terminal.
 #[derive(Debug, Parser)]
@@ -177,6 +178,25 @@ pub enum CalendarCommand {
     Show {
         /// The event's number, the `#` one `rail calendar agenda` prints.
         id: i64,
+    },
+    /// List the calendar changes waiting to be sent, oldest first, each with its row (`r12`)
+    /// and its state.
+    Queue {
+        /// Only this account (name or address).
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Take back changes not sent yet; one being sent, or sent, is too late.
+    Undo {
+        /// The changes' rows, `r12` or `12`, as `rail calendar queue` prints them.
+        #[arg(required = true, num_args = 1..=MAX_UNDO_ROWS, allow_negative_numbers = true)]
+        rows: Vec<String>,
+    },
+    /// Send a change that failed again, now.
+    Retry {
+        /// The change's row, `r12` or `12`, as `rail calendar queue` prints it.
+        #[arg(allow_negative_numbers = true)]
+        row: String,
     },
 }
 

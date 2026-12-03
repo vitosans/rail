@@ -707,6 +707,10 @@ mod calendar;
 #[path = "cli/calendar_read.rs"]
 mod calendar_read;
 
+/// `rail calendar queue | undo | retry` with nothing queued: the empty note and the refusals.
+#[path = "cli/calendar_rsvp.rs"]
+mod calendar_rsvp;
+
 /// `C` between the mail and calendar screens, in a pseudo-terminal like `pty` (Linux, debug),
 /// with `calendar_read`'s mocked Google Calendar.
 #[cfg(target_os = "linux")]

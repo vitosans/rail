@@ -1,5 +1,5 @@
 //! `render_sync`'s calendar line: one under the sync line of each account with its calendar
-//! on, by the sync line's rules.
+//! on, by the sync line's rules, with its changes waiting to be sent counted.
 
 use super::*;
 
@@ -162,4 +162,71 @@ fn an_account_with_its_calendar_off_has_no_calendar_line() {
     let (text, healthy) = render_sync(&[s]);
     assert!(healthy, "{text}");
     assert_eq!(text, format!("{MAIL_LINE}\n"));
+}
+
+/// The changes waiting to be sent, after the stored counts: those being sent count as queued,
+/// and each part shows only when it counts something.
+#[test]
+fn a_calendar_line_counts_the_changes_queued_and_failed() {
+    let with = |writes| {
+        calendar_on(
+            "work",
+            CalendarSyncStatus {
+                calendars: 4,
+                events: 1212,
+                last_success_at: Some(1_700_000_000),
+                writes,
+                ..CalendarSyncStatus::default()
+            },
+        )
+    };
+    let depth = |queued, sending, failed| CalendarQueueDepth {
+        queued,
+        sending,
+        failed,
+    };
+    let cases = [
+        (depth(1, 1, 1), ", 2 queued, 1 failed"),
+        (depth(2, 0, 0), ", 2 queued"),
+        (depth(0, 0, 3), ", 3 failed"),
+        (depth(0, 0, 0), ""),
+    ];
+    for (writes, counts) in cases {
+        let (text, healthy) = render_sync(&[with(writes)]);
+        assert!(healthy, "{text}");
+        assert_eq!(
+            text.lines().nth(1),
+            Some(
+                format!(
+                    "ok   calendar work: 4 calendars, 1212 events{counts}, synced 2023-11-14 22:13 UTC"
+                )
+                .as_str()
+            )
+        );
+    }
+}
+
+/// A calendar that needs a login counts its waiting changes before the advice.
+#[test]
+fn a_calendar_that_needs_a_login_counts_its_waiting_changes_before_the_advice() {
+    let s = calendar_on(
+        "work",
+        CalendarSyncStatus {
+            needs_auth: true,
+            writes: CalendarQueueDepth {
+                queued: 2,
+                sending: 0,
+                failed: 1,
+            },
+            ..CalendarSyncStatus::default()
+        },
+    );
+    let (text, healthy) = render_sync(&[s]);
+    assert!(!healthy, "{text}");
+    assert_eq!(
+        text.lines().nth(1),
+        Some(
+            "FAIL calendar work: needs a login, 2 queued, 1 failed; run `rail calendar enable work`"
+        )
+    );
 }

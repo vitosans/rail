@@ -1,18 +1,20 @@
 //! The calendar screen's frame in each state (loading, none on, the first sync, a login needed,
-//! the daemon lost), in both glyph sets at the two snapshot sizes, at sizes too small for any
-//! part, and its own keys: `z`, `?` and `q`.
+//! the daemon lost, changes waiting, `:errors` offering a retry), in both glyph sets at the two
+//! snapshot sizes, at sizes too small for any part, and its own keys: `z`, `?` and `q`.
 
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
 use rail_core::config::Icons;
-use rail_core::ops::{AccountSyncStatus, CalendarSyncStatus, OpError, SyncPhase};
+use rail_core::ops::{
+    AccountSyncStatus, CalendarQueueDepth, CalendarSyncStatus, OpError, RowToken, SyncPhase,
+};
 
 use super::{CalendarContext, CalendarScreen};
 use crate::tui::app::Msg;
 use crate::tui::data::{DaemonEvent, FakeCalendar};
 use crate::tui::keys::View;
-use crate::tui::modals::Modal;
+use crate::tui::modals::{Modal, Target};
 use crate::tui::screen::Screen;
 use crate::tui::test_util::{
     NOW, SPLIT_THRESHOLD, calendar_ctx, key, render_lines, snapshot, status, work_and_home,
@@ -104,7 +106,41 @@ fn states(icons: Icons) -> Vec<(&'static str, CalendarScreen)> {
         ("first_sync", waiting),
         ("needs_login", needs_login),
         ("daemon_lost", lost),
+        ("hints_queued", hints_queued(icons)),
+        ("errors_retry", errors_retry(icons)),
     ]
+}
+
+/// Work synced with one change queued and one refused.
+fn hints_queued(icons: Icons) -> CalendarScreen {
+    let mut screen = screen(icons);
+    let waiting = CalendarSyncStatus {
+        writes: CalendarQueueDepth {
+            queued: 1,
+            failed: 1,
+            ..CalendarQueueDepth::default()
+        },
+        ..synced()
+    };
+    connected(
+        &mut screen,
+        vec![with_calendar("work", "w@example.com", waiting)],
+    );
+    screen
+}
+
+/// `:errors` open over a refused change it offers to send again.
+fn errors_retry(icons: Icons) -> CalendarScreen {
+    let mut screen = screen(icons);
+    connected(&mut screen, first_sync());
+    let row = RowToken {
+        row: 12,
+        client_token: "t12".into(),
+    };
+    let text = "Not sent: your answer to \"Budget sync\". Google Calendar refused the request";
+    screen.status.error_with_retry(text.into(), NOW, 0, row);
+    screen.run_palette(Target::Errors);
+    screen
 }
 
 #[test]

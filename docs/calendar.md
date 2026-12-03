@@ -13,6 +13,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [Moving around](#moving-around)
   - [Day and Agenda](#day-and-agenda)
   - [The inspector](#the-inspector)
+- [Changes waiting to be sent](#changes-waiting-to-be-sent)
 - [Turning it off](#turning-it-off)
 
 ## Turning it on
@@ -107,8 +108,10 @@ While the daemon runs, each account with its calendar on syncs it beside its mai
   again. Use `rail calendar enable <account>`: unlike `rail account login`, it checks that the
   calendar permissions were granted.
 - **Its status:** `rail doctor` shows a `calendar` line under the account's `sync` line, with the
-  number of calendars and events stored and when they last synced. A login it needs, or an error
-  that will not mend by itself, fails the check; any other error is a warning.
+  number of calendars and events stored, the changes not sent yet (`2 queued`, `1 failed`; see
+  [Changes waiting to be sent](#changes-waiting-to-be-sent)) and when they last synced. A login
+  it needs, or an error that will not mend by itself, fails the check; any other error is a
+  warning.
 
 ## Reading your calendar
 
@@ -149,8 +152,9 @@ including one hidden in the provider's own calendar list. With no calendar to re
   the meeting's `https://` link; a link of another kind, or one with a user name or password
   before the host (`https://meet.google.com@example.com/` opens `example.com`), is left out.
 
-Times are in the system's time zone: `TZ`, or the system setting. `agenda` and `show` need the
-zone's IANA name, such as `America/Los_Angeles`. A zone given as a POSIX rule
+Times are in the system's time zone: `TZ`, or the system setting. `agenda` and `show` (and
+`queue`, see [Changes waiting to be sent](#changes-waiting-to-be-sent)) need the zone's IANA
+name, such as `America/Los_Angeles`. A zone given as a POSIX rule
 (`TZ=PST8PDT,M3.2.0,M11.1.0`) has none, and they ask you to set `TZ` to a name.
 
 Text from the provider is printed escaped: a control or invisible formatting character shows as
@@ -192,21 +196,25 @@ What it shows:
 - **The key bar:** `C mail`, the grid's keys once a calendar has synced (`Enter open`, `w week`
   or `m month`, `t today`, `g d go to`) and `? help`, then each account with its calendar on and
   its state: `work ✓`, `work ⟳`, `work ! needs login`, `work ! sync failed` or
-  `work - no sync yet`. While the inspector has focus its keys replace the grid's and `C mail`:
-  `J/K event  g j join  q back  ? help`.
+  `work - no sync yet`, then, while its changes wait, ` sending…`, ` 2 queued` and ` 1 failed`
+  (see [Changes waiting to be sent](#changes-waiting-to-be-sent)). While the inspector has focus
+  its keys replace the grid's and `C mail`: `J/K event  g j join  q back  ? help`.
 - **Its keys:** `?` lists them, `:` opens the palette, `Ctrl-r` syncs now (or reconnects to the
   daemon) and `q` quits Rail; in the inspector `q` goes back to the grid or list instead. The
   hints, the clock and the time format follow the mail screen's.
 
-The palette turns an account's calendar on or off:
+The palette offers **Show recent errors** (`:errors`, see
+[Changes waiting to be sent](#changes-waiting-to-be-sent)) and turns an account's calendar on or
+off:
 
 - **Turn the calendar on for `<account>`** does what `rail calendar enable` does. A box says
   which account to sign in as and gives the sign-in address in case no browser opened; `c` copies
   the address and `Esc` cancels the sign-in. The box takes every other key. When the sign-in
   ends, the box closes and the key bar says how it went; the account's calendars appear after
   the next sync. Quitting Rail leaves the sign-in to finish or time out.
-- **Turn the calendar off for `<account>`** asks first, then does what `rail calendar disable`
-  does.
+- **Turn the calendar off for `<account>`** asks first, counting the account's changes not sent
+  yet (`1 change not sent yet is dropped.`), then does what `rail calendar disable` does
+  (`Calendar off for work; 1 change not sent yet was dropped.`).
 
 ### Moving around
 
@@ -378,6 +386,94 @@ the browser. Rail opens only `https://` join links: any other is refused with
 `Rail does not open this link: …`. With nothing chosen the key bar says
 `Choose an event first: J or K`, and for an event without a link `This event has no join link.`
 
+## Changes waiting to be sent
+
+A change to your calendar is not sent the moment you make it. It waits in a queue in Rail's store,
+and the daemon sends each account's changes one at a time, oldest first. From the moment you make
+a change until a sync reads it back, the grid, the lists and the inspector show it as made; for one
+that failed they show the event as Google or Microsoft has it.
+
+- **The grace:** a change made on the Calendar screen waits 10 seconds before it is sent. Until it
+  is sent, `rail calendar undo` takes it back.
+- **Offline:** a change Google or Microsoft cannot take right away is tried again after 1, then 5,
+  then 15 minutes, then every 15 minutes, and fails after 20 attempts. While the account needs a
+  login its changes wait, and they are sent after `rail calendar enable`. While the daemon is
+  stopped they wait too, and are sent once it runs again.
+- **The 7 days:** a change still not sent 7 days after you made it fails. One Rail never tried
+  fails with `Not sent within 7 days, so Rail did not send it late. Retry to send it now.` One it
+  had already tried (set aside while the account needed a login, or being sent when the daemon
+  stopped) fails with `Tried but not confirmed within 7 days, so Rail did not try again. The
+  earlier try may have reached the calendar. Retry to check and send it.` A retry gives either one
+  7 more days.
+
+When a change fails, the Calendar screen's key bar says so
+(`Not sent: your answer to "Budget sync". Google Calendar refused the request (HTTP 403)`), the
+account's part of the key bar counts it (`work ✓ 1 failed`), and `:errors` (the palette's
+**Show recent errors**) lists it, where `Enter` sends it again. The header does not change. A
+change that failed while the screen was closed, or while Rail was not running, is listed when the
+screen reaches the daemon.
+
+- **The words:** `Not sent:`, then `your answer to`, `the new event`, `your changes to` or
+  `the deletion of`, the event's summary in quotes (`(no title)` for none), and the error. In
+  `:errors` the entry starts with its time and ends with `(Enter retries)`:
+  `09:41  Not sent: your answer to "Budget sync". Google Calendar refused the request (HTTP 403) (Enter retries)`.
+- **`Enter`** on it says `sending again`, `That change is no longer waiting for a retry.` when it
+  no longer is, or `Could not retry: …` with the reason. A change sent again and failing again is
+  listed again.
+- **A queue it cannot read** says `Could not read the calendar's waiting changes: …`, and the
+  screen asks again on the next sync status.
+- **Its own list:** the Calendar screen's `:errors` is not mail's. It also holds the screen's other
+  errors (a read, a sign-in, an answer or a join that failed, a lost daemon), and mail's `:errors`
+  lists no calendar change.
+
+A failed change stays in the queue through later syncs until:
+
+- a retry sends it: `Enter` in `:errors`, or `rail calendar retry r<id>`;
+- or `rail calendar undo r<id>` takes it back.
+
+Rail keeps up to 200 failed changes per account, and drops the oldest past that.
+
+```sh
+rail calendar queue [--account <account>]
+rail calendar undo <row>...
+rail calendar retry <row>
+```
+
+- **`queue`:** one line per change, oldest first: its row, the account, what it is, the event's
+  summary and start, and its state.
+
+  ```text
+  r12  work  answer: accepted  Budget sync  Wed 2025-10-08 08:30  queued, sends 09:41
+  r13  home  changes (series)  Retro  Thu 2025-10-09 10:00  failed: Microsoft 365 no longer has this event
+  ```
+
+  - What it is: `answer: accepted` (`tentative`, `declined`), `new event`, `changes` or
+    `deletion`, with `(series)` for a change to every occurrence.
+  - The state: `queued, sends 09:41` before its time, `queued, waiting since 09:41` once it is due
+    but not yet sent (while offline, for example), `sending`, `sent` until the next sync or two
+    read the event back, or `failed:` and the error. A time on another day carries the day.
+  - Times are in the system's time zone, and like `agenda`, `queue` needs its IANA name (see
+    [Reading your calendar](#reading-your-calendar)).
+  - With nothing waiting it says `No calendar changes are waiting.` on stderr.
+- **`undo`:** takes back each change given, up to 64, that is waiting or failed: `Took back r12.`
+  One being sent, or already sent, is too late:
+  `Too late to take back r12; it is being sent or was sent.`
+- **`retry`:** sends a failed change again, now: `Sending r12 again.`, or
+  `r12 is not waiting for a retry.` when it is not failed.
+
+A row is written `r12`, as `queue` prints it, or `12`. `undo` and `retry` read the queue first,
+so a row it does not hold (`no queued change r99`) stops them before anything is sent.
+
+One answer from the daemon carries at most 1 MiB, as for reads (see
+[What Rail cuts](#what-rail-cuts)). When very many changes wait, the Calendar screen lists only
+the failures among the oldest, and `queue` ends with
+`More changes are waiting; use --account to see one account's.`: `--account` shows one account's.
+`undo` and `retry` read the queue without `--account`, so they reach only the rows that listing
+holds: while it is cut short, a newer row answers `no queued change r<id>` until older changes
+are sent or taken back.
+Summaries and errors are printed escaped; a summary is cut to 120 characters and an error to 200,
+each ending in `…`.
+
 ## Turning it off
 
 ```sh
@@ -387,6 +483,10 @@ rail calendar disable <account>
 Turns the account's calendar off (removes `calendar` from its `[[accounts]]` table) and deletes
 the calendars and events Rail stored for it. Running it again is harmless: a second run finishes
 what an interrupted one left.
+
+Its [changes not sent yet](#changes-waiting-to-be-sent) are dropped, and, when any were dropped,
+it says how many (`1 change not sent yet was dropped.`). One being sent at that moment may still reach Google or
+Microsoft.
 
 It keeps:
 

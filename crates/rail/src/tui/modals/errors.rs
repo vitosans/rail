@@ -14,7 +14,8 @@ use super::{Command, ModalOutcome, boxed};
 use crate::tui::text::wrap;
 use crate::tui::theme::Theme;
 
-/// One `:errors` entry: its escaped text, and the outbox row `Enter` retries, if any.
+/// One `:errors` entry, on the mail and the calendar screen alike: its escaped text, and the
+/// outbox row `Enter` retries, if any (a mail action's, or a calendar change's).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorRow {
     pub text: String,

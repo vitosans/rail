@@ -1,10 +1,12 @@
 //! Turning an account's calendar on (the sign-in box, waited on until the daemon says how it
-//! ended) and off (a question first), and the daemon's answers to each.
+//! ended) and off (a question first), and the daemon's answers to each, which the calendar's
+//! other answers pass through on their way to the reads and the waiting changes.
 
 use crossterm::event::KeyEvent;
 use rail_core::ops::{BeginResponse, OpError, PendingState, WaitResponse};
 
 use super::CalendarScreen;
+use crate::cmd::calendar::queue::dropped_line;
 use crate::tui::app::Effect;
 use crate::tui::data::CalendarEvent;
 use crate::tui::modals::{Command, Confirm, Modal, SignIn, SignInKey};
@@ -22,10 +24,13 @@ impl CalendarScreen {
         vec![self.ctx.link.enable(account)]
     }
 
+    /// The off question; it says how many changes not sent yet turning off drops.
     pub(super) fn ask_off(&mut self, account: String) -> Vec<Effect> {
         let title = format!("Turn the calendar off for {}?", self.label_of(&account));
+        let mut lines = vec![OFF_LINE.to_string()];
+        lines.extend(self.drop_forecast(&account));
         let yes = Command::CalendarOff { account };
-        let confirm = Confirm::new(&title, vec![OFF_LINE.to_string()], yes);
+        let confirm = Confirm::new(&title, lines, yes);
         self.modal = Some(Modal::Confirm(confirm));
         Vec::new()
     }
@@ -62,8 +67,12 @@ impl CalendarScreen {
             CalendarEvent::Cancelled { result: Ok(_) } => {}
             CalendarEvent::Cancelled { result: Err(error) } => self.failed(&error),
             CalendarEvent::Disabled { account, result } => match result {
-                Ok(_) => {
-                    let text = format!("Calendar off for {}.", self.label_of(&account));
+                Ok(answer) => {
+                    let label = self.label_of(&account);
+                    let text = match answer.dropped {
+                        0 => format!("Calendar off for {label}."),
+                        dropped => format!("Calendar off for {label}; {}", dropped_line(dropped)),
+                    };
                     self.status.notify(text, self.tick);
                 }
                 Err(error) => self.failed(&error),
@@ -71,6 +80,8 @@ impl CalendarScreen {
             CalendarEvent::Listed { id, result } => self.listed(id, result),
             CalendarEvent::Events { id, range, result } => self.events_read(id, range, result),
             CalendarEvent::Event { id, result } => self.event_read(id, result.map(|got| *got)),
+            CalendarEvent::Writes { result } => self.writes_read(result),
+            CalendarEvent::Retried { row, result } => self.retry_answered(row, result),
         }
         Vec::new()
     }

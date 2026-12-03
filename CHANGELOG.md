@@ -45,6 +45,14 @@ All notable changes to Rail are recorded here. The format follows
   with `free` rows for the time between them; `A` lists the events of 30 days under a heading per
   day. In both, `j` and `k` choose the next or previous event, across days in the agenda, and the
   inspector shows its details. See [Calendar](docs/calendar.md#day-and-agenda).
+- **Calendar changes wait in a queue.** A change to the calendar is stored and sent by the
+  daemon, one at a time per account; one made on the calendar screen waits 10 seconds first.
+  A change Google or Microsoft cannot take right away is tried again, and one still unsent after
+  7 days fails rather than arriving late. A failure shows in the calendar screen's key bar and in
+  its `:errors`, where `Enter` sends it again. `rail calendar queue` lists the waiting changes,
+  `rail calendar undo <row>` takes changes back and `rail calendar retry <row>` sends a failed one
+  again; `rail calendar disable` and `rail doctor` count them. See
+  [Calendar](docs/calendar.md#changes-waiting-to-be-sent).
 
 ### Changed
 

@@ -80,6 +80,9 @@ async fn calendar(paths: &Paths, command: CalendarCommand) -> color_eyre::Result
             account,
         } => cmd::calendar::read::agenda(paths, from, days, account).await,
         CalendarCommand::Show { id } => cmd::calendar::read::show(paths, id).await,
+        CalendarCommand::Queue { account } => cmd::calendar::queue::queue(paths, account).await,
+        CalendarCommand::Undo { rows } => cmd::calendar::queue::undo(paths, &rows).await,
+        CalendarCommand::Retry { row } => cmd::calendar::queue::retry(paths, &row).await,
     }
 }
 

@@ -1,11 +1,15 @@
-//! The calendar's palette: its keys' actions and the global ones, then, per account once the
-//! daemon has said which calendars are on, "Turn the calendar on" or "off" for it.
+//! The calendar's palette: its keys' actions and the global ones, mail's "Show recent errors",
+//! then, per account once the daemon has said which calendars are on, "Turn the calendar on"
+//! or "off" for it.
 
 use super::CalendarScreen;
 use super::status::calendar_of;
 use crate::tui::app::Effect;
 use crate::tui::keys::Action;
-use crate::tui::modals::{PaletteEntry, Target};
+use crate::tui::modals::{ErrorList, Modal, PaletteEntry, Target};
+
+/// `:errors`, in mail's words.
+const SHOW_ERRORS: &str = "Show recent errors";
 
 impl CalendarScreen {
     pub(super) fn palette_entries(&self) -> Vec<PaletteEntry> {
@@ -20,6 +24,12 @@ impl CalendarScreen {
                 target: Target::Action(a),
             })
             .collect();
+        entries.push(PaletteEntry {
+            text: SHOW_ERRORS.to_string(),
+            search: format!("errors {SHOW_ERRORS}"),
+            key: String::new(),
+            target: Target::Errors,
+        });
         if self.read {
             entries.extend(self.account_entries());
         }
@@ -54,6 +64,11 @@ impl CalendarScreen {
             Target::Action(action) => self.act(action),
             Target::CalendarOn { account } => self.turn_on(account),
             Target::CalendarOff { account } => self.ask_off(account),
+            Target::Errors => {
+                let rows = self.status.error_rows(&self.ctx.clock);
+                self.modal = Some(Modal::Errors(ErrorList::with_retries(rows, self.ctx.icons)));
+                Vec::new()
+            }
             // Mail's entries: the calendar's palette offers none of them.
             _ => Vec::new(),
         }

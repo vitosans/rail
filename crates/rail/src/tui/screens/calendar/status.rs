@@ -1,7 +1,10 @@
 //! The calendar's sync state in mail's words, glyphs and ranks: the header's one phrase for
-//! every account whose calendar is on, and each such account's part of the hint bar.
+//! every account whose calendar is on, and each such account's part of the hint bar, which
+//! also counts its changes waiting to be sent.
 
-use rail_core::ops::CalendarSyncStatus;
+use std::fmt::Write as _;
+
+use rail_core::ops::{CalendarQueueDepth, CalendarSyncStatus};
 
 use crate::tui::clock::Clock;
 use crate::tui::keys::Keymap;
@@ -74,9 +77,10 @@ fn rank(name: &str, c: &CalendarSyncStatus, glyphs: &Glyphs) -> (u8, String) {
     (RANK_SYNCED, String::new())
 }
 
-/// One account's part of the hint bar, as mail's `sync_part` words it.
+/// One account's part of the hint bar: its state as mail's `sync_part` words it, then its
+/// changes waiting to be sent as mail counts its outbox.
 pub(super) fn account_part(name: &str, c: &CalendarSyncStatus, glyphs: &Glyphs) -> String {
-    if c.needs_auth {
+    let mut part = if c.needs_auth {
         format!("{name} {} needs login", glyphs.problem)
     } else if c.pass_running {
         format!("{name} {}", glyphs.syncing)
@@ -86,5 +90,22 @@ pub(super) fn account_part(name: &str, c: &CalendarSyncStatus, glyphs: &Glyphs) 
         format!("{name} - no sync yet")
     } else {
         format!("{name} {}", glyphs.ok)
+    };
+    part.push_str(&queue_part(c.writes));
+    part
+}
+
+/// ` sending…`, ` N queued` and ` N failed`, each only when it counts something.
+fn queue_part(writes: CalendarQueueDepth) -> String {
+    let mut part = String::new();
+    if writes.sending > 0 {
+        part.push_str(" sending…");
     }
+    if writes.queued > 0 {
+        let _ = write!(part, " {} queued", writes.queued);
+    }
+    if writes.failed > 0 {
+        let _ = write!(part, " {} failed", writes.failed);
+    }
+    part
 }

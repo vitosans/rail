@@ -10,8 +10,8 @@ use crate::tui::app::Effect;
 use crate::tui::data::{FILTER_DEBOUNCE, ReadError, Timer, timer};
 use crate::tui::keys::{Action, View};
 use crate::tui::modals::{
-    AttachmentList, AttachmentRow, Command, Confirm, ErrorList, ErrorRow, LinkPrompt, Modal,
-    ModalOutcome, Target, link_confirm,
+    AttachmentList, AttachmentRow, Command, Confirm, ErrorList, LinkPrompt, Modal, ModalOutcome,
+    Target, link_confirm,
 };
 use crate::tui::screens::reader::{Reader, ReaderAccount, ReaderOutcome, unread_ids};
 use crate::tui::text::escape;
@@ -621,15 +621,7 @@ impl MailScreen {
 
     /// The errors list, newest first, each with its time and any retry.
     fn open_errors(&mut self) -> Vec<Effect> {
-        let rows = self
-            .status
-            .errors()
-            .rev()
-            .map(|e| ErrorRow {
-                text: format!("{}  {}", self.ctx.clock.short(e.at), e.text),
-                retry: e.retry.clone(),
-            })
-            .collect();
+        let rows = self.status.error_rows(&self.ctx.clock);
         self.modal = Some(Modal::Errors(ErrorList::with_retries(rows, self.ctx.icons)));
         Vec::new()
     }

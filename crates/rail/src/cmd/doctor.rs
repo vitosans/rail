@@ -8,8 +8,8 @@ use std::process::ExitCode;
 use rail_core::error::ErrorClass;
 use rail_core::ops::op::{Status, SyncStatus};
 use rail_core::ops::{
-    AccountSyncStatus, CalendarSyncStatus, DoctorReport, OpError, StatusRequest, SyncErrorInfo,
-    SyncPhase, SyncStatusRequest,
+    AccountSyncStatus, CalendarQueueDepth, CalendarSyncStatus, DoctorReport, OpError,
+    StatusRequest, SyncErrorInfo, SyncPhase, SyncStatusRequest,
 };
 use rail_core::paths::Paths;
 
@@ -249,13 +249,15 @@ fn sync_line(out: &mut String, s: &AccountSyncStatus) -> bool {
 }
 
 /// The account's calendar line, by the sync line's rules: a login it needs, and an error no
-/// pass is mending that a retry cannot mend, fail the check; any other past error warns.
+/// pass is mending that a retry cannot mend, fail the check; any other past error warns. Its
+/// changes waiting to be sent are counted after the stored counts.
 fn calendar_line(out: &mut String, name: &str, c: &CalendarSyncStatus) -> bool {
     let name = &escaped(name);
+    let waiting = queue_counts(c.writes);
     if c.needs_auth {
         let _ = writeln!(
             out,
-            "{} calendar {name}: needs a login; run `rail calendar enable {name}`",
+            "{} calendar {name}: needs a login{waiting}; run `rail calendar enable {name}`",
             mark(false)
         );
         return false;
@@ -263,7 +265,7 @@ fn calendar_line(out: &mut String, name: &str, c: &CalendarSyncStatus) -> bool {
     let synced = c.last_success_at.map_or("never synced".to_string(), |t| {
         format!("synced {}", utc_minute(t))
     });
-    let summary = format!("{}, {synced}", calendar_stored(c));
+    let summary = format!("{}{waiting}, {synced}", calendar_stored(c));
     let Some(error) = &c.last_error else {
         let _ = writeln!(out, "{} calendar {name}: {summary}", mark(true));
         return true;
@@ -282,6 +284,20 @@ fn calendar_line(out: &mut String, name: &str, c: &CalendarSyncStatus) -> bool {
         let _ = writeln!(out, "{TEXT_INDENT}{}", outside(detail.get()));
     }
     !broken
+}
+
+/// `, 2 queued, 1 failed`: changes being sent count as queued; a part that counts nothing is
+/// left out.
+fn queue_counts(writes: CalendarQueueDepth) -> String {
+    let mut counts = String::new();
+    let queued = writes.queued + writes.sending;
+    if queued > 0 {
+        let _ = write!(counts, ", {queued} queued");
+    }
+    if writes.failed > 0 {
+        let _ = write!(counts, ", {} failed", writes.failed);
+    }
+    counts
 }
 
 /// True when the last pass (or the engine's start) failed for good and no retry is under way:

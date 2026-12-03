@@ -25,6 +25,7 @@ mod place;
 mod read;
 mod status;
 mod week;
+mod writes;
 
 use std::sync::Arc;
 
@@ -35,6 +36,7 @@ use self::choice::{Choice, is_choice_key};
 use self::frame::Body;
 use self::nav::{Nav, is_grid_key};
 use self::read::Reads;
+use self::writes::Writes;
 use crate::tui::app::{Effect, Msg, SessionAsk, TaskResult};
 use crate::tui::clock::Clock;
 use crate::tui::data::{CalendarLink, DaemonEvent};
@@ -92,6 +94,7 @@ pub struct CalendarScreen {
     nav: Nav,
     reads: Reads,
     choice: Choice,
+    writes: Writes,
 }
 
 impl CalendarScreen {
@@ -108,6 +111,7 @@ impl CalendarScreen {
             nav: Nav::default(),
             reads: Reads::default(),
             choice: Choice::default(),
+            writes: Writes::default(),
         }
     }
 
@@ -130,20 +134,31 @@ impl CalendarScreen {
     }
 
     /// The daemon's statuses and its link, as the mail screen gets them; a calendar pass that
-    /// completed reads the shown range again.
+    /// completed, or a change in the changes waiting to be sent, reads the shown range again,
+    /// and a status asks for the waiting changes while a failed one may not be listed.
     pub fn daemon(&mut self, event: &DaemonEvent) -> Vec<Effect> {
-        match event {
+        let status = match event {
             DaemonEvent::Connected(statuses) => {
                 self.status.connected(statuses.clone());
                 self.read = true;
+                true
             }
-            DaemonEvent::Progress(status) => self.status.progress(status.as_ref().clone()),
+            DaemonEvent::Progress(status) => {
+                self.status.progress(status.as_ref().clone());
+                true
+            }
             DaemonEvent::Lost(error) => {
                 self.status.lost(error, self.ctx.clock.now(), self.tick);
+                false
             }
-            DaemonEvent::Refreshed(_) | DaemonEvent::Woke(_) => {}
+            DaemonEvent::Refreshed(_) | DaemonEvent::Woke(_) => false,
+        };
+        let writes_changed = self.writes_seen(matches!(event, DaemonEvent::Connected(_)));
+        let mut effects = self.passes_seen(writes_changed);
+        if status {
+            effects.extend(self.ask_writes());
         }
-        self.passes_seen()
+        effects
     }
 
     fn on_key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -222,6 +237,7 @@ impl CalendarScreen {
                         self.open_link(&url);
                         Vec::new()
                     }
+                    Command::Retry(row) => self.retry_write(row),
                     // Mail's questions and pickers: the calendar opens none of them.
                     _ => Vec::new(),
                 }
@@ -344,3 +360,7 @@ mod read_tests;
 mod view_tests;
 #[cfg(test)]
 mod week_tests;
+#[cfg(test)]
+mod writes_listed_tests;
+#[cfg(test)]
+mod writes_tests;

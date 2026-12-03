@@ -25,6 +25,7 @@ Every `rail` command, its flags and its exit codes.
 | `rail account remove <account>` | Removes an account's config entry and tokens. |
 | `rail calendar enable <account>`, `disable <account>` | Turns an account's calendar on or off. |
 | `rail calendar list`, `agenda`, `show <id>` | Lists the calendars, prints the coming days' events, or one event. |
+| `rail calendar queue`, `undo <row>`, `retry <row>` | Lists calendar changes waiting to be sent, takes one back, or sends a failed one again. |
 | `rail secrets set` | Changes where tokens are kept. |
 | `rail sync` | Wakes the sync and shows progress. |
 | `rail search <query>` | Searches the store and each account's server. |
@@ -60,13 +61,17 @@ Where the `--client-id` and the rest come from: [Account setup](accounts.md).
 | Command | What it does |
 |---|---|
 | `rail calendar enable <account>` | Logs in again to the account (name or address), asking for the calendar permissions as well as mail's, reads its calendar list once, then sets `calendar = true` for it in `config.toml`. Prints the sign-in URL; Ctrl-C cancels. If the sign-in, the permissions or the read fail, nothing changes and it exits 1. |
-| `rail calendar disable <account>` | Removes `calendar` from the account and deletes its stored calendars and events; its tokens stay. Safe to run again. |
+| `rail calendar disable <account>` | Removes `calendar` from the account and deletes its stored calendars and events; its tokens stay. Its changes not sent yet are dropped, and, when any were dropped, a second line counts them (`1 change not sent yet was dropped.`). Safe to run again. |
 | `rail calendar list [--account <account>]` | One line per calendar of each account with its calendar on: the account, the name, `primary` and `read-only` when they apply, and when it last synced. |
 | `rail calendar agenda [--from <YYYY-MM-DD>] [--days <1-60>] [--account <account>]` | The events of `--days` days (default 7) from `--from` (default today), under a heading per day, in the system's time zone: `09:00-09:30  <summary>  <your answer>  #<id>`. A day no pass covered says `(not synced)`. Too many events for one answer end with `Showing the first N events; …`. |
 | `rail calendar show <id>` | One event (the `#` number `agenda` prints): when, where, the organizer, your answer, the join link, the attendees and the description. An unknown number exits 1 with `no calendar event #<id>`. |
+| `rail calendar queue [--account <account>]` | One line per calendar change waiting to be sent, oldest first: `r<id>`, the account, what it is, the summary, the start and the state (`queued, sends 09:41`, `queued, waiting since 09:41`, `sending`, `sent`, `failed: <error>`). A listing cut short ends with `More changes are waiting; …`. An unknown account, or one with its calendar off, exits 1. |
+| `rail calendar undo <row>...` | Takes back up to 64 changes (`r12` or `12`) not sent yet, one line each: `Took back r12.`, or `Too late to take back r12; …` for one being sent or sent (exit 0). A row `queue` without `--account` does not list exits 1 with `no queued change r<id>` before anything is sent, a row past a listing cut short too; so does a row that is not one (`not a queued change: …`). |
+| `rail calendar retry <row>` | Sends a failed change again now: `Sending r12 again.`, or `r12 is not waiting for a retry.` (exit 0). A row `queue` without `--account` does not list (a row past a listing cut short too), or one that is not a row, exits 1. |
 
-`list` and `agenda` with no calendar to read print a note and exit 0. `agenda` and `show` need the
-system time zone's IANA name; without one they ask you to set `TZ` and exit 1.
+`list` and `agenda` with no calendar to read print a note and exit 0, and so does `queue` with
+nothing waiting (`No calendar changes are waiting.`, on stderr). `agenda`, `show` and `queue` need
+the system time zone's IANA name; without one they ask you to set `TZ` and exit 1.
 
 The permissions, what a Microsoft administrator may need to do first, and what a read leaves out:
 [Calendar](calendar.md).
@@ -139,8 +144,8 @@ tokens, `ai_send` and sync, the daemon and the login unit.
 - It notes a `general.layout` this version treats as `auto`, and prints a `theme` line when
   `general.theme` is set.
 - An account with its calendar on gets a `calendar` line under its `sync` line: the calendars
-  and events stored and when they last synced, or the last error (see
-  [Calendar](calendar.md#syncing)).
+  and events stored, its changes not sent yet (`, 2 queued, 1 failed`, each when not zero) and
+  when they last synced, or the last error (see [Calendar](calendar.md#syncing)).
 - It exits non-zero for config, store, token-backend and token-read errors, and for an account,
   or an account's calendar, that needs a login or whose sync failed for good.
 - Warnings and the login-unit line do not change the status.
