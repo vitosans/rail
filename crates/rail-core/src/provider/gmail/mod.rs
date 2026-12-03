@@ -6,6 +6,7 @@ mod attachment;
 pub(crate) mod body;
 mod drafts;
 mod history;
+mod invite;
 mod labels;
 pub(crate) mod list;
 pub(crate) mod metadata;
@@ -26,6 +27,8 @@ mod drafts_tests;
 pub(crate) mod fixtures;
 #[cfg(test)]
 mod history_tests;
+#[cfg(test)]
+mod invite_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]

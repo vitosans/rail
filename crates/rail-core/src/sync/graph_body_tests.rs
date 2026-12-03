@@ -1,7 +1,7 @@
 //! A Microsoft 365 body fetched again over attachments already stored (as schema v8 asks for
 //! every such message): a list Graph refuses, whether it said there were attachments or the
 //! HTML only names a `cid:`, keeps the new body and the stored attachments; so does a body
-//! Rail cannot read, stored as the marker.
+//! Rail cannot read, stored as the marker, which keeps the stored invitation too.
 
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
@@ -11,6 +11,7 @@ use super::UNREADABLE_BODY;
 use super::graph_engine_tests::{Harness, body_of, engine, harness, inbox};
 use crate::provider::graph::fixtures::{Graph, ROOT, message, recent};
 use crate::store::Store;
+use crate::store::invitations_tests::{answer, answered, invited_and_answered};
 
 async fn serve_body(g: &Graph, answer: Value) {
     Mock::given(method("GET"))
@@ -36,6 +37,11 @@ async fn refuse_the_listing(g: &Graph) {
 /// the second pass fetches its body again from what `serve` mounts. The first body's mock
 /// says `.expect(1)`; `reset` drops it unchecked, so `serve`'s own mocks answer the second.
 async fn fetched_again(serve: impl AsyncFnOnce(&Graph)) -> Harness {
+    fetched_again_with(|_| {}, serve).await
+}
+
+/// As `fetched_again`, with `also` done to the store before the second pass.
+async fn fetched_again_with(also: impl FnOnce(&Store), serve: impl AsyncFnOnce(&Graph)) -> Harness {
     let g = Graph::start().await;
     inbox(&g).await;
     let page = g.page(
@@ -53,8 +59,8 @@ async fn fetched_again(serve: impl AsyncFnOnce(&Graph)) -> Harness {
     let h = harness();
     let now = crate::auth::unix_now();
     engine(&h, g.provider(), 0, now).pass().await.unwrap();
-    Store::open(&h.db)
-        .unwrap()
+    let store = Store::open(&h.db).unwrap();
+    store
         .conn()
         .execute_batch(
             "INSERT INTO attachments (message_id, remote_part_id, filename)
@@ -62,6 +68,8 @@ async fn fetched_again(serve: impl AsyncFnOnce(&Graph)) -> Harness {
              UPDATE messages SET body_fetched_at = NULL WHERE remote_id = 'm1';",
         )
         .unwrap();
+    also(&store);
+    drop(store);
     g.reset().await;
     inbox(&g).await;
     g.mount_link("d1", g.page(Vec::new(), None, Some("d2")))
@@ -129,4 +137,23 @@ async fn an_unreadable_body_keeps_the_stored_attachments() {
     .await;
     assert_eq!(body_of(&h, "m1").as_deref(), Some(UNREADABLE_BODY));
     assert_eq!(stored_attachments(&h), ["plan.pdf"]);
+}
+
+#[tokio::test]
+async fn an_unreadable_body_keeps_the_stored_invitation_and_its_answer() {
+    // It cannot say whether the message still holds one.
+    let invited = |store: &Store| invited_and_answered(store, "m1");
+    let h = fetched_again_with(invited, async |g: &Graph| {
+        serve_body(
+            g,
+            json!({"id": "m2", "body": {"contentType": "text", "content": "x"}}),
+        )
+        .await;
+    })
+    .await;
+    assert_eq!(body_of(&h, "m1").as_deref(), Some(UNREADABLE_BODY));
+    assert_eq!(
+        answer(&Store::open_reader(&h.db).unwrap(), "m1"),
+        Some(answered())
+    );
 }

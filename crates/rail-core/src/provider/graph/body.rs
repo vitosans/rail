@@ -129,6 +129,7 @@ impl GraphProvider {
             wire.from.as_ref(),
             self.own_domain.as_deref(),
         );
+        let (invitation, invitation_unknown) = self.meeting(id, wire.odata_type.as_deref()).await;
         let body = wire.body.unwrap_or_default();
         let kind = match body.content_type.as_deref() {
             Some(text) if text.eq_ignore_ascii_case("text") => Kind::Plain,
@@ -153,6 +154,8 @@ impl GraphProvider {
         .map_err(|_| unreadable())??;
         body.attachments_unknown = unknown;
         body.vouched_domains = vouched;
+        body.invitation = invitation;
+        body.invitation_unknown = invitation_unknown;
         Ok(body)
     }
 

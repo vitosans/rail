@@ -22,7 +22,7 @@ const ENDS_FIELDS: &str = "start,end";
 /// Events per page of a view.
 const VIEW_PAGE: u32 = 1000;
 /// A view's times in UTC, so that a timed event's ends are instants.
-const UTC_TIMES: &str = "outlook.timezone=\"UTC\"";
+pub(super) const UTC_TIMES: &str = "outlook.timezone=\"UTC\"";
 /// A view's bodies as plain text.
 const TEXT_BODY: &str = "outlook.body-content-type=\"text\"";
 

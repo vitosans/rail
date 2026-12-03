@@ -144,7 +144,7 @@ fn plain_text(text: &str) -> bool {
     !text.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
-fn valid_address(address: &str) -> bool {
+pub(crate) fn valid_address(address: &str) -> bool {
     let mut parts = address.split('@');
     matches!(
         (parts.next(), parts.next(), parts.next()),

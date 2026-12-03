@@ -19,6 +19,7 @@ mod delta;
 mod drafts;
 pub mod errors;
 mod folders;
+mod meeting;
 mod message;
 mod reconcile;
 mod search;
@@ -49,6 +50,8 @@ mod errors_tests;
 pub(crate) mod fixtures;
 #[cfg(test)]
 mod folders_tests;
+#[cfg(test)]
+mod meeting_tests;
 #[cfg(test)]
 mod message_tests;
 #[cfg(test)]

@@ -247,6 +247,11 @@ pub struct Body {
     /// The From domains the receiving server vouched for (`auth_results`), lower case: empty
     /// when it vouched for none or did not say.
     pub vouched_domains: Vec<String>,
+    /// The meeting invitation the message carries, when Rail found one it keeps.
+    pub invitation: Option<crate::calendar::invitation::InvitationFacts>,
+    /// True when the provider could not say whether there is one: `invitation` is then `None`
+    /// and says nothing, and the one already stored is kept with its answer.
+    pub invitation_unknown: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

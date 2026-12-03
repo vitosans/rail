@@ -33,3 +33,25 @@ CREATE TABLE IF NOT EXISTS calendar_outbox (
 );
 CREATE INDEX IF NOT EXISTS calendar_outbox_due ON calendar_outbox(account_id, state, not_before);
 CREATE INDEX IF NOT EXISTS calendar_outbox_event ON calendar_outbox(event_id) WHERE event_id IS NOT NULL;
+
+-- The meeting invitation a message carries, written each time its body is fetched. The parsed
+-- columns are replaced then; the answer columns are kept.
+CREATE TABLE IF NOT EXISTS invitations (
+  message_id    INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  method        TEXT    NOT NULL CHECK (method IN ('request', 'cancel')),
+  ical_uid      TEXT,              -- Gmail: the UID. Graph: none (its iCalUId differs per occurrence)
+  sequence      INTEGER NOT NULL DEFAULT 0,
+  recurrence_id TEXT,              -- as written, with its parameter, validated
+  recurring     INTEGER NOT NULL DEFAULT 0 CHECK (recurring IN (0, 1)),
+  organizer     TEXT,
+  attendee      TEXT,              -- the account's own address when it is an ATTENDEE
+  summary       TEXT,              -- NULL: the message's subject stands in
+  starts_at     INTEGER, ends_at INTEGER, start_date TEXT, end_date TEXT,
+  start_text    TEXT,              -- wall clock and zone label when the zone is unknown
+  event_remote  TEXT,              -- Graph: the event the request points to
+  outdated      INTEGER NOT NULL DEFAULT 0 CHECK (outdated IN (0, 1)),  -- Graph isOutOfDate
+  answer        TEXT CHECK (answer IN ('accepted', 'tentative', 'declined')),
+  answered_at   INTEGER,
+  answered_by   TEXT CHECK (answered_by IN ('calendar', 'mail'))
+);
+CREATE INDEX IF NOT EXISTS invitations_by_uid ON invitations(ical_uid) WHERE ical_uid IS NOT NULL;

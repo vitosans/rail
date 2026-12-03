@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 use rusqlite::types::ToSql;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
+use super::invitations::store_invitation;
 use super::snoozes::NOT_SNOOZED;
 use super::{Store, StoreError, rollup};
 use crate::provider::{Body, Envelope, Mailbox, Relabel, RemoteFolder, RemoteId};
@@ -383,6 +384,7 @@ fn store_body(
         params![message, body.text, body.html, now, links, vouched],
     )?;
     touched.insert(thread);
+    store_invitation(tx, account, message, body)?;
     // A list the provider could not give says nothing: the stored one stays.
     if body.attachments_unknown {
         return Ok(());

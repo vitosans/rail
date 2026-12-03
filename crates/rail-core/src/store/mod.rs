@@ -45,6 +45,9 @@ mod drafts_folder_tests;
 #[cfg(test)]
 mod drafts_tests;
 pub mod filter;
+mod invitations;
+#[cfg(test)]
+pub(crate) mod invitations_tests;
 pub mod migrations;
 pub mod outbox;
 mod outbox_drafts;

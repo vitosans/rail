@@ -15,6 +15,7 @@ use crate::paths::Paths;
 use crate::provider::ProviderError;
 use crate::provider::mock::{Call, MockProvider, envelope};
 use crate::store::Store;
+use crate::store::invitations_tests::{answer, answered, invited_and_answered};
 use crate::sync::UNREADABLE_BODY;
 use crate::test_support::{daemon_context, mock_factory, start_daemon};
 
@@ -168,6 +169,30 @@ async fn cached_uncached_unreadable_and_missing_bodies() {
         !wire.contains("body of old"),
         "outcomes, never bodies: {wire}"
     );
+}
+
+/// A body Rail cannot read cannot say whether the message still holds an invitation: the
+/// marker keeps the one stored before the body left the cache, and its answer.
+#[tokio::test]
+async fn an_unreadable_body_keeps_the_stored_invitation_and_its_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = paths_with(&tmp, WORK);
+    let mock = MockProvider::new();
+    mock.seed(envelope("broken", "t1", now_ms(10)));
+    let client = daemon(&paths, &mock).await;
+    until(&client, |s| s.passes_completed >= 1 && !s.pass_running).await;
+    invited_and_answered(&Store::open(&paths.db_file()).unwrap(), "broken");
+    mock.with(|m| m.broken.insert("broken".into()));
+    assert_eq!(
+        fetch(&client, "work", &["broken"]).await.unwrap(),
+        [("broken".to_string(), BodyOutcome::Unreadable)]
+    );
+    assert_eq!(
+        body_text(&paths, "broken").as_deref(),
+        Some(UNREADABLE_BODY)
+    );
+    let store = Store::open_reader(&paths.db_file()).unwrap();
+    assert_eq!(answer(&store, "broken"), Some(answered()));
 }
 
 #[tokio::test]

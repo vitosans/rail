@@ -29,6 +29,10 @@ pub(crate) struct EventWire {
     pub etag: Option<String>,
     #[serde(rename = "seriesMasterId")]
     pub series_master_id: Option<String>,
+    /// `singleInstance`, `occurrence`, `exception` or `seriesMaster`. Only an invitation's
+    /// expanded event has it: a view does not select it.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
     #[serde(rename = "iCalUId")]
     pub ical_uid: Option<String>,
     pub subject: Option<String>,
