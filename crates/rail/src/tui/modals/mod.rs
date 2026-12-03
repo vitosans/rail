@@ -1,7 +1,11 @@
 //! The one optional modal over the mail screen: confirmations, the link number prompt, the
-//! attachment list, the filter line, the palette, the label and theme pickers, help and `:errors`.
+//! attachment list, the filter line, the palette, the label and theme pickers, help and `:errors`;
+//! over the calendar, its answer box too.
 //! Modal keys are fixed (Enter, Esc, `y`/`n`, arrows): they are not keymap actions.
 
+pub mod answer;
+#[cfg(test)]
+mod answer_tests;
 pub mod attachments;
 pub mod confirm;
 pub mod errors;
@@ -23,6 +27,7 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Borders, Clear};
 use url::Url;
 
+pub use answer::AnswerBox;
 pub use attachments::{AttachmentList, AttachmentRow, AttachmentTarget};
 pub use confirm::{Confirm, LinkPrompt, link_confirm, refused_link};
 pub use errors::{ErrorList, ErrorRow};
@@ -126,6 +131,18 @@ pub enum Command {
     CalendarGoTo {
         text: String,
     },
+    /// The answer box's answer for the chosen event, or the note prompt's after it: `series`
+    /// answers a repeating event's whole series; `note` goes to the organizer.
+    Answer {
+        answer: rail_core::calendar::model::Answer,
+        series: bool,
+        note: Option<String>,
+    },
+    /// The answer box's `A`, `T` or `D`: ask for the note to send with this answer.
+    AnswerNote {
+        answer: rail_core::calendar::model::Answer,
+        series: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,11 +167,14 @@ pub enum Modal {
     Errors(ErrorList),
     /// The one-line prompt behind `S`, `r` and the calendar's `g d`.
     Prompt(TextPrompt),
+    /// The calendar's `y`.
+    Answer(AnswerBox),
 }
 
 impl Modal {
     pub fn key(&mut self, key: KeyEvent) -> ModalOutcome {
         match self {
+            Self::Answer(answer) => answer.key(key),
             Self::Confirm(confirm) => confirm.key(key),
             Self::LinkNumber(prompt) => prompt.key(key),
             Self::Attachments(list) => list.key(key),
@@ -175,7 +195,8 @@ impl Modal {
             Self::Palette(palette) => palette.use_field_keys(keys),
             Self::Picker(picker) => picker.use_field_keys(keys),
             Self::Prompt(prompt) => prompt.use_field_keys(keys),
-            Self::Confirm(_)
+            Self::Answer(_)
+            | Self::Confirm(_)
             | Self::LinkNumber(_)
             | Self::Attachments(_)
             | Self::Help(_)
@@ -197,6 +218,7 @@ impl Modal {
 
     pub fn render(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
         match self {
+            Self::Answer(answer) => answer.render(frame, area, theme),
             Self::Confirm(confirm) => confirm.render(frame, area, theme),
             Self::LinkNumber(prompt) => prompt.render(frame, area, theme),
             Self::Attachments(list) => list.render(frame, area, theme),

@@ -7,6 +7,7 @@
 use rail_core::calendar::model::{EventStatus, Response, Role};
 use rail_core::ops::{
     AttendeeInfo, BODY_REPLY_BYTES, CalendarInfo, EventDetail, EventSummary, EventWhen, Untrusted,
+    WriteKind, WriteMark, WriteState, respond_refusal,
 };
 
 use super::place::days_of;
@@ -73,6 +74,8 @@ pub(super) struct Source<'a> {
     pub(super) clock: &'a Clock,
     /// The columns a line is drawn in: the join link is cut to them.
     pub(super) cols: usize,
+    /// The key that answers an invitation, as the keys in force name it: `needs reply` says it.
+    pub(super) answer_key: String,
 }
 
 /// The details' lines: the summary lines, then a note while the read is out or after it
@@ -104,10 +107,7 @@ pub(super) fn title(summary: &Untrusted<String>) -> String {
 /// The lines an `EventSummary` gives, in the order the details show them.
 fn summary_lines(event: &EventSummary, source: &Source<'_>) -> Vec<String> {
     let cancelled = event.status == EventStatus::Cancelled;
-    let calendar = source.calendar.map(|calendar| {
-        let (name, account) = (escape(calendar.name.get()), escape(&calendar.account));
-        format!("Calendar: {name} ({account})")
-    });
+    let calendar = source.calendar.map(calendar_line);
     let join =
         (event.join_url.as_ref()).map(|url| fit(&format!("Join: {}", url.get()), source.cols));
     [
@@ -117,7 +117,7 @@ fn summary_lines(event: &EventSummary, source: &Source<'_>) -> Vec<String> {
         calendar,
         present(event.location.as_ref()).map(|at| format!("Where: {}", escape(at))),
         organizer_line(event),
-        answer_line(event.my_response),
+        answer_line(event, &source.answer_key),
         join,
     ]
     .into_iter()
@@ -125,11 +125,17 @@ fn summary_lines(event: &EventSummary, source: &Source<'_>) -> Vec<String> {
     .collect()
 }
 
+/// `Calendar: name (account)`, both escaped.
+pub(super) fn calendar_line(calendar: &CalendarInfo) -> String {
+    let (name, account) = (escape(calendar.name.get()), escape(&calendar.account));
+    format!("Calendar: {name} ({account})")
+}
+
 /// When, in the clock's zone: dates `%a %-d %b %Y` and times `hhmm`, joined by ` to `. A timed
 /// event on one local day (an end at midnight closes the day before, as on the grid) shows its
 /// date once; an all-day event's end date is shown inclusive. `, repeats` follows for an
 /// occurrence of a recurring event. `None` for dates or times jiff cannot read.
-fn when_line(event: &EventSummary, clock: &Clock) -> Option<String> {
+pub(super) fn when_line(event: &EventSummary, clock: &Clock) -> Option<String> {
     let (first, last) = days_of(event, clock.zone())?;
     let line = match &event.when {
         EventWhen::Timed {
@@ -167,16 +173,41 @@ fn organizer_line(event: &EventSummary) -> Option<String> {
     })
 }
 
-/// `Your answer:`, left out for the organizer's own event and when there is nothing to answer.
-fn answer_line(response: Response) -> Option<String> {
-    match response {
-        Response::None | Response::Organizer => None,
-        _ => Some(format!("Your answer: {}", word(response))),
+/// `Your answer: accepted`, followed by the mark of an answer not sent yet, or, for `needs
+/// reply` with no mark on an event `y` can answer, by the key that answers. Left out for the
+/// organizer's own event and when there is nothing to answer.
+fn answer_line(event: &EventSummary, key: &str) -> Option<String> {
+    let response = event.my_response;
+    if matches!(response, Response::None | Response::Organizer) {
+        return None;
+    }
+    let word = word(response);
+    let answerable = respond_refusal(event, false).is_none();
+    let line = match (event.write.and_then(respond_mark), response) {
+        (Some(mark), _) => format!("Your answer: {word} ({mark})"),
+        (None, Response::NeedsAction) if answerable => {
+            format!("Your answer: {word} ({key} answers)")
+        }
+        (None, _) => format!("Your answer: {word}"),
+    };
+    Some(line)
+}
+
+/// The mark of the event's newest change when it is an answer still to be sent.
+fn respond_mark(write: WriteMark) -> Option<&'static str> {
+    if write.kind != WriteKind::Respond {
+        return None;
+    }
+    match write.state {
+        WriteState::Queued => Some("queued"),
+        WriteState::Sending => Some("sending"),
+        WriteState::Failed => Some("not sent, see :errors"),
+        WriteState::Sent => None,
     }
 }
 
 /// An answer's word, as `rail calendar show` writes it; an attendee's `none` is `no answer`.
-fn word(response: Response) -> &'static str {
+pub(super) fn word(response: Response) -> &'static str {
     match response {
         Response::None => "no answer",
         Response::Organizer => "organizer",

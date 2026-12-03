@@ -128,6 +128,7 @@ impl CalendarScreen {
             calendar: self.calendar_info(event.calendar_id),
             clock: &self.ctx.clock,
             cols,
+            answer_key: self.ctx.keymap.label(Action::CalendarAnswer),
         })
     }
 

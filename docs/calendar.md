@@ -13,6 +13,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [Moving around](#moving-around)
   - [Day and Agenda](#day-and-agenda)
   - [The inspector](#the-inspector)
+  - [Answering invitations](#answering-invitations)
 - [Changes waiting to be sent](#changes-waiting-to-be-sent)
 - [Turning it off](#turning-it-off)
 
@@ -342,6 +343,7 @@ inspector's rows and the details the rest; with fewer than six rows inside the i
 | `q` | In the inspector: back to the grid. Over the grid it still quits Rail. |
 | `j` / `k`, `PageDown` / `PageUp`, `Home` / `End` | In the inspector: scroll the details by a line, a page or to either end. |
 | `g j` | Join the chosen event's meeting. |
+| `y` | Answer the chosen event (see [Answering invitations](#answering-invitations)). |
 
 The focused pane has the focus colour on its border, and the grid's cursor stays drawn while the
 inspector has focus. Moving to another day clears the choice, unless the key chooses an event
@@ -367,7 +369,8 @@ What the details show, each line only when the event has it:
 - when: `Wed 8 Oct 2025, 08:30 to 09:00`, or `Wed 8 Oct 2025, all day`, with `, repeats` for a
   repeating event;
 - `Calendar:` with the account, `Where:`, `Organizer:` (`you` for your own event) and
-  `Your answer:`;
+  `Your answer:`, with the state of an answer waiting to be sent (see
+  [Answering invitations](#answering-invitations));
 - `Join:` and the link, cut to one line;
 - `Attendees: 3 (1 accepted, 1 declined, 1 needs reply)`, then each attendee with their answer,
   and `(optional)` or `(resource)` where it applies;
@@ -386,6 +389,77 @@ the browser. Rail opens only `https://` join links: any other is refused with
 `Rail does not open this link: …`. With nothing chosen the key bar says
 `Choose an event first: J or K`, and for an event without a link `This event has no join link.`
 
+### Answering invitations
+
+`y` answers the chosen event, over the grid or in the inspector. It opens a box with the event's
+summary, when it is, its calendar and your answer now, then the keys:
+
+| Keys | What they do |
+|---|---|
+| `a` / `t` / `d` | Accept, answer tentative or decline. |
+| `A` / `T` / `D` | The same, with a note to the organizer: a prompt asks for it, `Enter` sends and `Esc` cancels. |
+| `s` | For a repeating event: switch between this occurrence and the whole series. |
+| `Esc` / `q` | Close the box without answering. |
+
+- **Notes:** one line of at most 500 characters. A blank note sends the answer without one; a
+  longer one stays in the prompt with `A note is one line of at most 500 characters.` Pasted
+  lines are joined with spaces.
+- **The series:** the box starts at `this occurrence`, the event you chose, and `s` switches to
+  `the whole series` and back. An answer for one occurrence that should have been for all is put
+  right with one more `y`, while a series answer changes every occurrence. A series answer also
+  changes the occurrence you answered from, but occurrences that were answered on their own before
+  keep their answers: answer those one by one.
+- **What it shows:** the key bar says `declined · z undoes` (with `for the series` and
+  `with a note` when they apply), the key bar's account part counts the answer waiting
+  (`work ✓ 1 queued`), and the inspector's line reads `Your answer: declined (queued)`, then
+  `(sending)`, and nothing more once it is sent; when it failed, the answer the event had before
+  is followed by `(not sent, see :errors)`, so an invitation not answered before reads
+  `needs reply (not sent, see :errors)`. An event that needs a reply, with no answer waiting,
+  reads `Your answer: needs reply (y answers)`, with the key you have bound; a cancelled one names
+  no key.
+- **Taking it back:** the answer waits 10 seconds before it is sent (see
+  [Changes waiting to be sent](#changes-waiting-to-be-sent)). For 10 seconds after the answer is
+  queued, `z` takes it back: `undoing…`, then `undone`, `too late to undo` when it was already on
+  its way, or `undone in part: some were already sent` for a series answer one of whose changes
+  had gone. After that `z` says `Too late to undo.` (`Nothing to undo.` once a `z` has been used),
+  and `rail calendar undo` still takes it back until it is sent. `z` takes back the newest
+  answer: pressed before the daemon has queued it, `z` waits for it, and takes nothing back when
+  it was not queued or another answer followed. Mail's `z` takes back only mail's actions, and
+  the calendar's `z` only its answers.
+- **Already given:** an answer the occurrence already has, without a note, sends nothing:
+  `You already accepted.` (`answered tentative`, `declined`). A series answer is always queued.
+- **Refused:** an event you organize says
+  `You organize this event, so there is nothing to answer.`, one you are not a guest of
+  `You are not a guest of this event, so there is nothing to answer.`, and a cancelled one
+  `This event was cancelled.` An answer the daemon cannot take says `Could not answer: …` with the
+  reason, and `:errors` lists it. With nothing chosen `y` says `Choose an event first: J or K`.
+- **Shared calendars:** an event on a Google calendar someone else shared with you is refused with
+  `Could not answer: This event is on a calendar shared with you, so Rail does not answer it for its owner.`
+  Answering there would answer for the calendar's owner, not for you.
+
+Who sees the answer depends on the provider:
+
+- **Microsoft 365:** Rail asks Microsoft 365 to send your answer, and the note, to the organizer.
+  When the organizer turned off "Request responses" for the event, the answer changes only your
+  own copy of it and nothing is sent.
+- **Google:** the answer changes your copy of the event, the note becoming your comment on it, and
+  Google carries an attendee's answer over to the organizer's copy. Whether Google also emails an
+  organizer whose calendar is not on Google is not confirmed.
+
+`rail calendar rsvp` answers from the command line, by the `#` number `agenda` prints. Its answer
+has no grace: it is sent at once, and `rail calendar undo` takes it back only while it still waits.
+`--series` answers the whole series, as `s` does.
+
+```sh
+rail calendar rsvp 812 decline --note "Running late, start without me"
+```
+
+```text
+Declined "Budget sync" (#812). Queued as r14: rail calendar queue shows it, rail calendar undo r14 takes it back while it waits.
+```
+
+See [Commands](commands.md#calendar) for its other answers.
+
 ## Changes waiting to be sent
 
 A change to your calendar is not sent the moment you make it. It waits in a queue in Rail's store,
@@ -394,7 +468,7 @@ a change until a sync reads it back, the grid, the lists and the inspector show 
 that failed they show the event as Google or Microsoft has it.
 
 - **The grace:** a change made on the Calendar screen waits 10 seconds before it is sent. Until it
-  is sent, `rail calendar undo` takes it back.
+  is sent, `rail calendar undo` takes it back, and so does `z` for the first 10 seconds.
 - **Offline:** a change Google or Microsoft cannot take right away is tried again after 1, then 5,
   then 15 minutes, then every 15 minutes, and fails after 20 attempts. While the account needs a
   login its changes wait, and they are sent after `rail calendar enable`. While the daemon is

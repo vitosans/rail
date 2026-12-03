@@ -53,6 +53,15 @@ All notable changes to Rail are recorded here. The format follows
   `rail calendar undo <row>` takes changes back and `rail calendar retry <row>` sends a failed one
   again; `rail calendar disable` and `rail doctor` count them. See
   [Calendar](docs/calendar.md#changes-waiting-to-be-sent).
+- **Answer invitations from the calendar.** `y` on the chosen event opens a box: `a` accepts,
+  `t` answers tentative and `d` declines, and `A`, `T` or `D` ask for a note to the organizer
+  first. On a repeating event `s` switches between this occurrence and the whole series. The
+  answer joins the queue and the inspector marks it `(queued)` until it is sent. For 10 seconds
+  after the answer is queued, `z` takes it back; after that `z` says `Too late to undo.`
+  (`Nothing to undo.` once a `z` has been used), and `rail calendar undo` still takes it back
+  until it is sent. `rail calendar rsvp <id> <accept|tentative|decline> [--series]
+  [--note <text>]` answers from the command line. An event on a Google calendar shared with you
+  is not answered for its owner. See [Calendar](docs/calendar.md#answering-invitations).
 
 ### Changed
 

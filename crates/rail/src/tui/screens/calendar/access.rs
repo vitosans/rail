@@ -82,6 +82,10 @@ impl CalendarScreen {
             CalendarEvent::Event { id, result } => self.event_read(id, result.map(|got| *got)),
             CalendarEvent::Writes { result } => self.writes_read(result),
             CalendarEvent::Retried { row, result } => self.retry_answered(row, result),
+            CalendarEvent::Responded { seq, sent, result } => {
+                return self.responded(seq, sent, result);
+            }
+            CalendarEvent::Undone { result } => self.undone(result),
         }
         Vec::new()
     }

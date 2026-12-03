@@ -5,6 +5,7 @@
 
 mod access;
 mod agenda;
+mod answer;
 mod cell;
 mod choice;
 mod dates;
@@ -24,6 +25,7 @@ mod palette;
 mod place;
 mod read;
 mod status;
+mod undo;
 mod week;
 mod writes;
 
@@ -32,6 +34,7 @@ use std::sync::Arc;
 use crossterm::event::KeyEvent;
 use rail_core::config::{FieldKeys, Icons, TimeFormat};
 
+use self::answer::Answers;
 use self::choice::{Choice, is_choice_key};
 use self::frame::Body;
 use self::nav::{Nav, is_grid_key};
@@ -48,9 +51,6 @@ use crate::tui::screens::mail::{AccountEntry, DaemonState, StatusBar};
 use crate::tui::text::escape;
 use crate::tui::theme::Theme;
 use crate::tui::theme::choice::ColorDepth;
-
-/// What `z` says until the calendar has something to undo.
-const NOTHING_TO_UNDO: &str = "Nothing to undo";
 
 /// The mail screen's display settings and field keys, which the calendar follows each time it
 /// is shown.
@@ -95,6 +95,7 @@ pub struct CalendarScreen {
     reads: Reads,
     choice: Choice,
     writes: Writes,
+    answers: Answers,
 }
 
 impl CalendarScreen {
@@ -112,6 +113,7 @@ impl CalendarScreen {
             reads: Reads::default(),
             choice: Choice::default(),
             writes: Writes::default(),
+            answers: Answers::default(),
         }
     }
 
@@ -190,10 +192,7 @@ impl CalendarScreen {
                 self.modal = Some(Modal::Help(help));
                 Vec::new()
             }
-            Action::GlobalUndo => {
-                self.status.notify(NOTHING_TO_UNDO, self.tick);
-                Vec::new()
-            }
+            Action::GlobalUndo => self.undo(),
             Action::CalendarSwitch => vec![Effect::Session(SessionAsk::Switch)],
             Action::ListRefresh => self.refresh(),
             // The grid's keys wait for the grid: over any other `Body` they would move a cursor
@@ -202,6 +201,10 @@ impl CalendarScreen {
             choice if is_choice_key(choice) && self.body() == Body::Events => self.choose(choice),
             Action::CalendarJoin if self.body() == Body::Events => {
                 self.join();
+                Vec::new()
+            }
+            Action::CalendarAnswer if self.body() == Body::Events => {
+                self.answer();
                 Vec::new()
             }
             _ => Vec::new(),
@@ -238,6 +241,15 @@ impl CalendarScreen {
                         Vec::new()
                     }
                     Command::Retry(row) => self.retry_write(row),
+                    Command::Answer {
+                        answer,
+                        series,
+                        note,
+                    } => self.send_answer(answer, series, note),
+                    Command::AnswerNote { answer, series } => {
+                        self.ask_note(answer, series);
+                        Vec::new()
+                    }
                     // Mail's questions and pickers: the calendar opens none of them.
                     _ => Vec::new(),
                 }
@@ -271,7 +283,13 @@ impl Screen for CalendarScreen {
             }
             Msg::Task(result) => self.on_task(result),
             Msg::Resize(width, _) => self.resized(width),
-            Msg::Paste(_) => Vec::new(),
+            // Only a prompt takes a paste; the other modals that take text drop it.
+            Msg::Paste(text) => {
+                if let Some(Modal::Prompt(prompt)) = self.modal.as_mut() {
+                    prompt.paste(text.as_str());
+                }
+                Vec::new()
+            }
         }
     }
 
@@ -287,6 +305,12 @@ impl Screen for CalendarScreen {
 
     fn captures_text(&self) -> bool {
         self.modal.as_ref().is_some_and(Modal::captures_text)
+    }
+
+    /// While a modal takes text the terminal pastes as one paste, so a pasted line break is
+    /// not read as `Enter`.
+    fn bracketed_paste(&self) -> bool {
+        self.captures_text()
     }
 
     /// The sign-in box, an open modal, a waiting chord and the focused view's own keys are the
@@ -309,6 +333,8 @@ mod access_tests;
 #[cfg(test)]
 mod agenda_tests;
 #[cfg(test)]
+mod answer_tests;
+#[cfg(test)]
 mod cell_tests;
 #[cfg(test)]
 mod choice_tests;
@@ -320,6 +346,8 @@ mod day_list_tests;
 mod day_tests;
 #[cfg(test)]
 mod details_body_tests;
+#[cfg(test)]
+mod details_mark_tests;
 #[cfg(test)]
 mod details_tests;
 #[cfg(test)]
@@ -356,6 +384,8 @@ mod nav_tests;
 mod place_tests;
 #[cfg(test)]
 mod read_tests;
+#[cfg(test)]
+mod undo_tests;
 #[cfg(test)]
 mod view_tests;
 #[cfg(test)]

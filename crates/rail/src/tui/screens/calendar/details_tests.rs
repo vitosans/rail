@@ -55,6 +55,7 @@ fn pending(event: &EventSummary, clock: &Clock) -> Vec<String> {
         calendar: None,
         clock,
         cols: COLS,
+        answer_key: "y".into(),
     };
     texts(&detail_lines(&source))
 }
@@ -124,6 +125,7 @@ fn budget_sync_reads_line_by_line() {
         calendar: Some(&work),
         clock: &clock,
         cols: COLS,
+        answer_key: "y".into(),
     });
 
     assert_eq!(
@@ -134,7 +136,7 @@ fn budget_sync_reads_line_by_line() {
             "Calendar: Work (work)",
             "Where: Room 4",
             "Organizer: Dana Lee <dana@example.com>",
-            "Your answer: needs reply",
+            "Your answer: needs reply (y answers)",
             "Join: https://meet.example.com/abc-defg",
             "Attendees: 3 (1 accepted, 1 declined, 1 needs reply)",
             "accepted    Ana Diaz",
@@ -284,7 +286,10 @@ fn the_organizer_is_named_with_the_address_or_is_you() {
 #[test]
 fn your_answer_is_left_out_for_the_organizer_and_for_none() {
     let cases = [
-        (Response::NeedsAction, Some("Your answer: needs reply")),
+        (
+            Response::NeedsAction,
+            Some("Your answer: needs reply (y answers)"),
+        ),
         (Response::Accepted, Some("Your answer: accepted")),
         (Response::Tentative, Some("Your answer: tentative")),
         (Response::Declined, Some("Your answer: declined")),
@@ -347,6 +352,7 @@ fn until_the_read_answers_the_summary_lines_show_with_a_note() {
         calendar: None,
         clock: &clock,
         cols: COLS,
+        answer_key: "y".into(),
     };
 
     let reading = detail_lines(&source(Read::Pending));
@@ -378,6 +384,7 @@ fn the_read_event_replaces_the_summary_in_hand() {
         calendar: None,
         clock: &clock,
         cols: COLS,
+        answer_key: "y".into(),
     });
 
     assert_eq!(texts(&lines), vec!["Budget sync, moved", PLAIN_WHEN]);

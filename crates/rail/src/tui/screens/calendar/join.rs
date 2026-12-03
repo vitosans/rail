@@ -55,8 +55,8 @@ impl CalendarScreen {
         }
     }
 
-    /// `Choose an event first: J or K`, by the keys in force.
-    fn choose_first(&self) -> String {
+    /// `Choose an event first: J or K`, by the keys in force. `y` says it too.
+    pub(super) fn choose_first(&self) -> String {
         let keys = &self.ctx.keymap;
         let next = keys.label(Action::CalendarNextEvent);
         let prev = keys.label(Action::CalendarPrevEvent);

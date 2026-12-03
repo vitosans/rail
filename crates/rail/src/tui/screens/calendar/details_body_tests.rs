@@ -18,6 +18,7 @@ fn held(detail: &EventDetail) -> Vec<DetailLine> {
         calendar: None,
         clock: &clock,
         cols: COLS,
+        answer_key: "y".into(),
     })
 }
 
@@ -120,6 +121,7 @@ fn every_provider_string_comes_out_escaped() {
         calendar: Some(&work),
         clock: &clock,
         cols: COLS,
+        answer_key: "y".into(),
     }));
 
     assert!(lines.iter().all(|line| !line.contains('\x1b')), "{lines:?}");

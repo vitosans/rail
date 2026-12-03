@@ -53,7 +53,7 @@ async fn beside_the_grid_the_inspector_draws_the_day_list_a_rule_and_the_details
             "Calendar: work calendar (work)",
             "Where: Room 4",
             "Organizer: Dana Lee <dana@example.com>",
-            "Your answer: needs reply",
+            "Your answer: needs reply (y answers)",
             "Join: https://meet.example.com/abc-defg",
             "Attendees: 3 (1 accepted, 1 declined, 1",
             "needs reply)",

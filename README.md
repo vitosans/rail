@@ -90,8 +90,9 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
 - **A calendar per account, off until you turn it on.** `rail calendar enable` asks Google or
   Microsoft for the calendar permissions; `rail calendar disable` turns it off again and deletes
   what Rail stored. `rail calendar list`, `agenda` and `show` print what it synced, in your time
-  zone; `rail calendar queue`, `undo` and `retry` list, take back and resend the changes waiting
-  to be sent.
+  zone; `y` on the calendar screen and `rail calendar rsvp` answer an invitation;
+  `rail calendar queue`, `undo` and `retry` list, take back and resend the changes waiting to be
+  sent.
 - **Tokens kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI
   agent.

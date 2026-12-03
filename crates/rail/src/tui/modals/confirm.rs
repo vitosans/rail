@@ -136,8 +136,8 @@ fn cut_middle(row: &str, cols: usize) -> String {
     format!("{head}…{}", tail.concat())
 }
 
-/// `row` ending in `…`, within `cols` columns.
-fn ellipsise(row: &str, cols: usize) -> String {
+/// `row` ending in `…`, within `cols` columns. The answer box cuts its rows with it too.
+pub(super) fn ellipsise(row: &str, cols: usize) -> String {
     let mut kept: Vec<&str> = row.graphemes(true).collect();
     while !kept.is_empty() && width(&kept.concat()) + 1 > cols {
         kept.pop();

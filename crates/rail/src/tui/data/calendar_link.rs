@@ -1,22 +1,25 @@
 //! The calendar screen's daemon calls: turning an account's calendar on (a sign-in that asks
-//! for the calendar permissions too, waited on and cancellable) and off, its reads, and its
-//! queue of changes (`calendar.writes`, `calendar.retry`). Its connector is a second one to the
-//! daemon the mail screen's link reaches; tests use `FakeCalendar`.
+//! for the calendar permissions too, waited on and cancellable) and off, its reads, its queue
+//! of changes (`calendar.writes`, `calendar.retry`), and answering an invitation
+//! (`calendar.respond`, `calendar.undo`). Its connector is a second one to the daemon the mail
+//! screen's link reaches; tests use `FakeCalendar`.
 
 use std::fmt;
 
 use jiff::civil::Date;
+use rail_core::calendar::model::Answer;
 use rail_core::daemon::Connector;
 use rail_core::ops::op::{
     CalendarDisable, CalendarEnableBegin, CalendarEvent as EventOp, CalendarEvents, CalendarList,
-    CalendarRetry, CalendarWrites, PendingCancel, PendingWait,
+    CalendarRespond, CalendarRetry, CalendarUndo, CalendarWrites, PendingCancel, PendingWait,
 };
 use rail_core::ops::{
     BeginResponse, CalendarDisableRequest, CalendarDisableResponse, CalendarEnableRequest,
     CalendarEventRequest, CalendarEventsRequest, CalendarEventsResponse, CalendarListRequest,
-    CalendarListResponse, CalendarRetryRequest, CalendarRetryResponse, CalendarWritesRequest,
-    CalendarWritesResponse, CancelRequest, EventDetail, OpError, OutboxId, PendingId, RowToken,
-    WaitRequest, WaitResponse,
+    CalendarListResponse, CalendarRespondRequest, CalendarRetryRequest, CalendarRetryResponse,
+    CalendarUndoRequest, CalendarUndoResponse, CalendarWritesRequest, CalendarWritesResponse,
+    CancelRequest, EventDetail, OpError, OutboxId, PendingId, RespondOutcome, RespondTarget,
+    RowToken, WaitRequest, WaitResponse,
 };
 
 use super::job;
@@ -69,6 +72,35 @@ pub enum CalendarEvent {
         row: OutboxId,
         result: Result<CalendarRetryResponse, OpError>,
     },
+    /// `calendar.respond`, the screen's answer number `seq`, with what it sent: the notice names
+    /// that, whatever is chosen now.
+    Responded {
+        seq: u64,
+        sent: SentAnswer,
+        result: Result<RespondOutcome, OpError>,
+    },
+    /// `calendar.undo` of the newest queued answer's rows.
+    Undone {
+        result: Result<CalendarUndoResponse, OpError>,
+    },
+}
+
+/// What a `calendar.respond` sent: the answer, for a whole series or not, with a note or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SentAnswer {
+    pub answer: Answer,
+    pub series: bool,
+    pub noted: bool,
+}
+
+impl SentAnswer {
+    fn of(request: &CalendarRespondRequest) -> Self {
+        Self {
+            answer: request.answer,
+            series: matches!(request.target, RespondTarget::Event { series: true, .. }),
+            noted: request.note.is_some(),
+        }
+    }
 }
 
 /// Names and outcomes only: the sign-in address, the events and the queued changes' titles and
@@ -85,6 +117,8 @@ impl fmt::Debug for CalendarEvent {
             Self::Event { result, .. } => ("Event", result.is_ok()),
             Self::Writes { result } => ("Writes", result.is_ok()),
             Self::Retried { result, .. } => ("Retried", result.is_ok()),
+            Self::Responded { result, .. } => ("Responded", result.is_ok()),
+            Self::Undone { result } => ("Undone", result.is_ok()),
         };
         f.debug_struct(name).field("ok", &ok).finish()
     }
@@ -262,6 +296,38 @@ impl CalendarLink {
             Link::Fake(fake) => job(move |sink| async move { fake.retry(&sink, &row) }),
         }
     }
+
+    /// Queue the answer `request` gives; its reply carries `seq` back.
+    pub fn respond(&self, request: CalendarRespondRequest, seq: u64) -> Effect {
+        let sent = SentAnswer::of(&request);
+        match self.link.clone() {
+            Link::Daemon(connector) => job(move |sink| async move {
+                let result = connector.call::<CalendarRespond>(&request).await;
+                send(&sink, CalendarEvent::Responded { seq, sent, result });
+            }),
+            #[cfg(test)]
+            Link::Fake(fake) => job(move |sink| async move {
+                let result = fake.respond(request);
+                send(&sink, CalendarEvent::Responded { seq, sent, result });
+            }),
+        }
+    }
+
+    /// Take back the queued `rows`, each named with the token it was queued under.
+    pub fn undo(&self, rows: Vec<RowToken>) -> Effect {
+        let request = CalendarUndoRequest { rows };
+        match self.link.clone() {
+            Link::Daemon(connector) => job(move |sink| async move {
+                let result = connector.call::<CalendarUndo>(&request).await;
+                send(&sink, CalendarEvent::Undone { result });
+            }),
+            #[cfg(test)]
+            Link::Fake(fake) => job(move |sink| async move {
+                let result = fake.undo(request);
+                send(&sink, CalendarEvent::Undone { result });
+            }),
+        }
+    }
 }
 
 /// A scripted daemon for the calendar screen's tests: it records each call and answers with
@@ -271,7 +337,9 @@ impl CalendarLink {
 /// the set summary with nothing more, else not found; its own failure overrides both. The
 /// queue is apart from the reads: `calendar.writes` and `calendar.retry` are recorded in
 /// `calls`, never held, and answered with the set changes (none until set) or the queue's own
-/// failure, and with the set retry answer once, else a retry that succeeds.
+/// failure, and with the set retry answer once, else a retry that succeeds. `calendar.respond`
+/// is recorded there too, and answered with the set answer, else queued as row 1 under the
+/// request's token; `calendar.undo` too, answered with the set answer, else every row undone.
 #[cfg(test)]
 #[derive(Default)]
 pub struct FakeCalendar {
@@ -281,6 +349,10 @@ pub struct FakeCalendar {
     pub disable: std::sync::Mutex<Option<Result<CalendarDisableResponse, OpError>>>,
     /// The next `calendar.retry`'s answer; taken once.
     pub retry: std::sync::Mutex<Option<Result<CalendarRetryResponse, OpError>>>,
+    /// Every later `calendar.respond`'s answer, once set.
+    respond: std::sync::Mutex<Option<Result<RespondOutcome, OpError>>>,
+    /// Every later `calendar.undo`'s answer, once set.
+    undo: std::sync::Mutex<Option<Result<CalendarUndoResponse, OpError>>>,
     pub reads: std::sync::Mutex<Vec<FakeRead>>,
     answers: std::sync::Mutex<FakeAnswers>,
 }
@@ -331,6 +403,8 @@ pub enum FakeCalendarCall {
     Disable { account: String },
     Writes { account: Option<String> },
     Retry { row: RowToken },
+    Respond { request: CalendarRespondRequest },
+    Undo { rows: Vec<RowToken> },
 }
 
 #[cfg(test)]
@@ -561,6 +635,59 @@ impl FakeCalendar {
                 result,
             },
         );
+    }
+
+    /// What every later `calendar.respond` answers.
+    pub fn respond_answer(&self, result: Result<RespondOutcome, OpError>) {
+        *self.respond.lock().unwrap() = Some(result);
+    }
+
+    /// The `calendar.respond` requests received, in order.
+    pub fn respond_requests(&self) -> Vec<CalendarRespondRequest> {
+        let calls = self.calls.lock().unwrap();
+        let requests = calls.iter().filter_map(|call| match call {
+            FakeCalendarCall::Respond { request } => Some(request.clone()),
+            _ => None,
+        });
+        requests.collect()
+    }
+
+    fn respond(&self, request: CalendarRespondRequest) -> Result<RespondOutcome, OpError> {
+        let row = RowToken {
+            row: 1,
+            client_token: request.client_token.clone(),
+        };
+        self.record(FakeCalendarCall::Respond { request });
+        let set = self.respond.lock().unwrap().clone();
+        set.unwrap_or(Ok(RespondOutcome::Queued {
+            row,
+            occurrence: None,
+        }))
+    }
+
+    /// What every later `calendar.undo` answers.
+    pub fn undo_answer(&self, result: Result<CalendarUndoResponse, OpError>) {
+        *self.undo.lock().unwrap() = Some(result);
+    }
+
+    /// The rows of each `calendar.undo` received, in order.
+    pub fn undo_requests(&self) -> Vec<Vec<RowToken>> {
+        let calls = self.calls.lock().unwrap();
+        let requests = calls.iter().filter_map(|call| match call {
+            FakeCalendarCall::Undo { rows } => Some(rows.clone()),
+            _ => None,
+        });
+        requests.collect()
+    }
+
+    fn undo(&self, request: CalendarUndoRequest) -> Result<CalendarUndoResponse, OpError> {
+        let undone = request.rows.iter().map(|row| row.row).collect();
+        self.record(FakeCalendarCall::Undo { rows: request.rows });
+        let set = self.undo.lock().unwrap().clone();
+        set.unwrap_or(Ok(CalendarUndoResponse {
+            undone,
+            too_late: Vec::new(),
+        }))
     }
 }
 

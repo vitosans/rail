@@ -73,7 +73,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 use unicode_segmentation::UnicodeSegmentation;
 
-#[cfg(test)]
+/// The calendar's undo notice stays as long as mail's.
 pub(crate) use actions::UNDO_TICKS;
 #[cfg(test)]
 use keymap_switch::KEEP_KEYS_TICKS;

@@ -3,7 +3,7 @@
 //! Gmail, `C` shows the calendar screen, whose month grid `w` turns to its week and `m` back.
 //! `J` chooses the day's event and `Enter` opens it in the inspector with its attendees, `q`
 //! goes back to the grid, `d` shows the day and `A` the agenda, `C` again the inbox, and Rail
-//! quits cleanly.
+//! quits cleanly. `y` then `d` declines the chosen event, and `z` takes the answer back.
 
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -143,6 +143,65 @@ async fn shift_c_shows_the_calendar_and_shift_c_again_the_inbox() {
     type_keys(&mut keys, b"C");
     wait_shown("the inbox again", &output, |rows| {
         shows(rows, THREAD) && !shows(rows, "Calendar")
+    });
+    type_keys(&mut keys, b"q");
+    let status = wait_for_exit(&mut child, &output);
+    assert!(status.success(), "{:?}", text(&output));
+}
+
+/// Rail in `dir` against `server` in a `COLS` x `ROWS` pseudo-terminal, in UTC.
+fn spawn_rail(dir: &tempfile::TempDir, server: &wiremock::MockServer) -> Running {
+    let command = format!(
+        "stty cols {COLS} rows {ROWS}; exec '{}'",
+        env!("CARGO_BIN_EXE_rail")
+    );
+    let mut script = Command::new("script");
+    rail_env(&mut script, dir)
+        .env("TZ", "UTC")
+        .env("RAIL_TEST_GMAIL_URL", format!("{}{API}/", server.uri()))
+        .env(
+            "RAIL_TEST_GCAL_URL",
+            format!("{}/calendar/v3/", server.uri()),
+        )
+        .args(["-q", "-e", "-c", &command, "/dev/null"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    Running(script.spawn().unwrap())
+}
+
+/// `y` on the chosen event opens the answer box and `d` declines: the box closes, the notice
+/// says so and that `z` undoes it, and the hint bar counts the answer waiting. `z` within the
+/// grace takes it back before it is sent, so the mocked calendar is never asked to change.
+#[tokio::test]
+async fn y_then_d_declines_the_chosen_event_and_z_takes_the_answer_back() {
+    if !script_available() {
+        eprintln!("skipping: util-linux `script` is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let _daemon = StopsDaemon(&dir);
+    write_config(&dir, &format!("{WORK_FILE_BACKEND}calendar = true\n"));
+    store_tokens(&dir);
+    let server = google(vec![around_today()]).await;
+    let mut child = spawn_rail(&dir, &server);
+    let mut keys = child.0.stdin.take().unwrap();
+    let output = collect(child.0.stdout.take().unwrap());
+    wait_shown("the inbox", &output, |rows| shows(rows, THREAD));
+    type_keys(&mut keys, b"C");
+    wait_shown("the event in its cell", &output, |rows| {
+        shows(rows, EVENT_IN_CELL)
+    });
+    type_keys(&mut keys, b"Jy");
+    // `d` in the grid opens the day, so the box must be open before it is typed.
+    wait_shown("the answer box", &output, |rows| shows(rows, "a accept"));
+    type_keys(&mut keys, b"d");
+    wait_shown("the answer queued", &output, |rows| {
+        !shows(rows, "a accept") && shows(rows, "declined · z undoes") && shows(rows, " 1 queued")
+    });
+    type_keys(&mut keys, b"z");
+    wait_shown("the answer taken back", &output, |rows| {
+        shows(rows, "undone") && !shows(rows, " 1 queued")
     });
     type_keys(&mut keys, b"q");
     let status = wait_for_exit(&mut child, &output);

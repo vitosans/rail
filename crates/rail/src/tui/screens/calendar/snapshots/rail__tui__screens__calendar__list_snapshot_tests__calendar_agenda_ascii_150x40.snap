@@ -11,7 +11,7 @@ expression: "shot.drawn(width, height).await"
 | * 09:00-09:15 Standup                                                                                  ||Calendar: work calendar (work)           #|
 |THU 9 OCT                                                                                               ||Where: Room 4                            #|
 | x 08:00-08:45 Vendor call                                                                              ||Organizer: Dana Lee <dana@example.com>   #|
-| * 09:00-09:15 Standup                                                                                  ||Your answer: needs reply                 #|
+| * 09:00-09:15 Standup                                                                                  ||Your answer: needs reply (y answers)     #|
 |FRI 10 OCT, TODAY                                                                                       ||Join: https://meet.example.com/abc-defg  #|
 | * 09:00-09:15 Standup                                                                                  ||Attendees: 3 (1 accepted, 1 declined, 1  #|
 | * 12:00-13:00 Lunch                                                                                    ||needs reply)                             #|

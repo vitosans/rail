@@ -3,13 +3,15 @@
 //! calendar, the calendar's `Ctrl-r` reaches the daemon through mail, a calendar pass while
 //! mail is shown is read on the calendar's next showing, the calendar keeps its view and cursor
 //! while mail is shown, mail's `:field-keys` reaches the calendar's fields at its next showing,
-//! the calendar's go-to prompt takes the view, switch and quit keys as text, and `q` in the
-//! calendar's inspector goes back to the grid while `q` in the grid quits.
+//! the calendar's go-to prompt takes the view, switch and quit keys as text, `q` in the
+//! calendar's inspector goes back to the grid while `q` in the grid quits, mail's `z` and the
+//! calendar's each undo their own, and a paste reaches the calendar's note prompt.
 
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use rail_core::ops::{AccountSyncStatus, CalendarSyncStatus, SyncPhase};
+use rail_core::calendar::model::{EventStatus, Response};
+use rail_core::ops::{AccountSyncStatus, CalendarSyncStatus, EventSummary, EventWhen, SyncPhase};
 use rail_core::paths::Paths;
 
 use super::session::{Session, Shown};
@@ -292,6 +294,84 @@ async fn q_in_the_calendars_inspector_goes_back_and_q_in_the_grid_quits() {
     assert!(!shell.screen.claims_key(q), "the grid has focus");
     let seen = shell_key(&mut shell, KeyCode::Char('q')).await;
     assert!(shell.quit, "q in the grid quits: {seen:?}");
+}
+
+/// Work's standup today, 09:00 to 09:15 UTC: an invitation the account accepted.
+fn standup_today() -> EventSummary {
+    let nine = NOW - (3 * 60 + 40) * 60;
+    EventSummary {
+        id: 20,
+        calendar_id: 1,
+        summary: "Standup".to_string().into(),
+        location: None,
+        when: EventWhen::Timed {
+            starts_at: nine,
+            ends_at: nine + 15 * 60,
+            time_zone: None,
+        },
+        status: EventStatus::Confirmed,
+        my_response: Response::Accepted,
+        organizer: None,
+        join_url: None,
+        recurring: false,
+        write: None,
+    }
+}
+
+/// The calendar's queued answer is its own: mail's `z` says mail has nothing to undo and
+/// sends no `calendar.undo`; the calendar's `z` sends it.
+#[tokio::test]
+async fn mails_z_leaves_the_calendars_answer_to_the_calendars_z() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut session, fake, calendar) = session(&Paths::all_in(tmp.path()));
+    *fake.statuses.lock().unwrap() = vec![synced(1)];
+    calendar.set_events(vec![standup_today()], false);
+    let effects = session.start();
+    settle(&mut session, effects).await;
+    let mut f = Fixture {
+        _tmp: tmp,
+        session,
+        fake,
+    };
+    type_text(&mut f, "CJyd").await;
+    assert_eq!(calendar.respond_requests().len(), 1, "declined, queued");
+    type_text(&mut f, "Cz").await;
+    assert_eq!(f.session.shown(), Shown::Mail);
+    assert!(screen_text(&f.session).contains("Nothing to undo."));
+    assert!(calendar.undo_requests().is_empty(), "mail's z is mail's");
+    type_text(&mut f, "Cz").await;
+    assert_eq!(calendar.undo_requests().len(), 1, "the calendar's z");
+}
+
+/// Through the shell, a paste reaches the calendar's note prompt as one paste, its lines
+/// joined, and sends nothing; the answer box before it takes none.
+#[tokio::test]
+async fn a_paste_reaches_the_calendars_note_prompt_as_one_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut session, fake, calendar) = session(&Paths::all_in(tmp.path()));
+    *fake.statuses.lock().unwrap() = vec![synced(1)];
+    calendar.set_events(vec![standup_today()], false);
+    let effects = session.start();
+    settle(&mut session, effects).await;
+    let mut shell = App::new(session, Box::new(RecordingClipboard(Arc::default())));
+    shell_text(&mut shell, "CJy").await;
+    assert!(!shell.screen.bracketed_paste(), "the box takes no text");
+    shell_text(&mut shell, "A").await;
+    assert!(shell.screen.bracketed_paste(), "the note prompt does");
+
+    let pasted = "line one\r\nline two".to_owned();
+    let effects = app::update(&mut shell, Msg::Paste(pasted.into()));
+    settle(&mut shell.screen, effects).await;
+
+    assert_eq!(
+        calendar.respond_requests(),
+        Vec::new(),
+        "a paste sends nothing"
+    );
+    shell_key(&mut shell, KeyCode::Enter).await;
+    let requests = calendar.respond_requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].note.as_deref(), Some("line one line two"));
 }
 
 /// One key through the shell, as the terminal sends it, so its quit check runs: every effect,
