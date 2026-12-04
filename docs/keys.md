@@ -304,7 +304,7 @@ it archives; `fn`-delete trashes.
 
 | Actions | Take effect in |
 |---|---|
-| `global.*`, `list.*`, `sidebar.*`, `reader.*`, `compose.*` | The mail screen |
+| `global.*`, `list.*`, `sidebar.*`, `reader.*`, `compose.*`, and `calendar.answer` in the reader | The mail screen |
 | `global.*`, `list.refresh`, `calendar.*`, `event.*` | The calendar screen |
 | `wizard.*` | The setup wizard |
 
@@ -443,7 +443,7 @@ action's own description.
 | `calendar.focus` | calendar, event | `tab` | Move between the grid and the inspector. | In Day and Agenda, between the list and the inspector. `Ctrl-x o` too in the `emacs` preset. |
 | `calendar.unchoose` | calendar | `esc` | Clear the chosen event. | Moving to another day clears it too, unless the key chooses an event there, as Agenda's keys do; `m`, `w`, `d` and `A` keep it. `Ctrl-g` too in the `emacs` preset. |
 | `calendar.join` | calendar, event | `g j` | Open the chosen event's join link. | Asks first, as mail's links do. Rail opens only `https` join links. |
-| `calendar.answer` | calendar, event | `y` | Answer the invitation. | Opens a box: `a` accept, `t` tentative, `d` decline; `A`, `T` or `D` add a note to the organizer; `s` switches a repeating event between this occurrence and the whole series. For 10 seconds after the answer is queued, `z` takes it back; after that `z` says `Too late to undo.` (`Nothing to undo.` once a `z` has been used), and `rail calendar undo` still takes it back until it is sent. See [Answering invitations](calendar.md#answering-invitations). |
+| `calendar.answer` | calendar, event, reader | `y` | Answer the invitation. | Opens a box: `a` accept, `t` tentative, `d` decline; `A`, `T` or `D` add a note to the organizer; `s` switches a repeating event between this occurrence and the whole series. For 10 seconds after the answer is queued, `z` takes it back; after that `z` says `Too late to undo.` (`Nothing to undo.` once a `z` has been used), and `rail calendar undo` still takes it back until it is sent. In mail's reader, it answers the invitation of the message at the cursor, or of the thread's newest message that has one, and `s` does nothing. See [Answering invitations](calendar.md#answering-invitations) and [Answering from the reader](calendar.md#answering-from-the-reader). |
 | `event.back` | event | `q` `esc` | Back to the grid. | `q` goes back here instead of quitting. `h` too in `vim`, `Ctrl-g` in `emacs`, `i` in `mutt`, `u` in `gmail`. |
 | `event.down` | event | `j` `down` | Next line. | `Ctrl-n` too in the `emacs` preset. |
 | `event.up` | event | `k` `up` | Previous line. | `Ctrl-p` too in the `emacs` preset. |

@@ -62,6 +62,16 @@ All notable changes to Rail are recorded here. The format follows
   until it is sent. `rail calendar rsvp <id> <accept|tentative|decline> [--series]
   [--note <text>]` answers from the command line. An event on a Google calendar shared with you
   is not answered for its owner. See [Calendar](docs/calendar.md#answering-invitations).
+- **Answer meeting invitations from mail.** A message with a meeting invitation opens in the
+  reader with what it is, when, the organizer and your answer, the meeting on your calendar when
+  that reads otherwise, and a warning when the receiving server did not verify the organizer's
+  address or when Rail may not be able to answer. `y` there opens the answer box for the
+  invitation of the message at the cursor, or of the thread's newest message that has one,
+  which also says where the answer may go: in Google,
+  the organizer's address Rail emails it to when Google Calendar does not have the meeting. The
+  answer waits 10 seconds, and `z` takes it back. With the account's calendar off, `y` says how to
+  turn it on. `rail calendar invitations` lists the invitations in mail and
+  `rail calendar rsvp m<id>` answers one. See [Calendar](docs/calendar.md#invitations-in-mail).
 
 ### Changed
 
@@ -106,6 +116,10 @@ All notable changes to Rail are recorded here. The format follows
 - An older Rail cannot read a `config.toml` in which an account has the new `calendar` key. Before
   going back to an older version, run `rail calendar disable` for each such account, or delete
   its `calendar` line.
+- `y` now answers an invitation in mail's reader: a `[keys]` entry that binds `y` to a
+  `reader.*` action, or to a `list.*` action that also works in the reader (such as
+  `list.archive` or `list.reply`), now stops Rail at startup with a clash error until you bind
+  that action, or `calendar.answer`, to another key.
 
 ## [0.11.0] - 2026-11-28
 

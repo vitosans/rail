@@ -21,6 +21,7 @@ use super::lines::{LineKind, ReaderLine, State, Tone};
 use crate::cmd::calendar::differs::{Sides, differs};
 use crate::cmd::calendar::invitations::answered;
 use crate::tui::clock::Clock;
+use crate::tui::modals::{InvitationForm, RecipientBlock};
 use crate::tui::screens::calendar::{DATE, NO_TITLE, when_words};
 use crate::tui::text::{escape, fit, wrap};
 
@@ -137,14 +138,42 @@ pub(super) fn rows(
     out.push(ReaderLine::of(kind, Vec::new()));
 }
 
+/// The answer box's invitation form for `view`, as `y` in mail's reader opens it on a request
+/// still open with the calendar on: the summary, when, `Organizer`, the answer without a hint,
+/// the notes (the stored event an answer goes to, the unverified warning), and where an emailed
+/// answer goes or the warning. Every text is escaped.
+pub fn answer_form(view: &InvitationView, clock: &Clock) -> InvitationForm {
+    let when = view.when.as_ref();
+    let organizer = view.organizer.as_ref();
+    let unverified = view.organizer_unverified.then(|| UNVERIFIED.to_string());
+    let block = match (&view.email_to, view.warning) {
+        (Some(address), _) => Some(RecipientBlock::Email(escape(address.get()))),
+        (None, Some(warning)) => Some(RecipientBlock::Warning(warning_words(warning).into())),
+        (None, None) => None,
+    };
+    InvitationForm {
+        summary: escape(titled(view.summary.get())),
+        when: when.and_then(|when| when_text(when, view.recurring, clock).map(|w| escape(&w))),
+        organizer: organizer.map(|o| format!("Organizer: {}", escape(o.get()))),
+        answer: format!("Your answer: {}", answer_words(view, None)),
+        notes: stored_line(view, clock)
+            .into_iter()
+            .chain(unverified)
+            .collect(),
+        block,
+    }
+}
+
+/// `stored_line` wrapped to `cols`, so the summary is shown whole however long the time is.
+fn stored_rows(view: &InvitationView, clock: &Clock, cols: usize) -> Vec<String> {
+    stored_line(view, clock).map_or_else(Vec::new, |line| wrap(&line, cols))
+}
+
 /// What an answer to a request still open goes to, when the stored event reads otherwise than
 /// the email (`differs`): `On your calendar: <when>  <summary>`, or for a recurring one
-/// `On your calendar: <summary> (repeats)`, escaped and wrapped to `cols`, so the summary is
-/// shown whole however long the time is. Nothing otherwise.
-fn stored_rows(view: &InvitationView, clock: &Clock, cols: usize) -> Vec<String> {
-    let Some(stored) = view.event_summary.as_ref().map(|s| s.get().as_str()) else {
-        return Vec::new();
-    };
+/// `On your calendar: <summary> (repeats)`, escaped. Nothing otherwise.
+fn stored_line(view: &InvitationView, clock: &Clock) -> Option<String> {
+    let stored = view.event_summary.as_ref().map(|s| s.get().as_str())?;
     let sides = Sides {
         email_summary: view.summary.get(),
         stored_summary: Some(stored),
@@ -154,7 +183,7 @@ fn stored_rows(view: &InvitationView, clock: &Clock, cols: usize) -> Vec<String>
     };
     let open = view.method == InviteMethod::Request && !view.outdated;
     if !open || !differs(&sides, clock.zone()) {
-        return Vec::new();
+        return None;
     }
     let stored_when = (view.event_starts.as_ref())
         .filter(|_| !view.recurring)
@@ -164,7 +193,7 @@ fn stored_rows(view: &InvitationView, clock: &Clock, cols: usize) -> Vec<String>
         None => ON_CALENDAR.to_string(),
     };
     let tail = if view.recurring { STORED_REPEATS } else { "" };
-    wrap(&escape(&format!("{lead}{}{tail}", titled(stored))), cols)
+    Some(escape(&format!("{lead}{}{tail}", titled(stored))))
 }
 
 /// `summary`, or the calendar's `(no title)` for one that is empty or only spaces. Only what is

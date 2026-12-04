@@ -16,6 +16,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [Answering invitations](#answering-invitations)
 - [Changes waiting to be sent](#changes-waiting-to-be-sent)
 - [Invitations in mail](#invitations-in-mail)
+  - [Answering from the reader](#answering-from-the-reader)
   - [From the command line](#from-the-command-line)
 - [Turning it off](#turning-it-off)
 
@@ -426,8 +427,10 @@ summary, when it is, its calendar and your answer now, then the keys:
   had gone. After that `z` says `Too late to undo.` (`Nothing to undo.` once a `z` has been used),
   and `rail calendar undo` still takes it back until it is sent. `z` takes back the newest
   answer: pressed before the daemon has queued it, `z` waits for it, and takes nothing back when
-  it was not queued or another answer followed. Mail's `z` takes back only mail's actions, and
-  the calendar's `z` only its answers.
+  it was not queued or another answer followed. Mail's `z` takes back only mail's actions (an
+  answer given from mail's reader is one, see
+  [Answering from the reader](#answering-from-the-reader)), and the calendar's `z` only its
+  answers.
 - **Already given:** an answer the occurrence already has, without a note, sends nothing:
   `You already accepted.` (`answered tentative`, `declined`). A series answer is always queued.
 - **Refused:** an event you organize says
@@ -601,6 +604,72 @@ Rail marks an invitation whose organizer's address the receiving server did not 
 an organizer counts as verified when its address is at a domain Gmail's receiving server vouched
 for in the message's authentication results (a DMARC or DKIM pass for the sender), or at a domain
 below one. Microsoft 365 links the message to its meeting itself, so Rail marks none there.
+
+### Answering from the reader
+
+A message with an invitation opens in the reader with its lines above the body:
+
+```text
+Invitation: Budget sync
+When: Wed 8 Oct 2025, 08:30 to 09:00
+Organizer: sam@example.com
+Your answer: none in Rail yet (y answers)
+```
+
+- **The lines:** `Invitation:` or `Cancelled:` and the meeting; when it is, with `, repeats` for a
+  repeating meeting, and for a time in a zone Rail cannot place, the invitation's own words
+  (`Wed 8 Oct 2025, 08:30 (Pacific Standard Time)`); the meeting on your calendar when its summary
+  or start there is not the email's
+  (`On your calendar: Wed 8 Oct 2025, 09:00 to 09:30  Q3 budget review`), always for a time Rail
+  cannot place, and for a repeating meeting only when its summary differs
+  (`On your calendar: Q3 budget review (repeats)`); the organizer, with the unverified warning
+  under it; your answer; and the warnings below, when Rail already knows it may not be able to
+  answer. A cancelled invitation has no answer line.
+- **Your answer:** `none in Rail yet` when Rail holds none (you may have answered elsewhere) and
+  `needs reply` when the meeting on your calendar waits for one, each followed by the key that
+  answers, `(y answers)`; or `accepted`, `answered tentative` or `declined`, with `(queued)`,
+  `(sending)` or `(not sent, see :errors in the calendar)` while it is in the queue, and
+  `(emailed)` for one Rail emailed. An invitation a newer one replaced says
+  `replaced by a newer invitation`. With the account's calendar off, or before Rail has heard
+  from it, an answer not yet sent and `needs reply` read `none in Rail yet (calendar off for work)`,
+  and the meeting on your calendar and the warnings are not shown; an answer already sent or
+  emailed keeps its words.
+- **Which message `y` answers:** the invitation of the message at the cursor or, when that message
+  has none, of the thread's newest message that has one, by when it arrived. A thread with
+  invitations to two meetings answers the one you are on.
+- **When `y` cannot answer,** it says why and sends nothing:
+  `This conversation has no invitation to answer.`, `This event was cancelled.`,
+  `A newer invitation for this event has arrived; answer that one.`, or with the account's
+  calendar off,
+  `Calendar off for work: C, then : and choose "Turn the calendar on for work".`
+- **The box:** `y` opens the answer box with the meeting, when it is, the organizer and your
+  answer, and the keys of [Answering invitations](#answering-invitations): `a`, `t` or `d`, and
+  `A`, `T` or `D` with a note. `s` does nothing here: the invitation sets what is answered, the
+  whole series for an invitation to a repeating meeting and one occurrence for an invitation to
+  one. Under the keys the box says where the answer may go:
+  - in Google, when the meeting is not on your calendar,
+    `If Google Calendar does not have this event, Rail emails your answer to:` and the organizer's
+    address, shown whole whenever the box has room for it;
+  - or `You were invited through a group or another address. Rail can answer only if Google Calendar has this event.`,
+    or `Microsoft 365 has not put this invitation on your calendar. Rail may not be able to answer it.`;
+  - and the meeting on your calendar and the unverified warning, when the lines show them.
+
+  On a short terminal the box leaves out its other rows before the address and `Esc cancel`.
+- **Taking it back:** the answer waits 10 seconds before it is sent (see
+  [Changes waiting to be sent](#changes-waiting-to-be-sent)). The status bar says
+  `accepted · z undoes` (`with a note` when there is one), and for those 10 seconds `z` takes it
+  back: `undone`, or `too late to undo` when it was already on its way. After that `z` says
+  `Too late to undo.`, and `rail calendar undo` still takes it back until it is sent. `z` pressed
+  before the daemon has queued the answer says `undoing…` and takes it back as soon as it is
+  queued. `z` takes back the newest of mail's actions only, so after an answer it takes back the
+  answer, not a message sent before it, and that message's review does not open again.
+- **Already given or refused:** an answer the invitation already has, without a note, sends
+  nothing: `You already accepted.` (`answered tentative`, `declined`); one with a note is always
+  queued. One the daemon cannot take says `Could not answer: …` with the reason.
+- **Failures:** an answer Google or Microsoft refuses reads `(not sent, see :errors in the calendar)`
+  in the lines, and while the Calendar screen is not in front the status bar says
+  `Not sent: a calendar change for work. C, then :errors, says why.` The Calendar screen's
+  `:errors` says why.
 
 ### From the command line
 

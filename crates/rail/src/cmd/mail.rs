@@ -86,6 +86,7 @@ fn context(
         keymap_preset: config.general.keymap,
         store: StoreReader::new(paths.db_file()),
         link: DaemonLink::new(daemon_link::connector(paths)),
+        calendar: CalendarLink::new(daemon_link::connector(paths)),
         opener,
         clock: Clock::system(config.general.time),
         icons: config.general.icons,

@@ -3,6 +3,7 @@
 //! reader, the hint bar, and the modals over them. Keys go through the keymap; every read and
 //! daemon call is a job whose answer comes back as a `MailEvent`.
 
+mod accounts;
 mod actions;
 mod actions_pick;
 mod attachments;
@@ -64,7 +65,7 @@ use std::sync::Arc;
 use crossterm::event::KeyEvent;
 use rail_core::config::CompiledLinkAction;
 use rail_core::config::SavedSearch;
-use rail_core::config::{AccountKind, Config, DimRead, FieldKeys, Icons, ThreadOrder};
+use rail_core::config::{DimRead, FieldKeys, Icons, ThreadOrder};
 use rail_core::ops::OpError;
 use rail_core::paths::Paths;
 use rail_core::store::filter::{Filter, parse};
@@ -72,8 +73,8 @@ use rail_core::store::view::PageAt;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
-use unicode_segmentation::UnicodeSegmentation;
 
+pub use accounts::AccountEntry;
 /// The calendar's undo notice stays as long as mail's.
 pub(crate) use actions::UNDO_TICKS;
 #[cfg(test)]
@@ -89,7 +90,9 @@ pub(crate) use view::visible_offset;
 
 use crate::tui::app::{Effect, Msg, TaskResult};
 use crate::tui::clock::Clock;
-use crate::tui::data::{DaemonLink, ListRequest, MailEvent, ScopeChoice, StoreReader};
+use crate::tui::data::{
+    CalendarLink, DaemonLink, ListRequest, MailEvent, ScopeChoice, StoreReader,
+};
 use crate::tui::effects::Opener;
 use crate::tui::keys::{Action, Chord, Keymap, Resolved, View};
 use crate::tui::modals::{FilterLine, Help, Modal, Palette};
@@ -114,6 +117,8 @@ pub struct MailContext {
     pub keymap_preset: rail_core::config::KeymapPreset,
     pub store: StoreReader,
     pub link: DaemonLink,
+    /// Answers an invitation from the reader, and takes the answer back.
+    pub calendar: CalendarLink,
     /// Starts the browser (`o`, `gx`).
     pub opener: Opener,
     pub clock: Clock,
@@ -167,51 +172,6 @@ pub struct MailContext {
     pub saved_searches: Vec<SavedSearch>,
     /// `general.saved_search_counts`: the unread count beside each saved search.
     pub saved_search_counts: bool,
-}
-
-/// One configured account, in `config.toml`'s order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccountEntry {
-    pub name: String,
-    /// What the screen calls the account: `label` from config when set and not blank, else
-    /// `name`. Outside text (the user's config): escaped when drawn.
-    pub label: String,
-    pub address: String,
-    pub kind: AccountKind,
-    /// `None` takes the theme's colour by position.
-    pub color: Option<Color>,
-}
-
-impl AccountEntry {
-    /// The sidebar badge's letter: the label's first character, upper-cased, escaped and cut to
-    /// one cell.
-    pub fn badge(&self) -> String {
-        let first = self.label.graphemes(true).next().unwrap_or_default();
-        crate::tui::text::fit(&first.to_uppercase(), 1)
-    }
-
-    /// The configured accounts; `color` read as a ratatui colour name or `#rrggbb`, else `None`
-    /// (the theme's colour by position).
-    pub fn from_config(config: &Config) -> Vec<AccountEntry> {
-        config
-            .accounts
-            .iter()
-            .map(|account| AccountEntry {
-                name: account.name.clone(),
-                label: account
-                    .label
-                    .clone()
-                    .filter(|l| !l.trim().is_empty())
-                    .unwrap_or_else(|| account.name.clone()),
-                address: account.address.to_ascii_lowercase(),
-                kind: account.kind,
-                color: account
-                    .color
-                    .as_deref()
-                    .and_then(|c| c.parse::<Color>().ok()),
-            })
-            .collect()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,7 +271,7 @@ pub struct MailScreen {
     chord: Chord,
     /// A `:keymap` switch being tried, until "Keep these keys?" is answered or runs out.
     keymap_trial: Option<keymap_switch::KeymapTrial>,
-    failed_writes: invitation::FailedWrites,
+    invitations: invitation::Invitations,
     tick: usize,
     panic_on_key: bool,
 }
@@ -380,7 +340,7 @@ impl MailScreen {
             dirty_again: false,
             chord: Chord::default(),
             keymap_trial: None,
-            failed_writes: invitation::FailedWrites::new(),
+            invitations: invitation::Invitations::default(),
             tick: 0,
             panic_on_key: false,
         }
@@ -748,7 +708,8 @@ impl Screen for MailScreen {
                 self.opened_attachments.expire(self.tick);
                 self.keymap_trial_tick()
             }
-            Msg::Resize(..) | Msg::Paste(_) => Vec::new(),
+            Msg::Resize(..) => Vec::new(),
+            Msg::Paste(text) => self.paste(text.as_str()),
             Msg::Task(TaskResult::Mail(event)) => self.mail_event(event),
             Msg::Task(TaskResult::EditorDone(result)) => {
                 self.mail_event(MailEvent::EditorDone(result))
@@ -774,6 +735,10 @@ impl Screen for MailScreen {
             .filter(|_| self.compose.is_none() && self.modal.is_none())
             .map(Reader::classic_placements)
             .unwrap_or_default()
+    }
+
+    fn bracketed_paste(&self) -> bool {
+        self.takes_paste()
     }
 
     fn captures_text(&self) -> bool {

@@ -20,6 +20,7 @@ use crate::tui::keys::Action;
 use crate::tui::modals::Command;
 
 mod answers;
+mod calendar_answers;
 
 /// Ticks the undo notice stays: `UNDO_GRACE` (10 s) at one tick per 250 ms.
 pub const UNDO_TICKS: usize = 40;
@@ -66,12 +67,14 @@ pub(super) struct LastAction {
     refusal: Option<OpError>,
 }
 
-/// What an undo record took: thread actions, a `draft.send` or a `draft.push`.
+/// What an undo record took: thread actions, a `draft.send`, a `draft.push` or an invitation's
+/// answer, which the calendar link takes back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Record {
     Threads,
     Sent,
     Pushed,
+    Calendar,
 }
 
 /// Counts and flags only: the record's thread ids and rows are not named.
@@ -192,6 +195,7 @@ impl MailScreen {
         Some(match action {
             Action::GlobalUndo => self.undo(),
             Action::CalendarSwitch => vec![Effect::Session(SessionAsk::Switch)],
+            Action::CalendarAnswer if self.focus == Focus::Reader => self.answer_invitation(),
             Action::ListSelect if self.focus == Focus::List => self.toggle_selected(),
             Action::ListClearSelection if self.focus == Focus::List => {
                 self.clear_selection_or_range()
@@ -470,6 +474,9 @@ impl MailScreen {
             }
             return Vec::new();
         }
+        if last.kind == Record::Calendar {
+            return self.undo_calendar(rows);
+        }
         let batches = super::bulk::undo_batches(&rows);
         last.undos += batches.len();
         let seq = last.seq;
@@ -531,6 +538,7 @@ impl MailScreen {
         match event {
             MailEvent::Applied { call, result } => self.applied(&call, result),
             MailEvent::Undone { seq, result } => self.undo_answered(seq, result),
+            MailEvent::Calendar(answer) => self.calendar_answered(answer),
             MailEvent::Retried { result, .. } => {
                 match result {
                     Ok(answer) if answer.retried => {

@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use rail_core::calendar::model::Answer;
 use rail_core::ops::{
-    CalendarRetryResponse, OpError, QueuedWrite, RowToken, Untrusted, WriteKind, WriteScope,
-    WriteState,
+    CalendarRetryResponse, OpError, QueuedWrite, RespondOutcome, RowToken, Untrusted, WriteKind,
+    WriteScope, WriteState,
 };
 use tokio::sync::mpsc;
 
-use super::{CalendarEvent, CalendarLink, FakeCalendar, FakeCalendarCall};
+use super::{CalendarEvent, CalendarLink, FakeCalendar, FakeCalendarCall, MailAnswer, SentAnswer};
 use crate::tui::app::{Effect, TaskResult, TaskSink};
+use crate::tui::data::MailEvent;
 
 /// The answer the job behind `effect` sends.
 async fn answer(effect: Effect) -> CalendarEvent {
@@ -148,4 +149,26 @@ fn the_queues_answers_debug_only_their_outcome() {
         result: Err(OpError::internal("refused")),
     };
     assert_eq!(format!("{retried:?}"), "Retried { ok: false }");
+}
+
+#[test]
+fn mails_answers_debug_only_their_outcome_also_inside_a_mail_event() {
+    let sent = SentAnswer {
+        answer: Answer::Accepted,
+        series: false,
+        noted: true,
+    };
+    let responded = MailAnswer::Responded {
+        seq: 4,
+        sent,
+        result: Ok(RespondOutcome::Already),
+    };
+    assert_eq!(format!("{responded:?}"), "Responded { ok: true }");
+    let undone = MailAnswer::Undone {
+        seq: 4,
+        result: Err(OpError::internal("refused")),
+    };
+    assert_eq!(format!("{undone:?}"), "Undone { ok: false }");
+    let inner = format!("{undone:?}");
+    assert_eq!(format!("{:?}", MailEvent::Calendar(undone)), inner);
 }

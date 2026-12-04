@@ -81,13 +81,14 @@ async fn o_on_a_message_without_html_says_so() {
     press(&mut f, KeyCode::Enter).await;
     press(&mut f, KeyCode::Home).await;
     keys(&mut f, "o").await;
-    keys(&mut f, "y").await;
-    assert!(f.opened.lock().unwrap().is_empty());
     assert!(
         f.screen.status_line().contains("has no HTML part"),
         "{}",
         f.screen.status_line()
     );
+    // A confirmation box, had one opened, would take this y.
+    keys(&mut f, "y").await;
+    assert!(f.opened.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

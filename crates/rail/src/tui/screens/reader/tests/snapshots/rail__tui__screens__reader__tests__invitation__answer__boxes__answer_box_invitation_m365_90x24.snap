@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/reader/tests/invitation_box.rs
+expression: "draw(&f, width, height)"
+---
+▍Rail │ All inboxes · 1 account · 0 unread  │ 🔍  / Search           ● Synced 12:39 │ 12:40
+Meetings
+Sender  Thu 08:53   W  WORK
+/  1 message
+──────────────────────────────────────────────────────────────────────────────────────────
+
+Invitation: Budge┌ Answer ──────────────────────────────────────────────┐
+When: Fri 10 Oct │Budget sync                                           │
+Organizer: sam@ex│Fri 10 Oct 2025, 13:40 to 14:10                       │
+Your answer: none│Organizer: sam@example.com                            │
+Microsoft 365 has│Your answer: none in Rail yet                         │be able to answe…
+                 │                                                      │
+Body of m1       │a accept   t tentative   d decline                    │
+                 │A, T or D: the same, with a note                      │
+─────────────────│Microsoft 365 has not put this invitation on your     │─────────────────
+                 │calendar. Rail may not be able to answer it.          │
+                 │                                                      │
+                 │Esc cancel                                            │
+                 └──────────────────────────────────────────────────────┘
+
+
+
+
+n/p message  Tab fold  H headers  r reply  e archive  q back  ? help              ● work ✓

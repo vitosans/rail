@@ -498,6 +498,7 @@ pub fn mail_ctx(paths: &Paths, fake: Arc<FakeDaemon>) -> MailContext {
         keymap_preset: rail_core::config::KeymapPreset::Rail,
         store: StoreReader::new(paths.db_file()),
         link: DaemonLink::fake(fake),
+        calendar: CalendarLink::fake(Arc::new(FakeCalendar::default())),
         opener: recording_opener().0,
         clock: Clock::fixed(NOW, jiff::tz::TimeZone::UTC),
         icons: Icons::Unicode,
@@ -521,6 +522,18 @@ pub fn mail_ctx(paths: &Paths, fake: Arc<FakeDaemon>) -> MailContext {
         attachment_dir: Some(paths.cache_dir.join("saved")),
         saved_searches: vec![],
         saved_search_counts: true,
+    }
+}
+
+/// `mail_ctx` with `calendar` answering the calendar link's calls.
+pub fn mail_ctx_with_calendar(
+    paths: &Paths,
+    fake: Arc<FakeDaemon>,
+    calendar: Arc<FakeCalendar>,
+) -> MailContext {
+    MailContext {
+        calendar: CalendarLink::fake(calendar),
+        ..mail_ctx(paths, fake)
     }
 }
 

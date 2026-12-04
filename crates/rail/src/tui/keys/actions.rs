@@ -224,7 +224,7 @@ actions! {
     CalendarFocus => "calendar.focus", [Calendar, Event], ["tab"], "Move between the grid and the inspector";
     CalendarUnchoose => "calendar.unchoose", [Calendar], ["esc"], "Clear the chosen event";
     CalendarJoin => "calendar.join", [Calendar, Event], ["g j"], "Open the chosen event's join link";
-    CalendarAnswer => "calendar.answer", [Calendar, Event], ["y"], "Answer the invitation";
+    CalendarAnswer => "calendar.answer", [Calendar, Event, Reader], ["y"], "Answer the invitation";
     EventBack => "event.back", [Event], ["q", "esc"], "Back to the grid";
     EventDown => "event.down", [Event], ["j", "down"], "Next line";
     EventUp => "event.up", [Event], ["k", "up"], "Previous line";

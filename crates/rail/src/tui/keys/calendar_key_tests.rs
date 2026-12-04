@@ -1,6 +1,6 @@
 //! The calendar's view keys: `d` opens Day and `A` opens Agenda in every preset, beside `m` for
-//! Month and `w` for Week; `y` answers the chosen event in the grid and the inspector, and
-//! stays free in the reader.
+//! Month and `w` for Week; `y` answers the chosen event in the grid and the inspector, and the
+//! invitation in mail's reader, where a `[keys]` entry giving it to another action clashes.
 
 use std::path::Path;
 
@@ -53,13 +53,38 @@ fn d_opens_the_day_and_shift_a_the_agenda_in_every_presets_calendar_view() {
     }
 }
 
-/// Every preset builds with `y` in the grid and the inspector (a clash would refuse it), and
-/// its reader leaves `y` to nothing.
+/// `y` in the reader clashes with a `[keys]` entry giving it to another reader action, a list
+/// action that also works in the reader included, and not with a list action that does not.
 #[test]
-fn y_answers_in_the_grid_and_the_inspector_and_stays_free_in_the_reader_in_every_preset() {
+fn y_for_another_reader_action_is_a_clash_and_for_a_list_only_action_is_not() {
+    let built = |entry: &str| {
+        let text = format!("[keys]\n{entry}\n");
+        let path = Path::new(PATH);
+        let config = rail_core::config::parse(&text, path).expect("valid TOML");
+        Keymap::from_config(&config.keys, config.general.keymap, &text, path)
+    };
+    let clashing = [
+        "\"reader.headers\" = \"y\"",
+        "\"list.archive\" = \"y\"",
+        "\"list.reply\" = \"y\"",
+    ];
+    for entry in clashing {
+        let error = built(entry)
+            .err()
+            .unwrap_or_else(|| panic!("{entry} built"));
+        let message = error.to_string();
+        assert!(message.contains("calendar.answer"), "{message}");
+    }
+    assert!(built("\"list.down\" = \"y\"").is_ok());
+}
+
+/// Every preset builds with `y` in the grid, the inspector and mail's reader (a clash would
+/// refuse it).
+#[test]
+fn y_answers_in_the_grid_the_inspector_and_the_reader_in_every_preset() {
     for &preset in KeymapPreset::ALL {
         let map = preset_map(preset);
-        for view in [View::Calendar, View::Event] {
+        for view in [View::Calendar, View::Event, View::Reader] {
             assert_eq!(
                 resolved_id(&map, view, char_key('y')),
                 Some("calendar.answer"),
@@ -67,11 +92,5 @@ fn y_answers_in_the_grid_and_the_inspector_and_stays_free_in_the_reader_in_every
                 preset.as_str()
             );
         }
-        assert_eq!(
-            resolved_id(&map, View::Reader, char_key('y')),
-            None,
-            "{} reader",
-            preset.as_str()
-        );
     }
 }

@@ -269,7 +269,7 @@ impl MailScreen {
     }
 
     /// A replaced record goes once its calls and undos have all answered.
-    fn drop_older_if_done(&mut self, seq: u64) {
+    pub(super) fn drop_older_if_done(&mut self, seq: u64) {
         let done = self
             .actions
             .replaced
@@ -302,7 +302,7 @@ impl MailScreen {
                 (true, true, _) => "undone in part: some were already sent",
                 (true, false, _) => "too late to undo",
                 (false, _, Record::Pushed) => "kept on this computer",
-                (false, _, Record::Threads | Record::Sent) => "undone",
+                (false, _, Record::Threads | Record::Sent | Record::Calendar) => "undone",
             };
             self.status.notify(text, tick);
         } else if say_nothing && !last.undo_failed {

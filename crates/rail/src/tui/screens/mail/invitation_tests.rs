@@ -2,15 +2,22 @@
 //! rise in an account's failed count notifies once, naming the account's label (escaped) and
 //! the key in force; an account's first status, a connection, a fall and the calendar in front
 //! only record the count. And the hint after an invitation's waiting answer: an account whose
-//! status has not come yet reads as calendar off.
+//! status has not come yet reads as calendar off. And the docs on answering from the reader.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use rail_core::ops::{AccountSyncStatus, CalendarQueueDepth, CalendarSyncStatus, SyncPhase};
+use rail_core::calendar::invitation::InviteMethod;
+use rail_core::ops::{
+    AccountSyncStatus, CalendarQueueDepth, CalendarSyncStatus, InvitationAnswer, SyncPhase,
+    Untrusted,
+};
 use rail_core::paths::Paths;
+use rail_core::store::invitation_view::InvitationView;
 
 use super::super::{AccountEntry, MailScreen};
+use super::{NO_INVITATION, OUTDATED};
+use crate::cmd::calendar::invitations::tests::docs_page;
 use crate::tui::data::{DaemonEvent, FakeDaemon};
 use crate::tui::keys::Keymap;
 use crate::tui::screens::reader::AnswerHint;
@@ -175,4 +182,69 @@ fn an_account_whose_status_has_not_come_reads_as_calendar_off_until_it_does() {
 
     assert_eq!(before, Some(AnswerHint::CalendarOff("work".into())));
     assert_eq!(after, Some(AnswerHint::Key("y".into())));
+}
+
+/// The calendar page says how the reader answers, with the notices' words; the keys page
+/// names the reader for `calendar.answer`; README and the changelog say mail answers too.
+#[test]
+fn the_docs_say_how_the_reader_answers_an_invitation() {
+    let calendar = docs_page("calendar.md");
+    let keys = docs_page("keys.md");
+    let readme = docs_page("../README.md");
+    let changelog = docs_page("../CHANGELOG.md");
+    let calendar_off =
+        "Calendar off for work: C, then : and choose \"Turn the calendar on for work\".";
+    let words = [
+        "[Answering from the reader](#answering-from-the-reader)",
+        "### Answering from the reader",
+        NO_INVITATION,
+        OUTDATED,
+        calendar_off,
+        "If Google Calendar does not have this event, Rail emails your answer to:",
+        "accepted · z undoes",
+        "(calendar off for work)",
+    ];
+    for words in words {
+        assert!(calendar.contains(words), "docs/calendar.md lacks `{words}`");
+    }
+    assert!(keys.contains("| `calendar.answer` | calendar, event, reader |"));
+    assert!(keys.contains("(calendar.md#answering-from-the-reader)"));
+    assert!(readme.contains("mail's reader"), "README.md");
+    assert!(
+        changelog.contains("**Answer meeting invitations from mail.**"),
+        "CHANGELOG.md"
+    );
+}
+
+/// Budget sync, a request still open, with nothing else Rail knows of it.
+fn open_request() -> InvitationView {
+    InvitationView {
+        method: InviteMethod::Request,
+        summary: Untrusted::new("Budget sync".to_string()),
+        when: None,
+        recurring: false,
+        organizer: None,
+        organizer_unverified: false,
+        outdated: false,
+        answer: InvitationAnswer::NotRecorded,
+        event: None,
+        event_summary: None,
+        event_starts: None,
+        email_to: None,
+        warning: None,
+    }
+}
+
+#[test]
+fn the_calendar_off_notice_escapes_the_accounts_label() {
+    let mut accounts = work_and_home();
+    accounts[0].label = "Work \u{1b}[2J".into();
+    let (_tmp, mut screen) = screen(accounts);
+    screen.account_ids = vec![Some(1), Some(2)];
+
+    let notice = screen.refusal(Some(&open_request()), 1);
+
+    let expected = "Calendar off for Work \\u{1b}[2J: C, then : and choose \"Turn the calendar \
+                    on for Work \\u{1b}[2J\".";
+    assert_eq!(notice.as_deref(), Some(expected));
 }

@@ -34,6 +34,7 @@ use std::sync::Arc;
 use crossterm::event::KeyEvent;
 use rail_core::config::{FieldKeys, Icons, TimeFormat};
 
+pub(in crate::tui::screens) use self::answer::{done, note_prompt, verb};
 pub(in crate::tui::screens) use self::details::{DATE, NO_TITLE, when_words};
 
 use self::answer::Answers;

@@ -1,0 +1,44 @@
+---
+source: crates/rail/src/tui/screens/reader/tests/invitation_box.rs
+expression: "draw(&f, width, height)"
+---
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Rail │ All inboxes · 1 account · 0 unread  │ 🔍  / Search                                                                    ● Synced 12:39 │ 12:40 │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────┐┌──────────────────────────────────────────────────────┐┌──────────────────────────────────────────────────────────────────┐
+│UNIFIED                 ││YESTERDAY                                             ││Meetings                                                          │
+│✉  All inboxes          ││·  W  Sender             Meetings                08:53││Sender  Thu 08:53   W  WORK                                       │
+│★  Starred              ││                                                      ││/  1 message                                                      │
+│✎  Drafts               ││                                                      ││──────────────────────────────────────────────────────────────────│
+│➤  Sent                 ││                                                      ││                                                                  │
+│✕  Trash                ││                                                      ││Invitation: Budget sync                                           │
+│────────────────────────││                                                      ││When: Fri 10 Oct 2025, 13:40 to 14:10                             │
+│ACCOUNTS                ││                                                      ││On your calendar: Fri 10 Oct 2025, 14:40 to 15:10  Q3 budget      │
+│▾  W  work              ││                                                      ││review                                                            │
+│  ✉  Inbox              ││                    ┌ Answer ──────────────────────────────────────────────┐le.com                                        │
+│  ➤  Sent               ││                    │Budget sync                                           │ess was not verified by the receiving server; │
+│────────────────────────││                    │Fri 10 Oct 2025, 13:40 to 14:10                       │fore answering.                               │
+│▸ 📁  More folders (1)   ││                    │Organizer: sam@example.com                            │eply (y answers)                              │
+│                        ││                    │Your answer: needs reply                              │                                              │
+│                        ││                    │                                                      │                                              │
+│                        ││                    │a accept   t tentative   d decline                    │                                              │
+│                        ││                    │A, T or D: the same, with a note                      │──────────────────────────────────────────────│
+│                        ││                    │On your calendar: Fri 10 Oct 2025, 14:40 to 15:10  Q3 │                                              │
+│                        ││                    │budget review                                         │                                              │
+│                        ││                    │The organizer's address was not verified by the       │                                              │
+│                        ││                    │receiving server; check the meeting before answering. │                                              │
+│                        ││                    │                                                      │                                              │
+│                        ││                    │Esc cancel                                            │                                              │
+│                        ││                    └──────────────────────────────────────────────────────┘                                              │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+└────────────────────────┘└──────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────────────┘
+┌─────┐         ┌─────┐      ┌───┐         ┌───┐       ┌───┐         ┌───┐      ┌───┐
+│ n/p │ message │ Tab │ fold │ H │ headers │ r │ reply │ e │ archive │ q │ back │ ? │ help                                                    ● work ✓
+└─────┘         └─────┘      └───┘         └───┘       └───┘         └───┘      └───┘

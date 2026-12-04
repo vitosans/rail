@@ -75,18 +75,9 @@ impl CalendarScreen {
         AnswerBox::new(title(&event.summary), details.collect(), event.recurring)
     }
 
-    /// `A`, `T` or `D` in the box: the note prompt, whose `Enter` sends the answer with the
-    /// note, or with none when it is blank.
+    /// `A`, `T` or `D` in the box: the note prompt.
     pub(super) fn ask_note(&mut self, answer: Answer, series: bool) {
-        let check: Check =
-            Box::new(|text: &str| checked_note(Some(text)).map(|_| ()).map_err(str::to_string));
-        let make: Make = Box::new(move |text: String| Command::Answer {
-            answer,
-            series,
-            note: checked_note(Some(&text)).ok().flatten(),
-        });
-        let prompt = TextPrompt::new(NOTE_TITLE, NOTE_LABEL, "", check, make);
-        self.modal = Some(Modal::Prompt(prompt.with_hint(NOTE_HINT)));
+        self.modal = Some(note_prompt(answer, series));
     }
 
     /// The box's or the prompt's answer: `calendar.respond`, with grace, for the event the box
@@ -157,8 +148,22 @@ impl CalendarScreen {
     }
 }
 
+/// The prompt after the answer box's `A`, `T` or `D`, here and in mail's reader: its `Enter`
+/// gives the answer with the note, or with none when it is blank.
+pub(in crate::tui::screens) fn note_prompt(answer: Answer, series: bool) -> Modal {
+    let check: Check =
+        Box::new(|text: &str| checked_note(Some(text)).map(|_| ()).map_err(str::to_string));
+    let make: Make = Box::new(move |text: String| Command::Answer {
+        answer,
+        series,
+        note: checked_note(Some(&text)).ok().flatten(),
+    });
+    let prompt = TextPrompt::new(NOTE_TITLE, NOTE_LABEL, "", check, make);
+    Modal::Prompt(prompt.with_hint(NOTE_HINT))
+}
+
 /// `accepted`, `answered tentative` or `declined`.
-fn verb(answer: Answer) -> &'static str {
+pub(in crate::tui::screens) fn verb(answer: Answer) -> &'static str {
     match answer {
         Answer::Accepted => "accepted",
         Answer::Tentative => "answered tentative",
@@ -167,7 +172,7 @@ fn verb(answer: Answer) -> &'static str {
 }
 
 /// What a queued answer did: `declined for the series with a note`.
-fn done(sent: SentAnswer) -> String {
+pub(in crate::tui::screens) fn done(sent: SentAnswer) -> String {
     let series = if sent.series { " for the series" } else { "" };
     let note = if sent.noted { " with a note" } else { "" };
     format!("{}{series}{note}", verb(sent.answer))

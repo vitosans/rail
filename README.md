@@ -90,7 +90,11 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
 - **A calendar per account, off until you turn it on.** `rail calendar enable` asks Google or
   Microsoft for the calendar permissions; `rail calendar disable` turns it off again and deletes
   what Rail stored. `rail calendar list`, `agenda` and `show` print what it synced, in your time
-  zone; `y` on the calendar screen and `rail calendar rsvp` answer an invitation;
+  zone. Invitations are answered from the calendar, mail's reader or the command line: `y` on the
+  calendar screen or in the reader, and `rail calendar rsvp`. A message with an invitation opens
+  in the reader with what it is, when, the meeting on your calendar when that reads otherwise, the
+  organizer (with a warning when the receiving server did not verify its address) and your
+  answer, which says so when the account's calendar is off.
   `rail calendar invitations` lists the invitations in mail, with the meeting's summary and start
   on your calendar when they are not the email's (for a repeating meeting, only a different
   summary), and a warning when the receiving server did not verify the organizer's address, and

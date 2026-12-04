@@ -24,7 +24,7 @@ const ZONE: &str = "America/Los_Angeles";
 /// The calendar `google` serves, the account's primary one.
 const CALENDAR: &str = "team";
 /// The invitation's UID, which the mocked calendar does not hold.
-const UID: &str = "budget-sync-7f3a@example.com";
+pub(super) const UID: &str = "budget-sync-7f3a@example.com";
 /// The UID of the meeting `m2` cancels, another one.
 const CANCELLED_UID: &str = "offsite-2c1d@example.com";
 /// How long the daemon may take to show a fetched invitation or a row's new state.
@@ -34,7 +34,7 @@ const POLL: Duration = Duration::from_millis(100);
 const ARRIVED_MS_AGO: i64 = 3_600_000;
 
 /// Tomorrow at 10:00 in Los Angeles.
-fn tomorrow_at_ten() -> Timestamp {
+pub(super) fn tomorrow_at_ten() -> Timestamp {
     let zone = TimeZone::get(ZONE).unwrap();
     let today = Timestamp::now().to_zoned_datetime(zone.clone()).date();
     let ten = today.tomorrow().unwrap().at(10, 0, 0, 0);
@@ -43,7 +43,7 @@ fn tomorrow_at_ten() -> Timestamp {
 
 /// Sam's `method` (REQUEST or CANCEL) to me@example.com for half an hour of `summary`, the
 /// meeting `uid`, from `start`.
-fn calendar_ics(method: &str, uid: &str, summary: &str, start: Timestamp) -> String {
+pub(super) fn calendar_ics(method: &str, uid: &str, summary: &str, start: Timestamp) -> String {
     let utc = |at: Timestamp| at.strftime("%Y%m%dT%H%M%SZ").to_string();
     let (from, to) = (utc(start), utc(start.checked_add(30.minutes()).unwrap()));
     let stamp = utc(Timestamp::now());
@@ -68,7 +68,7 @@ fn part(id: &str, content_type: &str, data: &str) -> Value {
 
 /// Message `id` as Gmail serves it: Sam's `ics` (its `method`), the text beside its calendar
 /// part, and Gmail's own `Authentication-Results` vouching for Sam's domain.
-fn calendar_mail(id: &str, method: &str, ics: &str) -> Value {
+pub(super) fn calendar_mail(id: &str, method: &str, ics: &str) -> Value {
     let arrived = Timestamp::now().as_millisecond() - ARRIVED_MS_AGO;
     let content_type = format!("text/calendar; charset=UTF-8; method={method}");
     let calendar_part = part("1", &content_type, ics);
@@ -91,7 +91,7 @@ fn calendar_mail(id: &str, method: &str, ics: &str) -> Value {
 }
 
 /// Gmail serving `mail` as message `id`.
-async fn serve_mail(server: &MockServer, id: &str, mail: Value) {
+pub(super) async fn serve_mail(server: &MockServer, id: &str, mail: Value) {
     Mock::given(path(format!("{API}/messages/{id}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(mail))
         .with_priority(1)

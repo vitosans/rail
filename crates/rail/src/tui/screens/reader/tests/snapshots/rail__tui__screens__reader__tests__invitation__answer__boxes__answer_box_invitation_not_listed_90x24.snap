@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/reader/tests/invitation_box.rs
+expression: "draw(&f, width, height)"
+---
+▍Rail │ All inboxes · 1 account · 0 unread  │ 🔍  / Search           ● Synced 12:39 │ 12:40
+Meetings
+Sender  Thu 08:53   W  WORK
+/  1 message
+──────────────────────────────────────────────────────────────────────────────────────────
+                 ┌ Answer ──────────────────────────────────────────────┐
+Invitation: Budge│Budget sync                                           │
+When: Fri 10 Oct │Fri 10 Oct 2025, 13:40 to 14:10                       │
+Organizer: sam@ex│Organizer: sam@example.com                            │
+Your answer: none│Your answer: none in Rail yet                         │
+You were invited │                                                      │ if Google Calen…
+                 │a accept   t tentative   d decline                    │
+Body of m1       │A, T or D: the same, with a note                      │
+                 │You were invited through a group or another address.  │
+─────────────────│Rail can answer only if Google Calendar has this      │─────────────────
+                 │event.                                                │
+                 │                                                      │
+                 │Esc cancel                                            │
+                 └──────────────────────────────────────────────────────┘
+
+
+
+
+n/p message  Tab fold  H headers  r reply  e archive  q back  ? help              ● work ✓

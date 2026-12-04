@@ -35,7 +35,7 @@ use rail_core::ops::{BodyFetchResponse, BodyOutcome, OpError};
 use rail_core::store::view::{BodyState, MessageView, ThreadDetail};
 use ratatui::style::Color;
 
-pub use invitation::AnswerHint;
+pub use invitation::{AnswerHint, answer_form};
 pub use lines::{LineKind, ReaderLine, Tone};
 pub(crate) use picture_protocols::{EncodedPicture, PictureEncoding};
 pub use pictures::{

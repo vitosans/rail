@@ -13,7 +13,7 @@ use crate::tui::modals::{
     AttachmentList, AttachmentRow, Command, Confirm, ErrorList, LinkPrompt, Modal, ModalOutcome,
     Target, link_confirm,
 };
-use crate::tui::screens::reader::{Reader, ReaderAccount, ReaderOutcome, unread_ids};
+use crate::tui::screens::reader::{AnswerHint, Reader, ReaderAccount, ReaderOutcome, unread_ids};
 use crate::tui::text::escape;
 
 impl MailScreen {
@@ -55,7 +55,7 @@ impl MailScreen {
         result: Result<Option<ThreadDetail>, ReadError>,
     ) -> Vec<Effect> {
         match result {
-            Ok(Some(mut detail)) => {
+            Ok(Some(detail)) => {
                 let mut marked = Vec::new();
                 let hint = self.answer_hint(detail.account_id);
                 match self.reader.as_mut().filter(|r| r.thread_id() == thread_id) {
@@ -63,37 +63,9 @@ impl MailScreen {
                     Some(reader) => {
                         reader.set_answer_hint(hint);
                         reader.refresh(detail);
+                        self.recheck_answering();
                     }
-                    None => {
-                        self.retire_action_picker();
-                        let glyphs = Glyphs::of(self.ctx.icons);
-                        let account = self.reader_account(detail.account_id);
-                        // Kept before the mark-read, so the cards show what was unread.
-                        let unread = unread_ids(&detail);
-                        marked = self.mark_read_on_open(&mut detail);
-                        let reader = Reader::new(
-                            detail,
-                            self.ctx.clock.clone(),
-                            glyphs,
-                            account,
-                            self.ctx.thread_order,
-                        );
-                        let reader = reader
-                            .with_unread(unread)
-                            .with_rich(self.ctx.rich_html)
-                            .with_images(self.picker())
-                            .with_remote(
-                                self.ctx.remote_images,
-                                self.trusted_senders(),
-                                self.remote_hint(),
-                            )
-                            .with_answer_hint(hint);
-                        self.reader = Some(reader);
-                        // A read landing under an open composer leaves it the keys.
-                        if self.compose.is_none() {
-                            self.focus = Focus::Reader;
-                        }
-                    }
+                    None => marked = self.open_reader(detail, hint),
                 }
                 let mut effects = self.fetch_wanted();
                 effects.extend(self.load_rich());
@@ -118,6 +90,41 @@ impl MailScreen {
                 Vec::new()
             }
         }
+    }
+
+    /// A thread read that is not the open reader's: the reader opens on it, marking its unread
+    /// mail read (the calls that do so are returned), and takes the keys unless a composer is
+    /// open.
+    fn open_reader(&mut self, mut detail: ThreadDetail, hint: Option<AnswerHint>) -> Vec<Effect> {
+        self.retire_action_picker();
+        let glyphs = Glyphs::of(self.ctx.icons);
+        let account = self.reader_account(detail.account_id);
+        // Kept before the mark-read, so the cards show what was unread.
+        let unread = unread_ids(&detail);
+        let marked = self.mark_read_on_open(&mut detail);
+        let reader = Reader::new(
+            detail,
+            self.ctx.clock.clone(),
+            glyphs,
+            account,
+            self.ctx.thread_order,
+        );
+        let reader = reader
+            .with_unread(unread)
+            .with_rich(self.ctx.rich_html)
+            .with_images(self.picker())
+            .with_remote(
+                self.ctx.remote_images,
+                self.trusted_senders(),
+                self.remote_hint(),
+            )
+            .with_answer_hint(hint);
+        self.reader = Some(reader);
+        // A read landing under an open composer leaves it the keys.
+        if self.compose.is_none() {
+            self.focus = Focus::Reader;
+        }
+        marked
     }
 
     /// The thread's account as the reader's title block shows it: its place, colour, badge and
@@ -252,6 +259,7 @@ impl MailScreen {
             self.retire_action_picker();
         }
         self.modal = None;
+        self.invitations.stop_answering();
         self.open_files.remove_all();
         self.opened_attachments.close(self.tick);
         self.pending_open = None;
@@ -537,6 +545,14 @@ impl MailScreen {
                 self.filter_token += 1;
                 vec![timer(FILTER_DEBOUNCE, self.filter_token, Timer::Filter)]
             }
+            ModalOutcome::Run(Command::Answer {
+                answer,
+                series,
+                note,
+            }) => self.send_invitation_answer(answer, series, note),
+            ModalOutcome::Run(Command::AnswerNote { answer, series }) => {
+                self.ask_invitation_note(answer, series)
+            }
             ModalOutcome::Run(command) => self.run_command(command),
         }
     }
@@ -594,8 +610,23 @@ impl MailScreen {
 
     /// A modal closed without an answer: what it was waiting to apply goes, and a previewing
     /// picker puts the kept theme back.
+    /// Only a prompt takes a paste, as one line, so a pasted line break is not read as `Enter`;
+    /// elsewhere the terminal types a paste as keys.
+    pub(super) fn takes_paste(&self) -> bool {
+        matches!(self.modal, Some(Modal::Prompt(_)))
+    }
+
+    /// A paste, into the open prompt.
+    pub(super) fn paste(&mut self, text: &str) -> Vec<Effect> {
+        if let Some(Modal::Prompt(prompt)) = self.modal.as_mut() {
+            prompt.paste(text);
+        }
+        Vec::new()
+    }
+
     fn close_modal(&mut self) -> Vec<Effect> {
         self.modal = None;
+        self.invitations.stop_answering();
         self.actions.picking = None;
         self.compose_modal_closed();
         let mut effects = self.restore_theme();

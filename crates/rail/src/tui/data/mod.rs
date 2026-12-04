@@ -37,7 +37,7 @@ use rail_core::store::drafts::{Draft, ReplySource};
 use rail_core::store::drafts_folder::DraftsRow;
 use rail_core::store::view::{HtmlBody, LabelChoices, ThreadDetail, ThreadKey};
 
-pub use calendar_link::{CalendarEvent, CalendarLink, SentAnswer};
+pub use calendar_link::{CalendarEvent, CalendarLink, MailAnswer, SentAnswer};
 #[cfg(test)]
 pub use calendar_link::{FakeCalendar, FakeCalendarCall, FakeRead};
 pub use daemon_link::SaveCall;
@@ -139,6 +139,8 @@ pub enum MailEvent {
         seq: u64,
         result: Result<ActionUndoResponse, OpError>,
     },
+    /// The calendar link answered for an invitation answered from the reader.
+    Calendar(MailAnswer),
     Retried {
         row: OutboxId,
         result: Result<ActionRetryResponse, OpError>,
@@ -385,6 +387,7 @@ impl fmt::Debug for MailEvent {
                 .field("seq", seq)
                 .field("ok", &result.is_ok())
                 .finish(),
+            Self::Calendar(answer) => answer.fmt(f),
             Self::Retried { row, result } => f
                 .debug_struct("Retried")
                 .field("row", row)

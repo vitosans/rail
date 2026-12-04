@@ -1,0 +1,44 @@
+---
+source: crates/rail/src/tui/screens/reader/tests/invitation_box.rs
+expression: "draw(&f, width, height)"
+---
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Rail │ All inboxes · 1 account · 0 unread  │ 🔍  / Search                                                                    ● Synced 12:39 │ 12:40 │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────┐┌──────────────────────────────────────────────────────┐┌──────────────────────────────────────────────────────────────────┐
+│UNIFIED                 ││YESTERDAY                                             ││Meetings                                                          │
+│✉  All inboxes          ││·  W  Sender             Meetings                08:53││Sender  Thu 08:53   W  WORK                                       │
+│★  Starred              ││                                                      ││/  1 message                                                      │
+│✎  Drafts               ││                                                      ││──────────────────────────────────────────────────────────────────│
+│➤  Sent                 ││                                                      ││                                                                  │
+│✕  Trash                ││                                                      ││Invitation: Budget sync                                           │
+│────────────────────────││                                                      ││When: Fri 10 Oct 2025, 13:40 to 14:10                             │
+│ACCOUNTS                ││                                                      ││Organizer: sam@example.com                                        │
+│▾  W  work              ││                                                      ││Your answer: none in Rail yet (y answers)                         │
+│  ✉  Inbox              ││                                                      ││Microsoft 365 has not put this invitation on your calendar. Rail …│
+│  ➤  Sent               ││                    ┌ Answer ──────────────────────────────────────────────┐                                              │
+│────────────────────────││                    │Budget sync                                           │                                              │
+│▸ 📁  More folders (1)   ││                    │Fri 10 Oct 2025, 13:40 to 14:10                       │                                              │
+│                        ││                    │Organizer: sam@example.com                            │──────────────────────────────────────────────│
+│                        ││                    │Your answer: none in Rail yet                         │                                              │
+│                        ││                    │                                                      │                                              │
+│                        ││                    │a accept   t tentative   d decline                    │                                              │
+│                        ││                    │A, T or D: the same, with a note                      │                                              │
+│                        ││                    │Microsoft 365 has not put this invitation on your     │                                              │
+│                        ││                    │calendar. Rail may not be able to answer it.          │                                              │
+│                        ││                    │                                                      │                                              │
+│                        ││                    │Esc cancel                                            │                                              │
+│                        ││                    └──────────────────────────────────────────────────────┘                                              │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+│                        ││                                                      ││                                                                  │
+└────────────────────────┘└──────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────────────┘
+┌─────┐         ┌─────┐      ┌───┐         ┌───┐       ┌───┐         ┌───┐      ┌───┐
+│ n/p │ message │ Tab │ fold │ H │ headers │ r │ reply │ e │ archive │ q │ back │ ? │ help                                                    ● work ✓
+└─────┘         └─────┘      └───┘         └───┘       └───┘         └───┘      └───┘

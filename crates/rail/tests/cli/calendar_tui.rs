@@ -3,7 +3,9 @@
 //! Gmail, `C` shows the calendar screen, whose month grid `w` turns to its week and `m` back.
 //! `J` chooses the day's event and `Enter` opens it in the inspector with its attendees, `q`
 //! goes back to the grid, `d` shows the day and `A` the agenda, `C` again the inbox, and Rail
-//! quits cleanly. `y` then `d` declines the chosen event, and `z` takes the answer back.
+//! quits cleanly. `y` then `d` declines the chosen event, and `z` takes the answer back. In
+//! mail's reader, an invitation's message shows its lines, and `y` then `a` accepts it before
+//! `z` takes that answer back.
 
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -11,8 +13,11 @@ use std::sync::{Arc, Mutex};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use serde_json::{Value, json};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, ResponseTemplate};
 
 use super::bulk::type_keys;
+use super::calendar_invite::{UID, calendar_ics, calendar_mail, serve_mail, tomorrow_at_ten};
 use super::calendar_read::google;
 use super::pty::{Running, collect, screen, script_available, text, wait_for_exit, wait_until};
 use super::sync::{API, store_tokens};
@@ -20,6 +25,8 @@ use super::{StopsDaemon, WORK_FILE_BACKEND, rail_env, write_config};
 
 const COLS: usize = 100;
 const ROWS: usize = 30;
+/// Work's calendar, as `calendar_read::google` lists it.
+const WORK_CALENDAR: &str = "team";
 /// A thread the mocked Gmail's inbox holds.
 const THREAD: &str = "Budget for Q3";
 /// The event the inspector opens, and the part of it a month cell has room for.
@@ -204,6 +211,88 @@ async fn y_then_d_declines_the_chosen_event_and_z_takes_the_answer_back() {
         shows(rows, "undone") && !shows(rows, " 1 queued")
     });
     type_keys(&mut keys, b"q");
+    let status = wait_for_exit(&mut child, &output);
+    assert!(status.success(), "{:?}", text(&output));
+}
+
+/// Google Calendar, and Gmail whose inbox holds only Sam's invitation to "Budget sync"
+/// tomorrow, in `m1`; marking its thread read on open succeeds.
+async fn invited() -> wiremock::MockServer {
+    let server = google(Vec::new()).await;
+    let ics = calendar_ics("REQUEST", UID, "Budget sync", tomorrow_at_ten());
+    serve_mail(&server, "m1", calendar_mail("m1", "REQUEST", &ics)).await;
+    let listed = json!({"messages": [{"id": "m1", "threadId": "t-m1"}]});
+    Mock::given(method("GET"))
+        .and(path(format!("{API}/messages")))
+        .and(query_param("includeSpamTrash", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(listed))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{API}/threads/t-m1/modify")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "t-m1"})))
+        .mount(&server)
+        .await;
+    // Google Calendar busy for the invitation's event, so a queued answer waits.
+    let busy = json!({"error": {
+        "code": 503, "message": "busy",
+        "errors": [{"domain": "global", "reason": "backendError", "message": "busy"}],
+    }});
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/calendar/v3/calendars/{WORK_CALENDAR}/events"
+        )))
+        .and(query_param("iCalUID", UID))
+        .respond_with(
+            ResponseTemplate::new(503)
+                .set_body_json(busy)
+                .insert_header("Retry-After", "0"),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    server
+}
+
+/// In mail's reader the invitation's message opens with its lines, and `y` opens the answer
+/// box, which names where an emailed answer goes; `a` accepts, the notice saying so and that
+/// `z` undoes it, and `z` within the grace takes the answer back before it is sent.
+#[tokio::test]
+async fn y_then_a_in_the_reader_accepts_the_invitation_and_z_takes_the_answer_back() {
+    if !script_available() {
+        eprintln!("skipping: util-linux `script` is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let _daemon = StopsDaemon(&dir);
+    write_config(&dir, &format!("{WORK_FILE_BACKEND}calendar = true\n"));
+    store_tokens(&dir);
+    let server = invited().await;
+    let mut child = spawn_rail(&dir, &server);
+    let mut keys = child.0.stdin.take().unwrap();
+    let output = collect(child.0.stdout.take().unwrap());
+    wait_shown("the invitation's thread", &output, |rows| {
+        shows(rows, "Invitation from Sam (m1)")
+    });
+    type_keys(&mut keys, b"\r");
+    // The answer line names the key once the account's status says its calendar is on.
+    wait_shown("the invitation's lines", &output, |rows| {
+        shows(rows, "Invitation: Budget sync") && shows(rows, "(y answers)")
+    });
+    type_keys(&mut keys, b"y");
+    wait_shown("the answer box", &output, |rows| {
+        shows(rows, "a accept") && shows(rows, "emails your answer to:")
+    });
+    type_keys(&mut keys, b"a");
+    wait_shown("the answer queued", &output, |rows| {
+        !shows(rows, "a accept") && shows(rows, "accepted · z undoes")
+    });
+    type_keys(&mut keys, b"z");
+    wait_shown("the answer taken back", &output, |rows| {
+        shows(rows, "undone")
+    });
+    type_keys(&mut keys, b"qq");
     let status = wait_for_exit(&mut child, &output);
     assert!(status.success(), "{:?}", text(&output));
 }

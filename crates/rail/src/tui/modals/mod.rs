@@ -1,12 +1,17 @@
 //! The one optional modal over the mail screen: confirmations, the link number prompt, the
 //! attachment list, the filter line, the palette, the label and theme pickers, help and `:errors`;
-//! over the calendar, its answer box too.
+//! the answer box, over the calendar and over an invitation in mail's reader.
 //! Modal keys are fixed (Enter, Esc, `y`/`n`, arrows): they are not keymap actions.
 
 pub mod answer;
 #[cfg(test)]
+mod answer_invitation_tests;
+#[cfg(test)]
 mod answer_tests;
 pub mod attachments;
+mod command_debug;
+#[cfg(test)]
+mod command_debug_tests;
 pub mod confirm;
 pub mod errors;
 pub mod filter;
@@ -27,7 +32,7 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Borders, Clear};
 use url::Url;
 
-pub use answer::AnswerBox;
+pub use answer::{AnswerBox, InvitationForm, RecipientBlock};
 pub use attachments::{AttachmentList, AttachmentRow, AttachmentTarget};
 pub use confirm::{Confirm, LinkPrompt, link_confirm, refused_link};
 pub use errors::{ErrorList, ErrorRow};
@@ -42,8 +47,9 @@ pub use sign_in::{SignIn, SignInKey};
 
 use crate::tui::theme::Theme;
 
-/// What a modal asks the screen to do once it closes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a modal asks the screen to do once it closes. Its `Debug` (`command_debug.rs`) shows
+/// an answer's note as present or not, never its words.
+#[derive(Clone, PartialEq, Eq)]
 pub enum Command {
     OpenLink(Url),
     /// Show the address of link `number` (of `links`) for confirmation.
