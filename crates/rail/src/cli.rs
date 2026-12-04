@@ -1,6 +1,8 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use rail_core::ops::MAX_UNDO_ROWS;
 
+use crate::cmd::calendar::rsvp::RsvpId;
+
 /// Modern email. Native to your terminal.
 #[derive(Debug, Parser)]
 #[command(name = "rail", version, about)]
@@ -198,11 +200,20 @@ pub enum CalendarCommand {
         #[arg(allow_negative_numbers = true)]
         row: String,
     },
+    /// List the meeting invitations in mail, newest first, each with its id (`m4812`) for
+    /// `rail calendar rsvp`.
+    Invitations {
+        /// Only this account (name or address).
+        #[arg(long)]
+        account: Option<String>,
+    },
     /// Answer an invitation. The answer is queued and sent at once; `rail calendar undo`
     /// takes it back until it goes out.
     Rsvp {
-        /// The event's number, the `#` one `rail calendar agenda` prints.
-        id: i64,
+        /// The event's number (`812`, as `rail calendar agenda` prints it), or the invitation's
+        /// id (`m4812`, as `rail calendar invitations` prints it).
+        #[arg(value_parser = crate::cmd::calendar::rsvp::parse_id, allow_negative_numbers = true)]
+        id: RsvpId,
         answer: RsvpArg,
         /// Answer every occurrence of the event's series.
         #[arg(long)]
@@ -339,7 +350,7 @@ mod tests {
         assert!(Cli::try_parse_from(["rail", "calendar", "show", "x"]).is_err());
     }
 
-    fn rsvp_of(args: &[&str]) -> (i64, RsvpArg, bool, Option<String>) {
+    fn rsvp_of(args: &[&str]) -> (RsvpId, RsvpArg, bool, Option<String>) {
         let parsed = Cli::try_parse_from([&["rail", "calendar", "rsvp"], args].concat()).unwrap();
         match parsed.command {
             Some(Command::Calendar {
@@ -359,17 +370,38 @@ mod tests {
     fn rsvp_takes_an_event_id_one_of_three_answers_and_the_series_and_note_flags() {
         assert_eq!(
             rsvp_of(&["812", "accept"]),
-            (812, RsvpArg::Accept, false, None)
+            (RsvpId::Event(812), RsvpArg::Accept, false, None)
         );
         assert_eq!(
             rsvp_of(&["812", "tentative", "--series"]),
-            (812, RsvpArg::Tentative, true, None)
+            (RsvpId::Event(812), RsvpArg::Tentative, true, None)
         );
         let late = Some("running late".to_string());
         assert_eq!(
             rsvp_of(&["812", "decline", "--note", "running late"]),
-            (812, RsvpArg::Decline, false, late)
+            (RsvpId::Event(812), RsvpArg::Decline, false, late)
         );
+    }
+
+    /// A malformed id is a usage error, which exits 2, with the id's two forms.
+    #[test]
+    fn rsvp_takes_an_invitation_id_and_refuses_a_malformed_one_as_misuse() {
+        let ids = [&["#812", "accept"], &["m4812", "accept"]].map(|args| rsvp_of(args).0);
+        let refused = Cli::try_parse_from(["rail", "calendar", "rsvp", "m48x", "accept"]);
+
+        assert_eq!(ids, [RsvpId::Event(812), RsvpId::Invitation(4812)]);
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.exit_code(), 2);
+        assert!(refused.to_string().contains("such as m4812"), "{refused}");
+    }
+
+    #[test]
+    fn rsvp_reads_a_negative_number_as_an_id_and_refuses_it_in_the_ids_words() {
+        let refused = Cli::try_parse_from(["rail", "calendar", "rsvp", "-812", "accept"]);
+
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.exit_code(), 2);
+        assert!(refused.to_string().contains("such as m4812"), "{refused}");
     }
 
     #[test]

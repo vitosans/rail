@@ -703,6 +703,9 @@ mod bulk;
 #[path = "cli/calendar.rs"]
 mod calendar;
 
+#[path = "cli/calendar_invite.rs"]
+mod calendar_invite;
+
 /// `rail calendar list | agenda | show` against a calendar the daemon synced from a mock.
 #[path = "cli/calendar_read.rs"]
 mod calendar_read;

@@ -488,3 +488,64 @@ fn a_newer_request_is_looked_up_by_uid_and_by_event_not_through_the_accounts_mai
         "{one:#?}\n{window:#?}"
     );
 }
+
+/// The vouched domains column of a message whose receiving server vouched for `example.com`.
+pub(crate) const EXAMPLE_COM: &str = r#"["example.com"]"#;
+
+/// Give message `remote` the vouched domains `json` (a JSON array), or none for `None`.
+fn vouch(store: &Store, remote: &str, json: Option<&str>) {
+    store
+        .conn()
+        .execute(
+            "UPDATE messages SET vouched_domains = ?2 WHERE remote_id = ?1",
+            rusqlite::params![remote, json],
+        )
+        .unwrap();
+}
+
+/// A Gmail invitation's organizer stands verified only at a domain the receiving server
+/// vouched for, or below one: another domain, one that merely ends in the same letters, and
+/// a message with no vouched domains leave it unverified.
+#[test]
+fn a_gmail_organizer_is_unverified_unless_its_domain_was_vouched_for() {
+    let mut store = mailbox();
+    deliver(&mut store, WORK, "tg", &["g5", "g6"]);
+    let cases = [
+        ("g1", Some(EXAMPLE_COM), "sam@example.com", false),
+        ("g2", Some(EXAMPLE_COM), "sam@eu.example.com", false),
+        ("g3", Some(EXAMPLE_COM), "sam@example.org", true),
+        ("g4", Some(EXAMPLE_COM), "sam@badexample.com", true),
+        ("g5", None, "sam@example.com", true),
+        ("g6", Some("[]"), "sam@example.com", true),
+    ];
+    let mut seen = Vec::new();
+    for (remote, vouched, organizer, _) in cases {
+        vouch(&store, remote, vouched);
+        let row = Invite {
+            organizer: Some(organizer),
+            ..REQUEST
+        };
+        seen.push((remote, invite(&store, remote, row).organizer_unverified()));
+    }
+
+    let expected: Vec<_> = (cases.iter())
+        .map(|(remote, _, _, unverified)| (*remote, *unverified))
+        .collect();
+    assert_eq!(seen, expected);
+}
+
+/// Microsoft 365 links the message to its event itself, and an invitation that names no
+/// organizer claims none: neither is marked, even with nothing vouched for.
+#[test]
+fn neither_microsoft_365_nor_an_invitation_without_an_organizer_is_marked() {
+    let store = mailbox();
+    let anonymous = Invite {
+        organizer: None,
+        ..REQUEST
+    };
+
+    let graph = invite(&store, "c1", GRAPH_REQUEST).organizer_unverified();
+    let nobody = invite(&store, "g1", anonymous).organizer_unverified();
+
+    assert_eq!((graph, nobody), (false, false));
+}

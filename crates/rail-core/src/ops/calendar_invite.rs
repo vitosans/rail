@@ -78,17 +78,23 @@ pub struct CalendarInvitationsRequest {
     /// account's with the calendar on when absent.
     #[serde(default)]
     pub account: Option<String>,
-    /// Only the invitation in this message: an empty list when it carries none.
+    /// Only the invitation in this message, whatever its age or start: an empty list when it
+    /// carries no request.
     #[serde(default)]
     pub message: Option<i64>,
 }
 
-/// Requests received in the last 31 days, or for an event still to come, newest first.
+/// Requests received in the last 31 days, or for an event still to come, newest first; a named
+/// message's request whatever its age.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CalendarInvitationsResponse {
     pub invitations: Vec<InvitationSummary>,
     /// More invitations than `MAX_INVITATIONS`, or than the reply holds, were left out.
     pub truncated: bool,
+    /// At least one account the request covers has its calendar on, so an empty list means
+    /// no invitations rather than no calendar.
+    #[serde(default)]
+    pub calendar_on: bool,
 }
 
 /// When an invited event takes place.
@@ -126,6 +132,18 @@ pub struct InvitationSummary {
     /// The address an answer goes to by mail, when it would go so.
     pub email_to: Option<Untrusted<String>>,
     pub warning: Option<InvitationWarning>,
+    /// The stored event's own summary, as a read shows it, when Rail holds the event: what
+    /// an answer goes to, which a forged email may not describe truly.
+    #[serde(default)]
+    pub event_summary: Option<Untrusted<String>>,
+    /// The stored event's own time, as a read shows it, when Rail holds the event.
+    #[serde(default)]
+    pub event_starts: Option<InvitationStart>,
+    /// Gmail: the invitation names an organizer whose domain the receiving server did not
+    /// vouch for, so anyone may have written it. Always false for Microsoft 365, which links
+    /// the message to its event itself, and when no organizer is named.
+    #[serde(default)]
+    pub organizer_unverified: bool,
 }
 
 impl fmt::Debug for InvitationStart {
@@ -154,8 +172,8 @@ impl fmt::Debug for InvitationStart {
 }
 
 impl fmt::Debug for InvitationSummary {
-    /// Ids, flags and states; the summary's length, and whether there is an organizer or an
-    /// address to answer by mail.
+    /// Ids, flags and states; the summary's length, and whether there is an organizer, an
+    /// address to answer by mail, or a stored event's summary and time.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("InvitationSummary")
             .field("message", &self.message)
@@ -169,6 +187,9 @@ impl fmt::Debug for InvitationSummary {
             .field("answer", &self.answer)
             .field("has_email_to", &self.email_to.is_some())
             .field("warning", &self.warning)
+            .field("has_event_summary", &self.event_summary.is_some())
+            .field("has_event_starts", &self.event_starts.is_some())
+            .field("organizer_unverified", &self.organizer_unverified)
             .finish()
     }
 }

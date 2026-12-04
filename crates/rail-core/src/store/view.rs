@@ -701,7 +701,7 @@ fn message_view(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageView> {
 
 /// The vouched domains column, at most `MAX_VOUCHED`. An unreadable one (a hand-edited store)
 /// is logged by message id and read as none: the sender's pictures then wait to be asked for.
-fn read_vouched(id: i64, json: &str) -> Vec<String> {
+pub(super) fn read_vouched(id: i64, json: &str) -> Vec<String> {
     match serde_json::from_str::<Vec<String>>(json) {
         Ok(mut domains) => {
             domains.truncate(MAX_VOUCHED);

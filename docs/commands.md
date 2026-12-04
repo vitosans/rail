@@ -25,7 +25,8 @@ Every `rail` command, its flags and its exit codes.
 | `rail account remove <account>` | Removes an account's config entry and tokens. |
 | `rail calendar enable <account>`, `disable <account>` | Turns an account's calendar on or off. |
 | `rail calendar list`, `agenda`, `show <id>` | Lists the calendars, prints the coming days' events, or one event. |
-| `rail calendar rsvp <id> <answer>` | Answers an invitation. |
+| `rail calendar invitations` | Lists the meeting invitations in mail. |
+| `rail calendar rsvp <id> <answer>` | Answers an invitation: an event, or one in mail. |
 | `rail calendar queue`, `undo <row>`, `retry <row>` | Lists calendar changes waiting to be sent, takes one back, or sends a failed one again. |
 | `rail secrets set` | Changes where tokens are kept. |
 | `rail sync` | Wakes the sync and shows progress. |
@@ -66,14 +67,19 @@ Where the `--client-id` and the rest come from: [Account setup](accounts.md).
 | `rail calendar list [--account <account>]` | One line per calendar of each account with its calendar on: the account, the name, `primary` and `read-only` when they apply, and when it last synced. |
 | `rail calendar agenda [--from <YYYY-MM-DD>] [--days <1-60>] [--account <account>]` | The events of `--days` days (default 7) from `--from` (default today), under a heading per day, in the system's time zone: `09:00-09:30  <summary>  <your answer>  #<id>`. An answer not sent yet says where it is: `accepted (queued)` or `accepted (sending)`; when it failed, the answer the event shows without it is followed by `(not sent)`, so an invitation not answered before reads `needs reply (not sent)`. A day no pass covered says `(not synced)`. Too many events for one answer end with `Showing the first N events; …`. |
 | `rail calendar show <id>` | One event (the `#` number `agenda` prints): when, where, the organizer, your answer (with the same `(queued)`, `(sending)` or `(not sent)` as `agenda`), the join link, the attendees and the description. An unknown number exits 1 with `no calendar event #<id>`. |
+| `rail calendar invitations [--account <account>]` | One line per meeting invitation in mail received in the last 31 days, or whose start is still to come, newest first: `Wed 2025-10-08 08:30  Budget sync  from sam@example.com  no answer in Rail  m4812`. A repeating meeting is listed by its first occurrence, and an invitation whose time Rail cannot place is listed for 31 days after it arrived; a named `m<id>` is answered whatever its age. Before the answer it says `on your calendar: …` when the meeting on your calendar is not what the email says, and after the organizer a warning when the receiving server did not verify the organizer's address. A list cut short ends with `More invitations exist; …`. An unknown account, or one with its calendar off, exits 1. |
+| `rail calendar rsvp m<id> <accept\|tentative\|decline> [--note <text>]` | Answers the invitation in mail `invitations` lists as `m<id>`, sent at once like an event's answer: `Accepted "<summary>" (m4812). Queued as r14: …`, then the address it is emailed to if Google Calendar does not have the meeting, or why it may not reach the organizer. `--series` exits 1: an invitation sets what it answers. A cancelled or replaced invitation, or a message without one, exits 1 with the reason. An id in neither form exits 2 with `An id is an event number such as 812 or an invitation such as m4812.`; one starting with `-` that is not a number is read as an option, and exits 2 as an unknown one. |
 | `rail calendar rsvp <id> <accept\|tentative\|decline> [--series] [--note <text>]` | Answers an invitation (the `#` number `agenda` prints). The answer is queued and sent at once: `Accepted "<summary>" (#812). Queued as r14: …`, and `rail calendar undo r14` takes it back while it waits. `--series` answers every occurrence of the event's series; unless the occurrence you answer from already has that answer, a second change for that occurrence alone follows (`Queued as r14 and r15`), and `rail calendar undo r14 r15` takes both back. `--note` sends a note with the answer, one line of at most 500 characters. An event that already has the answer, answered without `--series` and with no note, prints `You already accepted "<summary>" (#812).` and queues nothing; with `--series` the answer is always queued. An event you organize, are not a guest of, or that was cancelled exits 1 with the reason, and so does `--series` on an event that does not repeat, and an event on a Google calendar someone else shared with you. An unknown number exits 1 with `no calendar event #<id>`. |
 | `rail calendar queue [--account <account>]` | One line per calendar change waiting to be sent, oldest first: `r<id>`, the account, what it is, the summary, the start and the state (`queued, sends 09:41`, `queued, waiting since 09:41`, `sending`, `sent`, `failed: <error>`). A listing cut short ends with `More changes are waiting; …`. An unknown account, or one with its calendar off, exits 1. |
 | `rail calendar undo <row>...` | Takes back up to 64 changes (`r12` or `12`) not sent yet, one line each: `Took back r12.`, or `Too late to take back r12; …` for one being sent or sent (exit 0). A row `queue` without `--account` does not list exits 1 with `no queued change r<id>` before anything is sent, a row past a listing cut short too; so does a row that is not one (`not a queued change: …`). |
 | `rail calendar retry <row>` | Sends a failed change again now: `Sending r12 again.`, or `r12 is not waiting for a retry.` (exit 0). A row `queue` without `--account` does not list (a row past a listing cut short too), or one that is not a row, exits 1. |
 
-`list` and `agenda` with no calendar to read print a note and exit 0, and so does `queue` with
-nothing waiting (`No calendar changes are waiting.`, on stderr). `agenda`, `show` and `queue` need
-the system time zone's IANA name; without one they ask you to set `TZ` and exit 1.
+`list`, `agenda` and `invitations` with no calendar to read print a note and exit 0
+(`invitations` on stderr: `No account has the calendar on; rail calendar enable <account> turns it
+on.`), and so do `queue` with nothing waiting (`No calendar changes are waiting.`, on stderr) and
+`invitations` with none (`No invitations in the last 31 days.`, on stderr). `agenda`, `show`, `queue`, `invitations` and
+`rsvp m<id>` need the system time zone's IANA name; without one they ask you to set `TZ` and exit
+1.
 
 The permissions, what a Microsoft administrator may need to do first, and what a read leaves out:
 [Calendar](calendar.md).

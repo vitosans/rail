@@ -181,6 +181,33 @@ fn the_request_answers_the_event_or_its_series_at_once_with_the_note_and_token_g
 }
 
 #[test]
+fn an_id_is_an_event_number_with_or_without_its_hash_or_m_and_a_message() {
+    let parsed = ["812", "#812", "m4812"].map(parse_id);
+
+    assert_eq!(
+        parsed,
+        [
+            Ok(RsvpId::Event(812)),
+            Ok(RsvpId::Event(812)),
+            Ok(RsvpId::Invitation(4812)),
+        ]
+    );
+}
+
+#[test]
+fn anything_else_is_refused_with_both_forms_of_an_id() {
+    let refusal = "An id is an event number such as 812 or an invitation such as m4812.";
+    let malformed = [
+        "", "x", "m", "#", "#m4812", "m#4812", "4812m", "M4812", "m-4812",
+    ];
+    let spaced_signed_or_too_big = ["-812", "8 12", "m 4812", "99999999999999999999"];
+
+    for arg in malformed.into_iter().chain(spaced_signed_or_too_big) {
+        assert_eq!(parse_id(arg), Err(refusal.to_string()), "{arg:?}");
+    }
+}
+
+#[test]
 fn the_three_verbs_are_the_daemons_three_answers() {
     let answers = [RsvpArg::Accept, RsvpArg::Tentative, RsvpArg::Decline].map(Answer::from);
 

@@ -16,6 +16,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [Answering invitations](#answering-invitations)
 - [Changes waiting to be sent](#changes-waiting-to-be-sent)
 - [Invitations in mail](#invitations-in-mail)
+  - [From the command line](#from-the-command-line)
 - [Turning it off](#turning-it-off)
 
 ## Turning it on
@@ -447,7 +448,8 @@ Who sees the answer depends on the provider:
   Google carries an attendee's answer over to the organizer's copy. Whether Google also emails an
   organizer whose calendar is not on Google is not confirmed.
 
-`rail calendar rsvp` answers from the command line, by the `#` number `agenda` prints. Its answer
+`rail calendar rsvp` answers from the command line, by the `#` number `agenda` prints, or an
+invitation in mail by its `m` id (see [From the command line](#from-the-command-line)). Its answer
 has no grace: it is sent at once, and `rail calendar undo` takes it back only while it still waits.
 `--series` answers the whole series, as `s` does.
 
@@ -593,6 +595,79 @@ it sends it, because the meeting may have reached the calendar in the meantime.
 - **Mail fetched before:** Rail reads invitations only in the bodies it fetches, and it does not
   fetch again a body it fetched before it could read invitations. Answer those invitations on the
   Calendar screen, where Google and Microsoft 365 put most invitations when they arrive.
+
+An email can name any meeting's UID and organizer. Before answering, check the meeting Rail shows.
+Rail marks an invitation whose organizer's address the receiving server did not verify. In Gmail,
+an organizer counts as verified when its address is at a domain Gmail's receiving server vouched
+for in the message's authentication results (a DMARC or DKIM pass for the sender), or at a domain
+below one. Microsoft 365 links the message to its meeting itself, so Rail marks none there.
+
+### From the command line
+
+```sh
+rail calendar invitations [--account <account>]
+rail calendar rsvp m<id> <accept|tentative|decline> [--note <text>]
+```
+
+- **`invitations`:** one line per invitation received in the last 31 days, or whose start is still
+  to come, newest first: when it is, the meeting, its organizer, your answer and its id. A
+  repeating meeting is listed by its first occurrence, and an invitation whose time Rail cannot
+  place is listed for 31 days after it arrived; a named `m<id>` is answered whatever its age.
+
+  ```text
+  Wed 2025-10-08 08:30  Budget sync  from sam@example.com  no answer in Rail  m4812
+  Thu 2025-10-09 all day  Offsite  from lee@example.org  accepted (queued)  m4790
+  ```
+
+  - When it is: the start in the system's time zone (like `agenda`, `invitations` needs its IANA
+    name), `all day`, or for a time in a zone Rail cannot place, the invitation's own words
+    (`2025-10-08 08:30 Pacific Standard Time`).
+  - Your answer: `no answer in Rail` when Rail holds none (you may have answered elsewhere),
+    `needs reply` when the meeting on your calendar waits for one, or `accepted`,
+    `answered tentative` or `declined`, with `(queued)`, `(sending)` or `(not sent)` while it is in
+    the queue (`rail calendar queue` says why one was not sent) and `(emailed)` for one Rail
+    emailed. An invitation a newer one for the same meeting replaced says `replaced`.
+  - **What an answer goes to:** when the meeting is on your calendar and its summary or start
+    there is not the email's, the line says what your calendar holds, before your answer:
+    `on your calendar: Wed 2025-10-08 09:00  Q3 budget review`. For a repeating meeting only the
+    summary is compared: `on your calendar: Q3 budget review (repeats)`. Two summaries that differ
+    only past the 40 characters shown say so after the one on your calendar:
+    `(the title differs after 40 characters)`.
+  - **An unverified organizer:** the line says
+    `the organizer's address was not verified by the receiving server; check the meeting before answering`
+    after the organizer.
+  - The meeting and the organizer are cut to 40 characters, ending in `…`, and every text is
+    printed escaped.
+  - With none it says `No invitations in the last 31 days.`, and when no account has the calendar
+    on, `No account has the calendar on; rail calendar enable <account> turns it on.`, both on
+    stderr. A list cut short ends with
+    `More invitations exist; use --account to see one account's.`
+- **`rsvp m<id>`:** answers the invitation `invitations` lists as `m<id>`, as `rsvp` answers an
+  event (see [Answering invitations](#answering-invitations)): it is sent at once, and
+  `rail calendar undo` takes it back while it still waits.
+
+  ```text
+  Accepted "Budget sync" (m4812). Queued as r14: rail calendar queue shows it, rail calendar undo r14 takes it back while it waits.
+  If Google Calendar does not have the event, Rail emails your answer to sam@example.com.
+  ```
+
+  - Before the answer: when the meeting on your calendar is not what the email says,
+    `On your calendar it is "Q3 budget review", Wed 2025-10-08 09:00 (#812).`, for a repeating
+    meeting without its start, `On your calendar it is "Q3 budget review" (#812).`, and for an
+    unverified organizer
+    `The organizer's address was not verified by the receiving server; check the meeting.` Two
+    summaries that differ only past the 120 characters shown say so after the quoted one:
+    `(the title differs after 120 characters)`.
+  - After a queued answer, where it may go: the address it is emailed to when Google Calendar does
+    not have the meeting, or
+    `You were invited through a group or another address. Rail can answer only if Google Calendar has this event.`,
+    or
+    `Microsoft 365 has not put this invitation on your calendar. Rail may not be able to answer it.`
+  - An answer the invitation already has prints `You already accepted "Budget sync" (m4812).`
+  - An invitation sets what it answers, so `--series` is refused:
+    `--series does not apply to an invitation: Rail answers what the invitation covers.` A
+    cancelled or replaced invitation, or a message without one, exits 1 with the reason
+    (`This event was cancelled.`, `no invitation in message 4812`).
 
 ## Turning it off
 

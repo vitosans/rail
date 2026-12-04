@@ -11,7 +11,8 @@ use jiff::tz::TimeZone;
 use super::calendar_read::{chosen, open};
 use super::reply_budget::{REPLY_BUDGET_BYTES, fill_capped};
 use crate::auth::unix_now;
-use crate::calendar::invitation::InviteStart;
+use crate::calendar::invitation::{InviteStart, invitation_summary};
+use crate::calendar::model::EventTime;
 use crate::config::DAY_SECS;
 use crate::daemon::registry::Call;
 use crate::ops::{
@@ -46,15 +47,25 @@ pub(super) fn invitations_in(
     now: i64,
 ) -> Result<CalendarInvitationsResponse, OpError> {
     let (config, store) = open(paths)?;
+    let accounts = chosen(&config, request.account.as_deref())?;
+    let calendar_on = !accounts.is_empty();
     let mut names = HashMap::new();
-    for account in chosen(&config, request.account.as_deref())? {
+    for account in accounts {
         if let Some(id) = store.account_id(&account.address.to_ascii_lowercase())? {
             names.insert(id, account.name.clone());
         }
     }
     let ids: Vec<i64> = names.keys().copied().collect();
+    // A named message is read whatever its age or start, as an answer to it is taken.
+    let window = match request.message {
+        Some(_) => InvitationWindow {
+            received_since_ms: i64::MIN,
+            ..window(now)?
+        },
+        None => window(now)?,
+    };
     // One past the cap, so a full list still says it left some out.
-    let stored = store.invitations_in(&ids, window(now)?, request.message, MAX_INVITATIONS + 1)?;
+    let stored = store.invitations_in(&ids, window, request.message, MAX_INVITATIONS + 1)?;
     let mut summaries = Vec::with_capacity(stored.len());
     for invitation in stored {
         // The store read only these accounts' rows.
@@ -67,6 +78,7 @@ pub(super) fn invitations_in(
     Ok(CalendarInvitationsResponse {
         invitations,
         truncated,
+        calendar_on,
     })
 }
 
@@ -83,7 +95,8 @@ fn window(now: i64) -> Result<InvitationWindow, OpError> {
 }
 
 /// What the list says of `invitation` in account `account`: its stored event, if Rail holds
-/// one, decides its answer and its hints.
+/// one, decides its answer and its hints, and its own summary and time say what an answer
+/// goes to.
 fn summary(
     store: &Store,
     invitation: StoredInvitation,
@@ -92,6 +105,8 @@ fn summary(
     let hit = store.invitation_hit(&invitation, &[])?;
     let answer = store.answer_state(&invitation, hit.as_ref())?;
     let hints = invitation_hints(&invitation, hit.as_ref());
+    let organizer_unverified = invitation.organizer_unverified();
+    let event = hit.map(|hit| hit.event);
     Ok(InvitationSummary {
         message: invitation.message_id,
         account,
@@ -100,15 +115,24 @@ fn summary(
         starts: invitation.starts.map(start),
         recurring: invitation.recurring,
         outdated: invitation.outdated,
-        event: hit.map(|hit| hit.event.id),
+        event: event.as_ref().map(|event| event.id),
         answer,
         email_to: hints.email_to.map(line),
         warning: hints.warning,
+        event_starts: event.as_ref().map(|event| stored_start(&event.time)),
+        event_summary: event.map(|event| stored_summary(&event.summary)),
+        organizer_unverified,
     })
 }
 
 fn line(text: String) -> Untrusted<String> {
     Untrusted::new(cut_line(text))
+}
+
+/// A stored event's summary kept as an email's is (`invitation_summary`), so a front end
+/// compares the two alike; a summary with nothing left reads as empty.
+fn stored_summary(summary: &str) -> Untrusted<String> {
+    line(invitation_summary(summary).unwrap_or_default())
 }
 
 fn start(start: InviteStart) -> InvitationStart {
@@ -122,5 +146,19 @@ fn start(start: InviteStart) -> InvitationStart {
             end_date: end.to_string(),
         },
         InviteStart::Text { text } => InvitationStart::Text { text: line(text) },
+    }
+}
+
+/// A stored event's time as an invitation's start is written.
+fn stored_start(time: &EventTime) -> InvitationStart {
+    match time {
+        EventTime::Timed { start, end, .. } => InvitationStart::Timed {
+            starts_at: start.as_second(),
+            ends_at: end.as_second(),
+        },
+        EventTime::AllDay { start, end } => InvitationStart::AllDay {
+            start_date: start.to_string(),
+            end_date: end.to_string(),
+        },
     }
 }

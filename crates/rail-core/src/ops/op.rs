@@ -443,8 +443,8 @@ operation!(
 );
 operation!(
     /// The meeting invitations in the mail of the accounts with their calendar on: requests
-    /// received in the last 31 days or for an event still to come, newest first, each with
-    /// what its answer is now. Terminal-only.
+    /// received in the last 31 days or for an event still to come (a named message's whatever
+    /// its age), newest first, each with what its answer is now. Terminal-only.
     CalendarInvitations,
     names::CALENDAR_INVITATIONS,
     CalendarInvitationsRequest,

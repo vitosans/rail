@@ -10,6 +10,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use super::calendar_outbox::CalendarOutboxRow;
 use super::calendar_view::{date_in, instant_in, unknown};
 use super::outbox::json;
+use super::view::read_vouched;
 use super::{Store, StoreError};
 use crate::calendar::change::CalendarChange;
 use crate::calendar::invitation::{InviteMethod, InviteStart};
@@ -17,6 +18,7 @@ use crate::calendar::model::{Answer, Response};
 use crate::config::AccountKind;
 use crate::ops::AnsweredBy;
 use crate::provider::Body;
+use crate::provider::auth_results::aligned;
 
 /// An invitation as the store keeps it, with the message that carried it and the account the
 /// message is in. Every text but the account's address came from an email or its provider.
@@ -51,6 +53,8 @@ pub struct StoredInvitation {
     pub outdated: bool,
     /// The answer recorded on the invitation, and how it was given.
     pub answered: Option<(Answer, AnsweredBy)>,
+    /// The From domains the message's receiving server vouched for.
+    pub vouched_domains: Vec<String>,
 }
 
 impl StoredInvitation {
@@ -58,6 +62,18 @@ impl StoredInvitation {
     #[must_use]
     pub fn label(&self) -> String {
         self.summary.clone().unwrap_or_else(|| self.subject.clone())
+    }
+
+    /// Whether the invitation names an organizer the receiving server did not vouch for. An
+    /// email can name any meeting's UID and organizer, and Gmail links no message to its
+    /// event, so only the server's word stands for the organizer. Microsoft 365 links the
+    /// message to its event itself, and an invitation that names no organizer claims none.
+    #[must_use]
+    pub fn organizer_unverified(&self) -> bool {
+        match (self.account_kind, &self.organizer) {
+            (AccountKind::Gmail, Some(organizer)) => !aligned(organizer, &self.vouched_domains),
+            (AccountKind::Gmail, None) | (AccountKind::M365, _) => false,
+        }
     }
 }
 
@@ -97,7 +113,7 @@ pub(super) const INVITATION_SELECT: &str = "SELECT i.message_id, m.account_id, a
         AND n.method = 'request'
         AND (n.sequence > i.sequence
           OR (n.sequence = i.sequence AND nm.internal_date > m.internal_date))),
-    i.answer, i.answered_by
+    i.answer, i.answered_by, m.vouched_domains
   FROM invitations i JOIN messages m ON m.id = i.message_id
     JOIN threads t ON t.id = m.thread_id JOIN accounts a ON a.id = m.account_id";
 
@@ -179,7 +195,16 @@ fn read_invitation(r: &Row<'_>) -> rusqlite::Result<StoredInvitation> {
         event_remote: r.get(22)?,
         outdated: r.get(23)?,
         answered: read_answered(r)?,
+        vouched_domains: read_vouched_column(r)?,
     })
+}
+
+/// Column 26: the message's vouched domains, none when the column is empty or unreadable.
+fn read_vouched_column(r: &Row<'_>) -> rusqlite::Result<Vec<String>> {
+    let (message, json): (i64, Option<String>) = (r.get(0)?, r.get(26)?);
+    Ok(json
+        .map(|json| read_vouched(message, &json))
+        .unwrap_or_default())
 }
 
 fn parse_method(text: &str) -> Option<InviteMethod> {

@@ -91,6 +91,10 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   Microsoft for the calendar permissions; `rail calendar disable` turns it off again and deletes
   what Rail stored. `rail calendar list`, `agenda` and `show` print what it synced, in your time
   zone; `y` on the calendar screen and `rail calendar rsvp` answer an invitation;
+  `rail calendar invitations` lists the invitations in mail, with the meeting's summary and start
+  on your calendar when they are not the email's (for a repeating meeting, only a different
+  summary), and a warning when the receiving server did not verify the organizer's address, and
+  `rail calendar rsvp m<id>` answers one;
   `rail calendar queue`, `undo` and `retry` list, take back and resend the changes waiting to be
   sent.
 - **Tokens kept safe** in the OS keyring, a private file or 1Password.

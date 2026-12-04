@@ -550,7 +550,7 @@ fn the_commands_page_names_list_agenda_and_show() {
         "/../../docs/commands.md"
     ))
     .expect("docs/commands.md at the workspace root");
-    for command in ["list", "agenda", "show", "rsvp"] {
+    for command in ["list", "agenda", "show", "rsvp", "invitations"] {
         let named = format!("`rail calendar {command}");
         assert!(docs.contains(&named), "docs/commands.md lacks {named}`");
     }

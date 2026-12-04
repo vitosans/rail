@@ -13,6 +13,7 @@ use super::calendar_invite_tests::{
     CORP, Invited, Mail, WORK_ADDRESS, budget, invited, primary, work,
 };
 use super::calendar_read_tests::account;
+use crate::calendar::ics::MAX_SUMMARY_CHARS;
 use crate::calendar::model::{Answer, RemoteEvent, Response};
 use crate::daemon::{MAX_FRAME_BYTES, retry_safe};
 use crate::ops::op::{CalendarInvitations, CalendarList};
@@ -21,7 +22,8 @@ use crate::ops::{
     ErrorCode, InvitationAnswer, InvitationStart, InvitationSummary, InvitationWarning,
     MAX_INVITATIONS, MAX_LINE_CHARS, OpError, Untrusted, WriteKind, WriteMark, WriteState, names,
 };
-use crate::store::invitation_read_tests::{GRAPH_REQUEST, Invite, REQUEST};
+use crate::provider::mock::calendar::all_day_event;
+use crate::store::invitation_read_tests::{END, GRAPH_REQUEST, Invite, REQUEST, START};
 
 /// 2026-12-03T23:59:30Z: half a minute before midnight UTC, so the day is about to change.
 const NOW: i64 = 1_796_342_370;
@@ -245,6 +247,40 @@ async fn a_message_narrows_the_list_to_its_invitation_or_to_nothing() {
         Ok((vec![], false)),
     ];
     assert_eq!(narrowed, expected);
+}
+
+/// A named message is read whatever its age or start, as an answer to it is taken: requests
+/// that arrived 40 days ago, for a meeting that has started or at a time Rail cannot place,
+/// come back alone though the list leaves them out; a cancellation still reads as nothing.
+#[tokio::test]
+async fn a_named_request_is_read_whatever_its_age_but_a_cancellation_is_not() {
+    let (r, ids) = invited(&[work()], |m| {
+        let ids = window_mail(m);
+        m.sql(&format!(
+            "UPDATE invitations SET starts_at = NULL, ends_at = NULL,
+               start_text = '2025-10-08 08:30 Pacific Standard Time' WHERE message_id = {};",
+            ids[8]
+        ));
+        ids
+    })
+    .await;
+    let (started, unplaced, cancel) = (ids[6], ids[8], ids[1]);
+
+    let everyone = listed(list(&r, None, None));
+    let named: Vec<_> = [started, unplaced, cancel]
+        .map(|message| listed(list(&r, None, Some(message))))
+        .into();
+
+    let left_out = |(messages, _): &(Vec<i64>, bool)| {
+        !messages.contains(&started) && !messages.contains(&unplaced)
+    };
+    assert!(everyone.as_ref().is_ok_and(left_out), "{everyone:?}");
+    let expected = vec![
+        Ok((vec![started], false)),
+        Ok((vec![unplaced], false)),
+        Ok((vec![], false)),
+    ];
+    assert_eq!(named, expected);
 }
 
 /// What one invitation's answer and hints say, from the list.
@@ -526,6 +562,186 @@ async fn long_summaries_and_organizers_come_back_cut_in_a_reply_that_fits_a_fram
         )
     });
     assert_eq!(shape, Ok((true, true, true, true)));
+}
+
+/// The organizer `budget` events have, the one `REQUEST` names.
+const SAM: &str = "sam@example.com";
+
+/// The work account's primary calendar holds `budget("e1")`, which `REQUEST` names, and the
+/// all-day `e2` for `day@example.com`. `g1` is the request for `e1`, written with another
+/// summary and time than the event's; `g2` the request for `e2`; `g3` a request for an event
+/// Rail does not hold. Their message ids.
+fn stored_event_mail(m: &mut Mail) -> [i64; 3] {
+    let arrivals = [("g1", ago(1, 0)), ("g2", ago(1, 1)), ("g3", ago(1, 2))];
+    let work = work_mail(m, &arrivals);
+    let day = Date::constant(2026, 12, 24);
+    let offsite = RemoteEvent {
+        ical_uid: Some("day@example.com".into()),
+        organizer_address: Some(SAM.into()),
+        summary: "Offsite".into(),
+        ..all_day_event("e2", day, day.tomorrow().unwrap())
+    };
+    m.calendar(work, primary(WORK_ADDRESS), vec![budget("e1"), offsite]);
+    let held = m.invite("g1", REQUEST);
+    let all_day = m.invite("g2", request_for("day@example.com"));
+    let missing = m.invite("g3", request_for("elsewhere@example.com"));
+    m.sql(&format!(
+        "UPDATE invitations SET summary = 'Budget sync', starts_at = 100, ends_at = 200
+           WHERE message_id = {held};"
+    ));
+    [held, all_day, missing]
+}
+
+/// The email's summary and start, then the stored event's, from the list.
+type Told = (
+    String,
+    Option<InvitationStart>,
+    Option<String>,
+    Option<InvitationStart>,
+);
+
+fn told(invitation: &InvitationSummary) -> Told {
+    (
+        invitation.summary.get().clone(),
+        invitation.starts.clone(),
+        invitation.event_summary.as_ref().map(|s| s.get().clone()),
+        invitation.event_starts.clone(),
+    )
+}
+
+/// An invitation whose event Rail holds says what an answer goes to, the stored event's own
+/// summary and time, beside what the email says, timed or all day; one whose event Rail does
+/// not hold says neither.
+#[tokio::test]
+async fn an_invitation_with_a_stored_event_carries_the_events_own_summary_and_time() {
+    let (r, ids) = invited(&[work()], stored_event_mail).await;
+
+    let reply = list(&r, None, None);
+
+    let email = InvitationStart::Timed {
+        starts_at: 100,
+        ends_at: 200,
+    };
+    let stored = InvitationStart::Timed {
+        starts_at: START,
+        ends_at: END,
+    };
+    let day = InvitationStart::AllDay {
+        start_date: "2026-12-24".into(),
+        end_date: "2026-12-25".into(),
+    };
+    let expected = vec![
+        (
+            "Budget sync".to_string(),
+            Some(email),
+            Some("Event e1".to_string()),
+            Some(stored),
+        ),
+        (
+            "subject g2".to_string(),
+            None,
+            Some("Offsite".into()),
+            Some(day),
+        ),
+        ("subject g3".to_string(), None, None, None),
+    ];
+    let seen = reply.map(|reply| reply.invitations.iter().map(told).collect::<Vec<_>>());
+    assert_eq!(seen, Ok(expected), "{ids:?}");
+}
+
+/// The email's summary of `g1` and its stored event's, from the list, once `stored_event_mail`
+/// has given them `written` and `stored` (SQL expressions).
+async fn held_summaries(written: &str, stored: &str) -> Option<(String, Option<String>)> {
+    let (r, held) = invited(&[work()], |m| {
+        let [held, _, _] = stored_event_mail(m);
+        m.sql(&format!(
+            "UPDATE invitations SET summary = {written} WHERE message_id = {held};
+             UPDATE events SET summary = {stored} WHERE remote_id = 'e1';"
+        ));
+        held
+    })
+    .await;
+    let reply = list(&r, None, None).ok()?;
+    let found = reply.invitations.into_iter().find(|i| i.message == held)?;
+    Some((
+        found.summary.into_inner(),
+        found.event_summary.map(Untrusted::into_inner),
+    ))
+}
+
+/// The stored event's summary is kept as an email's is, so the two compare alike: a tab is
+/// dropped, and a 600-character title is cut where the email's 500-character one was.
+#[tokio::test]
+async fn a_stored_events_summary_is_kept_as_an_emails_summary_is() {
+    let long = "replace(hex(zeroblob(600)), '00', 'b')";
+    let cut = "replace(hex(zeroblob(500)), '00', 'b')";
+
+    let tab = held_summaries("'Budgetsync'", "'Budget' || char(9) || 'sync'").await;
+    let longer = held_summaries(cut, long).await;
+
+    let five_hundred = "b".repeat(MAX_SUMMARY_CHARS);
+    assert_eq!(tab, Some(("Budgetsync".into(), Some("Budgetsync".into()))));
+    assert_eq!(longer, Some((five_hundred.clone(), Some(five_hundred))));
+}
+
+/// A stored summary of 5,000 characters, half of them control characters, comes back without
+/// them, cut to the email's limit.
+#[tokio::test]
+async fn a_long_stored_summary_comes_back_cut_without_control_characters() {
+    let crowded = "replace(hex(zeroblob(2500)), '00', 'a' || char(4))";
+
+    let summaries = held_summaries("'Budget sync'", crowded).await;
+
+    let stored = summaries.and_then(|(_, stored)| stored);
+    assert_eq!(stored, Some("a".repeat(MAX_SUMMARY_CHARS)));
+}
+
+/// Whether the receiving server vouched for the organizer is said with a stored event or
+/// without one, for Gmail; never for Microsoft 365.
+#[tokio::test]
+async fn an_unverified_organizer_is_marked_with_or_without_a_stored_event() {
+    let accounts = [work(), CORP.to_string()];
+    let (r, ids) = invited(&accounts, |m| {
+        let [held, all_day, missing] = stored_event_mail(m);
+        m.sql(&format!(
+            "UPDATE messages SET vouched_domains = '[\"example.com\"]' WHERE id = {all_day};"
+        ));
+        let corp = m.account("corp", "tc", &[]);
+        m.deliver_at(corp, "tc", &[("c1", ago(1, 10))]);
+        [held, all_day, missing, m.invite("c1", GRAPH_REQUEST)]
+    })
+    .await;
+
+    let reply = list(&r, None, None);
+
+    let [held, all_day, missing, graph] = ids;
+    let expected = vec![
+        (held, true, true),
+        (all_day, true, false),
+        (missing, false, true),
+        (graph, false, false),
+    ];
+    let marks = reply.map(|reply| {
+        let marks = reply.invitations.iter();
+        let marks = marks.map(|i| (i.message, i.event.is_some(), i.organizer_unverified));
+        marks.collect::<Vec<_>>()
+    });
+    assert_eq!(marks, Ok(expected));
+}
+
+/// The reply says whether any account it covers has the calendar on, by `config.toml`, so an
+/// empty list tells no invitations from no calendar, even before the store knows the account.
+#[tokio::test]
+async fn the_reply_says_whether_any_account_it_covers_has_the_calendar_on() {
+    let (on, ()) = invited(&[work()], |_| {}).await;
+    let (off, ()) = invited(&[account("home", "h@example.com", false)], |_| {}).await;
+
+    let said = |r: &Invited| {
+        let reply = list(r, None, None);
+        reply.map(|reply| (reply.invitations.len(), reply.calendar_on))
+    };
+
+    assert_eq!((said(&on), said(&off)), (Ok((0, true)), Ok((0, false))));
 }
 
 #[test]

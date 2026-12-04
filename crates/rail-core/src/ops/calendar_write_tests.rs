@@ -5,11 +5,11 @@
 use serde_json::json;
 
 use super::{
-    CalendarQueueDepth, CalendarRespondRequest, CalendarRetryRequest, CalendarSyncStatus,
-    CalendarUndoRequest, CalendarWritesRequest, ErrorCode, EventSummary, EventWhen,
-    InvitationAnswer, InvitationSummary, MAX_CLIENT_TOKEN_CHARS, MAX_LINE_CHARS, MAX_NOTE_CHARS,
-    MAX_RESPOND_TOKEN_CHARS, OCCURRENCE_TOKEN_SUFFIX, QueuedWrite, RespondOutcome, RespondTarget,
-    RowToken, Untrusted, WriteScope, checked_note, respond_refusal,
+    CalendarInvitationsResponse, CalendarQueueDepth, CalendarRespondRequest, CalendarRetryRequest,
+    CalendarSyncStatus, CalendarUndoRequest, CalendarWritesRequest, ErrorCode, EventSummary,
+    EventWhen, InvitationAnswer, InvitationStart, InvitationSummary, MAX_CLIENT_TOKEN_CHARS,
+    MAX_LINE_CHARS, MAX_NOTE_CHARS, MAX_RESPOND_TOKEN_CHARS, OCCURRENCE_TOKEN_SUFFIX, QueuedWrite,
+    RespondOutcome, RespondTarget, RowToken, Untrusted, WriteScope, checked_note, respond_refusal,
 };
 use crate::calendar::change::{CalendarChange, ChangeScope};
 use crate::calendar::model::{Answer, EventStatus, Response};
@@ -433,12 +433,62 @@ fn an_invitation_summarys_debug_holds_neither_its_organizer_nor_its_address_to_a
         answer: InvitationAnswer::NeedsReply,
         email_to: Some(Untrusted::new("lee@example.org".into())),
         warning: None,
+        event_summary: None,
+        event_starts: None,
+        organizer_unverified: false,
     };
     let shown = format!("{summary:?}");
     for secret in ["sam@example.com", "lee@example.org", "Budget sync"] {
         assert!(!shown.contains(secret), "{secret} in {shown}");
     }
     assert!(shown.contains("has_email_to: true"), "{shown}");
+}
+
+/// The stored event's summary and a text start come from outside Rail: the `Debug` says only
+/// that they are there, and whether the organizer went unverified.
+#[test]
+fn an_invitation_summarys_debug_says_only_whether_it_has_a_stored_event() {
+    let summary = InvitationSummary {
+        message: 7,
+        account: "work".into(),
+        summary: Untrusted::new("Budget sync".into()),
+        organizer: None,
+        starts: None,
+        recurring: false,
+        outdated: false,
+        event: Some(812),
+        answer: InvitationAnswer::NeedsReply,
+        email_to: None,
+        warning: None,
+        event_summary: Some(Untrusted::new("Q3 budget review".into())),
+        event_starts: Some(InvitationStart::Text {
+            text: Untrusted::new("09:00 Pacific Standard Time".into()),
+        }),
+        organizer_unverified: true,
+    };
+
+    let shown = format!("{summary:?}");
+
+    for secret in ["Q3 budget review", "Pacific"] {
+        assert!(!shown.contains(secret), "{secret} in {shown}");
+    }
+    for said in [
+        "has_event_summary: true",
+        "has_event_starts: true",
+        "organizer_unverified: true",
+    ] {
+        assert!(shown.contains(said), "{said} not in {shown}");
+    }
+}
+
+/// A reply from a daemon that did not say whether a calendar is on reads as none on.
+#[test]
+fn an_invitations_reply_without_calendar_on_reads_as_none_on() {
+    let wire = json!({"invitations": [], "truncated": false});
+
+    let reply: CalendarInvitationsResponse = serde_json::from_value(wire).unwrap();
+
+    assert!(!reply.calendar_on);
 }
 
 #[test]
