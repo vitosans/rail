@@ -12,7 +12,7 @@ use crate::provider::calendar::EventTarget;
 /// Reads and writes in all when Google answers that the event changed between the two.
 const CONFLICT_TRIES: u32 = 3;
 /// The status of an event that was cancelled or deleted.
-const CANCELLED: &str = "cancelled";
+pub(super) const CANCELLED: &str = "cancelled";
 /// The event lists no guest entry marked as the user's own.
 const NOT_A_GUEST: &str = "Google Calendar does not list you as a guest of this event, so Rail cannot answer it. You may have been invited through a group or another address.";
 /// Every write met an event changed since its read.
@@ -121,20 +121,23 @@ fn status_word(answer: Answer) -> &'static str {
     }
 }
 
-/// The path of the event `target` addresses, each id encoded into its own segment. An id
-/// `SEGMENT` would leave as something other than one segment (empty, `.`, `..`) is refused.
+/// The path of the event `target` addresses, each id encoded into its own segment.
 pub(super) fn event_path(target: &EventTarget) -> Result<String, ProviderError> {
     let event = target.addressed()?;
-    let calendar = target.calendar_remote.as_str();
-    if [calendar, event]
-        .iter()
-        .any(|id| matches!(*id, "" | "." | ".."))
-    {
+    let events = events_path(&target.calendar_remote)?;
+    Ok(format!("{events}/{}", segment(event)?))
+}
+
+/// The path of the events of the calendar `calendar`, its id encoded into one segment.
+pub(super) fn events_path(calendar: &str) -> Result<String, ProviderError> {
+    Ok(format!("calendars/{}/events", segment(calendar)?))
+}
+
+/// `id` encoded into one path segment. An id `SEGMENT` would leave as something other than one
+/// segment (empty, `.`, `..`) is refused.
+fn segment(id: &str) -> Result<String, ProviderError> {
+    if matches!(id, "" | "." | "..") {
         return Err(ProviderError::permanent(BAD_ID));
     }
-    Ok(format!(
-        "calendars/{}/events/{}",
-        utf8_percent_encode(calendar, SEGMENT),
-        utf8_percent_encode(event, SEGMENT)
-    ))
+    Ok(utf8_percent_encode(id, SEGMENT).to_string())
 }

@@ -25,6 +25,8 @@ const MAILBOX_CODES: [&str; 2] = [
 const ACCESS_DENIED_CODES: [&str; 2] = ["ErrorAccessDenied", "AccessDenied"];
 const CONSENT_CODES: [&str; 2] = ["Authorization_RequestDenied", "ConsentRequired"];
 const EXPIRED_CODES: [&str; 2] = ["syncStateNotFound", "resyncRequired"];
+/// HTTP 408 Request Timeout.
+const REQUEST_TIMEOUT: u16 = 408;
 
 /// How an answer that was not a 2xx reads.
 pub(crate) enum Refusal {
@@ -96,11 +98,7 @@ pub(crate) fn refusal(status: u16, retry_after: Option<Duration>, body: &[u8]) -
             detail,
         },
         404 => ProviderError::NotFound,
-        429 | 500..=599 => ProviderError::Transient {
-            message: format!("Microsoft 365 is busy or unavailable (HTTP {status})"),
-            detail,
-            retry_after,
-        },
+        429 | 500..=599 => busy(status, retry_after, detail),
         _ => ProviderError::Permanent {
             message: refused_message(status),
             detail,
@@ -109,9 +107,21 @@ pub(crate) fn refusal(status: u16, retry_after: Option<Duration>, body: &[u8]) -
     Refusal::Failed(error)
 }
 
+/// Graph busy or out of reach: worth trying again later.
+fn busy(status: u16, retry_after: Option<Duration>, detail: Option<String>) -> ProviderError {
+    ProviderError::Transient {
+        message: format!("Microsoft 365 is busy or unavailable (HTTP {status})"),
+        detail,
+        retry_after,
+    }
+}
+
 /// `refusal` for Graph's calendar, which reads a changed or gone event as `changed_or_gone`
-/// does; every other answer reads as Graph's.
+/// does, and a request that timed out (408) as busy; every other answer reads as Graph's.
 pub(crate) fn calendar_refusal(status: u16, retry_after: Option<Duration>, body: &[u8]) -> Refusal {
+    if status == REQUEST_TIMEOUT {
+        return Refusal::Failed(busy(status, retry_after, read(body).1));
+    }
     changed_or_gone(status).map_or_else(|| refusal(status, retry_after, body), Refusal::Failed)
 }
 

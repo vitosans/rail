@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
+use super::body::create_body;
+use super::body_tests::{KEY, LOS_ANGELES, draft, morning};
 use super::fixtures::{API_PATH, Gcal, errors_shape, timed_event, with};
 use crate::calendar::change::ChangeScope;
 use crate::calendar::model::Answer;
@@ -523,4 +525,17 @@ async fn an_answer_that_tells_no_one_sends_the_same_write_as_one_that_tells_the_
     let quiet_patches = patches(&quiet).await;
     assert_eq!(quiet_patches, [expected]);
     assert_eq!(quiet_patches, patches(&told).await);
+}
+
+#[test]
+fn a_description_with_a_tag_indented_lines_and_two_blank_lines_is_sent_as_html() {
+    let mut planning = draft(morning());
+    planning.description = "x <y\n  indented\r\n\ttabbed\n\n\nafter two blank lines".into();
+
+    let sent = create_body(&planning, LOS_ANGELES, KEY).unwrap();
+
+    assert_eq!(
+        sent["description"],
+        json!("<span>x &lt;y<br>  indented<br>\ttabbed<br><br><br>after two blank lines</span>")
+    );
 }

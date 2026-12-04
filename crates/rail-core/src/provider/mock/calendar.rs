@@ -15,13 +15,16 @@ use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 
+use super::calendar_edit::{self, EditBook};
 use crate::calendar::change::ChangeScope;
+use crate::calendar::event::EventDraft;
 use crate::calendar::model::{
     Answer, CalendarWindow, EventStatus, EventTime, RemoteCalendar, RemoteEvent, Response,
 };
 use crate::provider::ProviderError;
 use crate::provider::calendar::{
-    CalendarProvider, EventTarget, InvitationOutcome, InvitationRequest, InvitationSent,
+    CalendarProvider, Created, EventTarget, InvitationOutcome, InvitationRequest, InvitationSent,
+    KeyLookup,
 };
 
 /// A read the mock serves: the calendar list, or one calendar's events.
@@ -88,6 +91,8 @@ pub(crate) struct CalendarBook {
     /// The outcomes of the next `answer_invitation` calls, one per call; with none queued an
     /// answer goes by mail.
     pub invitation_outcomes: VecDeque<InvitationOutcome>,
+    /// Creates, lookups by create key and deletes, and the series masters (`calendar_edit`).
+    pub edits: EditBook,
 }
 
 impl Default for CalendarBook {
@@ -109,6 +114,7 @@ impl Default for CalendarBook {
             invitations: Vec::new(),
             invitation_marks: Vec::new(),
             invitation_outcomes: VecDeque::new(),
+            edits: EditBook::default(),
         }
     }
 }
@@ -397,5 +403,26 @@ impl CalendarProvider for MockCalendar {
                 found: None,
                 result: Ok(InvitationSent::Emailed),
             })
+    }
+
+    async fn create(
+        &self,
+        calendar_remote: &str,
+        draft: &EventDraft,
+        zone: &str,
+        key: &str,
+    ) -> Result<Created, ProviderError> {
+        self.take_time().await;
+        calendar_edit::create(&mut self.lock(), calendar_remote, draft, zone, key)
+    }
+
+    async fn created(&self, calendar_remote: &str, key: &str) -> Result<KeyLookup, ProviderError> {
+        self.take_time().await;
+        calendar_edit::created(&mut self.lock(), calendar_remote, key)
+    }
+
+    async fn delete(&self, target: &EventTarget) -> Result<(), ProviderError> {
+        self.take_time().await;
+        calendar_edit::delete(&mut self.lock(), target)
     }
 }

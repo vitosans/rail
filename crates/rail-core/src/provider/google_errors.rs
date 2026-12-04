@@ -23,6 +23,8 @@ pub const GCAL_SCOPE: &str = "Google has not given Rail calendar access for this
 const RATE_LIMITED: [&str; 2] = ["rateLimitExceeded", "userRateLimitExceeded"];
 const API_DISABLED: [&str; 2] = ["accessNotConfigured", "SERVICE_DISABLED"];
 const SCOPE_MISSING: [&str; 2] = ["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"];
+const BATCH_CONFLICT: [&str; 1] = ["conflict"];
+const DUPLICATE: [&str; 1] = ["duplicate"];
 
 #[derive(Deserialize, Default)]
 struct GoogleErrorBody {
@@ -87,15 +89,19 @@ pub(crate) fn google_refusal(
 ) -> Refusal {
     let said = Said::read(dialect, body);
     let code = status.as_u16();
-    if dialect == Dialect::GoogleCalendar
-        && let Some(error) = changed_or_gone(code)
-    {
+    let calendar = dialect == Dialect::GoogleCalendar;
+    // A batch's 409 says nothing about the request's id or copy: it may pass when tried again.
+    if calendar && code == 409 && said.names(&BATCH_CONFLICT) && !said.names(&DUPLICATE) {
+        return Refusal::Failed(busy(dialect, code, retry_after, said.message));
+    }
+    if calendar && let Some(error) = changed_or_gone(code) {
         return Refusal::Failed(error);
     }
     let error = match code {
         401 => return Refusal::Unauthorized(said.message),
         404 => ProviderError::NotFound,
         429 | 500..=599 => busy(dialect, code, retry_after, said.message),
+        408 if calendar => busy(dialect, code, retry_after, said.message),
         403 if said.names(&RATE_LIMITED) => busy(dialect, code, retry_after, said.message),
         403 => forbidden(dialect, &said).map_or_else(
             || refused(dialect, code, said.message.clone()),

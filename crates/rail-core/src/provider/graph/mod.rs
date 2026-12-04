@@ -10,6 +10,8 @@ mod attachment;
 mod batch;
 mod body;
 mod calendar;
+mod calendar_body;
+mod calendar_edit;
 mod calendar_invite;
 mod calendar_map;
 mod calendar_wire;
@@ -27,6 +29,7 @@ mod search;
 mod send;
 mod stuck;
 mod upload;
+pub(crate) mod windows_zones;
 mod wire;
 
 #[cfg(test)]
@@ -35,6 +38,10 @@ mod actions_tests;
 mod batch_tests;
 #[cfg(test)]
 mod body_tests;
+#[cfg(test)]
+mod calendar_body_tests;
+#[cfg(test)]
+mod calendar_edit_tests;
 #[cfg(test)]
 mod calendar_event_tests;
 #[cfg(test)]
@@ -67,6 +74,8 @@ mod send_tests;
 mod unsnooze_tests;
 #[cfg(test)]
 mod upload_tests;
+#[cfg(test)]
+mod windows_zones_tests;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;

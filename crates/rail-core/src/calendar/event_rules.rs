@@ -66,7 +66,7 @@ pub const ROOM_GUEST: &str = "Rail does not add rooms or equipment as guests.";
 /// How the date rules name each date in their words.
 const START: &str = "Start";
 const END: &str = "End";
-const REPEAT_END: &str = "The repeat's end";
+pub(crate) const REPEAT_END: &str = "The repeat's end";
 /// The last day of the month every month has.
 const LAST_DAY_OF_EVERY_MONTH: i8 = 28;
 const FEBRUARY: i8 = 2;

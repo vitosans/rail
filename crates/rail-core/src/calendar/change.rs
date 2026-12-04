@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use super::model::Answer;
 
+/// A new Google event whose id Google says is taken, while a read of that id finds no event: an
+/// earlier try may have made it, and a lagging read or lost access may hide it.
+pub const TAKEN_UNSEEN: &str = "Google Calendar holds the id Rail chose but does not show the \
+    event; look for it after the next sync.";
+
 /// One queued change. Its JSON names the kind in a `kind` field, as the outbox's `kind` column
 /// does.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

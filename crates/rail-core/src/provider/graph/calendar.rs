@@ -8,11 +8,12 @@ use super::calendar_wire::{CalendarWire, EventEnds, EventWire};
 use super::errors::CONSENT_MESSAGE;
 use super::wire::Page;
 use super::{COST_REQUEST, graph_id};
+use crate::calendar::event::EventDraft;
 use crate::calendar::model::{Answer, CalendarWindow, EventTime, RemoteCalendar, RemoteEvent};
 use crate::provider::ProviderError;
 use crate::provider::calendar::{
-    CalendarProvider, DropReason, Dropped, EventTarget, InvitationOutcome, InvitationRequest,
-    PageGuard,
+    CalendarProvider, Created, DropReason, Dropped, EventTarget, InvitationOutcome,
+    InvitationRequest, KeyLookup, PageGuard,
 };
 use crate::provider::http::ApiClient;
 
@@ -28,6 +29,9 @@ const VIEW_PAGE: u32 = 1000;
 pub(super) const UTC_TIMES: &str = "outlook.timezone=\"UTC\"";
 /// A view's bodies as plain text.
 const TEXT_BODY: &str = "outlook.body-content-type=\"text\"";
+
+/// A calendar id that is not one Graph gave in its own form.
+pub(super) const BAD_CALENDAR: &str = "a calendar id is not one Rail sends to Microsoft 365";
 
 /// A 403 on a calendar read or answer that names access or consent.
 pub const GRAPH_CALENDAR_CONSENT: &str = "Microsoft 365 refused calendar access: an administrator may need to add Calendars.ReadWrite and consent again (see docs/calendar.md)";
@@ -149,9 +153,7 @@ impl CalendarProvider for GraphCalendar {
         window: CalendarWindow,
     ) -> Result<Vec<RemoteEvent>, ProviderError> {
         if !graph_id(calendar_remote) {
-            return Err(ProviderError::permanent(
-                "a calendar id is not one Rail sends to Microsoft 365",
-            ));
+            return Err(ProviderError::permanent(BAD_CALENDAR));
         }
         let path = format!("me/calendars/{calendar_remote}/calendarView");
         let query = [
@@ -188,5 +190,23 @@ impl CalendarProvider for GraphCalendar {
 
     async fn answer_invitation(&self, request: &InvitationRequest<'_>) -> InvitationOutcome {
         self.invitation(request).await
+    }
+
+    async fn create(
+        &self,
+        calendar_remote: &str,
+        draft: &EventDraft,
+        zone: &str,
+        key: &str,
+    ) -> Result<Created, ProviderError> {
+        self.create_event(calendar_remote, draft, zone, key).await
+    }
+
+    async fn created(&self, calendar_remote: &str, key: &str) -> Result<KeyLookup, ProviderError> {
+        self.find_key(calendar_remote, key).await
+    }
+
+    async fn delete(&self, target: &EventTarget) -> Result<(), ProviderError> {
+        self.delete_event(target).await
     }
 }

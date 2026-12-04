@@ -10,6 +10,7 @@ use url::Url;
 
 use super::ProviderError;
 use crate::calendar::change::{ChangeScope, InvitationReply};
+use crate::calendar::event::EventDraft;
 use crate::calendar::model::{
     Answer, Attendee, CalendarWindow, RemoteCalendar, RemoteEvent, Response,
 };
@@ -83,8 +84,36 @@ pub struct InvitationOutcome {
     pub result: Result<InvitationSent, ProviderError>,
 }
 
-/// One account's calendars, read and answered through its provider's API. Object-safe, like
-/// `Provider`.
+/// What a create did. It carries no event text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Created {
+    /// The provider made the event: its id, or `None` when a 2xx answer named no usable id
+    /// (Microsoft 365 only). A 2xx is a create, whatever its body.
+    Made(Option<String>),
+    /// The key is held by an event deleted or moved since (Google only).
+    Gone,
+    /// An earlier try may hold the key, and Rail does not know more: Google's read of a taken
+    /// id found no event or failed, or Microsoft 365 refused the key as already used. The error
+    /// says how.
+    Taken(ProviderError),
+}
+
+/// What a lookup of a new event by its create key found. It carries no event text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyLookup {
+    /// The event the key made, by its id.
+    Live(String),
+    /// The key's event was deleted or moved since (Google only).
+    Gone,
+    /// No event holds the key. Microsoft 365's search may not show a new event yet, so there
+    /// this is no proof.
+    Absent,
+}
+
+/// One account's calendars, read, answered and written through its provider's API.
+/// Object-safe, like `Provider`. A provider never checks whether a new event's meeting kind
+/// suits the account: the operation lets only the account's own kind through, so Google always
+/// makes Meet and Microsoft 365 always makes Teams.
 #[async_trait::async_trait]
 pub trait CalendarProvider: Send + Sync {
     /// The account's own calendars: not colleagues', shared mailboxes' or groups'.
@@ -113,6 +142,25 @@ pub trait CalendarProvider: Send + Sync {
     /// Answer `request`'s invitation through the event the provider finds for it now, as
     /// `respond` answers, or by mail where the provider has that route.
     async fn answer_invitation(&self, request: &InvitationRequest<'_>) -> InvitationOutcome;
+    /// Make `draft` in `calendar_remote`, its times read in `zone` (an IANA name the daemon
+    /// checked when it queued the change), under the create key `key`: Google's event id, and
+    /// Microsoft 365's `transactionId` and marker. Every try of one change sends the same key,
+    /// so a resend makes no second event. The request is tried once; the outbox resends it,
+    /// after a lookup by `created`. A 2xx is always `Made`: an answer Rail cannot read must not
+    /// read as a failure, or the resend it invites makes the event twice.
+    async fn create(
+        &self,
+        calendar_remote: &str,
+        draft: &EventDraft,
+        zone: &str,
+        key: &str,
+    ) -> Result<Created, ProviderError>;
+    /// Look for the event a create under `key` made in `calendar_remote`. It sends nothing, so
+    /// it is safe to repeat.
+    async fn created(&self, calendar_remote: &str, key: &str) -> Result<KeyLookup, ProviderError>;
+    /// Delete the event `target` addresses: one occurrence, a lone event, or a whole series.
+    /// Guests are told. An event already gone is `NotFound`, so a resend is safe.
+    async fn delete(&self, target: &EventTarget) -> Result<(), ProviderError>;
 }
 
 /// How the calendar's dialects read two answers that mail's dialects leave as plain refusals: a

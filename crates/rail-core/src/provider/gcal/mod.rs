@@ -1,11 +1,17 @@
 //! Google Calendar through its REST API v3, over a sibling of the account's Gmail `ApiClient`.
 //! Every string Google returns is outside text.
 
+mod body;
+mod edit;
 mod invite;
 mod map;
 mod wire;
 mod write;
 
+#[cfg(test)]
+mod body_tests;
+#[cfg(test)]
+mod edit_tests;
 #[cfg(test)]
 pub(crate) mod fixtures;
 #[cfg(test)]
@@ -22,9 +28,11 @@ use serde::de::DeserializeOwned;
 
 use super::ProviderError;
 use super::calendar::{
-    CalendarProvider, Dropped, EventTarget, InvitationOutcome, InvitationRequest, PageGuard,
+    CalendarProvider, Created, Dropped, EventTarget, InvitationOutcome, InvitationRequest,
+    KeyLookup, PageGuard,
 };
 use super::http::ApiClient;
+use crate::calendar::event::EventDraft;
 use crate::calendar::model::{Answer, CalendarWindow, RemoteCalendar, RemoteEvent};
 
 /// The API root every request is relative to.
@@ -167,5 +175,23 @@ impl CalendarProvider for GoogleCalendar {
 
     async fn answer_invitation(&self, request: &InvitationRequest<'_>) -> InvitationOutcome {
         self.invitation(request).await
+    }
+
+    async fn create(
+        &self,
+        calendar_remote: &str,
+        draft: &EventDraft,
+        zone: &str,
+        key: &str,
+    ) -> Result<Created, ProviderError> {
+        self.create_event(calendar_remote, draft, zone, key).await
+    }
+
+    async fn created(&self, calendar_remote: &str, key: &str) -> Result<KeyLookup, ProviderError> {
+        self.find_key(calendar_remote, key).await
+    }
+
+    async fn delete(&self, target: &EventTarget) -> Result<(), ProviderError> {
+        self.delete_event(target).await
     }
 }

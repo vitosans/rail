@@ -53,6 +53,7 @@ crates/rail-core/        Library: paths, config, store, auth, onboarding, operat
     provider/graph/      Microsoft 365 over Graph: folders, the combined delta cursor, $batch, search, bodies, mark read, and writing through Outlook drafts
     provider/graph/drafts.rs, upload.rs, send.rs  Outlook drafts, attachment upload sessions, and sending a draft once
     provider/graph/reconcile.rs  Matching an Outlook draft's file attachments to Rail's: keep, delete, upload
+    provider/graph/windows_zones.rs  The Windows zone name of each IANA zone, for Microsoft 365's all-day and repeating events (scripts/update-windows-zones.sh regenerates windows_zones.txt from pinned Unicode CLDR and tz database releases; never edit it by hand). A test fails when the machine's tz database lists a zone the table lacks, which a newer tz release can cause on CI's runners; the fix is to run the script with newer pins
     provider/http_upload.rs  One upload-session chunk: a `PUT` with no `Authorization`, its address never logged
     provider/gmail/write.rs  Gmail's writing entry point: an `OutgoingMail` built with the MIME builder, then sent or saved
     provider/gmail/mime.rs, send.rs  The MIME builder (RFC 5322 bytes), and Gmail's raw send and "sent already" lookup
@@ -90,7 +91,7 @@ crates/rail/             Binary: clap CLI, logging, and the account, daemon, doc
 assets/brand/            Logos and the app icon
 deny.toml                Licence and advisory policy for `cargo deny`
 flake.nix                The Nix package, development shell and formatter; the toolchain comes from `rust-toolchain.toml`
-scripts/                 update-schemes.sh: regenerates the vendored colour-scheme table from a pinned commit of iTerm2-Color-Schemes
+scripts/                 update-schemes.sh: regenerates the vendored colour-scheme table from a pinned commit of iTerm2-Color-Schemes; update-windows-zones.sh: regenerates the vendored Windows zone table from pinned releases of Unicode CLDR and the tz database
 ```
 
 ## Development loop

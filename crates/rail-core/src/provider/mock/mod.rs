@@ -5,6 +5,7 @@
 //! listing and refused once stale (`expire_page_tokens`).
 
 pub(crate) mod calendar;
+pub(crate) mod calendar_edit;
 mod drafts;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -687,6 +688,8 @@ impl Provider for MockProvider {
     }
 }
 
+#[cfg(test)]
+mod calendar_edit_tests;
 #[cfg(test)]
 mod calendar_tests;
 #[cfg(test)]

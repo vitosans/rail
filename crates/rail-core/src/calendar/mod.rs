@@ -19,3 +19,6 @@ pub(crate) mod imip;
 mod imip_tests;
 pub mod invitation;
 pub mod model;
+pub mod provider_rules;
+#[cfg(test)]
+mod provider_rules_tests;

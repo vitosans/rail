@@ -24,6 +24,9 @@ pub(crate) mod limits;
 pub mod links;
 #[cfg(test)]
 mod links_tests;
+pub(crate) mod recurrence;
+#[cfg(test)]
+mod recurrence_tests;
 pub mod tokens;
 pub mod types;
 

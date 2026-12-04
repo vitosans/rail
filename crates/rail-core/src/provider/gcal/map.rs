@@ -184,7 +184,7 @@ pub(super) fn body(description: &str) -> String {
 }
 
 /// Whether `text` holds an HTML tag: a `<` followed by a letter, `/` or `!`.
-fn has_tag(text: &str) -> bool {
+pub(super) fn has_tag(text: &str) -> bool {
     text.as_bytes()
         .windows(2)
         .any(|pair| pair[0] == b'<' && (pair[1].is_ascii_alphabetic() || b"/!".contains(&pair[1])))

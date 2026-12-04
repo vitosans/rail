@@ -14,7 +14,7 @@ use crate::provider::calendar::EventTarget;
 /// What the read before an answer asks Graph for.
 const ANSWER_FIELDS: &str = "responseStatus,responseRequested";
 /// An id that is not one Graph gave in its own form.
-const BAD_ID: &str = "an event id is not one Rail sends to Microsoft 365";
+pub(super) const BAD_ID: &str = "an event id is not one Rail sends to Microsoft 365";
 
 /// The answer Graph has for the user on one event.
 #[derive(Deserialize)]
