@@ -42,6 +42,16 @@ mod snooze_tests;
 #[cfg(test)]
 mod tests;
 
+pub use crate::calendar::event::{
+    EventChanges, EventDraft, EventTimes, Guest, MeetingKind, Repeat, RepeatEnd, RepeatEvery,
+    RoleChange, TextChange, TimesChange,
+};
+pub use crate::calendar::event_rules::{
+    MAX_DESCRIPTION_BYTES, MAX_FIELD_CHARS, MAX_GUESTS, MAX_REPEAT_COUNT, check_description,
+    check_guest, check_guest_count, check_place, check_repeat, check_times, check_title,
+    checked_draft, event_zone, guest_count, guest_list, local_start_date, plain_description,
+    wall_instant,
+};
 pub use accounts::{
     AccountAddRequest, AccountRemoveRequest, AccountRemoveResponse, AgentAccountAdd,
     AgentAccountRemove, BeginResponse, ClientSecretInput, ConsentBeginRequest, LoginBeginRequest,

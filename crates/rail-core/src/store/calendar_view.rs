@@ -146,12 +146,13 @@ impl Store {
     /// The store could not be read, or holds a value this build does not know.
     pub fn event_detail(&self, id: i64) -> Result<Option<EventDetailRow>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {EVENT_COLUMNS}, body FROM events WHERE id = ?1"
+            "SELECT {EVENT_COLUMNS}, body, etag FROM events WHERE id = ?1"
         ))?;
         let mut rows = stmt.query_map([id], |r| {
             Ok(EventDetailRow {
                 event: read_event(r)?,
                 body: r.get(BODY_COLUMN)?,
+                etag: r.get(ETAG_COLUMN)?,
             })
         })?;
         Ok(rows.next().transpose()?)
@@ -197,10 +198,12 @@ impl Store {
 pub struct EventDetailRow {
     pub event: EventRow,
     pub body: Option<String>,
+    pub etag: Option<String>,
 }
 
-/// The column after `EVENT_COLUMNS` in `event_detail`'s SELECT.
+/// The columns after `EVENT_COLUMNS` in `event_detail`'s SELECT.
 const BODY_COLUMN: usize = 17;
+const ETAG_COLUMN: usize = 18;
 
 const EVENT_COLUMNS: &str = "id, calendar_id, remote_id, series_remote, summary, location, \
     all_day, starts_at, ends_at, start_date, end_date, time_zone, status, my_response, \

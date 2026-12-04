@@ -15,7 +15,7 @@ use crate::daemon::registry::Call;
 use crate::ops::{
     ATTENDEE_REPLY_BYTES, AttendeeInfo, CalendarEventRequest, CalendarEventsRequest,
     CalendarEventsResponse, CalendarInfo, CalendarListRequest, CalendarListResponse, EventDetail,
-    EventSpan, EventSummary, MAX_EVENTS, OpError, Untrusted, cut_body,
+    EventSpan, EventSummary, MAX_EVENTS, MAX_LINE_CHARS, OpError, Untrusted, cut_body,
 };
 use crate::paths::Paths;
 use crate::store::Store;
@@ -196,5 +196,6 @@ fn detail_reply(detail: EventDetailRow, attendees: Vec<Attendee>) -> EventDetail
         body_cut,
         attendees,
         attendees_left_out,
+        etag: (detail.etag).filter(|tag| tag.chars().nth(MAX_LINE_CHARS).is_none()),
     }
 }

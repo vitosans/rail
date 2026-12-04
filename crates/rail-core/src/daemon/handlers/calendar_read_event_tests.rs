@@ -173,6 +173,61 @@ async fn an_event_reads_back_with_its_body_and_its_attendees_in_order() {
 }
 
 #[tokio::test]
+async fn an_event_answers_the_etag_stored_with_it_and_none_without_one() {
+    let start = local(monday(), 9, 0);
+    let (h, ids) = one_calendar(vec![
+        RemoteEvent {
+            etag: Some("\"3181161784712000\"".into()),
+            ..half_hour("tagged", start)
+        },
+        half_hour("untagged", start),
+    ])
+    .await;
+
+    let tagged = event(&h.client, ids[0]).await.unwrap();
+    let untagged = event(&h.client, ids[1]).await.unwrap();
+
+    assert_eq!(tagged.etag.as_deref(), Some("\"3181161784712000\""));
+    assert_eq!(untagged.etag, None);
+}
+
+#[tokio::test]
+async fn an_etag_past_the_line_limit_is_left_out_and_one_at_it_comes_back_whole() {
+    let start = local(monday(), 9, 0);
+    let tagged = |remote: &str, chars: usize| RemoteEvent {
+        etag: Some("e".repeat(chars)),
+        ..half_hour(remote, start)
+    };
+    let (h, ids) = one_calendar(vec![
+        tagged("at-limit", MAX_LINE_CHARS),
+        tagged("past-limit", MAX_LINE_CHARS + 1),
+    ])
+    .await;
+
+    let at_limit = event(&h.client, ids[0]).await.unwrap();
+    let past_limit = event(&h.client, ids[1]).await.unwrap();
+
+    assert_eq!(at_limit.etag, Some("e".repeat(MAX_LINE_CHARS)));
+    assert_eq!(past_limit.etag, None, "never cut");
+}
+
+#[tokio::test]
+async fn an_events_debug_shows_its_etag() {
+    let (h, ids) = one_calendar(vec![RemoteEvent {
+        etag: Some("W/\"DwAAABYAAAA\"".into()),
+        ..half_hour("tagged", local(monday(), 9, 0))
+    }])
+    .await;
+
+    let shown = format!("{:?}", event(&h.client, ids[0]).await.unwrap());
+
+    assert!(
+        shown.contains(r#"etag: Some("W/\"DwAAABYAAAA\"")"#),
+        "{shown}"
+    );
+}
+
+#[tokio::test]
 async fn a_two_mib_body_of_control_characters_is_cut_within_its_budget() {
     let body = format!("é{}", CONTROL.repeat(HUGE_BODY_BYTES));
     let (h, ids) = one_calendar(vec![RemoteEvent {

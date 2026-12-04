@@ -379,6 +379,7 @@ fn detail() -> EventDetail {
             Some(PRIVATE),
         ))],
         attendees_left_out: 0,
+        etag: None,
     }
 }
 

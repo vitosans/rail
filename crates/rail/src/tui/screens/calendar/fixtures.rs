@@ -148,6 +148,7 @@ pub(super) fn detail(
         body_cut: false,
         attendees,
         attendees_left_out: 0,
+        etag: None,
     }
 }
 

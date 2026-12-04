@@ -269,6 +269,7 @@ impl FakeCalendar {
                 body_cut: false,
                 attendees: Vec::new(),
                 attendees_left_out: 0,
+                etag: None,
             })
         };
         let found = set.cloned().or_else(bare);

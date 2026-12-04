@@ -340,6 +340,7 @@ fn detail(event: EventSummary) -> EventDetail {
         body_cut: false,
         attendees: Vec::new(),
         attendees_left_out: 0,
+        etag: None,
     }
 }
 

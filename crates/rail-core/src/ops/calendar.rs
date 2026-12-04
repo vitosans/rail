@@ -33,6 +33,9 @@ pub const ATTENDEE_REPLY_BYTES: usize = 256 * 1024;
 const DATE_CHARS: usize = 10;
 /// An empty body as the reply encodes it; a body's characters go between the quotes.
 const EMPTY_BODY: &str = r#"{"untrusted":""}"#;
+/// The refusal of a zone jiff does not know.
+pub(crate) const UNKNOWN_ZONE: &str =
+    "the time zone is not an IANA name Rail knows, such as America/Los_Angeles";
 
 /// `calendar.enable.begin`: sign the account in again with the calendar permissions added,
 /// then turn its calendar on. Answers a `BeginResponse`; the outcome is a `LoggedIn`.
@@ -200,6 +203,9 @@ pub struct EventDetail {
     pub attendees: Vec<AttendeeInfo>,
     /// How many attendees the reply leaves out.
     pub attendees_left_out: u32,
+    /// The provider's etag for the event as stored, which a change made from this reply checks;
+    /// left out, never cut, when longer than `MAX_LINE_CHARS`.
+    pub etag: Option<String>,
 }
 
 /// One guest of an event.
@@ -282,6 +288,7 @@ impl fmt::Debug for EventDetail {
             .field("body_cut", &self.body_cut)
             .field("attendees", &self.attendees)
             .field("attendees_left_out", &self.attendees_left_out)
+            .field("etag", &self.etag)
             .finish()
     }
 }
@@ -455,11 +462,8 @@ impl CalendarEventsRequest {
                 "a span of days may be at most {MAX_EVENT_DAYS} days long"
             )));
         }
-        let zone = TimeZone::get(&self.time_zone).map_err(|_| {
-            OpError::invalid_input(
-                "the time zone is not an IANA name Rail knows, such as America/Los_Angeles",
-            )
-        })?;
+        let zone =
+            TimeZone::get(&self.time_zone).map_err(|_| OpError::invalid_input(UNKNOWN_ZONE))?;
         let start = |day: Date| {
             day.to_zoned_datetime(zone.clone())
                 .map(|at| at.timestamp())
@@ -476,14 +480,14 @@ impl CalendarEventsRequest {
 }
 
 /// `text` as a date, when it is one written `YYYY-MM-DD`.
-fn parse_date(text: &str, which: &str) -> Result<Date, OpError> {
+pub(crate) fn parse_date(text: &str, which: &str) -> Result<Date, OpError> {
     text.parse::<Date>()
         .ok()
         .filter(|date| text.len() == DATE_CHARS && date.to_string() == text)
         .ok_or_else(|| OpError::invalid_input(format!("{which} is not a date written YYYY-MM-DD")))
 }
 
-fn out_of_range() -> OpError {
+pub(crate) fn out_of_range() -> OpError {
     OpError::invalid_input("the days are outside the range of dates Rail handles")
 }
 

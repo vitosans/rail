@@ -103,6 +103,7 @@ fn answer(request: u64, id: i64) -> Msg {
         body_cut: false,
         attendees: Vec::new(),
         attendees_left_out: 0,
+        etag: None,
     };
     Msg::Task(TaskResult::Calendar(CalendarEvent::Event {
         id: request,
