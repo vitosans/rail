@@ -7,11 +7,17 @@ use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::GoogleCalendar;
-use crate::calendar::model::CalendarWindow;
+use crate::calendar::change::InvitationReply;
+use crate::calendar::model::{Answer, CalendarWindow};
+use crate::provider::calendar::InvitationRequest;
 use crate::provider::http::{ApiClient, Dialect, Quota, RetryPolicy, api_http_client};
 use crate::provider::tokens::FixedTokens;
 
 pub(crate) const API_PATH: &str = "/calendar/v3";
+/// Where the same fake serves Gmail.
+pub(crate) const GMAIL_PATH: &str = "/gmail/v1/users/me";
+/// The account's address, which mails an answer.
+pub(crate) const ACCOUNT: &str = "me@example.com";
 
 pub(crate) struct Gcal {
     pub server: MockServer,
@@ -30,6 +36,20 @@ impl Gcal {
 
     pub(crate) fn provider(&self) -> GoogleCalendar {
         GoogleCalendar::new(self.api(Dialect::GoogleCalendar))
+    }
+
+    /// The provider, able to mail an answer through the fake's Gmail.
+    pub(crate) fn provider_with_mail(&self) -> GoogleCalendar {
+        let gmail = format!("{}{GMAIL_PATH}/", self.server.uri());
+        let mail = ApiClient::new(
+            api_http_client().unwrap(),
+            Url::parse(&gmail).unwrap(),
+            FixedTokens::new(["test-access"]),
+        )
+        .with_policy(RetryPolicy::quick())
+        .with_quota(Quota::unlimited())
+        .with_dialect(Dialect::Google);
+        self.provider().with_mail(mail, ACCOUNT, Some("Dana Reyes"))
     }
 
     /// A client for the fake in `dialect`: quick retries, no quota.
@@ -244,4 +264,40 @@ pub(crate) fn with(mut event: Value, fields: Value) -> Value {
         event[key] = value;
     }
     event
+}
+
+/// An invitation in mail to the event with the UID `planning-1@example.org`, sent to the
+/// account by its organizer, as a queued answer keeps it.
+pub(crate) fn invitation() -> InvitationReply {
+    InvitationReply {
+        message_remote: "m1".into(),
+        thread_remote: Some("t1".into()),
+        invitation_id: Some("<invite-1@example.org>".into()),
+        uid: Some("planning-1@example.org".into()),
+        sequence: 0,
+        recurrence_id: None,
+        organizer: Some("boss@example.org".into()),
+        attendee: Some(ACCOUNT.into()),
+        summary: Some("Planning".into()),
+        event_remote: None,
+        reply_id: "<reply-1@example.com>".into(),
+    }
+}
+
+/// When the invitation's meeting starts: 2026-12-02T08:00:00Z, a Wednesday.
+pub(crate) const PLANNING_STARTS: i64 = 1_796_198_400;
+
+/// An acceptance of `reply`, without a note, from the primary calendar, sent the first time.
+pub(crate) fn invitation_request(reply: &InvitationReply) -> InvitationRequest<'_> {
+    InvitationRequest {
+        calendar_remote: "primary",
+        reply,
+        label: "Planning",
+        starts_at: Some(PLANNING_STARTS),
+        start_date: None,
+        answer: Answer::Accepted,
+        comment: None,
+        notify: true,
+        check_first: false,
+    }
 }

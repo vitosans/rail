@@ -4,7 +4,8 @@
 //! call panic. A read returns the events that overlap its window, compared as Google's
 //! `timeMin` and `timeMax` do; an all-day event's dates are read at midnight UTC. An answer to
 //! an invitation is recorded, fails when an error is queued for it, and otherwise shows on the
-//! events it covers.
+//! events it covers. An answer to an invitation in mail is recorded and given the outcome queued
+//! for it, else taken as mailed.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -19,13 +20,29 @@ use crate::calendar::model::{
     Answer, CalendarWindow, EventStatus, EventTime, RemoteCalendar, RemoteEvent, Response,
 };
 use crate::provider::ProviderError;
-use crate::provider::calendar::{CalendarProvider, EventTarget};
+use crate::provider::calendar::{
+    CalendarProvider, EventTarget, InvitationOutcome, InvitationRequest, InvitationSent,
+};
 
 /// A read the mock serves: the calendar list, or one calendar's events.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CalendarCall {
     Calendars,
     Events(String),
+}
+
+/// One `answer_invitation` call, as the mock received it: the invitation as queued.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InvitationCall {
+    pub calendar_remote: String,
+    pub message_remote: String,
+    pub label: String,
+    pub starts_at: Option<i64>,
+    pub start_date: Option<String>,
+    pub answer: Answer,
+    pub comment: Option<String>,
+    pub notify: bool,
+    pub check_first: bool,
 }
 
 /// One `respond` call, as the mock received it.
@@ -64,6 +81,13 @@ pub(crate) struct CalendarBook {
     pub respond_marks: Vec<usize>,
     /// Errors for the next `respond` calls, one per call, apart from the read failures.
     pub respond_failures: VecDeque<ProviderError>,
+    /// Every `answer_invitation` call, in order, and how many reads `calls` held when each
+    /// came.
+    pub invitations: Vec<InvitationCall>,
+    pub invitation_marks: Vec<usize>,
+    /// The outcomes of the next `answer_invitation` calls, one per call; with none queued an
+    /// answer goes by mail.
+    pub invitation_outcomes: VecDeque<InvitationOutcome>,
 }
 
 impl Default for CalendarBook {
@@ -82,6 +106,9 @@ impl Default for CalendarBook {
             responds: Vec::new(),
             respond_marks: Vec::new(),
             respond_failures: VecDeque::new(),
+            invitations: Vec::new(),
+            invitation_marks: Vec::new(),
+            invitation_outcomes: VecDeque::new(),
         }
     }
 }
@@ -134,6 +161,20 @@ impl MockCalendar {
     /// Fail the next `respond` call not already given an error.
     pub(crate) fn fail_respond(&self, error: ProviderError) {
         self.lock().respond_failures.push_back(error);
+    }
+
+    /// The outcome of the next `answer_invitation` call not already given one.
+    pub(crate) fn answer_invitations_with(&self, outcome: InvitationOutcome) {
+        self.lock().invitation_outcomes.push_back(outcome);
+    }
+
+    pub(crate) fn invitations(&self) -> Vec<InvitationCall> {
+        self.lock().invitations.clone()
+    }
+
+    /// For each `answer_invitation` call, the number of reads made before it.
+    pub(crate) fn invitation_marks(&self) -> Vec<usize> {
+        self.lock().invitation_marks.clone()
     }
 
     pub(crate) fn responds(&self) -> Vec<RespondCall> {
@@ -332,5 +373,29 @@ impl CalendarProvider for MockCalendar {
             return Err(error);
         }
         book.answer(target, answer)
+    }
+
+    async fn answer_invitation(&self, request: &InvitationRequest<'_>) -> InvitationOutcome {
+        self.take_time().await;
+        let mut book = self.lock();
+        book.invitations.push(InvitationCall {
+            calendar_remote: request.calendar_remote.to_string(),
+            message_remote: request.reply.message_remote.clone(),
+            label: request.label.to_string(),
+            starts_at: request.starts_at,
+            start_date: request.start_date.map(str::to_string),
+            answer: request.answer,
+            comment: request.comment.map(str::to_string),
+            notify: request.notify,
+            check_first: request.check_first,
+        });
+        let reads = book.calls.len();
+        book.invitation_marks.push(reads);
+        book.invitation_outcomes
+            .pop_front()
+            .unwrap_or(InvitationOutcome {
+                found: None,
+                result: Ok(InvitationSent::Emailed),
+            })
     }
 }

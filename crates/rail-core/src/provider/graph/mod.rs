@@ -10,6 +10,7 @@ mod attachment;
 mod batch;
 mod body;
 mod calendar;
+mod calendar_invite;
 mod calendar_map;
 mod calendar_wire;
 mod calendar_write;
@@ -36,6 +37,8 @@ mod batch_tests;
 mod body_tests;
 #[cfg(test)]
 mod calendar_event_tests;
+#[cfg(test)]
+mod calendar_invite_tests;
 #[cfg(test)]
 mod calendar_tests;
 #[cfg(test)]

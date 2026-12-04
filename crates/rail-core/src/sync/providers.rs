@@ -56,8 +56,9 @@ pub fn gmail_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpError>
 }
 
 /// The account's Google Calendar client when its calendar is on: a sibling of the Gmail
-/// client (the same tokens, HTTP client and limiter) with a quota of its own.
-fn google_calendar_for(
+/// client (the same tokens, HTTP client and limiter) with a quota of its own, and another on
+/// Gmail's root and quota that mails an answer to an invitation the calendar does not hold.
+pub(super) fn google_calendar_for(
     request: &ProviderRequest,
     gmail: &ApiClient,
 ) -> Result<Option<Arc<dyn CalendarProvider>>, OpError> {
@@ -71,7 +72,12 @@ fn google_calendar_for(
         Dialect::GoogleCalendar,
         SiblingQuota::Own(quota),
     );
-    Ok(Some(Arc::new(GoogleCalendar::new(api))))
+    let gmail_root = api_root(request.gmail_url.as_deref().unwrap_or(GMAIL_API), "Gmail")?;
+    let mail = gmail.sibling(gmail_root, Dialect::Google, SiblingQuota::Shared);
+    let account = &request.account;
+    let calendar =
+        GoogleCalendar::new(api).with_mail(mail, &account.address, account.from_name.as_deref());
+    Ok(Some(Arc::new(calendar)))
 }
 
 /// A Microsoft 365 provider for the account: Graph's dialect, four requests in flight,

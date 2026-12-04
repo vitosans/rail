@@ -92,7 +92,7 @@ pub fn build(outgoing: &Outgoing) -> Result<Vec<u8>, ProviderError> {
 /// `text` with CRLF line ends: a CRLF already there is kept and a bare LF gains its CR, so the
 /// text part decodes to CRLF whichever transfer encoding mail-builder picks (RFC 2045; its
 /// 7bit path leaves an existing CRLF alone).
-fn crlf(text: &str) -> String {
+pub(crate) fn crlf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
@@ -100,11 +100,11 @@ fn too_large(bytes: usize) -> ProviderError {
     ProviderError::permanent(&too_large_text(bytes, "Gmail"))
 }
 
-fn strip_controls(text: &str) -> String {
+pub(crate) fn strip_controls(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
-fn address<'a>(name: Option<&'a str>, mailbox: &'a str) -> Address<'a> {
+pub(crate) fn address<'a>(name: Option<&'a str>, mailbox: &'a str) -> Address<'a> {
     let name = name.map(strip_controls).filter(|n| !n.trim().is_empty());
     Address::new_address(name, mailbox)
 }
@@ -153,7 +153,7 @@ pub(crate) fn valid_address(address: &str) -> bool {
         && !address.contains(ADDRESS_SPECIALS)
 }
 
-fn valid_message_id(id: &str) -> bool {
+pub(crate) fn valid_message_id(id: &str) -> bool {
     let inner = id.strip_prefix('<').unwrap_or(id);
     let inner = inner.strip_suffix('>').unwrap_or(inner);
     valid_message_id_inner(inner)

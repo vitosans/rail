@@ -7,9 +7,11 @@ use std::fmt;
 use jiff::civil::Date;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
+use super::calendar_outbox::CalendarOutboxRow;
 use super::calendar_view::{date_in, instant_in, unknown};
 use super::outbox::json;
 use super::{Store, StoreError};
+use crate::calendar::change::CalendarChange;
 use crate::calendar::invitation::{InviteMethod, InviteStart};
 use crate::calendar::model::{Answer, Response};
 use crate::config::AccountKind;
@@ -72,9 +74,11 @@ pub struct InvitationWindow {
 /// An invitation's columns, its message's, its thread's remote id and its account's, with
 /// `outdated` worked out: the row's own flag, or a newer request in the same account for the
 /// same event. Google's names the event by its UID and occurrence (an update of one occurrence
-/// leaves the series' invitation standing); Microsoft 365's by the event it points to. Newer
-/// is a higher sequence, then a later arrival. One lookup per key, so each starts from its own
-/// index (`invitations_by_uid`, `invitations_by_event`) rather than the account's mail.
+/// leaves the series' invitation standing), from the same organizer: the UID is the email's
+/// text, so a forged request with a higher sequence must not outdate the real one. Microsoft
+/// 365's names it by the event it points to. Newer is a higher sequence, then a later
+/// arrival. One lookup per key, so each starts from its own index (`invitations_by_uid`,
+/// `invitations_by_event`) rather than the account's mail.
 pub(super) const INVITATION_SELECT: &str = "SELECT i.message_id, m.account_id, a.kind, a.address,
     m.remote_id, t.remote_id, m.message_id, m.subject, m.internal_date, i.method, i.ical_uid,
     i.sequence, i.recurrence_id, i.recurring, i.organizer, i.attendee, i.summary, i.starts_at,
@@ -82,7 +86,7 @@ pub(super) const INVITATION_SELECT: &str = "SELECT i.message_id, m.account_id, a
     i.outdated OR EXISTS (
       SELECT 1 FROM invitations n JOIN messages nm ON nm.id = n.message_id
       WHERE n.ical_uid = i.ical_uid AND n.recurrence_id IS i.recurrence_id
-        AND nm.account_id = m.account_id AND n.message_id <> i.message_id
+        AND n.organizer IS i.organizer AND nm.account_id = m.account_id AND n.message_id <> i.message_id
         AND n.method = 'request'
         AND (n.sequence > i.sequence
           OR (n.sequence = i.sequence AND nm.internal_date > m.internal_date)))
@@ -349,4 +353,41 @@ fn own_address(
         )
         .optional()?;
     Ok(address.filter(|address| attendees.contains(address)))
+}
+
+/// Record on its invitation the answer a sent row gave `by` its route, at `now`. Only a
+/// row answering an invitation in mail has one, and only while its message is still the one
+/// the answer was queued from, in the row's account: message ids are reused, so the message's
+/// remote id must match the queued one.
+pub(super) fn record_answer(
+    tx: &Transaction,
+    row: &CalendarOutboxRow,
+    by: AnsweredBy,
+    now: i64,
+) -> Result<(), StoreError> {
+    let Some(CalendarChange::Respond {
+        answer,
+        invitation: Some(reply),
+        ..
+    }) = &row.change
+    else {
+        return Ok(());
+    };
+    let Some(message) = row.message_id else {
+        return Ok(());
+    };
+    tx.execute(
+        "UPDATE invitations SET answer = ?1, answered_at = ?2, answered_by = ?3
+         WHERE message_id = ?4 AND EXISTS (SELECT 1 FROM messages
+             WHERE id = ?4 AND remote_id = ?5 AND account_id = ?6)",
+        params![
+            answer.as_str(),
+            now,
+            by.as_str(),
+            message,
+            reply.message_remote,
+            row.account_id
+        ],
+    )?;
+    Ok(())
 }

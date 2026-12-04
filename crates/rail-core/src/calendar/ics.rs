@@ -12,6 +12,8 @@
 
 mod time;
 
+use jiff::Timestamp;
+
 use super::invitation::{InvitationFacts, InviteMethod, invitation_summary, invited_address};
 use time::{Moment, moment, recurrence_id, starts};
 
@@ -43,6 +45,17 @@ pub(crate) fn parse(text: &str) -> Option<InvitationFacts> {
         reader.read(&line)?;
     }
     reader.finish()
+}
+
+/// The instant a RECURRENCE-ID kept by `parse` names: a UTC time, or a time in a zone jiff
+/// knows. `None` for a date, a time in no zone or in a zone jiff does not know, and anything
+/// that is not a kept RECURRENCE-ID.
+pub(crate) fn occurrence_start(written: &str) -> Option<Timestamp> {
+    let line = format!("RECURRENCE-ID{written}");
+    match moment(&Line::split(&line)?)? {
+        Moment::At(at) => Some(at),
+        Moment::Day(_) | Moment::Wall { .. } => None,
+    }
 }
 
 /// The content lines of `text`: line ends CRLF or LF, a line starting with a space or a tab

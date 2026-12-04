@@ -11,7 +11,7 @@ mod labels;
 pub(crate) mod list;
 pub(crate) mod metadata;
 pub mod mime;
-mod send;
+pub(crate) mod send;
 mod wire;
 mod write;
 

@@ -123,7 +123,8 @@ fn forbidden(dialect: Dialect, said: &Said) -> Option<&'static str> {
     }
 }
 
-fn refused(dialect: Dialect, code: u16, detail: Option<String>) -> ProviderError {
+/// `dialect`'s service refusing a request with HTTP `code`, in Rail's words.
+pub(crate) fn refused(dialect: Dialect, code: u16, detail: Option<String>) -> ProviderError {
     ProviderError::Permanent {
         message: refused_message(dialect, code),
         detail,

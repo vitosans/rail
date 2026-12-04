@@ -18,7 +18,7 @@ const NOT_A_GUEST: &str = "Google Calendar does not list you as a guest of this 
 /// Every write met an event changed since its read.
 const KEPT_CHANGING: &str = "Google Calendar kept changing the event; Rail tries again later";
 /// An id that would not stay one path segment.
-const BAD_ID: &str = "a calendar or event id is not one Rail sends to Google Calendar";
+pub(super) const BAD_ID: &str = "a calendar or event id is not one Rail sends to Google Calendar";
 /// An event with no etag cannot be written on condition of one.
 const NO_ETAG: &str =
     "Google Calendar sent the event without its version tag, so Rail cannot answer it";
@@ -123,7 +123,7 @@ fn status_word(answer: Answer) -> &'static str {
 
 /// The path of the event `target` addresses, each id encoded into its own segment. An id
 /// `SEGMENT` would leave as something other than one segment (empty, `.`, `..`) is refused.
-fn event_path(target: &EventTarget) -> Result<String, ProviderError> {
+pub(super) fn event_path(target: &EventTarget) -> Result<String, ProviderError> {
     let event = target.addressed()?;
     let calendar = target.calendar_remote.as_str();
     if [calendar, event]

@@ -5,6 +5,7 @@ mod backfill;
 pub mod batch;
 pub mod body_fetch;
 pub mod calendar;
+mod calendar_invite;
 mod calendar_send;
 pub mod engine;
 pub mod manager;
@@ -17,6 +18,8 @@ pub mod writer;
 
 #[cfg(test)]
 mod calendar_send_fault_tests;
+#[cfg(test)]
+mod calendar_send_invite_tests;
 #[cfg(test)]
 mod calendar_send_reread_tests;
 #[cfg(test)]
@@ -31,6 +34,8 @@ mod engine_tests;
 mod graph_body_tests;
 #[cfg(test)]
 mod graph_engine_tests;
+#[cfg(test)]
+mod providers_tests;
 
 pub use batch::{Batch, BatchOutcome, Origin, Prune, ResumeToken, StateUpdate, Sweep};
 pub use engine::{Clock, Engine, EngineParts, SyncError};

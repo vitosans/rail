@@ -30,7 +30,7 @@ fn send(store: &mut Store, new: NewCalendarWrite) -> i64 {
         matches!(&claimed, CalendarOutboxOutcome::Claimed(Some(row)) if row.id == id),
         "{claimed:?}"
     );
-    write(store, CalendarOutboxWrite::Sent { id }, NOW);
+    write(store, CalendarOutboxWrite::Sent { id, found: None }, NOW);
     id
 }
 
@@ -169,6 +169,7 @@ fn a_reread_leaves_unsent_rows_as_they_are() {
     let refused = CalendarOutboxWrite::Fail {
         id: failed,
         failure: Failure::Permanent("refused".into()),
+        found: None,
     };
     write(&mut store, refused, NOW);
     let inflight = enqueue(&mut store, answer("t2", "e2", None));
@@ -355,6 +356,7 @@ fn turning_the_calendar_off_drops_the_accounts_rows_and_counts_the_unsent_ones()
     let refused = CalendarOutboxWrite::Fail {
         id: failed,
         failure: Failure::Permanent("refused".into()),
+        found: None,
     };
     write(&mut store, refused, NOW);
     let sending = enqueue(&mut store, answer("t3", "e3", None));

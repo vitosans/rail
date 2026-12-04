@@ -304,6 +304,24 @@ fn a_request_with_a_higher_sequence_for_the_same_uid_outdates_the_older_one() {
     assert!(!outdated(&store, "g1"), "the highest sequence stands");
 }
 
+/// Anyone can send an email carrying a meeting's UID: only the same organizer's request is
+/// newer.
+#[test]
+fn a_newer_request_with_the_same_uid_from_another_organizer_leaves_the_invitation_current() {
+    let store = mailbox();
+    invite(&store, "g1", REQUEST);
+    let spoofed = Invite {
+        sequence: 9,
+        organizer: Some("mallory@example.net"),
+        ..REQUEST
+    };
+    invite(&store, "g2", spoofed);
+
+    let outdated = outdated(&store, "g1");
+
+    assert!(!outdated, "another organizer's request outdates nothing");
+}
+
 #[test]
 fn at_the_same_sequence_the_later_arrival_outdates_the_earlier() {
     let store = mailbox();

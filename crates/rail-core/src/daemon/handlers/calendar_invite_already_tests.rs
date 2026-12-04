@@ -79,6 +79,7 @@ fn fail(m: &mut Mail, account_id: i64, row: i64) {
     m.outbox(CalendarOutboxWrite::Fail {
         id: row,
         failure: Failure::Permanent("refused".into()),
+        found: None,
     });
 }
 

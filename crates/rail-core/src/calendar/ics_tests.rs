@@ -6,7 +6,7 @@ use jiff::civil::date;
 
 use super::ics::{
     MAX_ATTENDEES, MAX_ICS_BYTES, MAX_ICS_LINES, MAX_SUMMARY_CHARS, MAX_TZID_BYTES, MAX_UID_BYTES,
-    parse,
+    occurrence_start, parse,
 };
 use super::invitation::{InvitationFacts, InviteMethod, InviteStart};
 
@@ -253,6 +253,44 @@ fn a_recurrence_id_is_kept_as_written_after_its_name() {
     let longest = "z".repeat(MAX_TZID_BYTES);
     let facts = request(&[&format!("RECURRENCE-ID;TZID={longest}:20251008T090000")]);
     assert!(facts.is_some(), "a zone name at the cap");
+}
+
+#[test]
+fn a_kept_recurrence_id_in_utc_or_a_known_zone_names_its_instant() {
+    let cases = [
+        (":20251008T090000Z", "2025-10-08T09:00:00Z"),
+        (
+            ";TZID=Europe/London:20251008T090000",
+            "2025-10-08T08:00:00Z",
+        ),
+        (
+            ";VALUE=DATE-TIME;TZID=America/New_York:20251008T090000",
+            "2025-10-08T13:00:00Z",
+        ),
+    ];
+    for (kept, instant) in cases {
+        let expected: Timestamp = instant.parse().unwrap();
+
+        assert_eq!(occurrence_start(kept), Some(expected), "{kept}");
+    }
+}
+
+#[test]
+fn a_kept_recurrence_id_without_an_instant_names_none() {
+    let cases = [
+        ";VALUE=DATE:20251008",
+        ":20251008T090000",
+        ";TZID=Pacific Standard Time:20251008T090000",
+        ";TZID=Europe/London:2025",
+        ";VALUE=PERIOD:20251008T090000Z",
+        "20251008T090000Z",
+        "",
+    ];
+    for kept in cases {
+        assert_eq!(occurrence_start(kept), None, "{kept}");
+    }
+    let sound = occurrence_start(":20251008T090000Z");
+    assert!(sound.is_some(), "the same instant, written as kept");
 }
 
 #[test]

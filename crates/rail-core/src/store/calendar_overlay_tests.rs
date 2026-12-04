@@ -215,11 +215,19 @@ fn a_sending_or_sent_row_draws_its_answer_and_a_failed_row_only_marks() {
     for id in [sending, sent, failed] {
         assert_eq!(claimed_id(&mut store, NOW), Some(id));
     }
-    write(&mut store, CalendarOutboxWrite::Sent { id: sent }, NOW);
+    write(
+        &mut store,
+        CalendarOutboxWrite::Sent {
+            id: sent,
+            found: None,
+        },
+        NOW,
+    );
     let refused = Failure::Permanent("refused".into());
     let fail = CalendarOutboxWrite::Fail {
         id: failed,
         failure: refused,
+        found: None,
     };
     write(&mut store, fail, NOW);
     assert_eq!(

@@ -370,7 +370,11 @@ async fn an_answer_that_failed_does_not_count_as_given() {
         let failure = Failure::Permanent("refused".into());
         outbox_at(
             store,
-            CalendarOutboxWrite::Fail { id: row, failure },
+            CalendarOutboxWrite::Fail {
+                id: row,
+                failure,
+                found: None,
+            },
             nine(),
         );
         (seeded.account_id, seeded.standup)
@@ -513,7 +517,14 @@ async fn a_retry_after_its_row_was_sent_and_the_event_shows_the_answer_answers_t
     let mut store = Store::open(&d.paths.db_file()).unwrap();
     let later = unix_now() + 60;
     assert_eq!(claim_at(&mut store, account_id, later), Some(row));
-    outbox_at(&mut store, CalendarOutboxWrite::Sent { id: row }, later);
+    outbox_at(
+        &mut store,
+        CalendarOutboxWrite::Sent {
+            id: row,
+            found: None,
+        },
+        later,
+    );
     let reread = "UPDATE events SET my_response = 'accepted' WHERE id = ?1";
     store.conn().execute(reread, [standup]).unwrap();
 

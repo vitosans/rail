@@ -48,6 +48,7 @@ fn failed_row(store: &mut Store, client_token: &str, event: &str) -> i64 {
     let refused = CalendarOutboxWrite::Fail {
         id,
         failure: Failure::Permanent("refused".into()),
+        found: None,
     };
     write(store, refused, NOW);
     id
@@ -74,7 +75,14 @@ fn undo_of_an_inflight_or_sent_row_a_wrong_token_or_an_unknown_row_is_too_late()
     let mut store = store_with_two_accounts();
     let sent = enqueue(&mut store, answer("t1", "e1", None));
     assert_eq!(claimed_id(&mut store, NOW), Some(sent));
-    write(&mut store, CalendarOutboxWrite::Sent { id: sent }, NOW);
+    write(
+        &mut store,
+        CalendarOutboxWrite::Sent {
+            id: sent,
+            found: None,
+        },
+        NOW,
+    );
     let inflight = enqueue(&mut store, answer("t2", "e2", None));
     assert_eq!(claimed_id(&mut store, NOW), Some(inflight));
     let pending = enqueue(&mut store, answer("t3", "e3", None));
@@ -234,7 +242,7 @@ fn a_recovered_row_that_expires_says_its_earlier_try_may_have_reached_the_calend
 /// A row released for a login may have reached the provider before it: its expiry says so.
 #[test]
 fn a_released_row_that_expires_says_its_earlier_try_may_have_reached_the_calendar() {
-    let (store, id) = expired_after_a_claim(|id| CalendarOutboxWrite::Release { id });
+    let (store, id) = expired_after_a_claim(|id| CalendarOutboxWrite::Release { id, found: None });
     assert_unconfirmed(&store, id);
 }
 
@@ -307,6 +315,7 @@ fn the_row_that_just_failed_is_kept_even_when_it_is_the_oldest() {
     let refused = CalendarOutboxWrite::Fail {
         id,
         failure: Failure::Permanent("refused".into()),
+        found: None,
     };
     write(&mut store, refused, NOW);
     assert_eq!(failed_count(&store, 1), MAX_FAILED_WRITES);

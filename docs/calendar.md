@@ -15,6 +15,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [The inspector](#the-inspector)
   - [Answering invitations](#answering-invitations)
 - [Changes waiting to be sent](#changes-waiting-to-be-sent)
+- [Invitations in mail](#invitations-in-mail)
 - [Turning it off](#turning-it-off)
 
 ## Turning it on
@@ -547,6 +548,51 @@ holds: while it is cut short, a newer row answers `no queued change r<id>` until
 are sent or taken back.
 Summaries and errors are printed escaped; a summary is cut to 120 characters and an error to 200,
 each ending in `…`.
+
+## Invitations in mail
+
+When Rail fetches a message's body, it recognises a meeting invitation or cancellation in it: in
+Gmail by the calendar part the message carries, in Microsoft 365 by how Microsoft 365 marks the
+message. It keeps what the invitation says: the meeting, when it is, who organizes it, and whether
+it was sent to the account's own address. Rail answers invitations only in accounts whose calendar
+is on (see [Turning it on](#turning-it-on)).
+
+An answer to an invitation in mail waits in the queue like any other change (see
+[Changes waiting to be sent](#changes-waiting-to-be-sent)). Rail chooses how to send it only when
+it sends it, because the meeting may have reached the calendar in the meantime.
+
+- **Google:** Rail looks for the meeting in the account's primary Google calendar.
+  - When the meeting is there, Rail answers it there, as `y` does on the Calendar screen (see
+    [Answering invitations](#answering-invitations)). Rail answers the meeting there only when
+    its organizer is the one the invitation names; otherwise it emails the answer to that
+    organizer. An invitation to a repeating meeting
+    answers the whole series, and an invitation to one occurrence answers that occurrence. When
+    Rail cannot find that occurrence, the answer fails with
+    `Rail could not find this occurrence in Google Calendar; answer it from the calendar.`
+  - When the meeting is not there, Rail emails your answer, with your note, to the organizer from
+    the account, in the invitation's thread. Gmail keeps the email in Sent, like any mail you send.
+    The meeting is not put on your calendar, in Rail or in Google Calendar: the email only tells
+    the organizer your answer.
+  - Rail emails only an answer to an invitation sent to the account's own address. One sent to a
+    group or to another address fails with
+    `This invitation was sent to a group or another address, so Rail cannot answer it by email; answer it in Gmail.`,
+    and one that names no organizer with
+    `This invitation names no organizer, so Rail cannot answer it by email; answer it in Gmail.`
+- **Microsoft 365:** Microsoft 365 puts an invitation on your calendar when it arrives, and Rail
+  answers it there, as `y` does (see [Answering invitations](#answering-invitations) for who sees
+  the answer). Rail never emails the answer itself. An administrator can stop Microsoft 365 from
+  putting invitations on calendars; an answer to one it did not put there fails with
+  `Microsoft 365 did not put this invitation on your calendar, so Rail cannot answer it. An administrator may have turned that off; answer it in Outlook.`
+- **Unsigned:** Rail does not sign the email. The standard for answering invitations by email lets
+  an organizer's calendar ignore an unsigned answer, and whether Google Calendar and Microsoft 365
+  organizers accept Rail's is not confirmed. When the organizer does not see your answer, answer
+  in Gmail.
+- **Once sent:** Rail keeps the answer with the message. An answer sent through the calendar stays
+  in the queue until a sync reads it back, as any change does; an emailed one leaves the queue at
+  once, because no calendar will show it. Either way it can be taken back only while it waits.
+- **Mail fetched before:** Rail reads invitations only in the bodies it fetches, and it does not
+  fetch again a body it fetched before it could read invitations. Answer those invitations on the
+  Calendar screen, where Google and Microsoft 365 put most invitations when they arrive.
 
 ## Turning it off
 

@@ -53,10 +53,25 @@ enum SendEnd {
 }
 
 /// Why a row's change did not go out.
-enum Unsent {
+pub(super) enum Unsent {
     /// Rail cannot send it; Rail's words for why.
     Unsendable(&'static str),
     Refused(ProviderError),
+}
+
+/// How a row's change went out.
+pub(super) enum Went {
+    /// Through the provider's calendar, which a re-read shows.
+    Calendar,
+    /// By mail to the organizer, which no calendar shows.
+    Mail,
+}
+
+/// What a send did: the event the provider found for a row that named none, even when the
+/// send then failed, and how the change went.
+pub(super) struct Called {
+    pub(super) found: Option<String>,
+    pub(super) result: Result<Went, Unsent>,
 }
 
 /// Put `depth` on the account's calendar status when it has one that shows another. Nothing
@@ -215,29 +230,45 @@ impl CalendarTask {
         stop: &watch::Receiver<bool>,
         touched: &mut BTreeSet<String>,
     ) -> Option<SyncError> {
-        let result = self.call(&row).await;
-        let outcome = match &result {
-            Ok(()) => "sent",
+        let called = self.call(&row).await;
+        let outcome = match &called.result {
+            Ok(Went::Calendar) => "sent",
+            Ok(Went::Mail) => "mailed",
             Err(Unsent::Unsendable(_)) => "unsendable",
             Err(Unsent::Refused(error)) => error.code(),
         };
         tracing::info!(account = %self.parts.name, row = row.id, outcome, "a queued calendar change was tried");
-        let (write, refused) = self.settlement(&row, result);
-        let sent = matches!(write, CalendarOutboxWrite::Sent { .. });
-        if self.settle(write, stop).await && sent {
+        let reread = matches!(called.result, Ok(Went::Calendar));
+        let (write, refused) = self.settlement(&row, called);
+        if self.settle(write, stop).await && reread {
             touched.insert(row.calendar_remote);
         }
         refused
     }
 
     /// Send `row`'s change. A row that may have reached the provider before (it was claimed or
-    /// tried already) asks the provider to check first.
-    async fn call(&self, row: &CalendarOutboxRow) -> Result<(), Unsent> {
+    /// tried already) asks the provider to check first. An answer to an invitation in mail that
+    /// names no event goes to the provider's answer for one; any other answer to its event.
+    async fn call(&self, row: &CalendarOutboxRow) -> Called {
         let Some(change) = &row.change else {
-            return Err(Unsent::Unsendable(UNREADABLE));
+            return unsendable(UNREADABLE);
         };
+        let check_first = row.inflight_at.is_some() || row.attempts > 0;
+        let CalendarChange::Respond {
+            answer,
+            comment,
+            notify,
+            invitation,
+        } = change;
+        let comment = comment.as_deref();
         let Some(event_remote) = &row.event_remote else {
-            return Err(Unsent::Unsendable(NO_EVENT));
+            let Some(reply) = invitation else {
+                return unsendable(NO_EVENT);
+            };
+            let (answer, notify) = (*answer, *notify);
+            return self
+                .answer_invitation(row, reply, answer, comment, notify, check_first)
+                .await;
         };
         let target = EventTarget {
             calendar_remote: row.calendar_remote.clone(),
@@ -245,19 +276,11 @@ impl CalendarTask {
             series_remote: row.series_remote.clone(),
             scope: row.scope,
         };
-        let check_first = row.inflight_at.is_some() || row.attempts > 0;
-        match change {
-            CalendarChange::Respond {
-                answer,
-                comment,
-                notify,
-                ..
-            } => self
-                .parts
-                .calendar
-                .respond(&target, *answer, comment.as_deref(), *notify, check_first)
-                .await
-                .map_err(Unsent::Refused),
+        let calendar = &self.parts.calendar;
+        let sent = calendar.respond(&target, *answer, comment, *notify, check_first);
+        Called {
+            found: None,
+            result: sent.await.map(|()| Went::Calendar).map_err(Unsent::Refused),
         }
     }
 
@@ -266,18 +289,23 @@ impl CalendarTask {
     fn settlement(
         &self,
         row: &CalendarOutboxRow,
-        result: Result<(), Unsent>,
+        called: Called,
     ) -> (CalendarOutboxWrite, Option<SyncError>) {
-        let id = row.id;
-        let failure = match result {
-            Ok(()) => return (CalendarOutboxWrite::Sent { id }, None),
+        let (id, found) = (row.id, called.found);
+        let failure = match called.result {
+            Ok(_) => return (CalendarOutboxWrite::Sent { id, found }, None),
             Err(Unsent::Unsendable(why)) => Failure::Permanent(why.to_string()),
             Err(Unsent::Refused(error)) => match self.failure(row, &error) {
                 Some(failure) => failure,
-                None => return (CalendarOutboxWrite::Release { id }, Some(error.into())),
+                None => {
+                    return (
+                        CalendarOutboxWrite::Release { id, found },
+                        Some(error.into()),
+                    );
+                }
             },
         };
-        (CalendarOutboxWrite::Fail { id, failure }, None)
+        (CalendarOutboxWrite::Fail { id, failure, found }, None)
     }
 
     /// How `error` fails `row`; `None` for a refused login, which releases it uncounted.
@@ -377,6 +405,14 @@ fn service(kind: AccountKind) -> &'static str {
     match kind {
         AccountKind::Gmail => Dialect::GoogleCalendar.name(),
         AccountKind::M365 => Dialect::GraphCalendar.name(),
+    }
+}
+
+/// A send Rail did not make, for `why`.
+fn unsendable(why: &'static str) -> Called {
+    Called {
+        found: None,
+        result: Err(Unsent::Unsendable(why)),
     }
 }
 

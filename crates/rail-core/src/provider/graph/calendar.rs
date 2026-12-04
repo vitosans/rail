@@ -10,7 +10,10 @@ use super::wire::Page;
 use super::{COST_REQUEST, graph_id};
 use crate::calendar::model::{Answer, CalendarWindow, EventTime, RemoteCalendar, RemoteEvent};
 use crate::provider::ProviderError;
-use crate::provider::calendar::{CalendarProvider, DropReason, Dropped, EventTarget, PageGuard};
+use crate::provider::calendar::{
+    CalendarProvider, DropReason, Dropped, EventTarget, InvitationOutcome, InvitationRequest,
+    PageGuard,
+};
 use crate::provider::http::ApiClient;
 
 /// The calendar fields Rail reads.
@@ -181,5 +184,9 @@ impl CalendarProvider for GraphCalendar {
     ) -> Result<(), ProviderError> {
         self.answer(target, answer, comment, notify, check_first)
             .await
+    }
+
+    async fn answer_invitation(&self, request: &InvitationRequest<'_>) -> InvitationOutcome {
+        self.invitation(request).await
     }
 }

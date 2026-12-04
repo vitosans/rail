@@ -47,20 +47,28 @@ impl fmt::Debug for InvitationHints {
 
 /// What names an invitation's event on a calendar.
 enum HitKey<'a> {
-    /// Google: the event's UID, for an invitation to the whole event; `series` when it repeats.
-    Uid { uid: &'a str, series: bool },
+    /// Google: the event's UID and organizer (lower case), for an invitation to the whole
+    /// event; `series` when it repeats. The UID is the email's text, which anyone can write,
+    /// so it names the event only with the organizer the event has.
+    Uid {
+        uid: &'a str,
+        organizer: String,
+        series: bool,
+    },
     /// Microsoft 365: the event the request points to, else the series it heads.
     Remote(&'a str),
 }
 
 impl<'a> HitKey<'a> {
     /// `None` for an invitation no stored event can be found by: Google's without a UID or
-    /// for one occurrence, Microsoft 365's without the event it points to.
+    /// an organizer, or for one occurrence; Microsoft 365's without the event it points to.
     fn of(invitation: &'a StoredInvitation) -> Option<Self> {
         match invitation.account_kind {
             AccountKind::Gmail => match (&invitation.ical_uid, &invitation.recurrence_id) {
                 (Some(uid), None) => Some(Self::Uid {
                     uid,
+                    // ASCII only, as SQLite's `lower` folds the event's side.
+                    organizer: invitation.organizer.as_deref()?.to_ascii_lowercase(),
                     series: invitation.recurring,
                 }),
                 _ => None,
@@ -82,7 +90,10 @@ type Match = (i64, Option<String>, bool);
 
 impl Store {
     /// The stored event `invitation` is for, as a read shows it without the outbox rows in
-    /// `left_out`; `None` when Rail holds none. Only the account's own calendars are searched,
+    /// `left_out`; `None` when Rail holds none. A Google invitation names its event by UID,
+    /// which any email can carry, so the event must also have the invitation's organizer: a
+    /// forged invitation must not stand for, and answer, another organizer's meeting. Only
+    /// the account's own calendars are searched,
     /// the primary one first, then by id, and the first that holds a match decides; within
     /// it, the event a Microsoft 365 request points to before the series it heads, then an
     /// event that still takes place before a cancelled one, then the earliest, then the
@@ -126,28 +137,35 @@ impl Store {
     }
 
     fn key_match(&self, calendar_id: i64, key: &HitKey<'_>) -> Result<Option<Match>, StoreError> {
-        let (query, name) = match key {
-            HitKey::Uid { uid, .. } => (
-                format!(
+        match key {
+            HitKey::Uid { uid, organizer, .. } => self.first_match(
+                &format!(
                     "SELECT id, series_remote, 0 FROM events WHERE calendar_id = ?1
-                     AND ical_uid = ?2 ORDER BY {STANDING}, {EARLIEST}, id LIMIT 1"
+                     AND ical_uid = ?2 AND lower(organizer_address) = ?3
+                     ORDER BY {STANDING}, {EARLIEST}, id LIMIT 1"
                 ),
-                *uid,
+                params![calendar_id, uid, organizer],
             ),
-            HitKey::Remote(remote) => (
-                format!(
+            HitKey::Remote(remote) => self.first_match(
+                &format!(
                     "SELECT id, series_remote, remote_id = ?2 FROM events WHERE calendar_id = ?1
                      AND (remote_id = ?2 OR series_remote = ?2)
                      ORDER BY remote_id = ?2 DESC, {STANDING}, {EARLIEST}, id LIMIT 1"
                 ),
-                *remote,
+                params![calendar_id, remote],
             ),
-        };
+        }
+    }
+
+    /// The match `query` finds first with `values`, if any.
+    fn first_match(
+        &self,
+        query: &str,
+        values: impl rusqlite::Params,
+    ) -> Result<Option<Match>, StoreError> {
         let found = self
             .conn
-            .query_row(&query, params![calendar_id, name], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
+            .query_row(query, values, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
         Ok(found)
     }

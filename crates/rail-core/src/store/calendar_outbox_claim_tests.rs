@@ -223,6 +223,71 @@ fn a_row_waits_for_an_older_live_row_of_its_series_and_not_for_others() {
     assert_eq!(claimed_id(&mut store, NOW), None);
 }
 
+/// `new`, due only at `NOW + 100`.
+fn later(new: NewCalendarWrite) -> NewCalendarWrite {
+    NewCalendarWrite {
+        not_before: NOW + 100,
+        ..new
+    }
+}
+
+/// `new` for its whole series.
+fn whole_series(new: NewCalendarWrite) -> NewCalendarWrite {
+    NewCalendarWrite {
+        scope: ChangeScope::Series,
+        ..new
+    }
+}
+
+/// `older` and then `newer` queued: `newer` waits while `older` is pending and while it is
+/// inflight, and is claimed once `older` was sent.
+fn holds_back(older: NewCalendarWrite, newer: NewCalendarWrite) {
+    let mut store = store_with_two_accounts();
+    let first = enqueue(&mut store, later(older));
+    let second = enqueue(&mut store, newer);
+    assert_eq!(claimed_id(&mut store, NOW), None, "waits for a pending row");
+    assert_eq!(claimed_id(&mut store, NOW + 100), Some(first));
+    let inflight = claimed_id(&mut store, NOW + 100);
+    assert_eq!(inflight, None, "waits for an inflight row");
+    let sent = CalendarOutboxWrite::Sent {
+        id: first,
+        found: None,
+    };
+    write(&mut store, sent, NOW + 100);
+    assert_eq!(claimed_id(&mut store, NOW + 100), Some(second));
+}
+
+/// A send can find a series' own event, which an answer from the calendar names as its series.
+#[test]
+fn a_row_naming_a_series_own_event_holds_back_a_later_answer_to_that_series() {
+    let found_master = answer("t1", "weekly", None);
+    holds_back(
+        found_master,
+        whole_series(answer("t2", "e2", Some("weekly"))),
+    );
+}
+
+#[test]
+fn a_row_naming_a_series_holds_back_a_later_row_naming_that_series_own_event() {
+    let occurrence = answer("t1", "e1", Some("weekly"));
+    holds_back(occurrence, answer("t2", "weekly", None));
+}
+
+#[test]
+fn a_row_naming_a_series_own_event_or_a_series_holds_back_no_other_series() {
+    let mut store = store_with_two_accounts();
+    enqueue(&mut store, later(answer("t1", "weekly", None)));
+    enqueue(&mut store, later(answer("t2", "e1", Some("daily"))));
+    let other_series = enqueue(
+        &mut store,
+        whole_series(answer("t3", "e2", Some("monthly"))),
+    );
+    let other_master = enqueue(&mut store, answer("t4", "yearly", None));
+    assert_eq!(claimed_id(&mut store, NOW), Some(other_series));
+    assert_eq!(claimed_id(&mut store, NOW), Some(other_master));
+    assert_eq!(claimed_id(&mut store, NOW), None);
+}
+
 /// Account 2's older pending row on the same occurrence is another account's: it holds nothing.
 #[test]
 fn another_accounts_older_row_on_the_same_occurrence_holds_nothing() {
@@ -269,6 +334,7 @@ fn a_row_waits_for_an_older_live_row_of_its_message() {
     let refused = CalendarOutboxWrite::Fail {
         id: first,
         failure: Failure::Permanent("refused".into()),
+        found: None,
     };
     write(&mut store, refused, NOW);
     assert_eq!(claimed_id(&mut store, NOW), Some(second));
@@ -310,6 +376,7 @@ fn a_row_with_no_uid_and_no_event_waits_for_an_older_row_of_its_message() {
     let refused = CalendarOutboxWrite::Fail {
         id: first,
         failure: Failure::Permanent("refused".into()),
+        found: None,
     };
     write(&mut store, refused, NOW);
     let after_failure = claimed_id(&mut store, NOW);

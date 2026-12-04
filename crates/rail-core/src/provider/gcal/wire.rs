@@ -60,6 +60,24 @@ pub(super) struct EventWire {
     pub conference: Option<Conference>,
 }
 
+/// One event of a lookup by iCalendar UID or of a series' instances: what tells the event an
+/// invitation is for.
+#[derive(Deserialize)]
+pub(super) struct InvitedEvent {
+    pub id: Option<String>,
+    pub status: Option<String>,
+    #[serde(rename = "recurringEventId")]
+    pub recurring_event_id: Option<String>,
+    /// RRULE and the like: set on a series' own event.
+    #[serde(default)]
+    pub recurrence: Vec<String>,
+    /// The start an occurrence had in its series.
+    #[serde(rename = "originalStartTime")]
+    pub original_start: Option<EventDateTime>,
+    /// Who organizes the event.
+    pub organizer: Option<Person>,
+}
+
 /// An event's start or end: `date` for an all-day event, `dateTime` (RFC 3339) otherwise.
 #[derive(Deserialize)]
 pub(super) struct EventDateTime {

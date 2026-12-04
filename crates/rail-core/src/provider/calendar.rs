@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use url::Url;
 
 use super::ProviderError;
-use crate::calendar::change::ChangeScope;
+use crate::calendar::change::{ChangeScope, InvitationReply};
 use crate::calendar::model::{
     Answer, Attendee, CalendarWindow, RemoteCalendar, RemoteEvent, Response,
 };
@@ -52,6 +52,37 @@ impl EventTarget {
     }
 }
 
+/// An answer to an invitation in mail that names no stored event: the row's calendar (the
+/// account's primary one), the invitation as queued, what the row calls it and when, and the
+/// answer as `respond` takes it.
+pub struct InvitationRequest<'a> {
+    pub calendar_remote: &'a str,
+    pub reply: &'a InvitationReply,
+    pub label: &'a str,
+    pub starts_at: Option<i64>,
+    pub start_date: Option<&'a str>,
+    pub answer: Answer,
+    pub comment: Option<&'a str>,
+    pub notify: bool,
+    pub check_first: bool,
+}
+
+/// How an answer to an invitation in mail went out: through the event the provider found on
+/// the calendar, or by mail to the organizer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InvitationSent {
+    Calendar { event_remote: String },
+    Emailed,
+}
+
+/// What `answer_invitation` did: the event the provider found, even when the answer to it then
+/// failed, and how the answer went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvitationOutcome {
+    pub found: Option<String>,
+    pub result: Result<InvitationSent, ProviderError>,
+}
+
 /// One account's calendars, read and answered through its provider's API. Object-safe, like
 /// `Provider`.
 #[async_trait::async_trait]
@@ -79,6 +110,9 @@ pub trait CalendarProvider: Send + Sync {
         notify: bool,
         check_first: bool,
     ) -> Result<(), ProviderError>;
+    /// Answer `request`'s invitation through the event the provider finds for it now, as
+    /// `respond` answers, or by mail where the provider has that route.
+    async fn answer_invitation(&self, request: &InvitationRequest<'_>) -> InvitationOutcome;
 }
 
 /// How the calendar's dialects read two answers that mail's dialects leave as plain refusals: a

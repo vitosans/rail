@@ -43,10 +43,11 @@ fn one_row_in_each_state(store: &mut Store) -> [i64; 4] {
     for (token, event) in [("t1", "e1"), ("t2", "e2"), ("t3", "e3"), ("t4", "e4")] {
         enqueue(store, answer(token, event, None));
     }
-    let sent = claim_and(store, |id| CalendarOutboxWrite::Sent { id });
+    let sent = claim_and(store, |id| CalendarOutboxWrite::Sent { id, found: None });
     let failed = claim_and(store, |id| CalendarOutboxWrite::Fail {
         id,
         failure: Failure::Permanent("refused".into()),
+        found: None,
     });
     let inflight = claimed_id(store, NOW).expect("a due row");
     [sent, failed, inflight, inflight + 1]
@@ -246,9 +247,9 @@ fn each_outbox_write_answers_with_its_own_outcome() {
             "Enqueued",
         ),
         (CalendarOutboxWrite::Claim { account_id: 1 }, "Claimed"),
-        (CalendarOutboxWrite::Release { id: 1 }, "Done"),
+        (CalendarOutboxWrite::Release { id: 1, found: None }, "Done"),
         (CalendarOutboxWrite::Claim { account_id: 1 }, "Claimed"),
-        (CalendarOutboxWrite::Sent { id: 1 }, "Done"),
+        (CalendarOutboxWrite::Sent { id: 1, found: None }, "Done"),
         (
             CalendarOutboxWrite::Enqueue(Box::new(answer("t2", "e2", None))),
             "Enqueued",
@@ -260,6 +261,7 @@ fn each_outbox_write_answers_with_its_own_outcome() {
             CalendarOutboxWrite::Fail {
                 id: 2,
                 failure: Failure::Permanent("refused".into()),
+                found: None,
             },
             "Failed",
         ),

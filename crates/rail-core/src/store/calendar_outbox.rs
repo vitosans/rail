@@ -14,8 +14,9 @@ use super::calendar_outbox_row::{COLUMNS, read_row};
 pub use super::calendar_outbox_row::{
     CalendarOutboxKind, CalendarOutboxRow, CalendarOutboxState, NewCalendarWrite,
 };
+use super::invitations::record_answer;
 use super::outbox::{Failure, MAX_ATTEMPTS, json};
-use crate::ops::RowToken;
+use crate::ops::{AnsweredBy, RowToken};
 
 /// Seconds in a day: `MAX_WRITE_AGE` is set, and named to the user, in days.
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
@@ -42,34 +43,26 @@ pub enum CalendarOutboxWrite {
     /// a new row is many times the size of the other writes.
     Enqueue(Box<NewCalendarWrite>),
     /// The account's next row to send, now inflight.
-    Claim {
-        account_id: i64,
-    },
-    /// The provider took the change: the row stays, `sent`, until a re-read shows it.
-    Sent {
-        id: i64,
-    },
+    Claim { account_id: i64 },
+    /// The provider took the change: the row stays, `sent`, until a re-read shows it. One that
+    /// still names no event was answered by mail and goes. An answer to an invitation in mail is
+    /// recorded on the invitation. In this write and the next two, `found` is the event the
+    /// provider found for an answer to an invitation that named none, even when the answer then
+    /// failed: a row still sending and naming no event takes it.
+    Sent { id: i64, found: Option<String> },
     Fail {
         id: i64,
         failure: Failure,
+        found: Option<String>,
     },
     /// Inflight back to pending, no attempt counted (the account needs a login).
-    Release {
-        id: i64,
-    },
+    Release { id: i64, found: Option<String> },
     /// Every inflight row of the account back to pending (daemon start).
-    Recover {
-        account_id: i64,
-    },
+    Recover { account_id: i64 },
     /// Take back the named rows that are still pending or failed.
-    Undo {
-        rows: Vec<RowToken>,
-    },
+    Undo { rows: Vec<RowToken> },
     /// Queue a failed row again, now.
-    Retry {
-        id: i64,
-        client_token: String,
-    },
+    Retry { id: i64, client_token: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,19 +140,24 @@ pub(crate) fn enqueue(
 }
 
 /// The condition, on a row aliased `o`, that it waits for no older row: none of the account's
-/// older pending or inflight rows names the same occurrence, series, iCalendar UID or message.
-/// An answer to an invitation may name no occurrence yet. A Google one carries the event's
-/// UID when the invitation or its stored event has one, which keeps it in order with the
-/// event's answers from the calendar. One with no UID and no stored event (a Microsoft 365
-/// one with no stored event always) has only its message to order it, and an answer to the
-/// same event from the calendar does not wait for it. A create waits for nothing. `next_due`
-/// and `Store::calendar_next_due` share it, so the time the sender sleeps until is a time a
-/// claim can take a row.
+/// older pending or inflight rows names the same occurrence, series, iCalendar UID or message,
+/// names as its event the series `o` names, or names as its series the event `o` names. The
+/// event a send finds for an invitation can be a series' own event, which an answer from the
+/// calendar names as its series. An answer to an invitation may name no occurrence yet. A
+/// Google one carries the event's UID when the invitation or its stored event has one, which
+/// keeps it in order with the event's answers from the calendar. One with no UID and no stored
+/// event (a Microsoft 365 one with no stored event always) has only its message to order it,
+/// until a send finds the event, which the row then names. A Microsoft 365 answer from mail to
+/// an invitation Rail holds no event for is not ordered against answers to that event from the
+/// calendar until a send of it finds the event; an older calendar answer waiting to retry can
+/// be sent after it. A create waits for nothing. `next_due` and `Store::calendar_next_due`
+/// share it, so the time the sender sleeps until is a time a claim can take a row.
 pub(super) const WAITS_FOR_NONE: &str = "(o.kind = 'create' OR NOT EXISTS (
     SELECT 1 FROM calendar_outbox p
     WHERE p.account_id = o.account_id AND p.id < o.id
       AND p.state IN ('pending', 'inflight')
       AND (p.event_remote = o.event_remote OR p.series_remote = o.series_remote
+        OR p.event_remote = o.series_remote OR p.series_remote = o.event_remote
         OR p.ical_uid = o.ical_uid OR p.message_id = o.message_id)))";
 
 /// The account's oldest due pending row that waits for no older one (`WAITS_FOR_NONE`), so
@@ -246,11 +244,43 @@ fn one(tx: &Transaction, id: i64) -> Result<Option<CalendarOutboxRow>, StoreErro
         .optional()?)
 }
 
-/// The inflight row reached the provider: `sent` at `now`, an earlier attempt's error gone.
-fn mark_sent(tx: &Transaction, id: i64, now: i64) -> Result<(), StoreError> {
+/// The event a send found for row `id`, which named none: the row takes it while it is still
+/// sending, so a later change to that event waits behind it. A row that names an event keeps it.
+fn take_found(tx: &Transaction, id: i64, found: Option<&str>) -> Result<(), StoreError> {
+    if let Some(event) = found {
+        tx.execute(
+            "UPDATE calendar_outbox SET event_remote = ?2
+             WHERE id = ?1 AND state = 'inflight' AND event_remote IS NULL",
+            params![id, event],
+        )?;
+    }
+    Ok(())
+}
+
+/// The inflight row reached the provider. It takes the event `found`, if any, and its answer is
+/// recorded on its invitation in mail. A row that still names no event was answered by mail and
+/// goes: no re-read could show it. Any other is `sent` at `now`, an earlier attempt's error
+/// gone. A row that is not inflight is left as it is.
+fn mark_sent(tx: &Transaction, id: i64, found: Option<&str>, now: i64) -> Result<(), StoreError> {
+    take_found(tx, id, found)?;
+    let inflight = one(tx, id)?.filter(|row| row.state == CalendarOutboxState::Inflight);
+    let Some(row) = inflight else {
+        return Ok(());
+    };
+    let by_mail = row.event_remote.is_none();
+    let by = if by_mail {
+        AnsweredBy::Mail
+    } else {
+        AnsweredBy::Calendar
+    };
+    record_answer(tx, &row, by, now)?;
+    if by_mail {
+        tx.execute("DELETE FROM calendar_outbox WHERE id = ?1", [id])?;
+        return Ok(());
+    }
     tx.execute(
         "UPDATE calendar_outbox SET state = 'sent', sent_at = ?2, last_error = NULL
-         WHERE id = ?1 AND state = 'inflight'",
+         WHERE id = ?1",
         params![id, now],
     )?;
     Ok(())
@@ -397,15 +427,17 @@ pub(crate) fn outbox_write(
         CalendarOutboxWrite::Claim { account_id } => {
             CalendarOutboxOutcome::Claimed(claim_next(tx, *account_id, now)?)
         }
-        CalendarOutboxWrite::Sent { id } => {
-            mark_sent(tx, *id, now)?;
+        CalendarOutboxWrite::Sent { id, found } => {
+            mark_sent(tx, *id, found.as_deref(), now)?;
             CalendarOutboxOutcome::Done
         }
-        CalendarOutboxWrite::Fail { id, failure } => {
+        CalendarOutboxWrite::Fail { id, failure, found } => {
+            take_found(tx, *id, found.as_deref())?;
             let (gave_up, row) = fail(tx, *id, failure)?;
             CalendarOutboxOutcome::Failed { gave_up, row }
         }
-        CalendarOutboxWrite::Release { id } => {
+        CalendarOutboxWrite::Release { id, found } => {
+            take_found(tx, *id, found.as_deref())?;
             release(tx, *id)?;
             CalendarOutboxOutcome::Done
         }

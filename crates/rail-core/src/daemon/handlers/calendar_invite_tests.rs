@@ -214,10 +214,11 @@ pub(super) fn primary(remote: &str) -> RemoteCalendar {
     }
 }
 
-/// An event with `REQUEST`'s UID, not answered yet.
+/// An event with `REQUEST`'s UID and organizer, not answered yet.
 pub(super) fn budget(remote: &str) -> RemoteEvent {
     RemoteEvent {
         ical_uid: Some(UID.into()),
+        organizer_address: REQUEST.organizer.map(Into::into),
         my_response: Response::NeedsAction,
         ..timed_event(remote, START, END)
     }

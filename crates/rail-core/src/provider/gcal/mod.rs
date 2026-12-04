@@ -1,12 +1,17 @@
 //! Google Calendar through its REST API v3, over a sibling of the account's Gmail `ApiClient`.
 //! Every string Google returns is outside text.
 
+mod invite;
 mod map;
 mod wire;
 mod write;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
+#[cfg(test)]
+mod invite_route_tests;
+#[cfg(test)]
+mod invite_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -16,7 +21,9 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 
 use super::ProviderError;
-use super::calendar::{CalendarProvider, Dropped, EventTarget, PageGuard};
+use super::calendar::{
+    CalendarProvider, Dropped, EventTarget, InvitationOutcome, InvitationRequest, PageGuard,
+};
 use super::http::ApiClient;
 use crate::calendar::model::{Answer, CalendarWindow, RemoteCalendar, RemoteEvent};
 
@@ -39,6 +46,15 @@ const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
 /// One Google account's calendars.
 pub struct GoogleCalendar {
     api: ApiClient,
+    mail: Option<Mail>,
+}
+
+/// The account's Gmail, for an answer to an invitation its calendar does not hold: a client
+/// on Gmail's root and quota, the account's address, and the name it sends under.
+struct Mail {
+    api: ApiClient,
+    address: String,
+    from_name: Option<String>,
 }
 
 /// Every item of a list, and the calendar zone its first page named.
@@ -50,7 +66,21 @@ struct Listing<T> {
 impl GoogleCalendar {
     #[must_use]
     pub fn new(api: ApiClient) -> Self {
-        Self { api }
+        Self { api, mail: None }
+    }
+
+    /// The same, able to answer an invitation by mail from `address` through Gmail's `api`.
+    #[must_use]
+    pub fn with_mail(self, api: ApiClient, address: &str, from_name: Option<&str>) -> Self {
+        let mail = Mail {
+            api,
+            address: address.to_string(),
+            from_name: from_name.map(str::to_string),
+        };
+        Self {
+            mail: Some(mail),
+            ..self
+        }
     }
 
     /// Every page of the list at `path` with `query`, in order; one failed page fails all.
@@ -133,5 +163,9 @@ impl CalendarProvider for GoogleCalendar {
         _check_first: bool,
     ) -> Result<(), ProviderError> {
         self.answer(target, answer, comment).await
+    }
+
+    async fn answer_invitation(&self, request: &InvitationRequest<'_>) -> InvitationOutcome {
+        self.invitation(request).await
     }
 }

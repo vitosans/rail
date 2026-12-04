@@ -41,8 +41,10 @@ struct Event<'a> {
     start: i64,
     response: &'a str,
     status: &'a str,
+    organizer: Option<&'a str>,
 }
 
+/// Organized by `REQUEST`'s organizer.
 const STANDUP: Event = Event {
     remote: "e1",
     series: None,
@@ -50,6 +52,7 @@ const STANDUP: Event = Event {
     start: NOW + HALF_HOUR,
     response: "needs_action",
     status: "confirmed",
+    organizer: Some("sam@example.com"),
 };
 
 /// `event` in calendar `calendar`; its id.
@@ -58,8 +61,8 @@ fn event(store: &Store, calendar: i64, event: Event) -> i64 {
         .conn()
         .execute(
             "INSERT INTO events (calendar_id, remote_id, series_remote, ical_uid, summary,
-               all_day, starts_at, ends_at, status, my_response)
-             VALUES (?1, ?2, ?3, ?4, 'Budget sync', 0, ?5, ?5 + 1800, ?7, ?6)",
+               all_day, starts_at, ends_at, status, my_response, organizer_address)
+             VALUES (?1, ?2, ?3, ?4, 'Budget sync', 0, ?5, ?5 + 1800, ?7, ?6, ?8)",
             rusqlite::params![
                 calendar,
                 event.remote,
@@ -67,7 +70,8 @@ fn event(store: &Store, calendar: i64, event: Event) -> i64 {
                 event.uid,
                 event.start,
                 event.response,
-                event.status
+                event.status,
+                event.organizer
             ],
         )
         .unwrap();
@@ -225,6 +229,64 @@ fn a_google_invitation_for_one_occurrence_or_without_a_uid_is_a_miss() {
     let nameless = invite(&store, "g2", no_uid);
     assert_eq!(hit_of(&store, &occurrence), None);
     assert_eq!(hit_of(&store, &nameless), None);
+}
+
+/// Anyone can send an email carrying a meeting's UID, so the event must also be the
+/// invitation's organizer's.
+#[test]
+fn a_google_invitation_with_the_uid_of_another_organizers_event_is_a_miss() {
+    for organizer in [Some("mallory@example.net"), None] {
+        let store = mailbox();
+        let own = primary(&store);
+        event(
+            &store,
+            own,
+            Event {
+                organizer,
+                ..STANDUP
+            },
+        );
+        let invitation = invite(&store, "g1", REQUEST);
+
+        let found = hit_of(&store, &invitation);
+
+        assert_eq!(found, None, "an event organized by {organizer:?}");
+    }
+}
+
+#[test]
+fn a_google_invitations_organizer_matches_the_events_in_any_letter_case() {
+    let store = mailbox();
+    let own = primary(&store);
+    let shouted = Event {
+        organizer: Some("sam@EXAMPLE.com"),
+        ..STANDUP
+    };
+    let standup = event(&store, own, shouted);
+    let capitalised = Invite {
+        organizer: Some("Sam@Example.com"),
+        ..REQUEST
+    };
+    let invitation = invite(&store, "g1", capitalised);
+
+    let found = hit_of(&store, &invitation);
+
+    assert_eq!(found, Some((standup, ChangeScope::One)));
+}
+
+#[test]
+fn a_google_invitation_without_an_organizer_is_a_miss() {
+    let store = mailbox();
+    event(&store, primary(&store), STANDUP);
+    let no_organizer = Invite {
+        organizer: None,
+        ..REQUEST
+    };
+    let invitation = invite(&store, "g1", no_organizer);
+
+    let found = hit_of(&store, &invitation);
+
+    assert_eq!(found, None);
 }
 
 /// A cancelled occurrence never stands for a series while one is not cancelled, though it
@@ -562,6 +624,7 @@ fn a_failed_row_for_the_message_still_shows_marked_as_failed() {
     let refused = CalendarOutboxWrite::Fail {
         id: row,
         failure: Failure::Permanent("refused".into()),
+        found: None,
     };
     outbox(&mut store, refused);
     let failed = InvitationAnswer::Outbox {

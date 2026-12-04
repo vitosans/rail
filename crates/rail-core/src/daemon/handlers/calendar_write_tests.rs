@@ -128,7 +128,11 @@ impl Seeder {
     fn failed(&mut self, account_id: i64, token: &str, event: &str) -> i64 {
         let row = self.inflight(account_id, token, event);
         let failure = Failure::Permanent("refused".into());
-        self.write(CalendarOutboxWrite::Fail { id: row, failure });
+        self.write(CalendarOutboxWrite::Fail {
+            id: row,
+            failure,
+            found: None,
+        });
         row
     }
 
@@ -169,7 +173,10 @@ impl Seeder {
     /// failed, inflight and sent, in that order.
     fn one_of_each(&mut self, account_id: i64) -> [RowToken; 4] {
         let sent = self.inflight(account_id, "t-sent", "e-sent");
-        self.write(CalendarOutboxWrite::Sent { id: sent });
+        self.write(CalendarOutboxWrite::Sent {
+            id: sent,
+            found: None,
+        });
         let failed = self.failed(account_id, "t-failed", "e-failed");
         let inflight = self.inflight(account_id, "t-inflight", "e-inflight");
         let pending = self.queue(account_id, "t-pending", "e-pending");
