@@ -22,6 +22,7 @@ mod header_tests;
 pub(in crate::tui::screens) mod hints;
 mod hints_toggle;
 mod images_toggle;
+mod invitation;
 mod keymap_switch;
 pub(in crate::tui::screens) mod layout;
 mod list;
@@ -310,6 +311,7 @@ pub struct MailScreen {
     chord: Chord,
     /// A `:keymap` switch being tried, until "Keep these keys?" is answered or runs out.
     keymap_trial: Option<keymap_switch::KeymapTrial>,
+    failed_writes: invitation::FailedWrites,
     tick: usize,
     panic_on_key: bool,
 }
@@ -378,6 +380,7 @@ impl MailScreen {
             dirty_again: false,
             chord: Chord::default(),
             keymap_trial: None,
+            failed_writes: invitation::FailedWrites::new(),
             tick: 0,
             panic_on_key: false,
         }

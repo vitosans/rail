@@ -11,13 +11,13 @@ use jiff::tz::TimeZone;
 use super::calendar_read::{chosen, open};
 use super::reply_budget::{REPLY_BUDGET_BYTES, fill_capped};
 use crate::auth::unix_now;
-use crate::calendar::invitation::{InviteStart, invitation_summary};
-use crate::calendar::model::EventTime;
+use crate::calendar::invitation::stored_summary;
 use crate::config::DAY_SECS;
 use crate::daemon::registry::Call;
+use crate::ops::calendar_invite::{invitation_start, stored_start, untrusted_line};
 use crate::ops::{
-    CalendarInvitationsRequest, CalendarInvitationsResponse, InvitationStart, InvitationSummary,
-    MAX_INVITATIONS, OpError, Untrusted, cut_line,
+    CalendarInvitationsRequest, CalendarInvitationsResponse, InvitationSummary, MAX_INVITATIONS,
+    OpError,
 };
 use crate::paths::Paths;
 use crate::store::Store;
@@ -110,55 +110,17 @@ fn summary(
     Ok(InvitationSummary {
         message: invitation.message_id,
         account,
-        summary: line(invitation.label()),
-        organizer: invitation.organizer.map(line),
-        starts: invitation.starts.map(start),
+        summary: untrusted_line(invitation.label()),
+        organizer: invitation.organizer.map(untrusted_line),
+        starts: invitation.starts.map(invitation_start),
         recurring: invitation.recurring,
         outdated: invitation.outdated,
         event: event.as_ref().map(|event| event.id),
         answer,
-        email_to: hints.email_to.map(line),
+        email_to: hints.email_to.map(untrusted_line),
         warning: hints.warning,
         event_starts: event.as_ref().map(|event| stored_start(&event.time)),
-        event_summary: event.map(|event| stored_summary(&event.summary)),
+        event_summary: event.map(|event| untrusted_line(stored_summary(&event.summary))),
         organizer_unverified,
     })
-}
-
-fn line(text: String) -> Untrusted<String> {
-    Untrusted::new(cut_line(text))
-}
-
-/// A stored event's summary kept as an email's is (`invitation_summary`), so a front end
-/// compares the two alike; a summary with nothing left reads as empty.
-fn stored_summary(summary: &str) -> Untrusted<String> {
-    line(invitation_summary(summary).unwrap_or_default())
-}
-
-fn start(start: InviteStart) -> InvitationStart {
-    match start {
-        InviteStart::Instant { start, end } => InvitationStart::Timed {
-            starts_at: start.as_second(),
-            ends_at: end.as_second(),
-        },
-        InviteStart::Date { start, end } => InvitationStart::AllDay {
-            start_date: start.to_string(),
-            end_date: end.to_string(),
-        },
-        InviteStart::Text { text } => InvitationStart::Text { text: line(text) },
-    }
-}
-
-/// A stored event's time as an invitation's start is written.
-fn stored_start(time: &EventTime) -> InvitationStart {
-    match time {
-        EventTime::Timed { start, end, .. } => InvitationStart::Timed {
-            starts_at: start.as_second(),
-            ends_at: end.as_second(),
-        },
-        EventTime::AllDay { start, end } => InvitationStart::AllDay {
-            start_date: start.to_string(),
-            end_date: end.to_string(),
-        },
-    }
 }

@@ -31,7 +31,7 @@ pub(super) fn by_day<'a>(
 ) -> Vec<Vec<Placed<'a>>> {
     let mut grid: Vec<Vec<Placed<'a>>> = (0..days).map(|_| Vec::new()).collect();
     for event in events {
-        let Some(span) = local_days(event, zone) else {
+        let Some(span) = local_days(&event.when, zone) else {
             continue;
         };
         for (offset, day) in grid.iter_mut().enumerate() {
@@ -54,10 +54,10 @@ pub(super) fn by_day<'a>(
     grid
 }
 
-/// The first and last local days `event` covers in `zone`, both included, by the rules above;
-/// `None` for dates or instants jiff cannot read.
-pub(super) fn days_of(event: &EventSummary, zone: &TimeZone) -> Option<(Date, Date)> {
-    local_days(event, zone).map(|span| (span.first, span.last))
+/// The first and last local days an event `when` covers in `zone`, both included, by the
+/// rules above; `None` for dates or instants jiff cannot read.
+pub(super) fn days_of(when: &EventWhen, zone: &TimeZone) -> Option<(Date, Date)> {
+    local_days(when, zone).map(|span| (span.first, span.last))
 }
 
 /// The local days an event covers, both included, and what it sorts on.
@@ -69,8 +69,8 @@ struct Span {
     order: i64,
 }
 
-fn local_days(event: &EventSummary, zone: &TimeZone) -> Option<Span> {
-    match &event.when {
+fn local_days(when: &EventWhen, zone: &TimeZone) -> Option<Span> {
+    match when {
         EventWhen::AllDay {
             start_date,
             end_date,

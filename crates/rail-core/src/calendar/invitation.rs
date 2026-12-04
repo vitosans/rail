@@ -100,3 +100,9 @@ pub(crate) fn invitation_summary(text: &str) -> Option<String> {
         .collect();
     (!kept.trim().is_empty()).then_some(kept)
 }
+
+/// A stored event's summary kept as an email's is (`invitation_summary`), so a front end
+/// compares the two alike; a summary with nothing left reads as empty.
+pub(crate) fn stored_summary(summary: &str) -> String {
+    invitation_summary(summary).unwrap_or_default()
+}

@@ -50,6 +50,9 @@ pub mod invitation_answer;
 pub(crate) mod invitation_answer_tests;
 #[cfg(test)]
 pub(crate) mod invitation_read_tests;
+pub mod invitation_view;
+#[cfg(test)]
+mod invitation_view_tests;
 pub mod invitations;
 #[cfg(test)]
 pub(crate) mod invitations_tests;

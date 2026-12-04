@@ -38,6 +38,10 @@ pub enum LineKind {
     Field {
         message: usize,
     },
+    /// A row of the invitation an open message carries, above its body.
+    Invitation {
+        message: usize,
+    },
     Body {
         message: usize,
     },
@@ -73,6 +77,7 @@ impl LineKind {
             | Self::Card { message }
             | Self::Preview { message }
             | Self::Field { message }
+            | Self::Invitation { message }
             | Self::Body { message }
             | Self::Fold { message, .. }
             | Self::Quote { message, .. }
@@ -250,6 +255,8 @@ pub(super) struct State<'a> {
     /// While the thread's remote pictures are held back: the hint, and the senders whose
     /// messages need none.
     pub remote_held: Option<HeldPictures<'a>>,
+    /// What follows an invitation's waiting answer, in parentheses; nothing when `None`.
+    pub answer_hint: Option<&'a super::invitation::AnswerHint>,
 }
 
 #[derive(Clone, Copy)]
@@ -318,7 +325,7 @@ pub(super) fn fields(
     }
 }
 
-/// An open message's text: a gap, the body, the attachments line, a gap.
+/// An open message's text: a gap, its invitation's rows, the body, the attachments line, a gap.
 pub(super) fn content(
     out: &mut Vec<ReaderLine>,
     index: usize,
@@ -327,6 +334,7 @@ pub(super) fn content(
     width: usize,
 ) {
     out.push(line(LineKind::Gap, String::new(), Tone::Plain));
+    super::invitation::rows(out, index, m, state, width);
     body(out, index, m, state, width);
     if !m.attachments.is_empty() {
         let names: Vec<&str> = m.attachments.iter().map(|a| a.filename.as_str()).collect();

@@ -444,6 +444,30 @@ impl std::io::Write for Capture {
     }
 }
 
+/// How long `invitation_facts`' meeting lasts.
+pub(crate) const MEETING_SECS: i64 = 1_800;
+
+/// A request for `uid-1@example.com` from `sam@example.com` that lists `me@example.com`,
+/// called `summary`, from `starts_at` (Unix seconds) for half an hour.
+pub(crate) fn invitation_facts(
+    summary: &str,
+    starts_at: i64,
+) -> crate::calendar::invitation::InvitationFacts {
+    use crate::calendar::invitation::{InvitationFacts, InviteMethod, InviteStart};
+    let at = |secs| jiff::Timestamp::from_second(secs).unwrap();
+    InvitationFacts {
+        ical_uid: Some("uid-1@example.com".into()),
+        organizer: Some("sam@example.com".into()),
+        attendees: vec!["me@example.com".into()],
+        summary: Some(summary.into()),
+        starts: Some(InviteStart::Instant {
+            start: at(starts_at),
+            end: at(starts_at + MEETING_SECS),
+        }),
+        ..InvitationFacts::new(InviteMethod::Request)
+    }
+}
+
 /// An in-memory store with one Gmail account, `me@example.com`; the account's id.
 pub(crate) fn store_with_account() -> (crate::store::Store, i64) {
     let store = crate::store::Store::open_in_memory().unwrap();

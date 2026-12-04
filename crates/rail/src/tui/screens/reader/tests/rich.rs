@@ -8,13 +8,13 @@ use super::{Fixture, fixture, keys, open_toms_card, press, store_bodies_on_fetch
 use crate::tui::modals::Target;
 use crate::tui::screens::reader::Tone;
 
-const LINK: Tone = Tone::Rich(Style {
+pub(super) const LINK: Tone = Tone::Rich(Style {
     link: true,
     ..Style::PLAIN
 });
 
 /// The tone of the first segment of m1's body that reads `text`.
-fn tone_of(f: &Fixture, text: &str) -> Tone {
+pub(super) fn tone_of(f: &Fixture, text: &str) -> Tone {
     let lines = f.screen.reader().unwrap().lines(400);
     lines
         .iter()

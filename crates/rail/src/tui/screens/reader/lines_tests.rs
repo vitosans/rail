@@ -61,6 +61,7 @@ impl Setup {
             rich: None,
             pictures: None,
             remote_held: None,
+            answer_hint: None,
         };
         cards::build(detail, &state, cols)
     }

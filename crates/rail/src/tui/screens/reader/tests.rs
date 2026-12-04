@@ -27,6 +27,7 @@ use crate::tui::test_util::{
 use crate::tui::theme::Theme;
 
 mod cards;
+mod invitation;
 mod links;
 mod newsletter;
 mod open;

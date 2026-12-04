@@ -1,7 +1,7 @@
 //! The calendar task under the manager: started beside the engine when the account's calendar
 //! is on, and stopped, checked, woken and logged in with it.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::Notify;
@@ -432,5 +432,83 @@ async fn an_outbox_change_tells_the_calendar_task_even_when_its_depth_cannot_be_
 
     let told = tokio::time::timeout(Duration::from_secs(5), queue.notified()).await;
     assert!(told.is_ok(), "the task's queue was not notified");
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+/// The account's answer to the standup, refused and left in its calendar outbox, as an
+/// earlier run of its calendar task leaves it.
+fn store_refused_answer(tmp: &tempfile::TempDir, account_id: i64) {
+    let mut store = Store::open(&Paths::all_in(tmp.path()).db_file()).unwrap();
+    let decline = decline_standup(account_id);
+    let enqueue = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(Box::new(decline)));
+    store
+        .calendar_write(&enqueue, crate::auth::unix_now())
+        .unwrap();
+    let refused = "UPDATE calendar_outbox SET state = 'failed', last_error = 'refused'";
+    store.conn().execute(refused, []).unwrap();
+}
+
+/// Every calendar outbox depth the board pushes from now on, in order.
+fn pushed_depths(ctx: &DaemonContext) -> Arc<Mutex<Vec<CalendarQueueDepth>>> {
+    let pushed = Arc::new(Mutex::new(Vec::new()));
+    let sink = pushed.clone();
+    ctx.sync.board().subscribe(Box::new(move |status| {
+        if let Some(calendar) = &status.calendar {
+            sink.lock().unwrap().push(calendar.writes);
+        }
+        true
+    }));
+    pushed
+}
+
+/// The first depth pushed in `pushed`, once there is one.
+async fn first_depth(pushed: &Mutex<Vec<CalendarQueueDepth>>) -> CalendarQueueDepth {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(depth) = pushed.lock().unwrap().first().copied() {
+                return depth;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a calendar status was pushed in time")
+}
+
+#[tokio::test]
+async fn the_first_calendar_status_after_a_daemon_start_counts_a_refused_change_left_stored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = MockProvider::new().with_calendar(calendar());
+    let earlier = context(&tmp, &mock);
+    earlier.sync.reconcile(&earlier).await;
+    calendar_until(&earlier, passed(1)).await;
+    let account_id = earlier.sync.engines.lock().await.running[ADDRESS].account_id;
+    earlier.sync.shutdown(Duration::from_secs(5)).await;
+    store_refused_answer(&tmp, account_id);
+
+    let ctx = context(&tmp, &mock);
+    let pushed = pushed_depths(&ctx);
+    ctx.sync.reconcile(&ctx).await;
+
+    assert_eq!(first_depth(&pushed).await.failed, 1);
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn the_first_calendar_status_after_an_engine_restart_counts_a_refused_change_stored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = context(&tmp, &MockProvider::new().with_calendar(calendar()));
+    ctx.sync.reconcile(&ctx).await;
+    calendar_until(&ctx, passed(1)).await;
+    let running = ctx.sync.engines.lock().await.running.remove(ADDRESS);
+    let running = running.expect("the account runs");
+    let account_id = running.account_id;
+    stop_engine(running).await;
+    store_refused_answer(&tmp, account_id);
+
+    let pushed = pushed_depths(&ctx);
+    ctx.sync.reconcile(&ctx).await;
+
+    assert_eq!(first_depth(&pushed).await.failed, 1);
     ctx.sync.shutdown(Duration::from_secs(5)).await;
 }

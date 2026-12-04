@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rail_core::calendar::invitation::{InvitationFacts, InviteMethod, InviteStart};
 use rail_core::config::{AccountConfig, AccountKind, Config, Icons, ThreadOrder};
 use rail_core::daemon::{
     BeginGate, Connector, DaemonContext, Opener as DaemonOpener, SaveGate, ServeConfig, Server,
@@ -587,6 +588,24 @@ pub fn status(name: &str, address: &str, phase: SyncPhase) -> AccountSyncStatus 
         phase,
         last_success_at: Some(NOW - 60),
         ..AccountSyncStatus::new(name, address, AccountKind::Gmail)
+    }
+}
+
+/// A request from sam@example.com to work's w@example.com: `summary`, for half an hour from
+/// `starts_at` (Unix seconds).
+pub fn invitation_facts(summary: &str, starts_at: i64) -> InvitationFacts {
+    const MEETING_SECS: i64 = 1_800;
+    let at = |secs| jiff::Timestamp::from_second(secs).expect("a time in range");
+    InvitationFacts {
+        ical_uid: Some("uid-1@example.com".into()),
+        organizer: Some("sam@example.com".into()),
+        attendees: vec!["w@example.com".into()],
+        summary: Some(summary.into()),
+        starts: Some(InviteStart::Instant {
+            start: at(starts_at),
+            end: at(starts_at + MEETING_SECS),
+        }),
+        ..InvitationFacts::new(InviteMethod::Request)
     }
 }
 

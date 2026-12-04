@@ -10,6 +10,7 @@ use rusqlite::types::Value;
 use rusqlite::{OptionalExtension, params, params_from_iter};
 
 use super::filter::Filter;
+use super::invitation_view::InvitationView;
 use super::snoozes::HELD;
 use super::{Store, StoreError};
 use crate::provider::auth_results::MAX_VOUCHED;
@@ -214,6 +215,7 @@ pub struct MessageView {
     /// The From domains the receiving server vouched for (`provider::auth_results`): empty
     /// when it vouched for none, or the body was stored before Rail kept them.
     pub vouched_domains: Vec<String>,
+    pub invitation: Option<InvitationView>,
 }
 
 impl fmt::Debug for MessageView {
@@ -480,6 +482,8 @@ impl Store {
     /// The thread's messages (the newest `MAX_THREAD_MESSAGES`, oldest first) with their
     /// bodies, links and attachments; `None` when there is no such thread.
     pub fn thread_detail(&self, thread_id: i64) -> Result<Option<ThreadDetail>, StoreError> {
+        // One read snapshot: the messages, their invitations and the answers queued for them.
+        let _snapshot = self.conn.unchecked_transaction()?;
         let head = self
             .conn
             .query_row(
@@ -500,6 +504,7 @@ impl Store {
         let mut messages = self.thread_messages(thread_id)?;
         messages.reverse();
         self.attach(&mut messages)?;
+        self.invitation_views(&mut messages)?;
         let older_left_out = usize::try_from(total)
             .unwrap_or(0)
             .saturating_sub(messages.len());
@@ -696,6 +701,7 @@ fn message_view(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageView> {
             .get::<_, Option<String>>(16)?
             .map(|json| read_vouched(id, &json))
             .unwrap_or_default(),
+        invitation: None,
     })
 }
 

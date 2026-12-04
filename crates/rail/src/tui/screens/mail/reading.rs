@@ -57,9 +57,13 @@ impl MailScreen {
         match result {
             Ok(Some(mut detail)) => {
                 let mut marked = Vec::new();
+                let hint = self.answer_hint(detail.account_id);
                 match self.reader.as_mut().filter(|r| r.thread_id() == thread_id) {
                     // A re-read after a store change: the focus stays where it is.
-                    Some(reader) => reader.refresh(detail),
+                    Some(reader) => {
+                        reader.set_answer_hint(hint);
+                        reader.refresh(detail);
+                    }
                     None => {
                         self.retire_action_picker();
                         let glyphs = Glyphs::of(self.ctx.icons);
@@ -82,7 +86,8 @@ impl MailScreen {
                                 self.ctx.remote_images,
                                 self.trusted_senders(),
                                 self.remote_hint(),
-                            );
+                            )
+                            .with_answer_hint(hint);
                         self.reader = Some(reader);
                         // A read landing under an open composer leaves it the keys.
                         if self.compose.is_none() {

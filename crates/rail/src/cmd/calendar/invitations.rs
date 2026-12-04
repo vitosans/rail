@@ -13,6 +13,7 @@ use rail_core::ops::{
 };
 use rail_core::paths::Paths;
 
+use super::differs::{self, Sides};
 use super::read::{CLOCK, HEADING, local_zone, summary_text};
 use crate::cmd::account::report;
 use crate::cmd::pending::client;
@@ -30,10 +31,6 @@ const UNVERIFIED: &str = "the organizer's address was not verified by the receiv
     check the meeting before answering";
 /// Leads the column that names the stored event an answer goes to.
 const ON_CALENDAR: &str = "on your calendar: ";
-/// Leads the note after a stored summary that differs from the email's only past its cut.
-const DIFFERS_AFTER: &str = " (the title differs after ";
-/// Ends that note, after the cut's length.
-const DIFFERS_UNIT: &str = " characters)";
 /// Between the columns of a line.
 const GAP: &str = "  ";
 /// A summary on a line.
@@ -129,22 +126,16 @@ pub(super) fn start_words(start: Option<&InvitationStart>, zone: &TimeZone) -> O
     }
 }
 
-/// The stored event an answer goes to reads otherwise than the email: another summary, or,
-/// for an invitation that does not repeat, another start as printed. A start Rail cannot
-/// place never matches the stored event's.
+/// The stored event an answer goes to reads otherwise than the email (`differs::differs`).
 pub(super) fn differs(invitation: &InvitationSummary, zone: &TimeZone) -> bool {
-    let Some(stored) = &invitation.event_summary else {
-        return false;
+    let sides = Sides {
+        email_summary: invitation.summary.get(),
+        stored_summary: invitation.event_summary.as_ref().map(|s| s.get().as_str()),
+        recurring: invitation.recurring,
+        email_start: invitation.starts.as_ref(),
+        stored_start: invitation.event_starts.as_ref(),
     };
-    if stored.get() != invitation.summary.get() {
-        return true;
-    }
-    if invitation.recurring {
-        return false;
-    }
-    let unplaced = matches!(invitation.starts, Some(InvitationStart::Text { .. }));
-    let email = start_words(invitation.starts.as_ref(), zone);
-    unplaced || email != start_words(invitation.event_starts.as_ref(), zone)
+    differs::differs(&sides, zone)
 }
 
 /// `on your calendar: Wed 2025-10-08 09:00  Q3 budget review` when the stored event reads
@@ -167,17 +158,14 @@ fn calendar_words(invitation: &InvitationSummary, zone: &TimeZone) -> Option<Str
 }
 
 /// ` (the title differs after 40 characters)` when `stored` and `email` differ but print alike
-/// cut to `max` characters, so the stored summary says it differs further on; else nothing.
+/// cut to `max` characters (`differs::differs_note`); else nothing.
 pub(super) fn differs_note(
     stored: &Untrusted<String>,
     email: &Untrusted<String>,
     max: usize,
 ) -> String {
-    let alike = summary_text(stored, max) == summary_text(email, max);
-    if stored.get() == email.get() || !alike {
-        return String::new();
-    }
-    format!("{DIFFERS_AFTER}{max}{DIFFERS_UNIT}")
+    let print = |text: &str| summary_text(&Untrusted::new(text.to_owned()), max);
+    differs::differs_note(stored.get(), email.get(), max, print)
 }
 
 /// What an invitation's answer is: `no answer in Rail`, `needs reply`, or the answer with the
@@ -206,8 +194,8 @@ pub(crate) fn answer_words(answer: &InvitationAnswer, outdated: bool) -> String 
     }
 }
 
-/// `accepted`, `answered tentative` or `declined`.
-fn answered(answer: Answer) -> &'static str {
+/// `accepted`, `answered tentative` or `declined`, here and in the reader.
+pub(crate) fn answered(answer: Answer) -> &'static str {
     match answer {
         Answer::Accepted => "accepted",
         Answer::Tentative => "answered tentative",

@@ -15,9 +15,9 @@ use crate::tui::clock::Clock;
 use crate::tui::text::{escape, expand_tabs, fit};
 
 /// A date in the when line: `Wed 8 Oct 2025`.
-const DATE: &str = "%a %-d %b %Y";
+pub(in crate::tui::screens) const DATE: &str = "%a %-d %b %Y";
 /// What an empty summary reads, as in `rail calendar show` (mail's drafts write `(no subject)`).
-pub(super) const NO_TITLE: &str = "(no title)";
+pub(in crate::tui::screens) const NO_TITLE: &str = "(no title)";
 /// An attendee line's answer column: `needs reply`, the longest word.
 const WORD_COLS: usize = 11;
 /// The attendee counts' order.
@@ -131,13 +131,22 @@ pub(super) fn calendar_line(calendar: &CalendarInfo) -> String {
     format!("Calendar: {name} ({account})")
 }
 
+/// When `event` takes place, as `when_words` writes it.
+pub(super) fn when_line(event: &EventSummary, clock: &Clock) -> Option<String> {
+    when_words(&event.when, event.recurring, clock)
+}
+
 /// When, in the clock's zone: dates `%a %-d %b %Y` and times `hhmm`, joined by ` to `. A timed
 /// event on one local day (an end at midnight closes the day before, as on the grid) shows its
 /// date once; an all-day event's end date is shown inclusive. `, repeats` follows for an
 /// occurrence of a recurring event. `None` for dates or times jiff cannot read.
-pub(super) fn when_line(event: &EventSummary, clock: &Clock) -> Option<String> {
-    let (first, last) = days_of(event, clock.zone())?;
-    let line = match &event.when {
+pub(in crate::tui::screens) fn when_words(
+    when: &EventWhen,
+    recurring: bool,
+    clock: &Clock,
+) -> Option<String> {
+    let (first, last) = days_of(when, clock.zone())?;
+    let line = match when {
         EventWhen::Timed {
             starts_at, ends_at, ..
         } => {
@@ -156,7 +165,7 @@ pub(super) fn when_line(event: &EventSummary, clock: &Clock) -> Option<String> {
             format!("{on} to {until}, all day")
         }
     };
-    let repeats = if event.recurring { ", repeats" } else { "" };
+    let repeats = if recurring { ", repeats" } else { "" };
     Some(format!("{line}{repeats}"))
 }
 

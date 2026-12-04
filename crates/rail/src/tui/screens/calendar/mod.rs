@@ -34,6 +34,8 @@ use std::sync::Arc;
 use crossterm::event::KeyEvent;
 use rail_core::config::{FieldKeys, Icons, TimeFormat};
 
+pub(in crate::tui::screens) use self::details::{DATE, NO_TITLE, when_words};
+
 use self::answer::Answers;
 use self::choice::{Choice, is_choice_key};
 use self::frame::Body;

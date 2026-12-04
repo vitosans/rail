@@ -188,6 +188,8 @@ impl Screen for Session {
                 ) = &event
                 {
                     calendar = self.calendar.daemon(daemon);
+                    let calendar_shown = self.shown == Shown::Calendar;
+                    self.mail.calendar_writes(daemon, calendar_shown);
                 }
                 let effects = self.mail.update(Msg::Task(TaskResult::Mail(event)));
                 let mut effects = self.after_mail(effects);

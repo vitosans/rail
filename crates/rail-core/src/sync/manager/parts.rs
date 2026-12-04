@@ -17,7 +17,10 @@ use crate::config::{
     self, AccountConfig, Config, ConfigError, OnePasswordConfig, SecretsBackend, SyncSettings,
 };
 use crate::error::ErrorClass;
-use crate::ops::{AccountSyncStatus, ErrorCode, M365_LABELS, OpError, SyncErrorInfo, SyncPhase};
+use crate::ops::{
+    AccountSyncStatus, CalendarQueueDepth, ErrorCode, M365_LABELS, OpError, SyncErrorInfo,
+    SyncPhase,
+};
 use crate::provider::Provider;
 use crate::provider::http::RetryObserver;
 use crate::store::{Store, SyncStateRow};
@@ -172,6 +175,9 @@ pub(super) struct PlannedAccount {
 pub(super) struct Prepared {
     pub(super) account_id: i64,
     pub(super) state: SyncStateRow,
+    /// The account's calendar outbox as stored, for the calendar status the engine starts with
+    /// (`CalendarSyncStatus::writes`).
+    pub(super) writes: CalendarQueueDepth,
     pub(super) reader: Store,
     pub(super) outbox_reader: Store,
     pub(super) provider: Arc<dyn Provider>,

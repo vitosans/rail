@@ -106,11 +106,13 @@ impl CalendarScreen {
     }
 
     /// The calendar is shown: the first time, or after a pass completed or the grid came
-    /// while it was hidden, it reads.
+    /// while it was hidden, it reads; a `calendar.writes` still owed (one that failed while it
+    /// was hidden) is asked again.
     pub fn showing(&mut self) -> Vec<Effect> {
         self.reads.shown = true;
         let mut effects = self.read_if_due();
         effects.extend(self.read_event_if_due());
+        effects.extend(self.ask_writes());
         effects
     }
 

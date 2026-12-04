@@ -351,12 +351,12 @@ impl SyncManager {
         let id = *ids
             .first()
             .ok_or_else(|| OpError::internal("account writer returned no row"))?;
-        let (account_id, state, reader, outbox_reader) = ctx
+        let (account_id, (state, writes), reader, outbox_reader) = ctx
             .blocking(move || {
                 let store = Store::open_reader(&db)?;
                 Ok((
                     id,
-                    store.sync_state(id)?,
+                    (store.sync_state(id)?, store.calendar_queue_depth(id)?),
                     Store::open_reader(&db)?,
                     Store::open_reader(&db)?,
                 ))
@@ -366,6 +366,7 @@ impl SyncManager {
         Ok(Prepared {
             account_id,
             state,
+            writes,
             reader,
             outbox_reader,
             provider,
@@ -502,7 +503,7 @@ impl SyncManager {
         });
         let (stop, stopped) = watch::channel(false);
         let outbox_task = tokio::spawn(worker.run(stopped.clone()));
-        let ids = (prepared.account_id, &prepared.provider);
+        let ids = (prepared.account_id, &prepared.provider, prepared.writes);
         let calendar = self.spawn_calendar(planned, ids, writer, paths.db_file(), stopped.clone());
         Running {
             key: planned.key.clone(),

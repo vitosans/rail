@@ -6,6 +6,7 @@
 //! the split layout's pane or as a full-screen view; the mail screen decides which.
 
 mod cards;
+mod invitation;
 #[cfg(test)]
 mod keys_tests;
 mod lines;
@@ -18,6 +19,7 @@ mod pictures_tests;
 mod rich;
 #[cfg(test)]
 mod rich_tests;
+mod spot;
 #[cfg(test)]
 mod test_threads;
 #[cfg(test)]
@@ -33,6 +35,7 @@ use rail_core::ops::{BodyFetchResponse, BodyOutcome, OpError};
 use rail_core::store::view::{BodyState, MessageView, ThreadDetail};
 use ratatui::style::Color;
 
+pub use invitation::AnswerHint;
 pub use lines::{LineKind, ReaderLine, Tone};
 pub(crate) use picture_protocols::{EncodedPicture, PictureEncoding};
 pub use pictures::{
@@ -40,6 +43,7 @@ pub use pictures::{
 };
 pub use rich::{RichBody, from_html};
 
+use self::spot::Spot;
 use crate::tui::clock::Clock;
 use crate::tui::keys::Action;
 use crate::tui::screens::mail::{Glyphs, error_line};
@@ -145,6 +149,8 @@ pub struct Reader {
     trusted: HashSet<String>,
     /// What a body with remote pictures held back starts with.
     remote_hint: String,
+    /// What follows an invitation's waiting answer (`with_answer_hint`).
+    answer_hint: Option<AnswerHint>,
     /// The last re-read failed: the subject line shows this (escaped) until a read succeeds.
     read_error: Option<String>,
     cursor: usize,
@@ -205,6 +211,7 @@ impl Reader {
             trust_prompt: None,
             trusted: HashSet::new(),
             remote_hint: String::new(),
+            answer_hint: None,
             read_error: None,
             cursor: 0,
             scroll: 0,
@@ -429,29 +436,23 @@ impl Reader {
         self.restore(anchor);
     }
 
-    /// The id of the message under the cursor and the cursor's offset from its first line.
-    fn anchor(&self) -> Option<(i64, usize)> {
+    /// The id of the message under the cursor and the cursor's place in it (`Spot`).
+    fn anchor(&self) -> Option<(i64, Spot)> {
         let lines = self.current();
         let message = lines.get(self.cursor)?.kind.message()?;
-        let start = start_of(&lines, message)?;
         let id = self.detail.messages.get(message)?.id;
-        Some((id, self.cursor.saturating_sub(start)))
+        Some((id, Spot::of(&lines, message, self.cursor)?))
     }
 
-    /// After a re-read the cursor goes back to its message (`anchor`) at the same offset, kept
+    /// After a re-read the cursor goes back to its message (`anchor`) at the same place, kept
     /// inside that message's lines; when the message went, it stays on its line, or on the last
     /// one when the thread got shorter.
-    fn restore(&mut self, anchor: Option<(i64, usize)>) {
+    fn restore(&mut self, anchor: Option<(i64, Spot)>) {
         let lines = self.current();
         let last = lines.len().saturating_sub(1);
-        let found = anchor.and_then(|(id, offset)| {
+        let found = anchor.and_then(|(id, spot)| {
             let message = self.detail.messages.iter().position(|m| m.id == id)?;
-            let start = start_of(&lines, message)?;
-            let end = starts(&lines)
-                .into_iter()
-                .find(|&i| i > start)
-                .map_or(last, |next| next - 1);
-            Some((start + offset).min(end))
+            spot.line(&lines, message)
         });
         self.cursor = found.unwrap_or(self.cursor.min(last));
     }
@@ -568,6 +569,7 @@ impl Reader {
             rich: self.rich.then_some(&self.rich_bodies),
             pictures: self.placing(),
             remote_held: self.held(),
+            answer_hint: self.answer_hint.as_ref(),
         };
         let built = Rc::new(cards::build(
             &self.detail,

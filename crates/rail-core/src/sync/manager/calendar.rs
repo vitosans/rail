@@ -15,7 +15,7 @@ use super::parts::{
 };
 use crate::auth::unix_now;
 use crate::daemon::DaemonContext;
-use crate::ops::CalendarSyncStatus;
+use crate::ops::{CalendarQueueDepth, CalendarSyncStatus};
 use crate::provider::Provider;
 use crate::store::Store;
 use crate::sync::calendar::CalendarParts;
@@ -25,11 +25,12 @@ use crate::sync::writer::WriterHandle;
 impl SyncManager {
     /// Start the account's calendar task, with a calendar status on the board, when its
     /// provider has a calendar; `None` otherwise. Called after the engine's status is on the
-    /// board.
+    /// board. The status starts with `depth`, the outbox as stored, so the first push after
+    /// a start or a restart counts the changes refused before it rather than none.
     pub(super) fn spawn_calendar(
         &self,
         planned: &PlannedAccount,
-        (account_id, provider): (i64, &Arc<dyn Provider>),
+        (account_id, provider, depth): (i64, &Arc<dyn Provider>, CalendarQueueDepth),
         writer: WriterHandle,
         db: PathBuf,
         stopped: watch::Receiver<bool>,
@@ -37,7 +38,10 @@ impl SyncManager {
         let calendar = provider.calendar()?;
         let address = planned.account.address.to_ascii_lowercase();
         self.board.update(&address, |s| {
-            s.calendar = Some(CalendarSyncStatus::default());
+            s.calendar = Some(CalendarSyncStatus {
+                writes: depth,
+                ..CalendarSyncStatus::default()
+            });
         });
         let parts = CalendarParts {
             address,

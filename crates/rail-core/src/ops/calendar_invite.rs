@@ -7,8 +7,9 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Untrusted, WriteMark};
-use crate::calendar::model::Answer;
+use super::{Untrusted, WriteMark, cut_line};
+use crate::calendar::invitation::InviteStart;
+use crate::calendar::model::{Answer, EventTime};
 
 /// At most this many invitations in one `calendar.invitations` reply.
 pub const MAX_INVITATIONS: usize = 100;
@@ -191,5 +192,41 @@ impl fmt::Debug for InvitationSummary {
             .field("has_event_starts", &self.event_starts.is_some())
             .field("organizer_unverified", &self.organizer_unverified)
             .finish()
+    }
+}
+
+/// An email's text cut to one line and marked as outside text.
+pub(crate) fn untrusted_line(text: String) -> Untrusted<String> {
+    Untrusted::new(cut_line(text))
+}
+
+/// An invitation's start as the store keeps it, written for a front end.
+pub(crate) fn invitation_start(start: InviteStart) -> InvitationStart {
+    match start {
+        InviteStart::Instant { start, end } => InvitationStart::Timed {
+            starts_at: start.as_second(),
+            ends_at: end.as_second(),
+        },
+        InviteStart::Date { start, end } => InvitationStart::AllDay {
+            start_date: start.to_string(),
+            end_date: end.to_string(),
+        },
+        InviteStart::Text { text } => InvitationStart::Text {
+            text: untrusted_line(text),
+        },
+    }
+}
+
+/// A stored event's time as an invitation's start is written.
+pub(crate) fn stored_start(time: &EventTime) -> InvitationStart {
+    match time {
+        EventTime::Timed { start, end, .. } => InvitationStart::Timed {
+            starts_at: start.as_second(),
+            ends_at: end.as_second(),
+        },
+        EventTime::AllDay { start, end } => InvitationStart::AllDay {
+            start_date: start.to_string(),
+            end_date: end.to_string(),
+        },
     }
 }

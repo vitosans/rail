@@ -441,3 +441,6 @@ async fn the_go_to_prompt_takes_view_screen_and_quit_keys_as_text() {
     let seen = shell_text(&mut shell, "q").await;
     assert!(shell.quit, "with the prompt closed, q quits: {seen:?}");
 }
+
+#[path = "session_writes_tests.rs"]
+mod writes;

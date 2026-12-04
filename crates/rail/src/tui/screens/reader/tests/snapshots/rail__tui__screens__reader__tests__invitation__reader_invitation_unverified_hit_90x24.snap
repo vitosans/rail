@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/reader/tests/invitation.rs
+expression: text
+---
+▍Rail │ All inboxes · 1 account · 0 unread  │ 🔍  / Search           ● Synced 12:39 │ 12:40
+Invitation: Budget sync
+Sam Lee  Thu 08:53   W  WORK
+/  1 message
+──────────────────────────────────────────────────────────────────────────────────────────
+
+Invitation: Budget sync
+When: Fri 10 Oct 2025, 13:40 to 14:10
+On your calendar: Fri 10 Oct 2025, 14:40 to 15:10  Q3 budget review
+Organizer: sam@example.com
+The organizer's address was not verified by the receiving server; check the meeting before
+answering.
+Your answer: needs reply (y answers)
+
+Hi all,
+
+The agenda is in the doc.
+
+See you there,
+Sam
+
+──────────────────────────────────────────────────────────────────────────────────────────
+
+n/p message  Tab fold  H headers  r reply  e archive  q back  ? help              ● work ✓
