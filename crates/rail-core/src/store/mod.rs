@@ -45,7 +45,12 @@ mod drafts_folder_tests;
 #[cfg(test)]
 mod drafts_tests;
 pub mod filter;
-mod invitations;
+pub mod invitation_answer;
+#[cfg(test)]
+pub(crate) mod invitation_answer_tests;
+#[cfg(test)]
+pub(crate) mod invitation_read_tests;
+pub mod invitations;
 #[cfg(test)]
 pub(crate) mod invitations_tests;
 pub mod migrations;

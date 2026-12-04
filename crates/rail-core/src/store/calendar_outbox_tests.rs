@@ -194,3 +194,103 @@ fn a_client_token_names_one_row() {
     insert_raw(&store, "a", RESPOND).expect("the first row");
     assert!(refused(insert_raw(&store, "a", RESPOND)));
 }
+
+/// The columns of a row that the CHECKs on a message look at.
+#[derive(Clone, Copy)]
+struct MessageWrite<'a> {
+    kind: &'a str,
+    event_id: Option<i64>,
+    event_remote: Option<&'a str>,
+    message_id: Option<i64>,
+}
+
+/// An answer to the invitation in message 40 that names no stored event yet.
+const TO_A_MESSAGE: MessageWrite = MessageWrite {
+    kind: "respond",
+    event_id: None,
+    event_remote: None,
+    message_id: Some(40),
+};
+
+/// Insert `row` for account 1 by hand, with `token` as its client token and a UID.
+fn insert_with_message(store: &Store, token: &str, row: MessageWrite) -> rusqlite::Result<usize> {
+    store.conn().execute(
+        "INSERT INTO calendar_outbox (account_id, kind, calendar_remote, event_id, event_remote,
+           label, payload, not_before, expires_at, client_token, created_at, message_id, ical_uid)
+         VALUES (1, ?1, 'primary', ?2, ?3, 'Standup', '{}', ?4, ?4, ?5, ?4, ?6, 'u@example.com')",
+        params![
+            row.kind,
+            row.event_id,
+            row.event_remote,
+            NOW,
+            token,
+            row.message_id
+        ],
+    )
+}
+
+#[test]
+fn an_answer_to_a_message_may_name_no_stored_event_or_name_one_fully() {
+    let store = store_with_an_account();
+    let miss = insert_with_message(&store, "a", TO_A_MESSAGE);
+    assert!(miss.is_ok(), "an answer to a message alone: {miss:?}");
+    let hit = MessageWrite {
+        event_id: Some(7),
+        event_remote: Some("e1"),
+        ..TO_A_MESSAGE
+    };
+    let hit = insert_with_message(&store, "b", hit);
+    assert!(
+        hit.is_ok(),
+        "an answer to a message's stored event: {hit:?}"
+    );
+    let no_occurrence = MessageWrite {
+        event_id: Some(7),
+        ..TO_A_MESSAGE
+    };
+    assert!(refused(insert_with_message(&store, "c", no_occurrence)));
+}
+
+#[test]
+fn only_an_answer_names_a_message() {
+    let store = store_with_an_account();
+    let update = MessageWrite {
+        kind: "update",
+        event_id: Some(7),
+        event_remote: Some("e1"),
+        message_id: None,
+    };
+    let plain = insert_with_message(&store, "a", update);
+    assert!(plain.is_ok(), "an update of a stored event: {plain:?}");
+    for (token, kind) in [("b", "update"), ("c", "delete")] {
+        let with_message = MessageWrite {
+            kind,
+            message_id: Some(40),
+            ..update
+        };
+        assert!(
+            refused(insert_with_message(&store, token, with_message)),
+            "{kind}"
+        );
+    }
+    let create = MessageWrite {
+        kind: "create",
+        ..TO_A_MESSAGE
+    };
+    assert!(refused(insert_with_message(&store, "d", create)));
+}
+
+#[test]
+fn a_fresh_store_finds_rows_by_message() {
+    let store = Store::open_in_memory().unwrap();
+    let found: i64 = store
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM sqlite_master
+             WHERE type = 'index' AND name = 'calendar_outbox_message'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(found, 1);
+}

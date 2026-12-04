@@ -9,6 +9,29 @@ use rusqlite::{Row, params};
 use super::outbox::json;
 use super::{Store, StoreError};
 use crate::calendar::model::{Attendee, EventStatus, EventTime, Response, Role};
+use crate::config::AccountKind;
+
+/// What ends the address Google gives a calendar that is no person's: a group's, a
+/// resource's, a holiday list's.
+const GOOGLE_CALENDAR_DOMAIN: &str = ".calendar.google.com";
+
+/// Whether the account's calendar `calendar_remote` is another person's Google calendar the
+/// account can see: Google names a person's calendar by that person's address, and there its
+/// `self` guest is the owner, not the account. The account's primary calendar is its own,
+/// whichever address names it. Microsoft 365 calendars are not named so.
+#[must_use]
+pub fn shared_with_account(
+    kind: AccountKind,
+    address: &str,
+    calendar_remote: &str,
+    is_primary: bool,
+) -> bool {
+    kind == AccountKind::Gmail
+        && !is_primary
+        && calendar_remote.contains('@')
+        && !(calendar_remote.to_ascii_lowercase()).ends_with(GOOGLE_CALENDAR_DOMAIN)
+        && !calendar_remote.eq_ignore_ascii_case(address)
+}
 
 const CALENDAR_COLUMNS: &str = "id, account_id, remote_id, name, color, is_primary, can_write, \
     selected, time_zone, window_start, window_end, synced_at";
@@ -154,6 +177,19 @@ impl Store {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    /// The event's iCalendar UID, as the provider gave it; `None` when it has none or no
+    /// event has the id.
+    ///
+    /// # Errors
+    /// The store could not be read.
+    pub fn event_ical_uid(&self, event_id: i64) -> Result<Option<String>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT ical_uid FROM events WHERE id = ?1")?;
+        let mut rows = stmt.query_map([event_id], |r| r.get::<_, Option<String>>(0))?;
+        Ok(rows.next().transpose()?.flatten())
+    }
 }
 
 /// One stored event and its body, which only a read of the one event carries.
@@ -204,12 +240,12 @@ fn read_time(r: &Row<'_>) -> rusqlite::Result<EventTime> {
     })
 }
 
-fn instant_in(r: &Row<'_>, column: usize) -> rusqlite::Result<Timestamp> {
+pub(super) fn instant_in(r: &Row<'_>, column: usize) -> rusqlite::Result<Timestamp> {
     Timestamp::from_second(r.get(column)?)
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(column, Type::Integer, Box::new(e)))
 }
 
-fn date_in(r: &Row<'_>, column: usize) -> rusqlite::Result<Date> {
+pub(super) fn date_in(r: &Row<'_>, column: usize) -> rusqlite::Result<Date> {
     let text: String = r.get(column)?;
     text.parse().map_err(|e: jiff::Error| {
         rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e))

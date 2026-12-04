@@ -314,6 +314,7 @@ async fn an_outbox_change_puts_the_new_depth_on_the_board() {
             answer: Answer::Declined,
             comment: None,
             notify: true,
+            invitation: None,
         },
         scope: ChangeScope::One,
         calendar_remote: "primary".into(),
@@ -325,8 +326,10 @@ async fn an_outbox_change_puts_the_new_depth_on_the_board() {
         start_date: None,
         not_before: crate::auth::unix_now() + HOUR,
         client_token: "t1".into(),
+        message_id: None,
+        ical_uid: None,
     };
-    let enqueue = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(later));
+    let enqueue = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(Box::new(later)));
     let writer = ctx.sync.writer(&ctx).await.unwrap();
     writer.calendar(enqueue).await.unwrap();
 
@@ -358,20 +361,15 @@ async fn outbox_emptied(ctx: &DaemonContext, account_id: i64) {
     .expect("the outbox emptied in time");
 }
 
-#[tokio::test]
-async fn a_queued_answer_is_sent_and_cleared_by_the_read_of_its_calendar() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mock = calendar();
-    let ctx = context(&tmp, &MockProvider::new().with_calendar(mock.clone()));
-    ctx.sync.reconcile(&ctx).await;
-    calendar_until(&ctx, passed(1)).await;
-    let account_id = ctx.sync.engines.lock().await.running[ADDRESS].account_id;
-    let decline = NewCalendarWrite {
+/// A decline of the stored `standup`, due now, that does not tell the organizer.
+fn decline_standup(account_id: i64) -> NewCalendarWrite {
+    NewCalendarWrite {
         account_id,
         change: CalendarChange::Respond {
             answer: Answer::Declined,
             comment: None,
             notify: false,
+            invitation: None,
         },
         scope: ChangeScope::One,
         calendar_remote: "primary".into(),
@@ -383,8 +381,21 @@ async fn a_queued_answer_is_sent_and_cleared_by_the_read_of_its_calendar() {
         start_date: None,
         not_before: crate::auth::unix_now(),
         client_token: "decline-standup".into(),
-    };
-    let enqueue = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(decline));
+        message_id: None,
+        ical_uid: None,
+    }
+}
+
+#[tokio::test]
+async fn a_queued_answer_is_sent_and_cleared_by_the_read_of_its_calendar() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = calendar();
+    let ctx = context(&tmp, &MockProvider::new().with_calendar(mock.clone()));
+    ctx.sync.reconcile(&ctx).await;
+    calendar_until(&ctx, passed(1)).await;
+    let account_id = ctx.sync.engines.lock().await.running[ADDRESS].account_id;
+    let decline = decline_standup(account_id);
+    let enqueue = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(Box::new(decline)));
     let writer = ctx.sync.writer(&ctx).await.unwrap();
     writer.calendar(enqueue).await.unwrap();
 

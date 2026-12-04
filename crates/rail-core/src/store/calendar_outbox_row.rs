@@ -90,7 +90,8 @@ pub struct NewCalendarWrite {
     pub change: CalendarChange,
     pub scope: ChangeScope,
     pub calendar_remote: String,
-    /// The stored event acted on; `None` only for a create.
+    /// The stored event acted on; `None` for a create, and for an answer to an invitation Rail
+    /// holds no stored event for.
     pub event_id: Option<i64>,
     pub event_remote: Option<String>,
     /// Required for scope `Series`.
@@ -103,6 +104,13 @@ pub struct NewCalendarWrite {
     /// Not sent before this, Unix seconds: the undo grace.
     pub not_before: i64,
     pub client_token: String,
+    /// The message whose invitation an answer replies to; only an answer has one. A message id
+    /// can be reused once its message is gone, so a reader also compares the remote id the
+    /// change's snapshot names.
+    pub message_id: Option<i64>,
+    /// The event's iCalendar UID: an answer to a stored event copies it from the event, an
+    /// answer to an invitation from the invitation.
+    pub ical_uid: Option<String>,
 }
 
 /// One row, as the sender needs it. `label` and `last_error` hold provider text, kept as given.
@@ -137,12 +145,16 @@ pub struct CalendarOutboxRow {
     /// The token the row was queued with: undo and retry must name it.
     pub client_token: String,
     pub created_at: i64,
+    /// The message whose invitation the row answers, as `NewCalendarWrite` has it.
+    pub message_id: Option<i64>,
+    pub ical_uid: Option<String>,
 }
 
 /// Every column of a row, in the order `read_row` reads them.
 pub(super) const COLUMNS: &str = "id, account_id, kind, scope, calendar_remote, event_id, \
     event_remote, series_remote, label, starts_at, start_date, payload, state, not_before, \
-    expires_at, attempts, inflight_at, sent_at, rereads, last_error, client_token, created_at";
+    expires_at, attempts, inflight_at, sent_at, rereads, last_error, client_token, created_at, \
+    message_id, ical_uid";
 
 /// A row as `COLUMNS` reads it. A kind, scope or state this build does not name is an error; a
 /// payload that does not parse is a row without its change.
@@ -172,6 +184,8 @@ pub(super) fn read_row(r: &Row<'_>) -> rusqlite::Result<CalendarOutboxRow> {
         last_error: r.get(19)?,
         client_token: r.get(20)?,
         created_at: r.get(21)?,
+        message_id: r.get(22)?,
+        ical_uid: r.get(23)?,
     })
 }
 

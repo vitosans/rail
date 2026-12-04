@@ -251,6 +251,7 @@ impl CalendarTask {
                 answer,
                 comment,
                 notify,
+                ..
             } => self
                 .parts
                 .calendar

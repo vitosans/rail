@@ -65,7 +65,9 @@ pub(super) fn answer_to(id: i64, answer: Answer) -> CalendarRespondRequest {
 
 /// `request` for every occurrence of the event's series.
 pub(super) fn for_series(request: CalendarRespondRequest) -> CalendarRespondRequest {
-    let RespondTarget::Event { id, .. } = request.target;
+    let RespondTarget::Event { id, .. } = request.target else {
+        panic!("an event target");
+    };
     CalendarRespondRequest {
         target: RespondTarget::Event { id, series: true },
         ..request
@@ -151,6 +153,7 @@ async fn an_answer_queues_one_row_with_the_events_ids_label_start_and_payload() 
         answer: Answer::Accepted,
         comment: None,
         notify: true,
+        invitation: None,
     };
     assert_eq!(queued.change, Some(accepted));
     assert_eq!(queued.kind, CalendarOutboxKind::Respond);
@@ -167,6 +170,31 @@ async fn an_answer_queues_one_row_with_the_events_ids_label_start_and_payload() 
     );
     assert!((before..=after).contains(&queued.not_before), "due now");
     assert_eq!(queued.client_token, "tok-1");
+}
+
+/// Both rows of a series answer carry the event's UID, so a later answer from its invitation
+/// waits behind them.
+#[tokio::test]
+async fn an_answers_rows_carry_the_events_uid() {
+    let first = RemoteEvent {
+        ical_uid: Some("weekly@example.com".into()),
+        ..weekly("w1", 1, Response::NeedsAction)
+    };
+    let held = vec![standup(Vec::new()), first];
+    let (d, (account_id, w1)) = daemon(held, |store, seeded| {
+        (seeded.account_id, event_id(store, "w1"))
+    })
+    .await;
+
+    let request = for_series(answer_to(w1, Answer::Accepted));
+    respond(&d.client, &request).await.unwrap();
+
+    let uids: Vec<_> = (rows(&d, account_id).into_iter())
+        .map(|row| (row.client_token, row.ical_uid))
+        .collect();
+    let uid = Some("weekly@example.com".to_owned());
+    let expected = [("tok-1".into(), uid.clone()), ("tok-1-one".into(), uid)];
+    assert_eq!(uids, expected);
 }
 
 #[tokio::test]
@@ -189,6 +217,7 @@ async fn with_grace_the_row_waits_ten_seconds_and_the_trimmed_note_goes_with_the
         answer: Answer::Tentative,
         comment: Some("running late".into()),
         notify: true,
+        invitation: None,
     };
     assert_eq!(queued.change, Some(tentative));
 }
@@ -394,6 +423,7 @@ async fn a_series_answer_from_an_occurrence_with_its_own_answer_queues_it_after_
         answer: Answer::Accepted,
         comment: Some("late".into()),
         notify: true,
+        invitation: None,
     });
     for r in stored {
         let carried = (
@@ -413,33 +443,43 @@ async fn a_series_answer_from_an_occurrence_with_its_own_answer_queues_it_after_
     assert_eq!(rows(&d, account_id).len(), 2);
 }
 
+/// The series row the first try of the cut-short answer queued for event `w1`.
+fn cut_short_series_row(account_id: i64, w1: i64) -> NewCalendarWrite {
+    NewCalendarWrite {
+        account_id,
+        change: CalendarChange::Respond {
+            answer: Answer::Accepted,
+            comment: None,
+            notify: true,
+            invitation: None,
+        },
+        scope: ChangeScope::Series,
+        calendar_remote: "primary".into(),
+        event_id: Some(w1),
+        event_remote: Some("w1".into()),
+        series_remote: Some("weekly".into()),
+        label: "Event w1".into(),
+        starts_at: Some(nine() + DAY),
+        start_date: None,
+        not_before: unix_now(),
+        client_token: "tok-1".into(),
+        message_id: None,
+        ical_uid: None,
+    }
+}
+
 /// The first try queued the series row, then the connection closed before the second.
 #[tokio::test]
 async fn a_series_answer_cut_short_after_its_first_row_queues_the_second_on_the_retry() {
     let held = vec![standup(Vec::new()), weekly("w1", 1, Response::Declined)];
     let (d, (account_id, w1, first)) = daemon(held, |store, seeded| {
         let w1 = event_id(store, "w1");
-        let new = NewCalendarWrite {
-            account_id: seeded.account_id,
-            change: CalendarChange::Respond {
-                answer: Answer::Accepted,
-                comment: None,
-                notify: true,
-            },
-            scope: ChangeScope::Series,
-            calendar_remote: "primary".into(),
-            event_id: Some(w1),
-            event_remote: Some("w1".into()),
-            series_remote: Some("weekly".into()),
-            label: "Event w1".into(),
-            starts_at: Some(nine() + DAY),
-            start_date: None,
-            not_before: unix_now(),
-            client_token: "tok-1".into(),
-        };
-        let CalendarOutboxOutcome::Enqueued { row } =
-            outbox_at(store, CalendarOutboxWrite::Enqueue(new), unix_now())
-        else {
+        let new = cut_short_series_row(seeded.account_id, w1);
+        let CalendarOutboxOutcome::Enqueued { row } = outbox_at(
+            store,
+            CalendarOutboxWrite::Enqueue(Box::new(new)),
+            unix_now(),
+        ) else {
             panic!("an enqueue answers its row");
         };
         (seeded.account_id, w1, row)
@@ -536,7 +576,7 @@ async fn a_series_retry_is_judged_without_the_occurrences_row_too() {
 
 #[test]
 fn the_answer_comes_before_image_remote_and_is_retry_safe() {
-    assert_eq!(names::ALL.len(), 41);
+    assert_eq!(names::ALL.len(), 42);
     assert_eq!(names::ALL[39], names::CALENDAR_RESPOND);
     assert_eq!(names::ALL.last(), Some(&names::IMAGE_REMOTE));
     assert!(retry_safe(names::CALENDAR_RESPOND));

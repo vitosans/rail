@@ -9,6 +9,7 @@ pub mod attachment_image;
 pub mod attachments;
 pub mod body;
 pub mod calendar;
+pub mod calendar_invite;
 pub mod calendar_write;
 pub mod confirm;
 pub mod daemon;
@@ -73,6 +74,10 @@ pub use calendar::{
     CalendarEventsResponse, CalendarInfo, CalendarListRequest, CalendarListResponse, EventDetail,
     EventSpan, EventSummary, EventWhen, MAX_EVENT_DAYS, MAX_EVENTS, MAX_LINE_CHARS, Organizer,
     cut_body, cut_line, day_synced,
+};
+pub use calendar_invite::{
+    AnsweredBy, CalendarInvitationsRequest, CalendarInvitationsResponse, InvitationAnswer,
+    InvitationStart, InvitationSummary, InvitationWarning, MAX_INVITATIONS,
 };
 pub use calendar_write::{
     CalendarRespondRequest, CalendarRetryRequest, CalendarRetryResponse, CalendarUndoRequest,

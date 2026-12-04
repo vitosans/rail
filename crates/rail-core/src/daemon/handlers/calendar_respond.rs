@@ -3,13 +3,14 @@
 //! so a second try answers what the first did. It is queued in the calendar outbox for the
 //! account's calendar task to send. No MCP tool reaches it.
 
+use super::calendar_invite;
 use super::calendar_read::{open, readable};
 use super::calendar_write::{outbox, unexpected};
 use crate::accounts::find_account;
 use crate::auth::unix_now;
 use crate::calendar::change::{CalendarChange, ChangeScope};
 use crate::calendar::model::{Answer, EventTime, Response};
-use crate::config::{AccountConfig, AccountKind, Config};
+use crate::config::{AccountConfig, Config};
 use crate::daemon::registry::Call;
 use crate::ops::{
     CalendarRespondRequest, EventSummary, OCCURRENCE_TOKEN_SUFFIX, OpError, RespondOutcome,
@@ -17,15 +18,12 @@ use crate::ops::{
 };
 use crate::paths::Paths;
 use crate::store::Store;
-use crate::store::calendar::EventRow;
+use crate::store::calendar::{self, EventRow};
 use crate::store::calendar_outbox::{CalendarOutboxOutcome, CalendarOutboxWrite, NewCalendarWrite};
 
 /// The refusal of an event on another person's calendar the account can see.
 const SHARED_CALENDAR: &str =
     "This event is on a calendar shared with you, so Rail does not answer it for its owner.";
-/// What ends the address Google gives a calendar that is no person's: a group's, a
-/// resource's, a holiday list's.
-const GOOGLE_CALENDAR_DOMAIN: &str = ".calendar.google.com";
 
 pub(super) async fn respond(
     call: Call,
@@ -63,16 +61,36 @@ struct Rows {
     occurrence: Option<NewCalendarWrite>,
 }
 
-/// The rows the request queues, after its checks in their order: the event readable, the
-/// refusals, another person's calendar; `None` when the occurrence already has the answer and
-/// no note goes with it.
+/// The rows the request queues; `None` when what it names already has the answer.
 fn plan(
     paths: &Paths,
     request: &CalendarRespondRequest,
     note: Option<String>,
     now: i64,
 ) -> Result<Option<Rows>, OpError> {
-    let RespondTarget::Event { id, series } = request.target;
+    match request.target {
+        RespondTarget::Event { id, series } => plan_event(paths, request, (id, series), note, now),
+        RespondTarget::Invitation { message, series } => {
+            let target = (message, series);
+            let answer = calendar_invite::plan(paths, request, target, note, now)?;
+            Ok(answer.map(|answer| Rows {
+                answer,
+                occurrence: None,
+            }))
+        }
+    }
+}
+
+/// The rows an answer to stored event `id` (with `series`, its whole series) queues, after
+/// its checks in their order: the event readable, the refusals, another person's calendar;
+/// `None` when the occurrence already has the answer and no note goes with it.
+fn plan_event(
+    paths: &Paths,
+    request: &CalendarRespondRequest,
+    (id, series): (i64, bool),
+    note: Option<String>,
+    now: i64,
+) -> Result<Option<Rows>, OpError> {
     let missing = || OpError::not_found(format!("no calendar event #{id}"));
     let (config, store) = open(paths)?;
     let shown = store.event_shown(id)?.ok_or_else(missing)?.detail.event;
@@ -91,13 +109,13 @@ fn plan(
     if !series && note.is_none() && holds_answer && !is_retry {
         return Ok(None);
     }
-    let grace = i64::try_from(UNDO_GRACE.as_secs()).unwrap_or(10);
     let answering = Answering {
         owner: &owner,
         event: &event,
+        ical_uid: store.event_ical_uid(event.id)?,
         answer: request.answer,
         note,
-        not_before: if request.grace { now + grace } else { now },
+        not_before: not_before(request, now),
     };
     let token = &request.client_token;
     let (scope, occurrence) = match (series, holds_answer && !own.has_occurrence) {
@@ -110,6 +128,20 @@ fn plan(
     };
     let answer = answering.row(scope, token.clone());
     Ok(Some(Rows { answer, occurrence }))
+}
+
+/// When the request's rows may be sent: now, or after `UNDO_GRACE` with `grace`.
+pub(super) fn not_before(request: &CalendarRespondRequest, now: i64) -> i64 {
+    let grace = i64::try_from(UNDO_GRACE.as_secs()).unwrap_or(10);
+    if request.grace { now + grace } else { now }
+}
+
+/// A stored event's start as a row keeps it: Unix seconds when timed, the date when all day.
+pub(super) fn event_start(time: &EventTime) -> (Option<i64>, Option<String>) {
+    match time {
+        EventTime::Timed { start, .. } => (Some(start.as_second()), None),
+        EventTime::AllDay { start, .. } => (None, Some(start.to_string())),
+    }
 }
 
 /// The token of the occurrence's own row after a series answer queued under `token`.
@@ -185,23 +217,23 @@ fn owner<'a>(
     }))
 }
 
-/// Whether the owner's calendar is another person's Google calendar the account can see:
-/// Google names a person's calendar by that person's address, and there its `self` guest is
-/// the owner, not the account. The account's primary calendar is its own, whichever address
-/// names it. Microsoft 365 calendars are not named so.
+/// Whether the owner's calendar is another person's Google calendar the account can see.
 fn shared_with_account(owner: &Owner<'_>) -> bool {
-    let (account, calendar_remote) = (owner.account, owner.calendar_remote.as_str());
-    account.kind == AccountKind::Gmail
-        && !owner.is_primary
-        && calendar_remote.contains('@')
-        && !(calendar_remote.to_ascii_lowercase()).ends_with(GOOGLE_CALENDAR_DOMAIN)
-        && !calendar_remote.eq_ignore_ascii_case(&account.address)
+    let account = owner.account;
+    calendar::shared_with_account(
+        account.kind,
+        &account.address,
+        &owner.calendar_remote,
+        owner.is_primary,
+    )
 }
 
 /// One answer as its rows carry it.
 struct Answering<'a> {
     owner: &'a Owner<'a>,
     event: &'a EventRow,
+    /// The event's iCalendar UID, which every row copies.
+    ical_uid: Option<String>,
     answer: Answer,
     note: Option<String>,
     not_before: i64,
@@ -211,16 +243,14 @@ impl Answering<'_> {
     /// The row for `scope` under `client_token`. Every row names the event's series, when it
     /// has one, so the outbox sends one series' rows in order.
     fn row(&self, scope: ChangeScope, client_token: String) -> NewCalendarWrite {
-        let (starts_at, start_date) = match &self.event.time {
-            EventTime::Timed { start, .. } => (Some(start.as_second()), None),
-            EventTime::AllDay { start, .. } => (None, Some(start.to_string())),
-        };
+        let (starts_at, start_date) = event_start(&self.event.time);
         NewCalendarWrite {
             account_id: self.owner.account_id,
             change: CalendarChange::Respond {
                 answer: self.answer,
                 comment: self.note.clone(),
                 notify: true,
+                invitation: None,
             },
             scope,
             calendar_remote: self.owner.calendar_remote.clone(),
@@ -232,6 +262,8 @@ impl Answering<'_> {
             start_date,
             not_before: self.not_before,
             client_token,
+            message_id: None,
+            ical_uid: self.ical_uid.clone(),
         }
     }
 }
@@ -240,7 +272,7 @@ impl Answering<'_> {
 async fn enqueue(call: &Call, new: NewCalendarWrite) -> Result<RowToken, OpError> {
     let client_token = new.client_token.clone();
     let CalendarOutboxOutcome::Enqueued { row } =
-        outbox(call, CalendarOutboxWrite::Enqueue(new)).await?
+        outbox(call, CalendarOutboxWrite::Enqueue(Box::new(new))).await?
     else {
         return Err(unexpected());
     };

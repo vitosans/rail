@@ -107,7 +107,7 @@ impl Seeder {
     }
 
     fn enqueue(&mut self, new: NewCalendarWrite, now: i64) -> i64 {
-        match self.write_at(CalendarOutboxWrite::Enqueue(new), now) {
+        match self.write_at(CalendarOutboxWrite::Enqueue(Box::new(new)), now) {
             CalendarOutboxOutcome::Enqueued { row } => row,
             other => panic!("an enqueue answers its row: {other:?}"),
         }
@@ -188,6 +188,7 @@ impl Seeder {
             answer: Answer::Declined,
             comment: None,
             notify: true,
+            invitation: None,
         })
         .unwrap();
         let tx = self.store.conn().unchecked_transaction().unwrap();
@@ -232,6 +233,7 @@ fn acceptance(account_id: i64, token: &str, event: &str) -> NewCalendarWrite {
             answer: Answer::Accepted,
             comment: Some("see you there".into()),
             notify: true,
+            invitation: None,
         },
         scope: ChangeScope::One,
         calendar_remote: "primary".into(),
@@ -243,6 +245,8 @@ fn acceptance(account_id: i64, token: &str, event: &str) -> NewCalendarWrite {
         start_date: None,
         not_before: NOW,
         client_token: token.into(),
+        message_id: None,
+        ical_uid: None,
     }
 }
 
@@ -609,7 +613,7 @@ fn the_three_writes_come_before_image_remote_and_are_retry_safe() {
         names::CALENDAR_UNDO,
         names::CALENDAR_RETRY,
     ];
-    assert_eq!(names::ALL.len(), 41);
+    assert_eq!(names::ALL.len(), 42);
     assert_eq!(names::ALL.last(), Some(&names::IMAGE_REMOTE));
     assert_eq!(names::ALL[36..39], three);
     for name in three {

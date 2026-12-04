@@ -13,6 +13,16 @@ mod calendar_access;
 mod calendar_access_tests;
 #[cfg(test)]
 mod calendar_disable_tests;
+mod calendar_invitations;
+#[cfg(test)]
+mod calendar_invitations_tests;
+mod calendar_invite;
+#[cfg(test)]
+mod calendar_invite_already_tests;
+#[cfg(test)]
+mod calendar_invite_check_tests;
+#[cfg(test)]
+mod calendar_invite_tests;
 #[cfg(test)]
 mod calendar_outbox_tests;
 mod calendar_read;
@@ -99,5 +109,6 @@ pub(crate) fn registry() -> Registry {
     registry.register::<op::CalendarUndo, _, _>(calendar_write::undo);
     registry.register::<op::CalendarRetry, _, _>(calendar_write::retry);
     registry.register::<op::CalendarRespond, _, _>(calendar_respond::respond);
+    registry.register::<op::CalendarInvitations, _, _>(calendar_invitations::invitations);
     registry
 }

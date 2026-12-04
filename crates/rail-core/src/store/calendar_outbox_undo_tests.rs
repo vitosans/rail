@@ -170,7 +170,7 @@ fn a_row_is_sent_until_its_week_is_out() {
 fn an_expired_due_row_fails_unsent_and_the_claim_goes_on_to_the_next() {
     let mut store = store_with_two_accounts();
     let expired = enqueue(&mut store, answer("t1", "e1", None));
-    let queued_later = CalendarOutboxWrite::Enqueue(answer("t2", "e2", None));
+    let queued_later = CalendarOutboxWrite::Enqueue(Box::new(answer("t2", "e2", None)));
     let CalendarOutboxOutcome::Enqueued { row: later } = write(&mut store, queued_later, NOW + 10)
     else {
         panic!("queued");

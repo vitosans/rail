@@ -2,6 +2,8 @@
 //! calendar task sends it. The change is stored as its JSON, so its serde form is the outbox's
 //! `payload` column.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use super::model::Answer;
@@ -18,7 +20,56 @@ pub enum CalendarChange {
         comment: Option<String>,
         /// Tell the organizer.
         notify: bool,
+        /// The invitation in mail the answer replies to, when it was given from one. A payload
+        /// stored without it reads as `None`, and `None` is not written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invitation: Option<InvitationReply>,
     },
+}
+
+/// The invitation an answer from mail replies to, as it was when the answer was queued: what
+/// a reply by mail needs, and the message's remote id, which tells a later reader whether the
+/// message the row names is still the one answered. Every value but `reply_id` came from an
+/// email or its provider.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InvitationReply {
+    pub message_remote: String,
+    pub thread_remote: Option<String>,
+    /// The invitation's Message-ID header.
+    pub invitation_id: Option<String>,
+    /// The event's iCalendar UID.
+    pub uid: Option<String>,
+    pub sequence: i32,
+    /// The occurrence, as written after its name.
+    pub recurrence_id: Option<String>,
+    pub organizer: Option<String>,
+    /// The account's own address as the invitation lists it.
+    pub attendee: Option<String>,
+    pub summary: Option<String>,
+    /// Microsoft 365: the event the request points to.
+    pub event_remote: Option<String>,
+    /// The Message-ID a reply by mail goes out with, minted when the answer is queued.
+    pub reply_id: String,
+}
+
+impl fmt::Debug for InvitationReply {
+    /// Provider ids and the sequence; whether each value from the email is there, and the
+    /// summary's length. No address, UID, Message-ID or summary.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InvitationReply")
+            .field("message_remote", &self.message_remote)
+            .field("thread_remote", &self.thread_remote)
+            .field("event_remote", &self.event_remote)
+            .field("sequence", &self.sequence)
+            .field("has_invitation_id", &self.invitation_id.is_some())
+            .field("has_uid", &self.uid.is_some())
+            .field("has_recurrence_id", &self.recurrence_id.is_some())
+            .field("has_organizer", &self.organizer.is_some())
+            .field("has_attendee", &self.attendee.is_some())
+            .field("summary_len", &self.summary.as_ref().map(String::len))
+            .finish_non_exhaustive()
+    }
 }
 
 /// What a change covers: the one occurrence acted on, or every occurrence of its series.

@@ -130,6 +130,7 @@ pub(super) fn queue_answer(store: &mut Store, seeded: &Seeded, token: &str, answ
             answer,
             comment: None,
             notify: true,
+            invitation: None,
         },
         scope: ChangeScope::One,
         calendar_remote: "primary".into(),
@@ -141,8 +142,10 @@ pub(super) fn queue_answer(store: &mut Store, seeded: &Seeded, token: &str, answ
         start_date: None,
         not_before: nine(),
         client_token: token.into(),
+        message_id: None,
+        ical_uid: None,
     };
-    let write = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(new));
+    let write = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(Box::new(new)));
     let outcome = store.calendar_write(&write, nine()).unwrap();
     let CalendarOutcome::Outbox(outbox) = &outcome else {
         panic!("an outbox write answers its outcome: {outcome:?}");

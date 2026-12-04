@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS calendar_outbox (
   scope           TEXT    NOT NULL DEFAULT 'one' CHECK (scope IN ('one', 'series')),
   calendar_remote TEXT    NOT NULL,
   event_id        INTEGER,          -- the stored event acted on; no FK, since events.id is never reused
-  event_remote    TEXT,             -- the occurrence; a create's is chosen (Google) or filled when sent (Graph)
+  event_remote    TEXT,             -- the occurrence; a create's is chosen (Google) or filled when sent (Graph); NULL for an answer to an invitation with no stored event
   series_remote   TEXT,             -- the event's series, when it has one
   label           TEXT    NOT NULL, -- the summary when queued, for the queue and for errors
   starts_at       INTEGER,          -- the start when queued: timed ...
@@ -27,12 +27,17 @@ CREATE TABLE IF NOT EXISTS calendar_outbox (
   last_error      TEXT,
   client_token    TEXT    NOT NULL UNIQUE,
   created_at      INTEGER NOT NULL,
-  CHECK ((kind = 'create') = (event_id IS NULL)),
-  CHECK (kind = 'create' OR event_remote IS NOT NULL),
+  message_id      INTEGER,          -- an answer to a message's invitation; no FK: message ids are reused
+  ical_uid        TEXT,             -- the event's iCalendar UID, from the event or the invitation
+  CHECK (kind <> 'create' OR (event_id IS NULL AND message_id IS NULL)),
+  CHECK (kind = 'create' OR event_id IS NOT NULL OR message_id IS NOT NULL),
+  CHECK (message_id IS NULL OR kind = 'respond'),
+  CHECK (kind = 'create' OR event_remote IS NOT NULL OR (message_id IS NOT NULL AND event_id IS NULL)),
   CHECK (scope = 'one' OR series_remote IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS calendar_outbox_due ON calendar_outbox(account_id, state, not_before);
 CREATE INDEX IF NOT EXISTS calendar_outbox_event ON calendar_outbox(event_id) WHERE event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS calendar_outbox_message ON calendar_outbox(message_id) WHERE message_id IS NOT NULL;
 
 -- The meeting invitation a message carries, written each time its body is fetched. The parsed
 -- columns are replaced then; the answer columns are kept.
@@ -55,3 +60,4 @@ CREATE TABLE IF NOT EXISTS invitations (
   answered_by   TEXT CHECK (answered_by IN ('calendar', 'mail'))
 );
 CREATE INDEX IF NOT EXISTS invitations_by_uid ON invitations(ical_uid) WHERE ical_uid IS NOT NULL;
+CREATE INDEX IF NOT EXISTS invitations_by_event ON invitations(event_remote) WHERE event_remote IS NOT NULL;

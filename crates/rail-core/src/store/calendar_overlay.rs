@@ -222,6 +222,27 @@ impl Store {
         }))
     }
 
+    /// The newest live row (pending, inflight or sent) that draws an answer over `event`,
+    /// leaving out the rows in `left_out`; with `whole_series`, only a row for its whole
+    /// series counts. The row's id and its answer.
+    ///
+    /// # Errors
+    /// The store could not be read, or holds a value this build does not know.
+    pub fn live_answer_over(
+        &self,
+        event: &EventRow,
+        left_out: &[i64],
+        whole_series: bool,
+    ) -> Result<Option<(i64, Answer)>, StoreError> {
+        let rows = self.overlay_rows(&[event.calendar_id])?;
+        let counted = |row: &&Overlay| {
+            !left_out.contains(&row.row)
+                && row.covers(event)
+                && (!whole_series || row.scope == ChangeScope::Series)
+        };
+        Ok((rows.iter().rev().filter(counted)).find_map(|row| Some((row.row, row.answer()?))))
+    }
+
     fn overlay_rows(&self, calendars: &[i64]) -> Result<Vec<Overlay>, StoreError> {
         let mut stmt = self.conn.prepare(OVERLAY_ROWS)?;
         let rows = stmt.query_map([json(&calendars)], read_overlay)?;

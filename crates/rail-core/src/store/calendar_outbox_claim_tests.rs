@@ -8,6 +8,7 @@ use super::calendar_outbox::{
     NewCalendarWrite,
 };
 use super::calendar_tests::{NOW, store_with_two_accounts};
+use super::outbox::Failure;
 use crate::calendar::change::{CalendarChange, ChangeScope};
 use crate::calendar::model::Answer;
 
@@ -23,6 +24,7 @@ pub(super) fn answer(token: &str, event: &str, series: Option<&str>) -> NewCalen
             answer: Answer::Accepted,
             comment: None,
             notify: true,
+            invitation: None,
         },
         scope: ChangeScope::One,
         calendar_remote: "primary".into(),
@@ -34,6 +36,8 @@ pub(super) fn answer(token: &str, event: &str, series: Option<&str>) -> NewCalen
         start_date: None,
         not_before: NOW,
         client_token: token.into(),
+        message_id: None,
+        ical_uid: None,
     }
 }
 
@@ -54,7 +58,7 @@ pub(super) fn write(
 
 /// Queue `new` at `NOW`; its row.
 pub(super) fn enqueue(store: &mut Store, new: NewCalendarWrite) -> i64 {
-    match write(store, CalendarOutboxWrite::Enqueue(new), NOW) {
+    match write(store, CalendarOutboxWrite::Enqueue(Box::new(new)), NOW) {
         CalendarOutboxOutcome::Enqueued { row } => row,
         other => panic!("an enqueue answers with its row, not {other:?}"),
     }
@@ -107,6 +111,23 @@ fn a_queued_change_is_pending_with_its_change_as_the_payload_and_a_week_to_be_se
     assert_eq!(column::<i64>(&store, id, "expires_at"), NOW + WEEK);
     assert_eq!(column::<i64>(&store, id, "attempts"), 0);
     assert_eq!(column::<Option<i64>>(&store, id, "inflight_at"), None);
+}
+
+#[test]
+fn a_queued_answer_keeps_its_message_and_uid() {
+    let mut store = store_with_two_accounts();
+    let to_a_message = NewCalendarWrite {
+        message_id: Some(40),
+        ical_uid: Some("budget@example.com".into()),
+        ..answer("t1", "e1", None)
+    };
+    let id = enqueue(&mut store, to_a_message);
+    let row = claim(&mut store, NOW).expect("the row is due");
+    assert_eq!(row.id, id);
+    assert_eq!(
+        (row.message_id, row.ical_uid.as_deref()),
+        (Some(40), Some("budget@example.com"))
+    );
 }
 
 #[test]
@@ -213,6 +234,89 @@ fn another_accounts_older_row_on_the_same_occurrence_holds_nothing() {
     enqueue(&mut store, home);
     let work = enqueue(&mut store, answer("t2", "e1", None));
     assert_eq!(claimed_id(&mut store, NOW), Some(work));
+}
+
+/// Account 1's acceptance of the invitation in `message`, whose UID is `uid`, with no stored
+/// event found for it.
+fn answer_to_message(token: &str, message: i64, uid: &str) -> NewCalendarWrite {
+    NewCalendarWrite {
+        event_id: None,
+        event_remote: None,
+        message_id: Some(message),
+        ical_uid: Some(uid.into()),
+        ..answer(token, "unused", None)
+    }
+}
+
+#[test]
+fn a_row_waits_for_an_older_live_row_of_its_message() {
+    let mut store = store_with_two_accounts();
+    let first = enqueue(
+        &mut store,
+        answer_to_message("t1", 40, "budget@example.com"),
+    );
+    let later = NewCalendarWrite {
+        ical_uid: Some("other@example.com".into()),
+        ..answer_to_message("t2", 40, "budget@example.com")
+    };
+    let second = enqueue(&mut store, later);
+    assert_eq!(claimed_id(&mut store, NOW), Some(first));
+    assert_eq!(
+        claimed_id(&mut store, NOW),
+        None,
+        "waits for the inflight row"
+    );
+    let refused = CalendarOutboxWrite::Fail {
+        id: first,
+        failure: Failure::Permanent("refused".into()),
+    };
+    write(&mut store, refused, NOW);
+    assert_eq!(claimed_id(&mut store, NOW), Some(second));
+}
+
+/// An answer queued from an invitation names no occurrence yet, and an answer queued from the
+/// calendar names one: the UID they share makes the later one wait.
+#[test]
+fn a_row_waits_for_an_older_live_row_of_its_uid() {
+    let mut store = store_with_two_accounts();
+    let first = enqueue(
+        &mut store,
+        answer_to_message("t1", 40, "budget@example.com"),
+    );
+    let from_the_calendar = NewCalendarWrite {
+        ical_uid: Some("budget@example.com".into()),
+        ..answer("t2", "e1", None)
+    };
+    enqueue(&mut store, from_the_calendar);
+    let other = enqueue(&mut store, answer_to_message("t3", 41, "lunch@example.com"));
+    assert_eq!(claimed_id(&mut store, NOW), Some(first));
+    assert_eq!(claimed_id(&mut store, NOW), Some(other));
+    assert_eq!(claimed_id(&mut store, NOW), None);
+}
+
+/// An answer to a Microsoft 365 invitation with no stored event names no UID and no event:
+/// only its message keeps it in order.
+#[test]
+fn a_row_with_no_uid_and_no_event_waits_for_an_older_row_of_its_message() {
+    let mut store = store_with_two_accounts();
+    let no_uid = |token: &str, message| NewCalendarWrite {
+        ical_uid: None,
+        ..answer_to_message(token, message, "unused")
+    };
+    let first = enqueue(&mut store, no_uid("t1", 40));
+    let second = enqueue(&mut store, no_uid("t2", 40));
+    let other = enqueue(&mut store, no_uid("t3", 41));
+    let while_inflight = [(); 3].map(|()| claimed_id(&mut store, NOW));
+    let refused = CalendarOutboxWrite::Fail {
+        id: first,
+        failure: Failure::Permanent("refused".into()),
+    };
+    write(&mut store, refused, NOW);
+    let after_failure = claimed_id(&mut store, NOW);
+    assert_eq!(
+        (while_inflight, after_failure),
+        ([Some(first), Some(other), None], Some(second))
+    );
 }
 
 #[test]

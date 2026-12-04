@@ -242,7 +242,7 @@ fn each_outbox_write_answers_with_its_own_outcome() {
     };
     let writes = [
         (
-            CalendarOutboxWrite::Enqueue(answer("t1", "e1", None)),
+            CalendarOutboxWrite::Enqueue(Box::new(answer("t1", "e1", None))),
             "Enqueued",
         ),
         (CalendarOutboxWrite::Claim { account_id: 1 }, "Claimed"),
@@ -250,7 +250,7 @@ fn each_outbox_write_answers_with_its_own_outcome() {
         (CalendarOutboxWrite::Claim { account_id: 1 }, "Claimed"),
         (CalendarOutboxWrite::Sent { id: 1 }, "Done"),
         (
-            CalendarOutboxWrite::Enqueue(answer("t2", "e2", None)),
+            CalendarOutboxWrite::Enqueue(Box::new(answer("t2", "e2", None))),
             "Enqueued",
         ),
         (CalendarOutboxWrite::Claim { account_id: 1 }, "Claimed"),

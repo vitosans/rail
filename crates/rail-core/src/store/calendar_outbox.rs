@@ -38,8 +38,9 @@ pub const CLEAR_AFTER_REREADS: u32 = 2;
 /// One calendar outbox write, carried as `CalendarWrite::Outbox`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CalendarOutboxWrite {
-    /// Queue a change. A token already queued answers with its row and writes nothing.
-    Enqueue(NewCalendarWrite),
+    /// Queue a change. A token already queued answers with its row and writes nothing. Boxed:
+    /// a new row is many times the size of the other writes.
+    Enqueue(Box<NewCalendarWrite>),
     /// The account's next row to send, now inflight.
     Claim {
         account_id: i64,
@@ -120,8 +121,8 @@ pub(crate) fn enqueue(
     tx.execute(
         "INSERT INTO calendar_outbox (account_id, kind, scope, calendar_remote, event_id,
            event_remote, series_remote, label, starts_at, start_date, payload, not_before,
-           expires_at, client_token, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+           expires_at, client_token, created_at, message_id, ical_uid)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             new.account_id,
             CalendarOutboxKind::of(&new.change).as_str(),
@@ -137,21 +138,29 @@ pub(crate) fn enqueue(
             new.not_before,
             expiry(now),
             new.client_token,
-            now
+            now,
+            new.message_id,
+            new.ical_uid
         ],
     )?;
     Ok(tx.last_insert_rowid())
 }
 
 /// The condition, on a row aliased `o`, that it waits for no older row: none of the account's
-/// older pending or inflight rows names the same occurrence or the same series. A create waits
-/// for nothing. `next_due` and `Store::calendar_next_due` share it, so the time the sender
-/// sleeps until is a time a claim can take a row.
+/// older pending or inflight rows names the same occurrence, series, iCalendar UID or message.
+/// An answer to an invitation may name no occurrence yet. A Google one carries the event's
+/// UID when the invitation or its stored event has one, which keeps it in order with the
+/// event's answers from the calendar. One with no UID and no stored event (a Microsoft 365
+/// one with no stored event always) has only its message to order it, and an answer to the
+/// same event from the calendar does not wait for it. A create waits for nothing. `next_due`
+/// and `Store::calendar_next_due` share it, so the time the sender sleeps until is a time a
+/// claim can take a row.
 pub(super) const WAITS_FOR_NONE: &str = "(o.kind = 'create' OR NOT EXISTS (
     SELECT 1 FROM calendar_outbox p
     WHERE p.account_id = o.account_id AND p.id < o.id
       AND p.state IN ('pending', 'inflight')
-      AND (p.event_remote = o.event_remote OR p.series_remote = o.series_remote)))";
+      AND (p.event_remote = o.event_remote OR p.series_remote = o.series_remote
+        OR p.ical_uid = o.ical_uid OR p.message_id = o.message_id)))";
 
 /// The account's oldest due pending row that waits for no older one (`WAITS_FOR_NONE`), so
 /// the provider sees one event's changes in the order the user made them.

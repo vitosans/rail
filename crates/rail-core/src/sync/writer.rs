@@ -446,6 +446,7 @@ mod tests {
                 answer: Answer::Accepted,
                 comment: None,
                 notify: true,
+                invitation: None,
             },
             scope: ChangeScope::One,
             calendar_remote: "primary".into(),
@@ -457,6 +458,8 @@ mod tests {
             start_date: None,
             not_before: 0,
             client_token: "t".into(),
+            message_id: None,
+            ical_uid: None,
         }
     }
 
@@ -470,7 +473,7 @@ mod tests {
         account(&db);
         let (writer, _task) = spawn_writer(&db).unwrap();
         let at = 1_000_000;
-        let write = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(queued_answer()));
+        let write = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(Box::new(queued_answer())));
 
         let outcome = writer.calendar_at(write, at).await.unwrap();
 

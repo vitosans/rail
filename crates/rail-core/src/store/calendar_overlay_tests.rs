@@ -54,6 +54,7 @@ fn queue(store: &mut Store, token: &str, event: &str, scope: ChangeScope, given:
             answer: given,
             comment: None,
             notify: true,
+            invitation: None,
         },
         scope,
         ..answer(token, event, Some("weekly"))

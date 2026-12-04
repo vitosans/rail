@@ -129,7 +129,7 @@ impl Rig {
 
     /// Queue `new` without the writer, stamped `at`; its row.
     pub(super) fn seed_at(&self, new: NewCalendarWrite, at: i64) -> i64 {
-        let write = CalendarOutboxWrite::Enqueue(new);
+        let write = CalendarOutboxWrite::Enqueue(Box::new(new));
         match self.write(write, at) {
             CalendarOutboxOutcome::Enqueued { row } => row,
             other => panic!("not queued: {other:?}"),
@@ -184,6 +184,7 @@ pub(super) fn reply(event: &str, not_before: i64) -> NewCalendarWrite {
             answer: Answer::Declined,
             comment: Some(NOTE.into()),
             notify: true,
+            invitation: None,
         },
         scope: ChangeScope::One,
         calendar_remote: PRIMARY.into(),
@@ -195,6 +196,8 @@ pub(super) fn reply(event: &str, not_before: i64) -> NewCalendarWrite {
         start_date: None,
         not_before,
         client_token: format!("{event}-{not_before}"),
+        message_id: None,
+        ical_uid: None,
     }
 }
 

@@ -7,9 +7,9 @@ use serde_json::json;
 use super::{
     CalendarQueueDepth, CalendarRespondRequest, CalendarRetryRequest, CalendarSyncStatus,
     CalendarUndoRequest, CalendarWritesRequest, ErrorCode, EventSummary, EventWhen,
-    MAX_CLIENT_TOKEN_CHARS, MAX_LINE_CHARS, MAX_NOTE_CHARS, MAX_RESPOND_TOKEN_CHARS,
-    OCCURRENCE_TOKEN_SUFFIX, QueuedWrite, RespondOutcome, RespondTarget, RowToken, Untrusted,
-    WriteScope, checked_note, respond_refusal,
+    InvitationAnswer, InvitationSummary, MAX_CLIENT_TOKEN_CHARS, MAX_LINE_CHARS, MAX_NOTE_CHARS,
+    MAX_RESPOND_TOKEN_CHARS, OCCURRENCE_TOKEN_SUFFIX, QueuedWrite, RespondOutcome, RespondTarget,
+    RowToken, Untrusted, WriteScope, checked_note, respond_refusal,
 };
 use crate::calendar::change::{CalendarChange, ChangeScope};
 use crate::calendar::model::{Answer, EventStatus, Response};
@@ -79,6 +79,7 @@ fn row() -> CalendarOutboxRow {
             answer: Answer::Accepted,
             comment: Some(NOTE.into()),
             notify: false,
+            invitation: None,
         }),
         state: CalendarOutboxState::Failed,
         not_before: 1_790_000_010,
@@ -90,6 +91,8 @@ fn row() -> CalendarOutboxRow {
         last_error: Some(ERROR.into()),
         client_token: TOKEN.into(),
         created_at: 1_790_000_000,
+        message_id: None,
+        ical_uid: None,
     }
 }
 
@@ -417,6 +420,28 @@ fn a_respond_requests_debug_shows_neither_its_note_nor_its_token() {
 }
 
 #[test]
+fn an_invitation_summarys_debug_holds_neither_its_organizer_nor_its_address_to_answer() {
+    let summary = InvitationSummary {
+        message: 7,
+        account: "work".into(),
+        summary: Untrusted::new("Budget sync".into()),
+        organizer: Some(Untrusted::new("sam@example.com".into())),
+        starts: None,
+        recurring: false,
+        outdated: false,
+        event: None,
+        answer: InvitationAnswer::NeedsReply,
+        email_to: Some(Untrusted::new("lee@example.org".into())),
+        warning: None,
+    };
+    let shown = format!("{summary:?}");
+    for secret in ["sam@example.com", "lee@example.org", "Budget sync"] {
+        assert!(!shown.contains(secret), "{secret} in {shown}");
+    }
+    assert!(shown.contains("has_email_to: true"), "{shown}");
+}
+
+#[test]
 fn a_respond_request_names_its_target_and_refuses_unknown_fields() {
     let wire = json!({
         "target": {"kind": "event", "id": 812, "series": true},
@@ -441,6 +466,44 @@ fn a_respond_request_names_its_target_and_refuses_unknown_fields() {
     let mut odd_target = wire;
     odd_target["target"]["message"] = json!(4);
     assert!(serde_json::from_value::<CalendarRespondRequest>(odd_target).is_err());
+}
+
+/// The sorted names in a JSON array of strings, or the sorted keys of a JSON object.
+fn sorted(value: &serde_json::Value) -> Vec<&str> {
+    let mut names: Vec<&str> = match value {
+        serde_json::Value::Array(items) => items.iter().filter_map(|i| i.as_str()).collect(),
+        serde_json::Value::Object(map) => map.keys().map(String::as_str).collect(),
+        _ => Vec::new(),
+    };
+    names.sort_unstable();
+    names
+}
+
+/// An invitation target names its message, and `series` may be left out; the schema shows
+/// that shape, only `kind` and `message` required.
+#[test]
+fn an_invitation_target_names_its_message_and_may_leave_out_series() {
+    let wire = json!({
+        "target": {"kind": "invitation", "message": 4},
+        "answer": "accepted",
+        "client_token": "tok-1",
+    });
+
+    let request = serde_json::from_value::<CalendarRespondRequest>(wire);
+    let schema = schemars::schema_for!(RespondTarget).to_value();
+
+    let target = request.map(|request| request.target).ok();
+    let invitation = RespondTarget::Invitation {
+        message: 4,
+        series: false,
+    };
+    assert_eq!(target, Some(invitation));
+    let kinds = schema["oneOf"].as_array().cloned().unwrap_or_default();
+    let shape = (kinds.iter())
+        .find(|kind| kind["properties"]["kind"]["const"] == "invitation")
+        .map(|kind| (sorted(&kind["properties"]), sorted(&kind["required"])));
+    let expected = (vec!["kind", "message", "series"], vec!["kind", "message"]);
+    assert_eq!(shape, Some(expected), "{schema}");
 }
 
 #[test]

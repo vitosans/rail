@@ -304,6 +304,13 @@ pub enum RespondTarget {
     /// A stored event, `EventSummary::id`: the occurrence alone, or with `series` every
     /// occurrence of its series.
     Event { id: i64, series: bool },
+    /// The invitation in a message, by the store's message id. The invitation sets what it
+    /// covers, so `series` is refused.
+    Invitation {
+        message: i64,
+        #[serde(default)]
+        series: bool,
+    },
 }
 
 /// `calendar.respond`: answer an invitation. The answer is queued in the calendar outbox, and

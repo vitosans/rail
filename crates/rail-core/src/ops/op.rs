@@ -22,6 +22,7 @@ use super::calendar::{
     CalendarEventsRequest, CalendarEventsResponse, CalendarListRequest, CalendarListResponse,
     EventDetail,
 };
+use super::calendar_invite::{CalendarInvitationsRequest, CalendarInvitationsResponse};
 use super::calendar_write::{
     CalendarRespondRequest, CalendarRetryRequest, CalendarRetryResponse, CalendarUndoRequest,
     CalendarUndoResponse, CalendarWritesRequest, CalendarWritesResponse, RespondOutcome,
@@ -92,10 +93,11 @@ pub mod names {
     pub const CALENDAR_UNDO: &str = "calendar.undo";
     pub const CALENDAR_RETRY: &str = "calendar.retry";
     pub const CALENDAR_RESPOND: &str = "calendar.respond";
+    pub const CALENDAR_INVITATIONS: &str = "calendar.invitations";
     pub const IMAGE_REMOTE: &str = "image.remote";
 
     /// Every user operation, in the order of the specs' tables.
-    pub const ALL: [&str; 41] = [
+    pub const ALL: [&str; 42] = [
         STATUS,
         ACCOUNTS_LIST,
         PRESETS_LIST,
@@ -136,6 +138,7 @@ pub mod names {
         CALENDAR_UNDO,
         CALENDAR_RETRY,
         CALENDAR_RESPOND,
+        CALENDAR_INVITATIONS,
         IMAGE_REMOTE,
     ];
 
@@ -437,6 +440,15 @@ operation!(
     names::CALENDAR_RESPOND,
     CalendarRespondRequest,
     RespondOutcome
+);
+operation!(
+    /// The meeting invitations in the mail of the accounts with their calendar on: requests
+    /// received in the last 31 days or for an event still to come, newest first, each with
+    /// what its answer is now. Terminal-only.
+    CalendarInvitations,
+    names::CALENDAR_INVITATIONS,
+    CalendarInvitationsRequest,
+    CalendarInvitationsResponse
 );
 operation!(
     /// Write one picture a mail names by its web address into Rail's image cache for the

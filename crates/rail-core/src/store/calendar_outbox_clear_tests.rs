@@ -51,6 +51,7 @@ fn respond(token: &str, event: &str, scope: ChangeScope, given: Answer) -> NewCa
             answer: given,
             comment: None,
             notify: true,
+            invitation: None,
         },
         scope,
         ..answer(token, event, Some("weekly"))

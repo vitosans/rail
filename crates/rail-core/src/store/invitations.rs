@@ -1,12 +1,248 @@
-//! The meeting invitation a message carries, written with its body. A body fetched again
-//! replaces the parsed columns and keeps the answer; a body without an invitation deletes the
-//! row.
+//! The meeting invitation a message carries, written with its body, and read back with its
+//! message. A body fetched again replaces the parsed columns and keeps the answer; a body
+//! without an invitation deletes the row.
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use std::fmt;
 
-use super::StoreError;
-use crate::calendar::invitation::InviteStart;
+use jiff::civil::Date;
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+
+use super::calendar_view::{date_in, instant_in, unknown};
+use super::outbox::json;
+use super::{Store, StoreError};
+use crate::calendar::invitation::{InviteMethod, InviteStart};
+use crate::calendar::model::{Answer, Response};
+use crate::config::AccountKind;
+use crate::ops::AnsweredBy;
 use crate::provider::Body;
+
+/// An invitation as the store keeps it, with the message that carried it and the account the
+/// message is in. Every text but the account's address came from an email or its provider.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StoredInvitation {
+    pub message_id: i64,
+    pub account_id: i64,
+    pub account_kind: AccountKind,
+    /// The account's address, lower case.
+    pub account_address: String,
+    pub message_remote: String,
+    pub thread_remote: String,
+    /// The message's Message-ID header.
+    pub invitation_id: Option<String>,
+    pub subject: String,
+    /// When the provider received the message, Unix milliseconds.
+    pub received_ms: i64,
+    pub method: InviteMethod,
+    pub ical_uid: Option<String>,
+    pub sequence: i32,
+    /// The occurrence, as written after its name.
+    pub recurrence_id: Option<String>,
+    pub recurring: bool,
+    pub organizer: Option<String>,
+    /// The account's own address, when the invitation lists it as a guest.
+    pub attendee: Option<String>,
+    pub summary: Option<String>,
+    pub starts: Option<InviteStart>,
+    /// Microsoft 365: the event the request points to.
+    pub event_remote: Option<String>,
+    /// Microsoft 365 says so, or a newer request for the same event has arrived.
+    pub outdated: bool,
+    /// The answer recorded on the invitation, and how it was given.
+    pub answered: Option<(Answer, AnsweredBy)>,
+}
+
+impl StoredInvitation {
+    /// What a list or a queued answer calls it: the summary, else the subject, else nothing.
+    #[must_use]
+    pub fn label(&self) -> String {
+        self.summary.clone().unwrap_or_else(|| self.subject.clone())
+    }
+}
+
+/// The bounds of the invitations a list holds: requests received since `received_since_ms`
+/// (Unix milliseconds), or for an event that starts after `now` (Unix seconds) or on `today`
+/// or later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvitationWindow {
+    pub received_since_ms: i64,
+    pub now: i64,
+    pub today: Date,
+}
+
+/// An invitation's columns, its message's, its thread's remote id and its account's, with
+/// `outdated` worked out: the row's own flag, or a newer request in the same account for the
+/// same event. Google's names the event by its UID and occurrence (an update of one occurrence
+/// leaves the series' invitation standing); Microsoft 365's by the event it points to. Newer
+/// is a higher sequence, then a later arrival. One lookup per key, so each starts from its own
+/// index (`invitations_by_uid`, `invitations_by_event`) rather than the account's mail.
+pub(super) const INVITATION_SELECT: &str = "SELECT i.message_id, m.account_id, a.kind, a.address,
+    m.remote_id, t.remote_id, m.message_id, m.subject, m.internal_date, i.method, i.ical_uid,
+    i.sequence, i.recurrence_id, i.recurring, i.organizer, i.attendee, i.summary, i.starts_at,
+    i.ends_at, i.start_date, i.end_date, i.start_text, i.event_remote,
+    i.outdated OR EXISTS (
+      SELECT 1 FROM invitations n JOIN messages nm ON nm.id = n.message_id
+      WHERE n.ical_uid = i.ical_uid AND n.recurrence_id IS i.recurrence_id
+        AND nm.account_id = m.account_id AND n.message_id <> i.message_id
+        AND n.method = 'request'
+        AND (n.sequence > i.sequence
+          OR (n.sequence = i.sequence AND nm.internal_date > m.internal_date)))
+    OR EXISTS (
+      SELECT 1 FROM invitations n JOIN messages nm ON nm.id = n.message_id
+      WHERE n.event_remote = i.event_remote
+        AND nm.account_id = m.account_id AND n.message_id <> i.message_id
+        AND n.method = 'request'
+        AND (n.sequence > i.sequence
+          OR (n.sequence = i.sequence AND nm.internal_date > m.internal_date))),
+    i.answer, i.answered_by
+  FROM invitations i JOIN messages m ON m.id = i.message_id
+    JOIN threads t ON t.id = m.thread_id JOIN accounts a ON a.id = m.account_id";
+
+/// What `invitations_in` adds to `INVITATION_SELECT`: the accounts (`?1`, a JSON array), the
+/// window (`?2` to `?4`), the one message (`?5`, or NULL) and the limit (`?6`).
+pub(super) const IN_WINDOW: &str = "WHERE m.account_id IN (SELECT value FROM json_each(?1))
+    AND i.method = 'request'
+    AND (m.internal_date >= ?2 OR i.starts_at > ?3 OR i.start_date >= ?4)
+    AND (?5 IS NULL OR i.message_id = ?5)
+  ORDER BY m.internal_date DESC, i.message_id DESC LIMIT ?6";
+
+impl Store {
+    /// The invitation message `message` carries, with its message; `None` when it carries
+    /// none or no message has the id.
+    ///
+    /// # Errors
+    /// The store could not be read, or holds a value this build does not know.
+    pub fn invitation(&self, message: i64) -> Result<Option<StoredInvitation>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("{INVITATION_SELECT} WHERE i.message_id = ?1"))?;
+        let mut rows = stmt.query_map([message], read_invitation)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    /// The requests of `accounts` inside `window`, newest arrival first, at most `limit`;
+    /// with `message`, only that message's.
+    ///
+    /// # Errors
+    /// The store could not be read, or holds a value this build does not know.
+    pub fn invitations_in(
+        &self,
+        accounts: &[i64],
+        window: InvitationWindow,
+        message: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<StoredInvitation>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("{INVITATION_SELECT} {IN_WINDOW}"))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = stmt.query_map(
+            params![
+                json(&accounts),
+                window.received_since_ms,
+                window.now,
+                window.today.to_string(),
+                message,
+                limit
+            ],
+            read_invitation,
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+/// A row as `INVITATION_SELECT` reads it.
+fn read_invitation(r: &Row<'_>) -> rusqlite::Result<StoredInvitation> {
+    let (kind, method): (String, String) = (r.get(2)?, r.get(9)?);
+    Ok(StoredInvitation {
+        message_id: r.get(0)?,
+        account_id: r.get(1)?,
+        account_kind: AccountKind::parse(&kind).ok_or_else(|| unknown(2, "kind"))?,
+        account_address: r.get(3)?,
+        message_remote: r.get(4)?,
+        thread_remote: r.get(5)?,
+        invitation_id: r.get(6)?,
+        subject: r.get(7)?,
+        received_ms: r.get(8)?,
+        method: parse_method(&method).ok_or_else(|| unknown(9, "method"))?,
+        ical_uid: r.get(10)?,
+        sequence: r.get(11)?,
+        recurrence_id: r.get(12)?,
+        recurring: r.get(13)?,
+        organizer: r.get(14)?,
+        attendee: r.get(15)?,
+        summary: r.get(16)?,
+        starts: read_starts(r)?,
+        event_remote: r.get(22)?,
+        outdated: r.get(23)?,
+        answered: read_answered(r)?,
+    })
+}
+
+fn parse_method(text: &str) -> Option<InviteMethod> {
+    match text {
+        "request" => Some(InviteMethod::Request),
+        "cancel" => Some(InviteMethod::Cancel),
+        _ => None,
+    }
+}
+
+/// Columns 17 to 21: whichever form of start the row was written with.
+fn read_starts(r: &Row<'_>) -> rusqlite::Result<Option<InviteStart>> {
+    let (starts_at, start_date, start_text): (Option<i64>, Option<String>, Option<String>) =
+        (r.get(17)?, r.get(19)?, r.get(21)?);
+    if starts_at.is_some() {
+        return Ok(Some(InviteStart::Instant {
+            start: instant_in(r, 17)?,
+            end: instant_in(r, 18)?,
+        }));
+    }
+    if start_date.is_some() {
+        return Ok(Some(InviteStart::Date {
+            start: date_in(r, 19)?,
+            end: date_in(r, 20)?,
+        }));
+    }
+    Ok(start_text.map(|text| InviteStart::Text { text }))
+}
+
+/// Columns 24 and 25: the answer recorded, with how it was given.
+fn read_answered(r: &Row<'_>) -> rusqlite::Result<Option<(Answer, AnsweredBy)>> {
+    let (answer, by): (Option<String>, Option<String>) = (r.get(24)?, r.get(25)?);
+    let (Some(answer), Some(by)) = (answer, by) else {
+        return Ok(None);
+    };
+    let answer = match Response::parse(&answer) {
+        Some(Response::Accepted) => Answer::Accepted,
+        Some(Response::Tentative) => Answer::Tentative,
+        Some(Response::Declined) => Answer::Declined,
+        _ => return Err(unknown(24, "answer")),
+    };
+    let by = AnsweredBy::parse(&by).ok_or_else(|| unknown(25, "answered_by"))?;
+    Ok(Some((answer, by)))
+}
+
+impl fmt::Debug for StoredInvitation {
+    /// Ids, the provider's remote ids, flags and the sequence; the lengths of the texts from
+    /// the email. No address, UID, Message-ID, subject or summary.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredInvitation")
+            .field("message_id", &self.message_id)
+            .field("account_id", &self.account_id)
+            .field("account_kind", &self.account_kind)
+            .field("message_remote", &self.message_remote)
+            .field("method", &self.method)
+            .field("sequence", &self.sequence)
+            .field("recurring", &self.recurring)
+            .field("has_uid", &self.ical_uid.is_some())
+            .field("has_organizer", &self.organizer.is_some())
+            .field("has_attendee", &self.attendee.is_some())
+            .field("summary_len", &self.summary.as_ref().map(String::len))
+            .field("event_remote", &self.event_remote)
+            .field("outdated", &self.outdated)
+            .field("answered", &self.answered)
+            .finish_non_exhaustive()
+    }
+}
 
 const UPSERT: &str = "INSERT INTO invitations (message_id, method, ical_uid, sequence,
     recurrence_id, recurring, organizer, attendee, summary, starts_at, ends_at, start_date,
