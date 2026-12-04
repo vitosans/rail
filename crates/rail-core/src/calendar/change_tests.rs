@@ -72,3 +72,22 @@ fn debug_shows_no_address_uid_message_id_occurrence_or_summary_from_the_email() 
     assert_eq!(leaked, Vec::<&str>::new(), "{shown}");
     assert!(shown.contains("summary_len: Some(11)"), "{shown}");
 }
+
+/// The user's note shows only as there being one.
+#[test]
+fn debug_shows_whether_an_answer_has_a_note_but_not_the_note() {
+    let change = CalendarChange::Respond {
+        answer: Answer::Declined,
+        comment: Some("Away that week".into()),
+        notify: true,
+        invitation: None,
+    };
+
+    let shown = format!("{change:?}");
+
+    let said = (
+        shown.contains("Away that week"),
+        shown.contains("has_comment: true"),
+    );
+    assert_eq!(said, (false, true), "{shown}");
+}

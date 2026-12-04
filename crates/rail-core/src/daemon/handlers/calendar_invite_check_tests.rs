@@ -170,6 +170,34 @@ async fn cancelled_and_outdated_invitations_are_refused() {
     );
 }
 
+/// An email can copy a meeting's UID and organizer and claim a higher sequence: a newer
+/// request whose organizer the receiving server did not vouch for leaves the invitation it
+/// vouched for answerable.
+#[tokio::test]
+async fn a_newer_unverified_request_leaves_a_verified_invitation_answerable() {
+    let (r, (work, message)) = invited(&[work()], |m| {
+        let work = m.account("work", "tg", &["g1", "g2"]);
+        m.calendar(work, primary(WORK_ADDRESS), Vec::new());
+        let message = m.invite("g1", REQUEST);
+        m.sql(&format!(
+            "UPDATE messages SET vouched_domains = '[\"example.com\"]' WHERE id = {message};"
+        ));
+        let forged = Invite {
+            sequence: 1,
+            ..REQUEST
+        };
+        m.invite("g2", forged);
+        (work, message)
+    })
+    .await;
+
+    let came = came(&r, &answer(message, Answer::Accepted, "tok-1")).await;
+
+    let queued: Vec<_> = rows(&r, work).iter().map(|row| row.message_id).collect();
+    assert!(matches!(came, Came::Queued(_)), "{came:?}");
+    assert_eq!(queued, vec![Some(message)]);
+}
+
 #[tokio::test]
 async fn an_invitation_to_an_account_with_no_primary_calendar_stored_is_refused() {
     let (r, message) = invited(&[work()], |m| {

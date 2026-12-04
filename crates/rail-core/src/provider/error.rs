@@ -68,10 +68,15 @@ impl ProviderError {
         self
     }
 
+    /// Whether retrying can help. A changed copy can: read it again, then write.
     pub fn class(&self) -> ErrorClass {
         match self {
-            Self::Transient { .. } => ErrorClass::Transient,
-            _ => ErrorClass::Permanent,
+            Self::Transient { .. } | Self::Conflict => ErrorClass::Transient,
+            Self::Permanent { .. }
+            | Self::NotFound
+            | Self::CursorExpired
+            | Self::PageTokenRejected
+            | Self::NeedsAuth { .. } => ErrorClass::Permanent,
         }
     }
 
@@ -140,7 +145,7 @@ mod tests {
                 "permanent",
             ),
             (ProviderError::NotFound, ErrorClass::Permanent, "not_found"),
-            (ProviderError::Conflict, ErrorClass::Permanent, "conflict"),
+            (ProviderError::Conflict, ErrorClass::Transient, "conflict"),
             (
                 ProviderError::CursorExpired,
                 ErrorClass::Permanent,
@@ -184,7 +189,7 @@ mod tests {
         assert_eq!(conflict.detail(), None);
         let op = OpError::from(conflict);
         assert_eq!(op.code, ErrorCode::Provider);
-        assert_eq!(op.class, ErrorClass::Permanent);
+        assert_eq!(op.class, ErrorClass::Transient);
         assert_eq!(op.message, "the provider's copy changed after Rail read it");
         assert!(op.detail.is_none());
         assert!(op.hint.is_none());

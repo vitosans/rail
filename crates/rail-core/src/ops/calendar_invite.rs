@@ -125,7 +125,8 @@ pub struct InvitationSummary {
     pub organizer: Option<Untrusted<String>>,
     pub starts: Option<InvitationStart>,
     pub recurring: bool,
-    /// A newer invitation for the same event has arrived.
+    /// A newer invitation for the same event replaces it: on Gmail, one whose organizer the
+    /// receiving server vouched for, or any when it did not vouch for this one's.
     pub outdated: bool,
     /// The stored event the invitation is for, when Rail holds it: an `EventSummary` id.
     pub event: Option<i64>,

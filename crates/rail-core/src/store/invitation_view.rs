@@ -29,7 +29,7 @@ pub struct InvitationView {
     /// Gmail: the receiving server did not vouch for the organizer's domain, so anyone may
     /// have written it (`StoredInvitation::organizer_unverified`).
     pub organizer_unverified: bool,
-    /// A newer invitation for the same event has arrived.
+    /// A newer invitation for the same event replaces it (`StoredInvitation::outdated`).
     pub outdated: bool,
     pub answer: InvitationAnswer,
     /// The stored event the invitation is for, when Rail holds it.

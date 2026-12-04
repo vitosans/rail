@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use jiff::civil::date;
 
 use super::Store;
-use super::invitations::{IN_WINDOW, INVITATION_SELECT, StoredInvitation};
+use super::invitations::{IN_WINDOW, INVITATION_SELECT, InvitationWindow, StoredInvitation};
 use crate::calendar::invitation::{InviteMethod, InviteStart};
 use crate::calendar::model::Answer;
 use crate::config::AccountKind;
@@ -548,4 +548,113 @@ fn neither_microsoft_365_nor_an_invitation_without_an_organizer_is_marked() {
     let nobody = invite(&store, "g1", anonymous).organizer_unverified();
 
     assert_eq!((graph, nobody), (false, false));
+}
+
+/// A window every invitation of these tests is in.
+const EVERY_INVITATION: InvitationWindow = InvitationWindow {
+    received_since_ms: 0,
+    now: 0,
+    today: date(2025, 1, 1),
+};
+
+/// An email can copy a meeting's UID and organizer and claim a higher sequence: a request
+/// whose organizer the receiving server did not vouch for outdates no invitation whose
+/// organizer it did, in one invitation's read or in a list.
+#[test]
+fn a_newer_unverified_request_leaves_a_verified_invitation_current() {
+    let store = mailbox();
+    vouch(&store, "g1", Some(EXAMPLE_COM));
+    invite(&store, "g1", REQUEST);
+    let forged = Invite {
+        sequence: 1,
+        ..REQUEST
+    };
+    invite(&store, "g2", forged);
+
+    let one = outdated(&store, "g1");
+    let listed = store.invitations_in(&[WORK], EVERY_INVITATION, None, 10);
+
+    let marks = |i: &StoredInvitation| {
+        let remote = i.message_remote.clone();
+        (remote, i.organizer_unverified(), i.outdated)
+    };
+    let listed: Vec<_> = listed.unwrap().iter().map(marks).collect();
+    let expected = vec![("g2".into(), true, false), ("g1".into(), false, false)];
+    assert_eq!((one, listed), (false, expected));
+}
+
+/// The vouched domains of a message whose receiving server vouched for `example.org` only.
+const EXAMPLE_ORG: &str = r#"["example.org"]"#;
+
+/// A newer request at the same sequence outdates an older one when its organizer stands
+/// verified, or when the older one's does not either; verified is what `organizer_unverified`
+/// says, so a vouch for a parent domain counts and an unreadable column vouches for nothing.
+#[test]
+fn a_newer_request_outdates_an_older_one_unless_only_the_older_is_verified() {
+    let (sam, eu) = ("sam@example.com", "sam@eu.example.com");
+    let (com, org, unreadable) = (Some(EXAMPLE_COM), Some(EXAMPLE_ORG), Some("not a list"));
+    let cases = [
+        (sam, com, None, false),
+        (sam, com, com, true),
+        (sam, None, None, true),
+        (sam, None, com, true),
+        (eu, com, com, true),
+        (eu, com, org, false),
+        (sam, com, unreadable, false),
+    ];
+    let mut seen = Vec::new();
+    for (organizer, older, newer, _) in cases {
+        let store = mailbox();
+        vouch(&store, "g1", older);
+        vouch(&store, "g2", newer);
+        let row = Invite {
+            organizer: Some(organizer),
+            ..REQUEST
+        };
+        invite(&store, "g1", row);
+        invite(&store, "g2", row);
+        seen.push((organizer, older, newer, outdated(&store, "g1")));
+    }
+
+    assert_eq!(seen, cases);
+}
+
+/// Any newer request whose organizer stands verified outdates a verified invitation, however
+/// many unverified ones came between or after; unverified ones alone outdate none.
+#[test]
+fn any_verified_newer_request_outdates_a_verified_invitation_and_unverified_ones_none() {
+    let mixed = mailbox();
+    let lone = mailbox();
+    vouch(&mixed, "g1", Some(EXAMPLE_COM));
+    vouch(&mixed, "g3", Some(EXAMPLE_COM));
+    vouch(&lone, "g1", Some(EXAMPLE_COM));
+    let remotes = ["g1", "g2", "g3", "g4"];
+    for remote in remotes {
+        invite(&mixed, remote, REQUEST);
+        invite(&lone, remote, REQUEST);
+    }
+
+    let seen = |store: &Store| remotes.map(|remote| outdated(store, remote));
+
+    let mixed_expected = [true, true, false, false];
+    let lone_expected = [false, true, true, false];
+    assert_eq!((seen(&mixed), seen(&lone)), (mixed_expected, lone_expected));
+}
+
+/// Microsoft 365 links the message to its event itself, so a vouch changes nothing there: a
+/// newer request with the same UID outdates the older whatever was vouched for.
+#[test]
+fn on_microsoft_365_a_newer_request_outdates_whatever_was_vouched_for() {
+    let store = mailbox();
+    vouch(&store, "c1", Some(r#"["corp.example"]"#));
+    let by_uid = Invite {
+        uid: Some("budget@example.com"),
+        organizer: Some("sam@corp.example"),
+        event_remote: None,
+        ..GRAPH_REQUEST
+    };
+    invite(&store, "c1", by_uid);
+    invite(&store, "c2", by_uid);
+
+    assert!(outdated(&store, "c1"));
 }

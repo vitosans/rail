@@ -10,7 +10,7 @@ use super::model::Answer;
 
 /// One queued change. Its JSON names the kind in a `kind` field, as the outbox's `kind` column
 /// does.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CalendarChange {
     /// Answer an invitation.
@@ -25,6 +25,26 @@ pub enum CalendarChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         invitation: Option<InvitationReply>,
     },
+}
+
+impl fmt::Debug for CalendarChange {
+    /// Every field as written but the user's note, which shows only as there being one.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Respond {
+                answer,
+                comment,
+                notify,
+                invitation,
+            } => f
+                .debug_struct("Respond")
+                .field("answer", answer)
+                .field("has_comment", &comment.is_some())
+                .field("notify", notify)
+                .field("invitation", invitation)
+                .finish(),
+        }
+    }
 }
 
 /// The invitation an answer from mail replies to, as it was when the answer was queued: what
