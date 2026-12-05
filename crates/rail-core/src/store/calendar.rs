@@ -78,12 +78,12 @@ fn upsert_calendar(
 ) -> Result<i64, StoreError> {
     Ok(tx.query_row(
         "INSERT INTO calendars (account_id, remote_id, name, color, is_primary, can_write,
-           selected, time_zone)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+           selected, time_zone, can_meet)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT (account_id, remote_id) DO UPDATE SET
            name = excluded.name, color = excluded.color, is_primary = excluded.is_primary,
            can_write = excluded.can_write, selected = excluded.selected,
-           time_zone = excluded.time_zone
+           time_zone = excluded.time_zone, can_meet = excluded.can_meet
          RETURNING id",
         params![
             account_id,
@@ -93,7 +93,8 @@ fn upsert_calendar(
             calendar.is_primary,
             calendar.can_write,
             calendar.selected,
-            calendar.time_zone
+            calendar.time_zone,
+            calendar.can_meet
         ],
         |r| r.get(0),
     )?)

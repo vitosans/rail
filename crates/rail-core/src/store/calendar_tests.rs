@@ -75,6 +75,55 @@ fn migration_thirteen_adds_the_calendar_tables_to_a_version_twelve_store_and_kee
     assert_eq!(body, "kept");
 }
 
+/// The names of `table`'s columns, in order.
+pub(super) fn column_names(conn: &Connection, table: &str) -> Vec<String> {
+    let mut stmt = conn
+        .prepare("SELECT name FROM pragma_table_info(?1)")
+        .unwrap();
+    let names = stmt.query_map([table], |r| r.get(0)).unwrap();
+    names.map(Result::unwrap).collect()
+}
+
+/// Migration 15 adds `can_meet`, unread (NULL), to a version-14 store's calendars.
+#[test]
+fn migration_fifteen_adds_a_null_can_meet_and_keeps_a_calendar_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rail.db");
+    {
+        let store = Store::open_at_version(&path, 14).unwrap();
+        store
+            .conn()
+            .execute_batch(
+                "INSERT INTO accounts (name, kind, address) VALUES ('work', 'gmail', 'w@example.com');
+                 INSERT INTO calendars (account_id, remote_id, name) VALUES (1, 'primary', 'Work');",
+            )
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let names = column_names(store.conn(), "calendars");
+    assert!(names.contains(&"can_meet".to_string()), "{names:?}");
+    let rows = store.calendars(1).unwrap();
+    let kept: Vec<(&str, Option<bool>)> =
+        rows.iter().map(|c| (c.name.as_str(), c.can_meet)).collect();
+    assert_eq!(kept, [("Work", None)]);
+}
+
+#[test]
+fn a_pass_writes_whether_a_calendar_can_meet_and_a_later_pass_changes_it() {
+    let mut store = store_with_two_accounts();
+    let listed = |remote: &str, can_meet| RemoteCalendar {
+        can_meet,
+        ..calendar(remote, "Work")
+    };
+    for (primary, team) in [(true, false), (false, true)] {
+        let calendars = vec![listed("primary", primary), listed("team", team)];
+        write_calendars(&mut store, 1, calendars);
+        let rows = store.calendars(1).unwrap();
+        let stored: Vec<Option<bool>> = rows.iter().map(|c| c.can_meet).collect();
+        assert_eq!(stored, [Some(primary), Some(team)]);
+    }
+}
+
 /// A store with account 1 and its calendar 1, written by hand.
 fn store_with_a_calendar() -> Store {
     let store = Store::open_in_memory().unwrap();
@@ -256,6 +305,7 @@ pub(super) fn calendar(remote: &str, name: &str) -> RemoteCalendar {
         color: Some("#336699".into()),
         is_primary: false,
         can_write: true,
+        can_meet: true,
         selected: true,
         time_zone: Some("Europe/Berlin".into()),
     }
@@ -386,6 +436,7 @@ fn row_of(id: i64, calendar: RemoteCalendar) -> CalendarRow {
         color: calendar.color,
         is_primary: calendar.is_primary,
         can_write: calendar.can_write,
+        can_meet: Some(calendar.can_meet),
         selected: calendar.selected,
         time_zone: calendar.time_zone,
         window_start: None,

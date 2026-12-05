@@ -85,7 +85,8 @@ async fn another_403_keeps_graphs_own_words() {
     );
 }
 
-const CALENDAR_FIELDS: &str = "id,name,hexColor,isDefaultCalendar,canEdit,canShare";
+const CALENDAR_FIELDS: &str =
+    "id,name,hexColor,isDefaultCalendar,canEdit,canShare,allowedOnlineMeetingProviders";
 
 pub(super) fn graph_calendar(id: &str, name: &str, default: bool, can_share: bool) -> Value {
     json!({
@@ -145,6 +146,7 @@ async fn the_default_calendar_and_ones_the_user_can_share_are_kept() {
         color: None,
         is_primary: false,
         can_write,
+        can_meet: false,
         selected: true,
         time_zone: None,
     };
@@ -169,6 +171,25 @@ async fn the_default_calendar_and_ones_the_user_can_share_are_kept() {
         .map(|(_, value)| value.into_owned())
         .collect();
     assert_eq!(select, [CALENDAR_FIELDS]);
+}
+
+#[tokio::test]
+async fn a_calendar_can_meet_when_its_meeting_providers_hold_teams() {
+    let server = MockServer::start().await;
+    let offering = |id: &str, providers: Value| {
+        let mut calendar = graph_calendar(id, "Work", false, true);
+        calendar["allowedOnlineMeetingProviders"] = providers;
+        calendar
+    };
+    let calendars = json!([
+        offering("AAMkteams=", json!(["unknown", "teamsForBusiness"])),
+        offering("AAMkskype=", json!(["skypeForConsumer"])),
+        graph_calendar("AAMknone=", "Work", false, true),
+    ]);
+    mount_two_pages(&server, calendars, json!([]), None).await;
+    let listed = calendar_at(&server).calendars().await.unwrap();
+    let can_meet: Vec<bool> = listed.iter().map(|c| c.can_meet).collect();
+    assert_eq!(can_meet, [true, false, false]);
 }
 
 #[tokio::test]

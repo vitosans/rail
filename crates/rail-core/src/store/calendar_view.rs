@@ -34,7 +34,7 @@ pub fn shared_with_account(
 }
 
 const CALENDAR_COLUMNS: &str = "id, account_id, remote_id, name, color, is_primary, can_write, \
-    selected, time_zone, window_start, window_end, synced_at";
+    selected, time_zone, window_start, window_end, synced_at, can_meet";
 
 fn read_calendar(r: &Row<'_>) -> rusqlite::Result<CalendarRow> {
     Ok(CalendarRow {
@@ -45,6 +45,7 @@ fn read_calendar(r: &Row<'_>) -> rusqlite::Result<CalendarRow> {
         color: r.get(4)?,
         is_primary: r.get(5)?,
         can_write: r.get(6)?,
+        can_meet: r.get(12)?,
         selected: r.get(7)?,
         time_zone: r.get(8)?,
         window_start: r.get(9)?,
@@ -64,6 +65,8 @@ pub struct CalendarRow {
     pub color: Option<String>,
     pub is_primary: bool,
     pub can_write: bool,
+    /// `None` until a pass after the upgrade has read it.
+    pub can_meet: Option<bool>,
     pub selected: bool,
     pub time_zone: Option<String>,
     pub window_start: Option<i64>,

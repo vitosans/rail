@@ -17,14 +17,14 @@ use jiff::tz::TimeZone;
 
 use super::calendar_edit::{self, EditBook};
 use crate::calendar::change::ChangeScope;
-use crate::calendar::event::EventDraft;
+use crate::calendar::event::{EventChanges, EventDraft};
 use crate::calendar::model::{
     Answer, CalendarWindow, EventStatus, EventTime, RemoteCalendar, RemoteEvent, Response,
 };
 use crate::provider::ProviderError;
 use crate::provider::calendar::{
-    CalendarProvider, Created, EventTarget, InvitationOutcome, InvitationRequest, InvitationSent,
-    KeyLookup,
+    CalendarProvider, Created, EventTarget, FreshEvent, InvitationOutcome, InvitationRequest,
+    InvitationSent, KeyLookup,
 };
 
 /// A read the mock serves: the calendar list, or one calendar's events.
@@ -142,6 +142,15 @@ impl MockCalendar {
         self.lock().calendars.push(calendar);
     }
 
+    /// Whether the seeded calendar `calendar_remote` can make a meeting link.
+    pub(crate) fn set_can_meet(&self, calendar_remote: &str, can_meet: bool) {
+        let mut book = self.lock();
+        let mut seeded = book.calendars.iter_mut();
+        let calendar = seeded.find(|calendar| calendar.remote_id == calendar_remote);
+        let calendar = calendar.expect("set_can_meet names a seeded calendar");
+        calendar.can_meet = can_meet;
+    }
+
     /// An event in the calendar `calendar_remote`.
     pub(crate) fn seed_event(&self, calendar_remote: &str, event: RemoteEvent) {
         self.lock()
@@ -216,6 +225,7 @@ pub(crate) fn own_calendar(remote: &str) -> RemoteCalendar {
         color: Some("#336699".into()),
         is_primary: false,
         can_write: true,
+        can_meet: true,
         selected: true,
         time_zone: Some("UTC".into()),
     }
@@ -424,5 +434,21 @@ impl CalendarProvider for MockCalendar {
     async fn delete(&self, target: &EventTarget) -> Result<(), ProviderError> {
         self.take_time().await;
         calendar_edit::delete(&mut self.lock(), target)
+    }
+
+    async fn event(&self, target: &EventTarget) -> Result<FreshEvent, ProviderError> {
+        self.take_time().await;
+        calendar_edit::event(&mut self.lock(), target)
+    }
+
+    async fn update(
+        &self,
+        target: &EventTarget,
+        changes: &EventChanges,
+        zone: &str,
+        fresh: &FreshEvent,
+    ) -> Result<(), ProviderError> {
+        self.take_time().await;
+        calendar_edit::update(&mut self.lock(), target, changes, zone, fresh)
     }
 }

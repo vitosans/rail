@@ -3,6 +3,7 @@
 use jiff::Timestamp;
 use jiff::civil::Date;
 
+use super::body::MEET;
 use super::wire::{CalendarEntry, EventDateTime, EventWire, Guest, Person};
 use crate::calendar::model::{
     Attendee, EventStatus, EventTime, RemoteCalendar, RemoteEvent, Response, Role,
@@ -33,6 +34,7 @@ pub(super) fn calendar(entry: CalendarEntry) -> Option<RemoteCalendar> {
         color: entry.background_color.as_deref().and_then(hex_color),
         is_primary: entry.primary,
         can_write: true,
+        can_meet: (entry.conference_properties.allowed_types.iter()).any(|kind| kind == MEET),
         selected: entry.selected,
         time_zone: entry.time_zone.as_deref().and_then(known_zone),
     })

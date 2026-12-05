@@ -28,6 +28,7 @@ fn calendar_row(window: Option<(i64, i64)>) -> CalendarRow {
         color: Some("#336699".into()),
         is_primary: true,
         can_write: true,
+        can_meet: None,
         selected: true,
         time_zone: Some("UTC".into()),
         window_start: window.map(|w| w.0),
@@ -211,6 +212,25 @@ fn a_calendars_name_and_colour_and_an_attendees_name_and_address_are_cut() {
         (guest.role, guest.response),
         (Role::Optional, Response::Tentative)
     );
+}
+
+#[test]
+fn a_listed_calendar_carries_whether_it_can_meet_and_reads_none_when_the_key_is_missing() {
+    for can_meet in [None, Some(true), Some(false)] {
+        let row = CalendarRow {
+            can_meet,
+            ..calendar_row(None)
+        };
+        let info = CalendarInfo::from_row(row, "work", "me@example.com");
+        assert_eq!(info.can_meet, can_meet);
+        let back: CalendarInfo =
+            serde_json::from_value(serde_json::to_value(&info).unwrap()).unwrap();
+        assert_eq!(back.can_meet, can_meet);
+    }
+    let mut older = serde_json::to_value(calendar(None)).unwrap();
+    older.as_object_mut().unwrap().remove("can_meet");
+    let read: CalendarInfo = serde_json::from_value(older).unwrap();
+    assert_eq!(read.can_meet, None);
 }
 
 #[test]

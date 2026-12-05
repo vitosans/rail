@@ -48,6 +48,7 @@ fn calendar(account: &str, name: &str, window: Option<(Timestamp, Timestamp)>) -
         color: None,
         is_primary: false,
         can_write: true,
+        can_meet: None,
         selected: true,
         window_start: window.map(|(from, _)| from.as_second()),
         window_end: window.map(|(_, to)| to.as_second()),

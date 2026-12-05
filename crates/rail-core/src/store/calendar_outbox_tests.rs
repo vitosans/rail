@@ -2,7 +2,7 @@
 
 use rusqlite::{Connection, ErrorCode, params};
 
-use super::calendar_tests::NOW;
+use super::calendar_tests::{NOW, column_names};
 use super::{Store, migrations};
 
 fn has_outbox_table(conn: &Connection) -> bool {
@@ -53,6 +53,96 @@ fn migration_fourteen_adds_the_outbox_to_a_version_thirteen_store_and_keeps_its_
         )
         .unwrap();
     assert_eq!(summary, "Standup");
+}
+
+#[test]
+fn the_migration_adds_create_key_landed_doubt_at_and_key_reused_null_and_zero_for_existing_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rail.db");
+    {
+        let store = Store::open_at_version(&path, 14).unwrap();
+        store.conn().execute_batch(WORK_ACCOUNT).unwrap();
+        insert_raw(&store, "a", CREATE).unwrap();
+        insert_raw(&store, "b", RESPOND).unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let names = column_names(store.conn(), "calendar_outbox");
+    let last = &names[names.len().saturating_sub(4)..];
+    assert_eq!(last, ["create_key", "landed", "doubt_at", "key_reused"]);
+    let unset = "SELECT count(*) FROM calendar_outbox
+        WHERE create_key IS NULL AND landed IS NULL AND doubt_at IS NULL AND key_reused = 0";
+    let count: i64 = store.conn().query_row(unset, [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 2, "both rows read NULL, NULL, NULL and 0");
+}
+
+/// Account 1, as a version-14 store gets it by hand.
+const WORK_ACCOUNT: &str =
+    "INSERT INTO accounts (name, kind, address) VALUES ('work', 'gmail', 'w@example.com')";
+
+type Text<'a> = Option<&'a str>;
+/// A row's kind and calendar, then its `create_key`, `landed`, `doubt_at` and `key_reused`.
+type Keyed<'a> = (&'a str, &'a str, Text<'a>, Text<'a>, Option<i64>, i64);
+
+/// A create row whose one try ended without an answer.
+const IN_DOUBT: Keyed = ("create", "primary", Some("k0"), Some("maybe"), Some(NOW), 0);
+/// An update of a stored event, with no create-key column set.
+const UPDATE: Keyed = ("update", "primary", None, None, None, 0);
+
+/// Insert `row` for account 1 by hand, with `token` as its client token; a row other than a
+/// create names stored event 7.
+fn insert_keyed(store: &Store, token: &str, row: Keyed) -> rusqlite::Result<usize> {
+    let (kind, cal, key, landed, doubt, reused) = row;
+    let event = (kind != "create").then_some(7);
+    let remote = event.map(|_| "e1");
+    store.conn().execute(
+        "INSERT INTO calendar_outbox (account_id, kind, calendar_remote, event_id, event_remote,
+           label, payload, not_before, expires_at, client_token, created_at, create_key, landed,
+           doubt_at, key_reused)
+         VALUES (1, ?1, ?2, ?3, ?4, 'Standup', '{}', ?5, ?5, ?6, ?5, ?7, ?8, ?9, ?10)",
+        params![
+            kind, cal, event, remote, NOW, token, key, landed, doubt, reused
+        ],
+    )
+}
+
+#[test]
+fn the_check_refuses_a_create_key_or_landed_on_a_non_create_row() {
+    let store = store_with_an_account();
+    insert_keyed(&store, "a", IN_DOUBT).expect("a create in doubt");
+    insert_keyed(&store, "b", UPDATE).expect("an update with no create-key column set");
+    let refusals: [(&str, Keyed); 4] = [
+        ("c", ("update", "primary", Some("k1"), None, None, 0)),
+        ("d", ("update", "primary", None, Some("maybe"), None, 0)),
+        ("e", ("update", "primary", None, None, Some(NOW), 0)),
+        ("f", ("update", "primary", None, None, None, 1)),
+    ];
+    for (token, row) in refusals {
+        assert!(refused(insert_keyed(&store, token, row)), "row {token}");
+    }
+    let unlisted = ("create", "primary", Some("k2"), Some("later"), None, 0);
+    assert!(refused(insert_keyed(&store, "g", unlisted)));
+    for (token, landed) in [("h", "check"), ("i", "no"), ("j", "gone"), ("k", "found")] {
+        let reserved = ("create", "primary", Some(token), Some(landed), None, 0);
+        insert_keyed(&store, token, reserved).expect(landed);
+    }
+    let keyed_update = "UPDATE calendar_outbox SET create_key = 'k9' WHERE client_token = 'b'";
+    assert!(refused(store.conn().execute(keyed_update, [])));
+}
+
+#[test]
+fn a_second_live_row_with_the_same_create_key_is_refused() {
+    let store = store_with_an_account();
+    insert_keyed(&store, "a", IN_DOUBT).expect("the first create");
+    assert!(refused(insert_keyed(&store, "b", IN_DOUBT)));
+    let elsewhere = ("create", "team", Some("k0"), None, None, 0);
+    insert_keyed(&store, "c", elsewhere).expect("the same key in another calendar");
+    let other_key = ("create", "primary", Some("k3"), None, None, 0);
+    insert_keyed(&store, "d", other_key).expect("another key");
+    let move_first =
+        "INSERT INTO accounts (name, kind, address) VALUES ('home', 'gmail', 'h@x.com');
+        UPDATE calendar_outbox SET account_id = 2 WHERE client_token = 'a'";
+    store.conn().execute_batch(move_first).unwrap();
+    insert_keyed(&store, "e", IN_DOUBT).expect("the same key in another account");
 }
 
 /// The columns of a `calendar_outbox` row that its CHECKs look at.

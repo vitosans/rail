@@ -168,6 +168,7 @@ pub(super) fn calendar(
         color: color.map(str::to_string),
         is_primary: true,
         can_write: true,
+        can_meet: None,
         selected: true,
         window_start: Some(midnight(from)),
         window_end: Some(midnight(to)),

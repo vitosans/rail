@@ -1,23 +1,33 @@
-//! The calendar mock's writes: creates, lookups by create key and deletes, each recorded, each
-//! failing when an error is queued for it. A create makes its event in the book: a repeating
-//! one as a series master, which no read lists (as no provider's view does), and its first
-//! occurrence. A delete removes what a provider's delete of its target would.
+//! The calendar mock's writes: creates, lookups by create key, deletes, fresh reads and changes,
+//! each recorded, each failing when an error is queued for it. A create makes its event in the
+//! book: a repeating one as a series master, which no read lists (as no provider's view does),
+//! and its first occurrence. A delete removes what a provider's delete of its target would. A
+//! fresh read and a change address what a provider's would: the listed event, or for a whole
+//! series its master.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use jiff::Timestamp;
 use jiff::civil::Date;
+use serde_json::Value;
 
 use super::calendar::{CalendarBook, MockCalendar, timed_event};
 use crate::calendar::change::ChangeScope;
-use crate::calendar::event::{EventDraft, EventTimes, Guest};
-use crate::calendar::model::{Attendee, EventTime, RemoteEvent, Response};
+use crate::calendar::event::{EventChanges, EventDraft, EventTimes, Guest};
+use crate::calendar::model::{Attendee, EventStatus, EventTime, RemoteEvent, Response};
 use crate::provider::ProviderError;
-use crate::provider::calendar::{Created, EventTarget, KeyLookup};
+use crate::provider::calendar::{Created, EventTarget, FreshEvent, KeyLookup};
+
+#[cfg(test)]
+#[path = "calendar_update_tests.rs"]
+mod update_tests;
 
 /// The etag of a seeded series master, and of an event a create makes.
 const MASTER_ETAG: &str = "m1";
 const MADE_ETAG: &str = "e0";
+/// A fresh read of an event with no etag.
+const UNVERSIONED: &str =
+    "the mock calendar sent the event without its version tag, so Rail cannot change it";
 
 /// One `create` call, as the mock received it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,17 +45,32 @@ pub(crate) struct LookupCall {
     pub key: String,
 }
 
+/// One `update` call, as the mock received it: the changes whole, and the fresh copy's etag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UpdateCall {
+    pub target: EventTarget,
+    pub changes: EventChanges,
+    pub zone: String,
+    pub etag: String,
+}
+
 /// The writes' records, the answers and errors queued for them, and the series masters.
 #[derive(Default)]
 pub(crate) struct EditBook {
-    /// Every call, in order (failed ones too); a delete as its target.
+    /// Every call, in order (failed ones too); a delete and a fresh read as their target.
     pub creates: Vec<CreateCall>,
     pub lookups: Vec<LookupCall>,
     pub deletes: Vec<EventTarget>,
+    pub reads: Vec<EventTarget>,
+    pub updates: Vec<UpdateCall>,
     /// Errors for the next calls, one per call, ahead of any answer.
     pub create_failures: VecDeque<ProviderError>,
     pub lookup_failures: VecDeque<ProviderError>,
     pub delete_failures: VecDeque<ProviderError>,
+    pub read_failures: VecDeque<ProviderError>,
+    pub update_failures: VecDeque<ProviderError>,
+    /// The events, by remote id, whose meeting link is on its way.
+    pub meetings_pending: HashSet<String>,
     /// Answers for the next creates, one per call, in place of making the event.
     pub create_answers: VecDeque<Created>,
     /// The answer to every lookup of a key, in place of what the creates made.
@@ -117,6 +142,31 @@ impl MockCalendar {
 
     pub(crate) fn deletes(&self) -> Vec<EventTarget> {
         self.with(|book| book.edits.deletes.clone())
+    }
+
+    /// Fail the next `event` call not already given an error.
+    pub(crate) fn fail_event(&self, error: ProviderError) {
+        self.with(|book| book.edits.read_failures.push_back(error));
+    }
+
+    /// Fail the next `update` call not already given an error.
+    pub(crate) fn fail_update(&self, error: ProviderError) {
+        self.with(|book| book.edits.update_failures.push_back(error));
+    }
+
+    /// Show the event `remote` as having a meeting link on its way, as a provider does between
+    /// the request for one and its link.
+    pub(crate) fn set_meeting_pending(&self, remote: &str) {
+        self.with(|book| book.edits.meetings_pending.insert(remote.to_string()));
+    }
+
+    /// The targets of every `event` call.
+    pub(crate) fn reads(&self) -> Vec<EventTarget> {
+        self.with(|book| book.edits.reads.clone())
+    }
+
+    pub(crate) fn updates(&self) -> Vec<UpdateCall> {
+        self.with(|book| book.edits.updates.clone())
     }
 }
 
@@ -237,6 +287,140 @@ pub(super) fn delete(book: &mut CalendarBook, target: &EventTarget) -> Result<()
         }
     };
     removed.then_some(()).ok_or(ProviderError::NotFound)
+}
+
+/// `event`, played on `book`: recorded; then a queued error, else the event `target` names
+/// (`named`) with its etag, no JSON, and a meeting when it has a link or `set_meeting_pending`
+/// marked it. A cancelled event is `NotFound` and one with no etag is refused, as the providers
+/// read them.
+pub(super) fn event(
+    book: &mut CalendarBook,
+    target: &EventTarget,
+) -> Result<FreshEvent, ProviderError> {
+    book.edits.reads.push(target.clone());
+    if let Some(error) = book.edits.read_failures.pop_front() {
+        return Err(error);
+    }
+    let event = named(book, target)?.clone();
+    if event.status == EventStatus::Cancelled {
+        return Err(ProviderError::NotFound);
+    }
+    let etag = (event.etag.clone()).ok_or_else(|| ProviderError::permanent(UNVERSIONED))?;
+    let pending = book.edits.meetings_pending.contains(&event.remote_id);
+    let has_meeting = event.join_url.is_some() || pending;
+    Ok(FreshEvent {
+        event,
+        etag,
+        raw: Value::Null,
+        has_meeting,
+    })
+}
+
+/// `update`, played on `book`: recorded whole; then a queued error, else `changes` applied to
+/// the event `target` names, its etag moved on and a meeting marked as on its way. A `Series`
+/// change also goes to every listed occurrence of the series, and its times (a series change
+/// sends none) are left alone everywhere.
+pub(super) fn update(
+    book: &mut CalendarBook,
+    target: &EventTarget,
+    changes: &EventChanges,
+    zone: &str,
+    fresh: &FreshEvent,
+) -> Result<(), ProviderError> {
+    book.edits.updates.push(UpdateCall {
+        target: target.clone(),
+        changes: changes.clone(),
+        zone: zone.to_string(),
+        etag: fresh.etag.clone(),
+    });
+    if let Some(error) = book.edits.update_failures.pop_front() {
+        return Err(error);
+    }
+    let one = target.scope == ChangeScope::One;
+    let time = match (&changes.times, one) {
+        (Some(times), true) => Some(made_time(&times.after, zone)?),
+        _ => None,
+    };
+    let event = named(book, target)?;
+    apply(event, changes, time);
+    let id = event.remote_id.clone();
+    if changes.meeting.is_some() {
+        book.edits.meetings_pending.insert(id.clone());
+    }
+    let fields = EventChanges {
+        meeting: None,
+        times: None,
+        ..changes.clone()
+    };
+    if one || fields.is_empty() {
+        return Ok(());
+    }
+    let listed = book
+        .events
+        .get_mut(&target.calendar_remote)
+        .into_iter()
+        .flatten();
+    for occurrence in listed.filter(|event| event.series_remote.as_deref() == Some(&id)) {
+        apply(occurrence, &fields, None);
+    }
+    Ok(())
+}
+
+/// The event `target` names, as a provider addresses it: for `One` the listed event whose id is
+/// `addressed()`, for `Series` the master with that id (the series'). `NotFound` without one.
+fn named<'a>(
+    book: &'a mut CalendarBook,
+    target: &EventTarget,
+) -> Result<&'a mut RemoteEvent, ProviderError> {
+    let id = target.addressed()?;
+    let calendar = &target.calendar_remote;
+    let events = match target.scope {
+        ChangeScope::One => book.events.get_mut(calendar),
+        ChangeScope::Series => book.edits.masters.get_mut(calendar),
+    };
+    let found = events.and_then(|events| events.iter_mut().find(|event| event.remote_id == id));
+    found.ok_or(ProviderError::NotFound)
+}
+
+/// `changes`' title, place, description and guests applied to `event`, and `time` when given;
+/// an empty place or description is none. The etag moves on with a `+`.
+fn apply(event: &mut RemoteEvent, changes: &EventChanges, time: Option<EventTime>) {
+    let text = |value: &str| (!value.is_empty()).then(|| value.to_string());
+    if let Some(title) = &changes.title {
+        event.summary.clone_from(&title.after);
+    }
+    if let Some(place) = &changes.place {
+        event.location = text(&place.after);
+    }
+    if let Some(description) = &changes.description {
+        event.body = text(&description.after);
+    }
+    if let Some(time) = time {
+        event.time = time;
+    }
+    apply_guests(&mut event.attendees, changes);
+    if let Some(etag) = &mut event.etag {
+        etag.push('+');
+    }
+}
+
+/// `changes`' guest changes made to `guests`: removed addresses dropped, roles changed, added
+/// guests appended unless listed (then only their role is set). ASCII case is ignored.
+fn apply_guests(guests: &mut Vec<Attendee>, changes: &EventChanges) {
+    let same = |guest: &Attendee, address: &str| guest.address.eq_ignore_ascii_case(address);
+    guests.retain(|guest| !changes.removed.iter().any(|gone| same(guest, gone.get())));
+    for change in &changes.role_changed {
+        let moved = guests
+            .iter_mut()
+            .filter(|guest| same(guest, change.address.get()));
+        moved.for_each(|guest| guest.role = change.role);
+    }
+    for added in &changes.added {
+        match guests.iter_mut().find(|guest| same(guest, &added.address)) {
+            Some(listed) => listed.role = added.role,
+            None => guests.push(attendee(added)),
+        }
+    }
 }
 
 /// Remove the events of `events` that `gone` picks; whether there were any.

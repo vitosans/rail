@@ -23,6 +23,9 @@ pub const GCAL_SCOPE: &str = "Google has not given Rail calendar access for this
 const RATE_LIMITED: [&str; 2] = ["rateLimitExceeded", "userRateLimitExceeded"];
 const API_DISABLED: [&str; 2] = ["accessNotConfigured", "SERVICE_DISABLED"];
 const SCOPE_MISSING: [&str; 2] = ["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"];
+/// Google Calendar refused a change from a guest of the event.
+pub const GCAL_ORGANIZER_ONLY: &str = "Google Calendar lets only the organizer change this event.";
+const NOT_ORGANIZER: [&str; 1] = ["forbiddenForNonOrganizer"];
 const BATCH_CONFLICT: [&str; 1] = ["conflict"];
 const DUPLICATE: [&str; 1] = ["duplicate"];
 
@@ -124,6 +127,8 @@ fn forbidden(dialect: Dialect, said: &Said) -> Option<&'static str> {
         Some(GCAL_DISABLED)
     } else if said.names(&SCOPE_MISSING) {
         Some(GCAL_SCOPE)
+    } else if said.names(&NOT_ORGANIZER) {
+        Some(GCAL_ORGANIZER_ONLY)
     } else {
         None
     }

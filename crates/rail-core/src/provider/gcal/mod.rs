@@ -21,6 +21,10 @@ mod invite_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod update_body_tests;
+#[cfg(test)]
+mod update_tests;
+#[cfg(test)]
 mod write_tests;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -28,11 +32,11 @@ use serde::de::DeserializeOwned;
 
 use super::ProviderError;
 use super::calendar::{
-    CalendarProvider, Created, Dropped, EventTarget, InvitationOutcome, InvitationRequest,
-    KeyLookup, PageGuard,
+    CalendarProvider, Created, Dropped, EventTarget, FreshEvent, InvitationOutcome,
+    InvitationRequest, KeyLookup, PageGuard,
 };
 use super::http::ApiClient;
-use crate::calendar::event::EventDraft;
+use crate::calendar::event::{EventChanges, EventDraft};
 use crate::calendar::model::{Answer, CalendarWindow, RemoteCalendar, RemoteEvent};
 
 /// The API root every request is relative to.
@@ -193,5 +197,19 @@ impl CalendarProvider for GoogleCalendar {
 
     async fn delete(&self, target: &EventTarget) -> Result<(), ProviderError> {
         self.delete_event(target).await
+    }
+
+    async fn event(&self, target: &EventTarget) -> Result<FreshEvent, ProviderError> {
+        self.fresh_event(target).await
+    }
+
+    async fn update(
+        &self,
+        target: &EventTarget,
+        changes: &EventChanges,
+        zone: &str,
+        fresh: &FreshEvent,
+    ) -> Result<(), ProviderError> {
+        self.update_event(target, changes, zone, fresh).await
     }
 }

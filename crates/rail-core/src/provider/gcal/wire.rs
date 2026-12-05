@@ -31,6 +31,16 @@ pub(super) struct CalendarEntry {
     pub selected: bool,
     #[serde(rename = "timeZone")]
     pub time_zone: Option<String>,
+    #[serde(rename = "conferenceProperties", default)]
+    pub conference_properties: ConferenceProperties,
+}
+
+/// The conferences a calendar's events may have.
+#[derive(Deserialize, Default)]
+pub(super) struct ConferenceProperties {
+    /// `hangoutsMeet` for Meet, and older or add-on kinds.
+    #[serde(rename = "allowedConferenceSolutionTypes", default)]
+    pub allowed_types: Vec<String>,
 }
 
 /// One `event`.

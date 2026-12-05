@@ -1,23 +1,34 @@
-//! Making and deleting events in Microsoft 365 through Graph. A new event goes out once, with
-//! its create key as Graph's `transactionId` and as the value of a marker property, by which a
-//! later lookup finds it. Every request names a consent refusal as the calendar's reads do.
+//! Making, changing and deleting events in Microsoft 365 through Graph. A new event goes out
+//! once, with its create key as Graph's `transactionId` and as the value of a marker property, by
+//! which a later lookup finds it. A change is checked before any request, then goes as one or two
+//! `PATCH`es on condition of the etag a fresh read gave. Every request names a consent refusal as
+//! the calendar's reads do.
 
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::calendar::{BAD_CALENDAR, GraphCalendar, on_calendar};
-use super::calendar_body::{MARKER_ID, create_body};
+use super::calendar::{
+    BAD_CALENDAR, EVENT_FIELDS, GraphCalendar, TEXT_BODY, UTC_TIMES, on_calendar,
+};
+use super::calendar_body::{MARKER_ID, create_body, meeting_body, update_body};
+use super::calendar_wire::EventWire;
 use super::calendar_write::BAD_ID;
 use super::wire::Page;
 use super::{COST_REQUEST, graph_id};
-use crate::calendar::event::EventDraft;
+use crate::calendar::event::{EventChanges, EventDraft, EventTimes};
+use crate::calendar::provider_rules::{
+    TEAMS_DESCRIPTION, after_with_join_text, microsoft_zone_refusal,
+};
 use crate::provider::ProviderError;
-use crate::provider::calendar::{Created, EventTarget, KeyLookup};
+use crate::provider::calendar::{Created, EventTarget, FreshEvent, KeyLookup};
 
 #[cfg(test)]
 #[path = "calendar_edit_answer_tests.rs"]
 mod answer_tests;
+#[cfg(test)]
+#[path = "calendar_update_tests.rs"]
+mod update_tests;
 
 /// Graph's code for a `transactionId` it has taken before.
 const DUPLICATE_KEY: &str = "ErrorDuplicateTransactionId";
@@ -34,6 +45,16 @@ const HITS: u32 = 2;
 /// Every calendar of the mailbox, where the lookup looks when the event's own calendar has no
 /// match, for an event the user moved.
 const EVERY_CALENDAR: &str = "me/events";
+/// Whether an event has a Teams meeting, beside a view's fields in a fresh read.
+const ONLINE: &str = "isOnlineMeeting";
+/// Where Graph names an event's version in an answer.
+const ETAG: &str = "@odata.etag";
+/// A fresh read of an event Rail cannot read, or of one with no etag to write on condition of.
+const UNREADABLE_EVENT: &str = "Microsoft 365 sent this event in a form Rail cannot read";
+const UNVERSIONED: &str =
+    "Microsoft 365 sent the event without its version tag, so Rail cannot change it";
+/// A first `PATCH` whose answer named no version for the second.
+const UNSAVED_VERSION: &str = "Microsoft 365 did not say which version it saved; Rail tries again";
 
 /// One event the lookup found.
 #[derive(Deserialize)]
@@ -100,20 +121,155 @@ impl GraphCalendar {
         Ok(KeyLookup::Absent)
     }
 
+    /// The event `target` addresses (a series master for a whole series), read afresh with a
+    /// view's fields and whether it has a meeting, its times in UTC and its body as text, and
+    /// mapped as a view's event is, an all-day event moved by UTC read again in its own zone. A
+    /// cancelled event is `NotFound`; one Rail cannot read, or one with no etag or an empty one,
+    /// is refused.
+    pub(super) async fn fresh_event(
+        &self,
+        target: &EventTarget,
+    ) -> Result<FreshEvent, ProviderError> {
+        let path = event_path(target)?;
+        let query = [("$select", format!("{EVENT_FIELDS},{ONLINE}"))];
+        let raw: Value = self.get(&path, &query, &[UTC_TIMES, TEXT_BODY]).await?;
+        let unreadable = || ProviderError::permanent(UNREADABLE_EVENT);
+        let wire: EventWire = serde_json::from_value(raw.clone()).map_err(|_| unreadable())?;
+        if wire.is_cancelled {
+            return Err(ProviderError::NotFound);
+        }
+        let event = self.event(wire).await?.map_err(|_| unreadable())?;
+        let etag = (event.etag.clone()).filter(|etag| !etag.is_empty());
+        let etag = etag.ok_or_else(|| ProviderError::permanent(UNVERSIONED))?;
+        let has_meeting = raw[ONLINE].as_bool() == Some(true);
+        Ok(FreshEvent {
+            event,
+            etag,
+            raw,
+            has_meeting,
+        })
+    }
+
+    /// Send what `sendable` leaves of `changes` to the event `target` addresses, each `PATCH`
+    /// tried once on condition of an etag: Graph tells the guests of every write, so a blind
+    /// repeat would tell them twice. A description and a meeting go as two `PATCH`es, the
+    /// meeting second, on the etag the first answer names, so that Graph puts its join text
+    /// after the new description.
+    pub(super) async fn update_event(
+        &self,
+        target: &EventTarget,
+        changes: &EventChanges,
+        zone: &str,
+        fresh: &FreshEvent,
+    ) -> Result<(), ProviderError> {
+        let path = event_path(target)?;
+        let Some(changes) = sendable(changes, zone, fresh)? else {
+            return Ok(());
+        };
+        let two = changes.description.is_some() && changes.meeting.is_some();
+        let first = EventChanges {
+            meeting: changes.meeting.filter(|_| !two),
+            ..changes
+        };
+        let body = update_body(&first, zone, &fresh.raw).map_err(refused)?;
+        let answer = self.patch(&path, &body, &fresh.etag).await?;
+        if !two {
+            return Ok(());
+        }
+        let etag = saved_version(answer.as_deref())?;
+        self.patch(&path, &meeting_body(), &etag).await.map(|_| ())
+    }
+
+    /// One `PATCH` of `body` to `path` on condition of `etag`, tried once.
+    async fn patch(
+        &self,
+        path: &str,
+        body: &Value,
+        etag: &str,
+    ) -> Result<Option<Vec<u8>>, ProviderError> {
+        (self.api)
+            .request_if_match(Method::PATCH, path, Some(body), etag, COST_REQUEST, false)
+            .await
+            .map_err(on_calendar)
+    }
+
     /// Delete the event `target` addresses: the occurrence or lone event, or the series master.
     /// Graph tells the guests itself. A repeat is harmless, so HTTP retries are on.
     pub(super) async fn delete_event(&self, target: &EventTarget) -> Result<(), ProviderError> {
-        let id = target.addressed()?;
-        if !graph_id(id) {
-            return Err(ProviderError::permanent(BAD_ID));
-        }
-        let path = format!("me/events/{id}");
+        let path = event_path(target)?;
         (self.api)
             .request_bytes(Method::DELETE, &path, None, COST_REQUEST, true)
             .await
             .map(|_| ())
             .map_err(on_calendar)
     }
+}
+
+/// The path of the event `target` addresses, refused unless its id is one Graph gave.
+fn event_path(target: &EventTarget) -> Result<String, ProviderError> {
+    let id = target.addressed()?;
+    if graph_id(id) {
+        Ok(format!("me/events/{id}"))
+    } else {
+        Err(ProviderError::permanent(BAD_ID))
+    }
+}
+
+/// What of `changes` is sent, after the checks made before any request, in this order:
+/// - a description beside a meeting `fresh` has is refused with `TEAMS_DESCRIPTION`, unless the
+///   change also adds a meeting and `after_with_join_text` finds the description there with
+///   Graph's join text after it (a resend after the second `PATCH` landed): then it is dropped;
+/// - all-day times need `zone`'s Windows name (`microsoft_zone_refusal`);
+/// - a meeting `fresh` has is not asked for again.
+///
+/// `None` when nothing is left.
+fn sendable(
+    changes: &EventChanges,
+    zone: &str,
+    fresh: &FreshEvent,
+) -> Result<Option<EventChanges>, ProviderError> {
+    let description = match (&changes.description, fresh.has_meeting) {
+        (Some(text), true) => {
+            let body = fresh.event.body.as_deref().unwrap_or_default();
+            let join = fresh.event.join_url.as_deref();
+            let there = changes.meeting.is_some() && after_with_join_text(body, &text.after, join);
+            if !there {
+                return Err(refused(TEAMS_DESCRIPTION.to_string()));
+            }
+            None
+        }
+        (description, _) => description.clone(),
+    };
+    if let Some(times) = &changes.times
+        && matches!(times.after, EventTimes::AllDay { .. })
+        && let Some(words) = microsoft_zone_refusal(&times.after, false, zone)
+    {
+        return Err(refused(words));
+    }
+    let left = EventChanges {
+        description,
+        meeting: changes.meeting.filter(|_| !fresh.has_meeting),
+        ..changes.clone()
+    };
+    Ok((!left.is_empty()).then_some(left))
+}
+
+/// Rail's refusal in `words`.
+fn refused(words: String) -> ProviderError {
+    ProviderError::Permanent {
+        message: words,
+        detail: None,
+    }
+}
+
+/// The etag a `PATCH`'s answer names; a missing, empty or unreadable one is Transient, so the
+/// change is sent again after a fresh read.
+fn saved_version(answer: Option<&[u8]>) -> Result<String, ProviderError> {
+    let value: Option<Value> = answer.and_then(|bytes| serde_json::from_slice(bytes).ok());
+    let etag = value.as_ref().and_then(|value| value[ETAG].as_str());
+    etag.filter(|etag| !etag.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| ProviderError::transient(UNSAVED_VERSION))
 }
 
 /// The path of the calendar `calendar_remote`, refused unless its id is one Graph gave.

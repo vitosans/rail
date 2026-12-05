@@ -6,7 +6,9 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 
 use super::event::EventTimes;
-use super::provider_rules::{happens_twice, microsoft_zone_refusal, no_microsoft_zone};
+use super::provider_rules::{
+    after_with_join_text, happens_twice, microsoft_zone_refusal, no_microsoft_zone,
+};
 use crate::ops::calendar::UNKNOWN_ZONE;
 
 const LOS_ANGELES: &str = "America/Los_Angeles";
@@ -179,4 +181,61 @@ fn a_repeating_event_on_the_day_the_clocks_go_forward_is_not_refused_here() {
 fn the_zone_named_in_the_words_is_the_one_given() {
     let words = microsoft_zone_refusal(&all_day(), false, "antarctica/troll").unwrap();
     assert!(words.contains("antarctica/troll"), "{words}");
+}
+
+/// A meeting's join link, with a path, as `https_link` writes one.
+const JOIN: Option<&str> = Some("https://teams.example/join/abc");
+
+#[test]
+fn a_description_followed_by_a_line_break_and_join_text_with_the_link_is_already_there() {
+    let fresh = "Agenda\nJoin the meeting: https://teams.example/join/abc\nMeeting ID: 1";
+    assert!(after_with_join_text(fresh, "Agenda", JOIN));
+    let crlf = "Agenda\r\n\r\nJoin: https://teams.example/join/abc\r\n";
+    assert!(
+        after_with_join_text(crlf, "Agenda\r\n", JOIN),
+        "CRLF read as LF"
+    );
+}
+
+#[test]
+fn anything_short_of_the_description_a_line_break_and_the_link_is_not_already_there() {
+    let joined = "Agenda\nJoin: https://teams.example/join/abc";
+    let cases = [
+        ("an empty description", joined, "", JOIN),
+        (
+            "join text alone",
+            "\nJoin: https://teams.example/join/abc",
+            "",
+            JOIN,
+        ),
+        (
+            "a longer first line",
+            "Hi there\nJoin: https://teams.example/join/abc",
+            "Hi",
+            JOIN,
+        ),
+        (
+            "no line break",
+            "Agenda Join: https://teams.example/join/abc",
+            "Agenda",
+            JOIN,
+        ),
+        ("no join link", joined, "Agenda", None),
+        (
+            "another link",
+            joined,
+            "Agenda",
+            Some("https://teams.example/join/xyz"),
+        ),
+        (
+            "the link before the text",
+            "https://teams.example/join/abc\nAgenda",
+            "Agenda",
+            JOIN,
+        ),
+        ("the description alone", "Agenda", "Agenda", JOIN),
+    ];
+    for (case, fresh, after, join) in cases {
+        assert!(!after_with_join_text(fresh, after, join), "{case}");
+    }
 }

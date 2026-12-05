@@ -25,8 +25,13 @@ const MAILBOX_CODES: [&str; 2] = [
 const ACCESS_DENIED_CODES: [&str; 2] = ["ErrorAccessDenied", "AccessDenied"];
 const CONSENT_CODES: [&str; 2] = ["Authorization_RequestDenied", "ConsentRequired"];
 const EXPIRED_CODES: [&str; 2] = ["syncStateNotFound", "resyncRequired"];
-/// HTTP 408 Request Timeout.
+/// HTTP 408 Request Timeout, and 400 Bad Request.
 const REQUEST_TIMEOUT: u16 = 408;
+const BAD_REQUEST: u16 = 400;
+/// Graph refused to move one occurrence onto or past the day of another.
+pub const OCCURRENCE_CROSSING: &str = "Microsoft 365 cannot move one occurrence onto or past \
+    the day of the occurrence before or after it.";
+const CROSSING_BOUNDARY: &str = "ErrorOccurrenceCrossingBoundary";
 
 /// How an answer that was not a 2xx reads.
 pub(crate) enum Refusal {
@@ -117,10 +122,18 @@ fn busy(status: u16, retry_after: Option<Duration>, detail: Option<String>) -> P
 }
 
 /// `refusal` for Graph's calendar, which reads a changed or gone event as `changed_or_gone`
-/// does, and a request that timed out (408) as busy; every other answer reads as Graph's.
+/// does, a request that timed out (408) as busy, and a move of one occurrence past its
+/// neighbour in Rail's words; every other answer reads as Graph's.
 pub(crate) fn calendar_refusal(status: u16, retry_after: Option<Duration>, body: &[u8]) -> Refusal {
     if status == REQUEST_TIMEOUT {
         return Refusal::Failed(busy(status, retry_after, read(body).1));
+    }
+    if status == BAD_REQUEST
+        && let (code, detail) = read(body)
+        && named(code.as_deref(), &[CROSSING_BOUNDARY])
+    {
+        let message = OCCURRENCE_CROSSING.to_string();
+        return Refusal::Failed(ProviderError::Permanent { message, detail });
     }
     changed_or_gone(status).map_or_else(|| refusal(status, retry_after, body), Refusal::Failed)
 }

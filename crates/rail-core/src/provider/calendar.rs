@@ -5,12 +5,13 @@
 //! still exist.
 
 use std::collections::HashSet;
+use std::fmt;
 
 use url::Url;
 
 use super::ProviderError;
 use crate::calendar::change::{ChangeScope, InvitationReply};
-use crate::calendar::event::EventDraft;
+use crate::calendar::event::{EventChanges, EventDraft};
 use crate::calendar::model::{
     Answer, Attendee, CalendarWindow, RemoteCalendar, RemoteEvent, Response,
 };
@@ -98,6 +99,31 @@ pub enum Created {
     Taken(ProviderError),
 }
 
+/// An event read afresh before a change is sent: what the change is checked against, and the
+/// version it is sent on condition of.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FreshEvent {
+    /// The event, mapped exactly as a listed one is.
+    pub event: RemoteEvent,
+    /// The provider's version tag of the event.
+    pub etag: String,
+    /// The provider's JSON as received, from which the guest list goes back entry by entry.
+    pub raw: serde_json::Value,
+    /// Whether the event has a meeting link already, or one on its way.
+    pub has_meeting: bool,
+}
+
+impl fmt::Debug for FreshEvent {
+    /// The event's id, the etag and `has_meeting` only: no title, body or address.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FreshEvent")
+            .field("remote_id", &self.event.remote_id)
+            .field("etag", &self.etag)
+            .field("has_meeting", &self.has_meeting)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What a lookup of a new event by its create key found. It carries no event text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyLookup {
@@ -161,6 +187,20 @@ pub trait CalendarProvider: Send + Sync {
     /// Delete the event `target` addresses: one occurrence, a lone event, or a whole series.
     /// Guests are told. An event already gone is `NotFound`, so a resend is safe.
     async fn delete(&self, target: &EventTarget) -> Result<(), ProviderError>;
+    /// The event `target` addresses (an occurrence, or a series' own event), read afresh and
+    /// mapped as a listed event is. `NotFound` when it is cancelled or gone. It sends nothing.
+    async fn event(&self, target: &EventTarget) -> Result<FreshEvent, ProviderError>;
+    /// Send `changes`, entered in the IANA zone `zone`, to the event `target` addresses, on
+    /// condition that it still has `fresh`'s etag (`Conflict` when not). A meeting `fresh`
+    /// already has is not asked for again, and nothing is sent when nothing is left. Guests are
+    /// told.
+    async fn update(
+        &self,
+        target: &EventTarget,
+        changes: &EventChanges,
+        zone: &str,
+        fresh: &FreshEvent,
+    ) -> Result<(), ProviderError>;
 }
 
 /// How the calendar's dialects read two answers that mail's dialects leave as plain refusals: a

@@ -4,6 +4,7 @@
 use jiff::civil::{DateTime, Time};
 use jiff::tz::TimeZone;
 
+use super::calendar_body::TEAMS;
 use super::calendar_wire::{AttendeeWire, CalendarWire, DateTimeZone, EventEnds, EventWire};
 use super::graph_id;
 use super::wire::Recipient;
@@ -45,6 +46,7 @@ pub(super) fn calendar(wire: CalendarWire) -> Option<RemoteCalendar> {
         color: wire.hex_color.as_deref().and_then(hex_color),
         is_primary: wire.is_default,
         can_write: wire.can_edit,
+        can_meet: wire.meeting_providers.iter().any(|kind| kind == TEAMS),
         selected: true,
         time_zone: None,
     })

@@ -18,6 +18,9 @@ pub(crate) struct CalendarWire {
     pub can_edit: bool,
     #[serde(rename = "canShare", default)]
     pub can_share: bool,
+    /// `teamsForBusiness`, `skypeForBusiness`, `skypeForConsumer` or `unknown`.
+    #[serde(rename = "allowedOnlineMeetingProviders", default)]
+    pub meeting_providers: Vec<String>,
 }
 
 /// An `event` of a `calendarView`.

@@ -98,6 +98,9 @@ pub struct CalendarInfo {
     pub color: Option<String>,
     pub is_primary: bool,
     pub can_write: bool,
+    /// Whether the calendar can make a meeting link; `None` until a sync after the upgrade has
+    /// read it.
+    pub can_meet: Option<bool>,
     /// Shown in the provider's own interface.
     pub selected: bool,
     /// The window of the last good pass, Unix seconds; `None` before the first.
@@ -361,6 +364,7 @@ impl CalendarInfo {
             color: row.color.map(cut_line),
             is_primary: row.is_primary,
             can_write: row.can_write,
+            can_meet: row.can_meet,
             selected: row.selected,
             window_start: row.window_start,
             window_end: row.window_end,

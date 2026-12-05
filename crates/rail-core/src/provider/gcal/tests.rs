@@ -191,6 +191,7 @@ async fn only_owned_calendars_are_kept_under_their_own_name_with_checked_colours
         color: None,
         is_primary: false,
         can_write: true,
+        can_meet: false,
         selected: false,
         time_zone: None,
     };
@@ -209,6 +210,27 @@ async fn only_owned_calendars_are_kept_under_their_own_name_with_checked_colours
             mine("plain@group.calendar.google.com", "(no name)"),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_calendar_can_meet_when_its_conference_types_hold_meet() {
+    let gcal = Gcal::start().await;
+    let offering = |id: &str, types: Value| {
+        let conference = json!({"allowedConferenceSolutionTypes": types});
+        with(owned(id, "A"), json!({"conferenceProperties": conference}))
+    };
+    gcal.mount_calendars(json!([
+        offering(
+            "a@group.calendar.google.com",
+            json!(["eventHangout", "hangoutsMeet"])
+        ),
+        offering("b@group.calendar.google.com", json!(["eventNamedHangout"])),
+        owned("c@group.calendar.google.com", "C"),
+    ]))
+    .await;
+    let calendars = gcal.provider().calendars().await.unwrap();
+    let can_meet: Vec<bool> = calendars.iter().map(|c| c.can_meet).collect();
+    assert_eq!(can_meet, [true, false, false]);
 }
 
 #[tokio::test]

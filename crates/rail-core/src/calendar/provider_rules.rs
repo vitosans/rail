@@ -7,8 +7,30 @@ use jiff::civil::DateTime;
 use jiff::tz::{AmbiguousOffset, TimeZone};
 
 use super::event::EventTimes;
-use super::event_rules::event_zone;
+use super::event_rules::{event_zone, plain_description};
 use crate::provider::graph::windows_zones::windows_name;
+
+/// The refusal of a description change on a Microsoft 365 event with a meeting link.
+pub const TEAMS_DESCRIPTION: &str = "Microsoft 365 keeps a Teams meeting's join details in its \
+    description, so Rail cannot change the description of an event with a meeting link.";
+
+/// Whether the description `after` is already the start of the event's description `fresh`,
+/// with Microsoft 365's join text for the meeting `join_url` after it: `after` is not empty,
+/// `fresh` starts with it, and the rest begins with a line break and holds `join_url`. Both
+/// texts are compared as `plain_description` gives them. Anything else is false, so a caller
+/// that refuses on false fails closed: Rail cannot tell join text from text someone else wrote,
+/// least of all after an empty `after`.
+#[must_use]
+pub fn after_with_join_text(fresh: &str, after: &str, join_url: Option<&str>) -> bool {
+    let after = plain_description(after);
+    let fresh = plain_description(fresh);
+    let (Some(join_url), false) = (join_url, after.is_empty()) else {
+        return false;
+    };
+    fresh
+        .strip_prefix(after.as_str())
+        .is_some_and(|rest| rest.starts_with('\n') && rest.contains(join_url))
+}
 
 /// Why Microsoft 365 cannot take an event with `times` in `zone` (`repeats`: the event repeats),
 /// in the words to show; `None` when it can. The checks, in order:

@@ -24,7 +24,7 @@ fn view_path() -> String {
 }
 
 /// A timed event of a view in Graph's shape under the UTC header, accepted by the account.
-fn graph_event(id: &str) -> Value {
+pub(super) fn graph_event(id: &str) -> Value {
     json!({
         "@odata.etag": "W/\"DwAAABYAAAA\"",
         "id": id,
@@ -58,7 +58,7 @@ fn all_day_event(id: &str, start: &str, end: &str, zone: Value) -> Value {
 }
 
 /// A Pacific all-day event, the 24th to the 26th, that the UTC header moved to 08:00 UTC.
-fn moved_event(id: &str, zone: Value) -> Value {
+pub(super) fn moved_event(id: &str, zone: Value) -> Value {
     all_day_event(
         id,
         "2026-12-24T08:00:00.0000000",

@@ -183,6 +183,8 @@ pub struct RemoteCalendar {
     pub color: Option<String>,
     pub is_primary: bool,
     pub can_write: bool,
+    /// Whether the provider lets the calendar make a meeting link (Meet, or Teams).
+    pub can_meet: bool,
     /// Shown in the provider's own interface.
     pub selected: bool,
     /// The calendar's IANA zone, when the provider gives one.

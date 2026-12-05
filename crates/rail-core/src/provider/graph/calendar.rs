@@ -8,19 +8,20 @@ use super::calendar_wire::{CalendarWire, EventEnds, EventWire};
 use super::errors::CONSENT_MESSAGE;
 use super::wire::Page;
 use super::{COST_REQUEST, graph_id};
-use crate::calendar::event::EventDraft;
+use crate::calendar::event::{EventChanges, EventDraft};
 use crate::calendar::model::{Answer, CalendarWindow, EventTime, RemoteCalendar, RemoteEvent};
 use crate::provider::ProviderError;
 use crate::provider::calendar::{
-    CalendarProvider, Created, DropReason, Dropped, EventTarget, InvitationOutcome,
+    CalendarProvider, Created, DropReason, Dropped, EventTarget, FreshEvent, InvitationOutcome,
     InvitationRequest, KeyLookup, PageGuard,
 };
 use crate::provider::http::ApiClient;
 
 /// The calendar fields Rail reads.
-const CALENDAR_FIELDS: &str = "id,name,hexColor,isDefaultCalendar,canEdit,canShare";
+const CALENDAR_FIELDS: &str =
+    "id,name,hexColor,isDefaultCalendar,canEdit,canShare,allowedOnlineMeetingProviders";
 /// The event fields Rail reads from a view. Graph sends `@odata.etag` beside them.
-const EVENT_FIELDS: &str = "id,seriesMasterId,iCalUId,subject,location,body,isAllDay,start,end,originalStartTimeZone,isCancelled,isOrganizer,responseStatus,organizer,attendees,onlineMeeting";
+pub(super) const EVENT_FIELDS: &str = "id,seriesMasterId,iCalUId,subject,location,body,isAllDay,start,end,originalStartTimeZone,isCancelled,isOrganizer,responseStatus,organizer,attendees,onlineMeeting";
 /// The fields of an all-day event's re-read.
 const ENDS_FIELDS: &str = "start,end";
 /// Events per page of a view.
@@ -28,7 +29,7 @@ const VIEW_PAGE: u32 = 1000;
 /// A view's times in UTC, so that a timed event's ends are instants.
 pub(super) const UTC_TIMES: &str = "outlook.timezone=\"UTC\"";
 /// A view's bodies as plain text.
-const TEXT_BODY: &str = "outlook.body-content-type=\"text\"";
+pub(super) const TEXT_BODY: &str = "outlook.body-content-type=\"text\"";
 
 /// A calendar id that is not one Graph gave in its own form.
 pub(super) const BAD_CALENDAR: &str = "a calendar id is not one Rail sends to Microsoft 365";
@@ -80,7 +81,7 @@ impl GraphCalendar {
 
     /// One event of a view as Rail keeps it, or why it is left out. Only a re-read that may
     /// pass later, or that names consent, fails the whole read.
-    async fn event(
+    pub(super) async fn event(
         &self,
         wire: EventWire,
     ) -> Result<Result<RemoteEvent, DropReason>, ProviderError> {
@@ -208,5 +209,19 @@ impl CalendarProvider for GraphCalendar {
 
     async fn delete(&self, target: &EventTarget) -> Result<(), ProviderError> {
         self.delete_event(target).await
+    }
+
+    async fn event(&self, target: &EventTarget) -> Result<FreshEvent, ProviderError> {
+        self.fresh_event(target).await
+    }
+
+    async fn update(
+        &self,
+        target: &EventTarget,
+        changes: &EventChanges,
+        zone: &str,
+        fresh: &FreshEvent,
+    ) -> Result<(), ProviderError> {
+        self.update_event(target, changes, zone, fresh).await
     }
 }
