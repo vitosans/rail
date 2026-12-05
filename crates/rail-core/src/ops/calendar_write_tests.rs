@@ -6,10 +6,11 @@ use serde_json::json;
 
 use super::{
     CalendarInvitationsResponse, CalendarQueueDepth, CalendarRespondRequest, CalendarRetryRequest,
-    CalendarSyncStatus, CalendarUndoRequest, CalendarWritesRequest, ErrorCode, EventSummary,
-    EventWhen, InvitationAnswer, InvitationStart, InvitationSummary, MAX_CLIENT_TOKEN_CHARS,
-    MAX_LINE_CHARS, MAX_NOTE_CHARS, MAX_RESPOND_TOKEN_CHARS, OCCURRENCE_TOKEN_SUFFIX, QueuedWrite,
-    RespondOutcome, RespondTarget, RowToken, Untrusted, WriteScope, checked_note, respond_refusal,
+    CalendarSyncStatus, CalendarUndoRequest, CalendarUndoResponse, CalendarWritesRequest,
+    ErrorCode, EventChanges, EventSummary, EventWhen, InvitationAnswer, InvitationStart,
+    InvitationSummary, MAX_CLIENT_TOKEN_CHARS, MAX_LINE_CHARS, MAX_NOTE_CHARS,
+    MAX_RESPOND_TOKEN_CHARS, OCCURRENCE_TOKEN_SUFFIX, QueuedWrite, RespondOutcome, RespondTarget,
+    RowToken, Untrusted, WriteScope, checked_note, respond_refusal,
 };
 use crate::calendar::change::{CalendarChange, ChangeScope};
 use crate::calendar::model::{Answer, EventStatus, Response};
@@ -590,4 +591,43 @@ fn an_outcome_names_itself_and_leaves_out_an_occurrence_it_has_not() {
             outcome
         );
     }
+}
+
+#[test]
+fn an_undo_answer_without_in_doubt_reads_as_empty() {
+    let old = json!({"undone": [3], "too_late": [4]});
+
+    let answer: CalendarUndoResponse = serde_json::from_value(old).unwrap();
+
+    let read = (answer.undone, answer.too_late, answer.in_doubt);
+    assert_eq!(read, (vec![3], vec![4], Vec::new()));
+}
+
+/// A failed change is given back for editing and an answer never is; `Debug` says which, and
+/// a listing from before reads as not editable.
+#[test]
+fn a_listed_change_says_whether_it_is_given_back_for_editing() {
+    let update = CalendarChange::Update {
+        base_etag: None,
+        changes: EventChanges::default(),
+        zone: "UTC".into(),
+    };
+    let failed_update = CalendarOutboxRow {
+        kind: CalendarOutboxKind::Update,
+        change: Some(update),
+        ..row()
+    };
+
+    let answer = QueuedWrite::from_row(row(), "work");
+    let change = QueuedWrite::from_row(failed_update, "work");
+
+    assert_eq!((answer.editable, change.editable), (false, true));
+    assert!(
+        format!("{change:?}").contains("editable: true"),
+        "{change:?}"
+    );
+    let mut wire = serde_json::to_value(&change).unwrap();
+    wire.as_object_mut().unwrap().remove("editable");
+    let old: QueuedWrite = serde_json::from_value(wire).unwrap();
+    assert!(!old.editable);
 }

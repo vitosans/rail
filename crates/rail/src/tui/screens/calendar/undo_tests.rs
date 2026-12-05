@@ -127,7 +127,11 @@ async fn the_undo_answer_says_undone_too_late_or_undone_in_part() {
     ];
     for (undone, too_late, notice) in cases {
         let (mut screen, fake) = declined().await;
-        fake.undo_answer(Ok(CalendarUndoResponse { undone, too_late }));
+        fake.undo_answer(Ok(CalendarUndoResponse {
+            undone,
+            too_late,
+            in_doubt: Vec::new(),
+        }));
 
         press(&mut screen, KeyCode::Char('z')).await;
 

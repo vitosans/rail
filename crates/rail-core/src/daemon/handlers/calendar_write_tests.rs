@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
+use super::calendar_edit_tests::new_event;
 use super::calendar_read_tests::{WORK, account};
 use crate::accounts::find_account;
 use crate::calendar::change::{CalendarChange, ChangeScope};
@@ -505,8 +506,38 @@ async fn an_undo_naming_exactly_the_most_rows_is_taken() {
     let taken = CalendarUndoResponse {
         undone: vec![pending.row],
         too_late: Vec::new(),
+        in_doubt: Vec::new(),
     };
     assert_eq!(answer, Ok(taken), "the most rows an undo may name");
+}
+
+#[tokio::test]
+async fn an_undo_names_the_new_events_it_took_back_that_a_try_may_have_added() {
+    let (q, (doubt, plain)) = daemon(&[account("work", WORK, true)], |s| {
+        let work = s.account("work", WORK);
+        let doubt = s.enqueue(new_event(work, "primary", "t-doubt", &"d".repeat(26)), NOW);
+        s.write(CalendarOutboxWrite::Claim { account_id: work });
+        let failure = Failure::Transient {
+            error: "busy".into(),
+            retry_at: NOW + HOUR,
+        };
+        let (id, found) = (doubt, None);
+        s.write(CalendarOutboxWrite::Fail {
+            id,
+            failure,
+            found,
+            doubt: true,
+        });
+        let plain = new_event(work, "primary", "t-plain", &"p".repeat(26));
+        (doubt, s.enqueue(plain, NOW))
+    })
+    .await;
+    let named = vec![token(doubt, "t-doubt"), token(plain, "t-plain")];
+
+    let answer = undo(&q.client, named).await.unwrap();
+
+    let in_doubt = (answer.undone, answer.in_doubt);
+    assert_eq!(in_doubt, (vec![doubt, plain], vec![doubt]));
 }
 
 #[tokio::test]
@@ -622,7 +653,7 @@ fn the_three_writes_come_before_image_remote_and_are_retry_safe() {
         names::CALENDAR_UNDO,
         names::CALENDAR_RETRY,
     ];
-    assert_eq!(names::ALL.len(), 42);
+    assert_eq!(names::ALL.len(), 46);
     assert_eq!(names::ALL.last(), Some(&names::IMAGE_REMOTE));
     assert_eq!(names::ALL[36..39], three);
     for name in three {

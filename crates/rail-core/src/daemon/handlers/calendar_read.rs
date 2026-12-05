@@ -20,7 +20,7 @@ use crate::ops::{
 use crate::paths::Paths;
 use crate::store::Store;
 use crate::store::calendar::{EventDetailRow, EventRow};
-use crate::store::calendar_overlay::ShownEvent;
+use crate::store::calendar_overlay::{ShownDetail, ShownEvent};
 
 pub(super) async fn list(
     call: Call,
@@ -158,14 +158,7 @@ fn summary(shown: ShownEvent) -> EventSummary {
 
 fn event_in(paths: &Paths, id: i64) -> Result<EventDetail, OpError> {
     let (config, store) = open(paths)?;
-    let calendars = readable(&config, &store, None)?;
-    let shown = store
-        .event_shown(id)?
-        .filter(|shown| {
-            let calendar_id = shown.detail.event.calendar_id;
-            calendars.iter().any(|c| c.id == calendar_id)
-        })
-        .ok_or_else(|| OpError::not_found(format!("no calendar event #{id}")))?;
+    let (shown, _) = shown_event(&config, &store, id)?.ok_or_else(|| no_event(id))?;
     let reply = detail_reply(shown.detail, shown.attendees);
     Ok(EventDetail {
         event: EventSummary {
@@ -174,6 +167,27 @@ fn event_in(paths: &Paths, id: i64) -> Result<EventDetail, OpError> {
         },
         ..reply
     })
+}
+
+/// Event `id` as a read shows it, whole, with the readable calendar that holds it; `None` when
+/// no readable calendar holds such an event.
+pub(super) fn shown_event(
+    config: &Config,
+    store: &Store,
+    id: i64,
+) -> Result<Option<(ShownDetail, CalendarInfo)>, OpError> {
+    let calendars = readable(config, store, None)?;
+    let Some(shown) = store.event_shown(id)? else {
+        return Ok(None);
+    };
+    let calendar_id = shown.detail.event.calendar_id;
+    let calendar = calendars.into_iter().find(|c| c.id == calendar_id);
+    Ok(calendar.map(|calendar| (shown, calendar)))
+}
+
+/// The refusal of an event no read may see.
+pub(super) fn no_event(id: i64) -> OpError {
+    OpError::not_found(format!("no calendar event #{id}"))
 }
 
 /// The reply for one event: its body cut to `BODY_REPLY_BYTES`, its attendees in the store's

@@ -22,8 +22,12 @@ mod calendar_outbox_clear;
 mod calendar_outbox_clear_event_tests;
 #[cfg(test)]
 mod calendar_outbox_clear_tests;
+mod calendar_outbox_debug;
 #[cfg(test)]
 mod calendar_outbox_doubt_tests;
+mod calendar_outbox_edit;
+#[cfg(test)]
+mod calendar_outbox_edit_tests;
 #[cfg(test)]
 mod calendar_outbox_event_tests;
 mod calendar_outbox_read;

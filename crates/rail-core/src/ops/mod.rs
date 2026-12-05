@@ -9,6 +9,7 @@ pub mod attachment_image;
 pub mod attachments;
 pub mod body;
 pub mod calendar;
+pub mod calendar_edit;
 pub mod calendar_invite;
 pub mod calendar_write;
 pub mod confirm;
@@ -31,6 +32,8 @@ pub mod untrusted;
 mod attachment_content_tests;
 #[cfg(test)]
 mod attachments_tests;
+#[cfg(test)]
+mod calendar_edit_tests;
 #[cfg(test)]
 mod calendar_tests;
 #[cfg(test)]
@@ -85,6 +88,13 @@ pub use calendar::{
     CalendarEventsResponse, CalendarInfo, CalendarListRequest, CalendarListResponse, EventDetail,
     EventSpan, EventSummary, EventWhen, MAX_EVENT_DAYS, MAX_EVENTS, MAX_LINE_CHARS, Organizer,
     cut_body, cut_line, day_synced,
+};
+pub use calendar_edit::{
+    CalendarChangeRequest, CalendarChangeResponse, CalendarCreateRequest, CalendarDeleteRequest,
+    CalendarUpdateRequest, CalendarWriteResponse, CutField, NAMED_TWICE, NO_SERIES, PROVISIONAL,
+    SENT_OR_SENDING, UNDO_DOUBT, added_then_gone, calendar_label, calendar_service,
+    cannot_edit_here, cut_refusal, doubt_line, doubt_unsettled, edit_refusal, edit_words,
+    may_have_added, scope_refusal,
 };
 pub use calendar_invite::{
     AnsweredBy, CalendarInvitationsRequest, CalendarInvitationsResponse, InvitationAnswer,

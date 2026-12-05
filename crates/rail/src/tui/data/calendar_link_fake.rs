@@ -393,6 +393,7 @@ impl FakeCalendar {
         set.unwrap_or(Ok(CalendarUndoResponse {
             undone,
             too_late: Vec::new(),
+            in_doubt: Vec::new(),
         }))
     }
 }

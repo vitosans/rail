@@ -45,6 +45,7 @@ fn refused() -> QueuedWrite {
         expires_at: NOW + DAY_SECS,
         last_error: Some(Untrusted::new(error.into())),
         answer: Some(Answer::Accepted),
+        editable: false,
     }
 }
 

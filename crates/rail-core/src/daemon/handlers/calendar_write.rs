@@ -15,7 +15,7 @@ use crate::ops::{
 };
 use crate::paths::Paths;
 use crate::store::calendar::{CalendarOutcome, CalendarWrite};
-use crate::store::calendar_outbox::{CalendarOutboxOutcome, CalendarOutboxWrite};
+use crate::store::calendar_outbox::{CalendarOutboxOutcome, CalendarOutboxWrite, held_calendar};
 
 pub(super) async fn writes(
     call: Call,
@@ -45,11 +45,20 @@ pub(super) async fn undo(
         checked_token(&row.client_token)?;
     }
     let write = CalendarOutboxWrite::Undo { rows: request.rows };
-    let CalendarOutboxOutcome::Undone { undone, too_late } = outbox(&call, write).await? else {
+    let CalendarOutboxOutcome::Undone {
+        undone,
+        too_late,
+        in_doubt,
+    } = outbox(&call, write).await?
+    else {
         return Err(unexpected());
     };
     call.ctx.sync.calendar_changed(&call.ctx).await;
-    Ok(CalendarUndoResponse { undone, too_late })
+    Ok(CalendarUndoResponse {
+        undone,
+        too_late,
+        in_doubt,
+    })
 }
 
 pub(super) async fn retry(
@@ -72,22 +81,26 @@ pub(super) async fn retry(
     Ok(CalendarRetryResponse { retried })
 }
 
-/// The rows of the accounts the request covers, by id, as many as the reply's size allows.
+/// The rows of the accounts the request covers, by id, as many as the reply's size allows. A
+/// row whose calendar the store no longer holds is never offered for editing.
 fn queued(paths: &Paths, account: Option<&str>) -> Result<CalendarWritesResponse, OpError> {
     let (config, store) = open(paths)?;
-    let mut names = HashMap::new();
+    let mut accounts = HashMap::new();
     for account in chosen(&config, account)? {
         if let Some(id) = store.account_id(&account.address.to_ascii_lowercase())? {
-            names.insert(id, account.name.clone());
+            accounts.insert(id, (account.name.clone(), store.calendars(id)?));
         }
     }
-    let ids: Vec<i64> = names.keys().copied().collect();
+    let ids: Vec<i64> = accounts.keys().copied().collect();
     let writes: Vec<QueuedWrite> = store
         .calendar_writes(&ids)?
         .into_iter()
         .filter_map(|row| {
-            let name = names.get(&row.account_id)?;
-            Some(QueuedWrite::from_row(row, name))
+            let (name, calendars) = accounts.get(&row.account_id)?;
+            let held = held_calendar(&row, calendars).is_some();
+            let mut write = QueuedWrite::from_row(row, name);
+            write.editable &= held;
+            Some(write)
         })
         .collect();
     let (writes, truncated) = fill_to_budget(writes, REPLY_BUDGET_BYTES);

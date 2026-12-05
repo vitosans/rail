@@ -58,6 +58,7 @@ fn answer(row: i64) -> QueuedWrite {
         expires_at: now().as_second() + WRITE_DAYS * DAY,
         last_error: None,
         answer: Some(Answer::Accepted),
+        editable: false,
     }
 }
 
@@ -279,6 +280,7 @@ fn an_undo_says_which_rows_it_took_back_and_which_were_too_late() {
     let answer = CalendarUndoResponse {
         undone: vec![12],
         too_late: vec![13],
+        in_doubt: Vec::new(),
     };
     assert_eq!(
         undo_lines(&[12, 13], &answer),
@@ -294,6 +296,7 @@ fn an_undo_row_the_daemon_names_in_neither_list_was_too_late() {
     let answer = CalendarUndoResponse {
         undone: vec![12],
         too_late: Vec::new(),
+        in_doubt: Vec::new(),
     };
     assert_eq!(
         undo_lines(&[14], &answer),

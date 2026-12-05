@@ -37,7 +37,7 @@ fn every_operation_name_is_unique_and_matches_its_marker() {
 }
 
 /// Each public operation's marker name, in the order `names::ALL` lists them.
-const MARKERS: [&str; 42] = [
+const MARKERS: [&str; 46] = [
     Status::NAME,
     AccountsList::NAME,
     PresetsList::NAME,
@@ -79,6 +79,10 @@ const MARKERS: [&str; 42] = [
     CalendarRetry::NAME,
     CalendarRespond::NAME,
     CalendarInvitations::NAME,
+    CalendarCreate::NAME,
+    CalendarUpdate::NAME,
+    CalendarDelete::NAME,
+    CalendarChangeRead::NAME,
     ImageRemote::NAME,
 ];
 
@@ -124,6 +128,10 @@ fn every_request_and_response_has_an_object_schema() {
         object_schemas::<CalendarRetry>(),
         object_schemas::<CalendarRespond>(),
         object_schemas::<CalendarInvitations>(),
+        object_schemas::<CalendarCreate>(),
+        object_schemas::<CalendarUpdate>(),
+        object_schemas::<CalendarDelete>(),
+        object_schemas::<CalendarChangeRead>(),
         object_schemas::<ImageRemote>(),
     ];
     for (request, response) in all {

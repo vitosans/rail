@@ -284,6 +284,7 @@ async fn an_undo_found_too_late_after_a_later_action_still_says_so() {
     calendar.undo_answer(Ok(CalendarUndoResponse {
         undone: Vec::new(),
         too_late: vec![1],
+        in_doubt: Vec::new(),
     }));
     let undo = f.screen.update(Msg::Key(key(KeyCode::Char('z'))));
     archive_another_thread(&mut f).await;

@@ -22,6 +22,10 @@ use super::calendar::{
     CalendarEventsRequest, CalendarEventsResponse, CalendarListRequest, CalendarListResponse,
     EventDetail,
 };
+use super::calendar_edit::{
+    CalendarChangeRequest, CalendarChangeResponse, CalendarCreateRequest, CalendarDeleteRequest,
+    CalendarUpdateRequest, CalendarWriteResponse,
+};
 use super::calendar_invite::{CalendarInvitationsRequest, CalendarInvitationsResponse};
 use super::calendar_write::{
     CalendarRespondRequest, CalendarRetryRequest, CalendarRetryResponse, CalendarUndoRequest,
@@ -94,10 +98,14 @@ pub mod names {
     pub const CALENDAR_RETRY: &str = "calendar.retry";
     pub const CALENDAR_RESPOND: &str = "calendar.respond";
     pub const CALENDAR_INVITATIONS: &str = "calendar.invitations";
+    pub const CALENDAR_CREATE: &str = "calendar.create";
+    pub const CALENDAR_UPDATE: &str = "calendar.update";
+    pub const CALENDAR_DELETE: &str = "calendar.delete";
+    pub const CALENDAR_CHANGE: &str = "calendar.change";
     pub const IMAGE_REMOTE: &str = "image.remote";
 
     /// Every user operation, in the order of the specs' tables.
-    pub const ALL: [&str; 42] = [
+    pub const ALL: [&str; 46] = [
         STATUS,
         ACCOUNTS_LIST,
         PRESETS_LIST,
@@ -139,6 +147,10 @@ pub mod names {
         CALENDAR_RETRY,
         CALENDAR_RESPOND,
         CALENDAR_INVITATIONS,
+        CALENDAR_CREATE,
+        CALENDAR_UPDATE,
+        CALENDAR_DELETE,
+        CALENDAR_CHANGE,
         IMAGE_REMOTE,
     ];
 
@@ -449,6 +461,34 @@ operation!(
     names::CALENDAR_INVITATIONS,
     CalendarInvitationsRequest,
     CalendarInvitationsResponse
+);
+operation!(
+    /// Queue a new event on a calendar the account can write to. Terminal-only.
+    CalendarCreate,
+    names::CALENDAR_CREATE,
+    CalendarCreateRequest,
+    CalendarWriteResponse
+);
+operation!(
+    /// Queue a change to an event the account organizes. Terminal-only.
+    CalendarUpdate,
+    names::CALENDAR_UPDATE,
+    CalendarUpdateRequest,
+    CalendarWriteResponse
+);
+operation!(
+    /// Queue the deletion of an event the account organizes. Terminal-only.
+    CalendarDelete,
+    names::CALENDAR_DELETE,
+    CalendarDeleteRequest,
+    CalendarWriteResponse
+);
+operation!(
+    /// A queued new event or failed change, given back to be edited again. Terminal-only.
+    CalendarChangeRead,
+    names::CALENDAR_CHANGE,
+    CalendarChangeRequest,
+    CalendarChangeResponse
 );
 operation!(
     /// Write one picture a mail names by its web address into Rail's image cache for the

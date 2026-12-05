@@ -30,7 +30,7 @@ fn the_registry_serves_exactly_the_implemented_operations() {
 }
 
 /// Every operation the daemon serves, in the registry's order.
-const IMPLEMENTED: [&str; 45] = [
+const IMPLEMENTED: [&str; 49] = [
     names::ACCOUNT_ADD_BEGIN,
     names::ACCOUNT_LOGIN_BEGIN,
     names::ACCOUNT_REMOVE,
@@ -42,6 +42,9 @@ const IMPLEMENTED: [&str; 45] = [
     names::ATTACHMENT_OPEN,
     names::ATTACHMENT_SAVE,
     names::BODY_FETCH,
+    names::CALENDAR_CHANGE,
+    names::CALENDAR_CREATE,
+    names::CALENDAR_DELETE,
     names::CALENDAR_DISABLE,
     names::CALENDAR_ENABLE_BEGIN,
     names::CALENDAR_EVENT,
@@ -51,6 +54,7 @@ const IMPLEMENTED: [&str; 45] = [
     names::CALENDAR_RESPOND,
     names::CALENDAR_RETRY,
     names::CALENDAR_UNDO,
+    names::CALENDAR_UPDATE,
     names::CALENDAR_WRITES,
     names::CONSENT_BEGIN,
     names::DAEMON_INFO,

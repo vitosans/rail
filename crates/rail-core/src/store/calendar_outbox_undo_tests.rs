@@ -3,6 +3,7 @@
 use super::Store;
 use super::calendar_outbox::{CalendarOutboxOutcome, CalendarOutboxWrite, MAX_FAILED_WRITES};
 use super::calendar_outbox_claim_tests::{answer, claim, claimed_id, column, enqueue, rows, write};
+use super::calendar_outbox_event_tests::{create, draft, half_hour, key};
 use super::calendar_tests::{NOW, store_with_two_accounts};
 use super::outbox::Failure;
 use crate::ops::RowToken;
@@ -65,7 +66,8 @@ fn undo_takes_back_pending_and_failed_rows_whose_token_matches() {
         outcome,
         CalendarOutboxOutcome::Undone {
             undone: vec![pending, failed],
-            too_late: Vec::new()
+            too_late: Vec::new(),
+            in_doubt: Vec::new(),
         }
     );
     assert_eq!(rows(&store), 0);
@@ -98,7 +100,8 @@ fn undo_of_an_inflight_or_sent_row_a_wrong_token_or_an_unknown_row_is_too_late()
         outcome,
         CalendarOutboxOutcome::Undone {
             undone: Vec::new(),
-            too_late: vec![inflight, sent, pending, 99]
+            too_late: vec![inflight, sent, pending, 99],
+            in_doubt: Vec::new(),
         }
     );
     assert_eq!(rows(&store), 3);
@@ -115,7 +118,8 @@ fn undo_with_another_pending_rows_token_takes_back_neither() {
         outcome,
         CalendarOutboxOutcome::Undone {
             undone: Vec::new(),
-            too_late: vec![named]
+            too_late: vec![named],
+            in_doubt: Vec::new(),
         }
     );
     assert!(exists(&store, named));
@@ -131,9 +135,50 @@ fn a_row_named_twice_in_one_undo_is_undone_once() {
         outcome,
         CalendarOutboxOutcome::Undone {
             undone: vec![pending],
-            too_late: Vec::new()
+            too_late: Vec::new(),
+            in_doubt: Vec::new(),
         }
     );
+}
+
+/// Undo account 1's new event, pending again after a try that ended in doubt or not.
+fn undo_of_a_tried_create(doubt: bool) -> (i64, CalendarOutboxOutcome) {
+    let mut store = store_with_two_accounts();
+    let id = enqueue(&mut store, create("t1", &key(1), draft(half_hour(NOW))));
+    assert_eq!(claimed_id(&mut store, NOW), Some(id));
+    let (error, retry_at) = ("busy".into(), NOW + 60);
+    let failure = Failure::Transient { error, retry_at };
+    let fail = CalendarOutboxWrite::Fail {
+        id,
+        failure,
+        found: None,
+        doubt,
+    };
+    write(&mut store, fail, NOW);
+    (id, undo(&mut store, vec![token(id, "t1")]))
+}
+
+/// The undo's answer when it took back `id` alone.
+fn undone_alone(id: i64, in_doubt: Vec<i64>) -> CalendarOutboxOutcome {
+    let (undone, too_late) = (vec![id], Vec::new());
+    CalendarOutboxOutcome::Undone {
+        undone,
+        too_late,
+        in_doubt,
+    }
+}
+
+/// The row went into doubt after a front end listed it: the undo itself says so.
+#[test]
+fn an_undo_of_a_create_that_went_into_doubt_after_it_was_listed_reports_it_in_doubt() {
+    let (id, outcome) = undo_of_a_tried_create(true);
+    assert_eq!(outcome, undone_alone(id, vec![id]));
+}
+
+#[test]
+fn an_undo_of_a_create_not_in_doubt_reports_none() {
+    let (id, outcome) = undo_of_a_tried_create(false);
+    assert_eq!(outcome, undone_alone(id, Vec::new()));
 }
 
 #[test]

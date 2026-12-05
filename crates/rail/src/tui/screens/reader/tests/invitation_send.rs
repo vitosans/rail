@@ -149,6 +149,7 @@ async fn an_undo_the_calendar_finds_too_late_says_so() {
     calendar.undo_answer(Ok(CalendarUndoResponse {
         undone: Vec::new(),
         too_late: vec![QUEUED_ROW],
+        in_doubt: Vec::new(),
     }));
     press(&mut f, KeyCode::Char('a')).await;
     press(&mut f, KeyCode::Char('z')).await;

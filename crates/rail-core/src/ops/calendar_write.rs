@@ -15,7 +15,9 @@ use super::error::OpError;
 use super::untrusted::Untrusted;
 use crate::calendar::change::{CalendarChange, ChangeScope};
 use crate::calendar::model::{Answer, EventStatus, Response};
-use crate::store::calendar_outbox::{CalendarOutboxKind, CalendarOutboxRow, CalendarOutboxState};
+use crate::store::calendar_outbox::{
+    CalendarOutboxKind, CalendarOutboxRow, CalendarOutboxState, row_editable,
+};
 
 /// The most characters a note to the organizer has: a note is a line, not a letter.
 pub const MAX_NOTE_CHARS: usize = 500;
@@ -197,6 +199,9 @@ pub struct QueuedWrite {
     pub last_error: Option<Untrusted<String>>,
     /// The answer an invitation reply sends; `None` for a change this build cannot read.
     pub answer: Option<Answer>,
+    /// Whether `calendar.change` gives this change back for editing.
+    #[serde(default)]
+    pub editable: bool,
 }
 
 impl QueuedWrite {
@@ -204,6 +209,7 @@ impl QueuedWrite {
     /// told stay in the daemon.
     #[must_use]
     pub fn from_row(row: CalendarOutboxRow, account: &str) -> Self {
+        let editable = row_editable(&row).is_ok();
         let starts = match (row.starts_at, row.start_date) {
             (Some(starts_at), _) => Some(WriteStart::Timed { starts_at }),
             (None, Some(start_date)) => Some(WriteStart::AllDay { start_date }),
@@ -225,6 +231,7 @@ impl QueuedWrite {
             expires_at: row.expires_at,
             last_error: row.last_error.map(|error| Untrusted::new(cut_line(error))),
             answer: row.change.as_ref().and_then(answer_of),
+            editable,
         }
     }
 }
@@ -258,6 +265,7 @@ impl fmt::Debug for QueuedWrite {
                 &self.last_error.as_ref().map(|e| e.get().len()),
             )
             .field("answer", &self.answer)
+            .field("editable", &self.editable)
             .finish_non_exhaustive()
     }
 }
@@ -295,6 +303,9 @@ pub struct CalendarUndoResponse {
     pub undone: Vec<OutboxId>,
     /// Being sent, sent, or unknown (a token that is not the row's included).
     pub too_late: Vec<OutboxId>,
+    /// The rows taken back that were new events an earlier try may have added.
+    #[serde(default)]
+    pub in_doubt: Vec<OutboxId>,
 }
 
 /// `calendar.retry`: queue a failed change again, due now.

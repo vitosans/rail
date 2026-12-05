@@ -33,8 +33,10 @@ use crate::paths::{Paths, canonical_dir, create_private_dir};
 /// calendar reads (`calendar.list`, `calendar.events`, `calendar.event`, `calendar.writes`) only
 /// read; `calendar.undo` and `calendar.retry` act only when the row's token matches, so a
 /// second run changes nothing more; `calendar.respond` finds the rows a first try queued by
-/// their tokens and answers them again.
-const RETRY_SAFE: [&str; 33] = [
+/// their tokens and answers them again. `calendar.create`, `calendar.update` and
+/// `calendar.delete` are token-keyed, so a replay answers the row the first try made, and
+/// `calendar.change` only reads.
+const RETRY_SAFE: [&str; 37] = [
     names::STATUS,
     names::ACCOUNTS_LIST,
     names::PRESETS_LIST,
@@ -66,6 +68,10 @@ const RETRY_SAFE: [&str; 33] = [
     names::CALENDAR_RETRY,
     names::CALENDAR_RESPOND,
     names::CALENDAR_INVITATIONS,
+    names::CALENDAR_CREATE,
+    names::CALENDAR_UPDATE,
+    names::CALENDAR_DELETE,
+    names::CALENDAR_CHANGE,
     // Reads that cache: fetching the same picture again changes nothing.
     names::ATTACHMENT_IMAGE,
     names::IMAGE_REMOTE,

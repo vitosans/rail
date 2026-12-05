@@ -10,6 +10,11 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::StoreError;
+use super::calendar_outbox_edit::replace;
+pub(crate) use super::calendar_outbox_edit::row_editable;
+pub use super::calendar_outbox_edit::{
+    EditBy, EditRefusal, ReplaceOutcome, edit_rule, held_calendar,
+};
 use super::calendar_outbox_row::{COLUMNS, read_row};
 pub use super::calendar_outbox_row::{
     CalendarOutboxKind, CalendarOutboxRow, CalendarOutboxState, NewCalendarWrite,
@@ -36,8 +41,9 @@ pub const MAX_FAILED_WRITES: usize = 200;
 /// never shows; past this many the row goes and the stored copy stands.
 pub const CLEAR_AFTER_REREADS: u32 = 2;
 
-/// One calendar outbox write, carried as `CalendarWrite::Outbox`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One calendar outbox write, carried as `CalendarWrite::Outbox`. Its `Debug` shows no client
+/// token.
+#[derive(Clone, PartialEq, Eq)]
 pub enum CalendarOutboxWrite {
     /// Queue a change. A token already queued answers with its row and writes nothing. Boxed:
     /// a new row is many times the size of the other writes.
@@ -71,6 +77,13 @@ pub enum CalendarOutboxWrite {
     Undo { rows: Vec<RowToken> },
     /// Queue a failed row again, now.
     Retry { id: i64, client_token: String },
+    /// Queue `new` in place of the row `replaces` names, when the rule for edits lets `new`
+    /// take it: the row goes and `new` is queued in one transaction, a new event keeping the
+    /// replaced one's key. A token already queued answers with its row and writes nothing.
+    Replace {
+        new: Box<NewCalendarWrite>,
+        replaces: RowToken,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,13 +101,16 @@ pub enum CalendarOutboxOutcome {
     },
     /// The rows moved back to pending.
     Recovered(Vec<i64>),
-    /// The rows taken back, and the rows that were not, in the order named.
+    /// The rows taken back, and the rows that were not, in the order named; `in_doubt` holds
+    /// the rows taken back that were new events an earlier try may have added.
     Undone {
         undone: Vec<i64>,
         too_late: Vec<i64>,
+        in_doubt: Vec<i64>,
     },
     /// Whether the row is queued again.
     Retried(bool),
+    Replaced(ReplaceOutcome),
 }
 
 /// `now` plus `MAX_WRITE_AGE`: when a row queued or retried at `now` expires.
@@ -408,25 +424,37 @@ fn recover(tx: &Transaction, account: i64, now: i64) -> Result<Vec<i64>, StoreEr
 }
 
 /// Delete the named rows that are pending or failed and carry their token; the rest are too
-/// late. A row named again is answered once, where it is first named.
-fn undo(tx: &Transaction, rows: &[RowToken]) -> Result<(Vec<i64>, Vec<i64>), StoreError> {
-    let (mut undone, mut too_late, mut named) = (Vec::new(), Vec::new(), BTreeSet::new());
+/// late. A row named again is answered once, where it is first named. The rows taken back that
+/// were new events in doubt are named a third time.
+fn undo(tx: &Transaction, rows: &[RowToken]) -> Result<CalendarOutboxOutcome, StoreError> {
+    let (mut undone, mut too_late, mut in_doubt) = (Vec::new(), Vec::new(), Vec::new());
+    let mut named = BTreeSet::new();
     for RowToken { row, client_token } in rows {
         if !named.insert(*row) {
             continue;
         }
-        let deleted = tx.execute(
-            "DELETE FROM calendar_outbox
-             WHERE id = ?1 AND client_token = ?2 AND state IN ('pending', 'failed')",
-            params![row, client_token],
-        )?;
-        if deleted == 1 {
-            undone.push(*row);
-        } else {
-            too_late.push(*row);
+        let deleted: Option<bool> = tx
+            .query_row(
+                "DELETE FROM calendar_outbox
+                 WHERE id = ?1 AND client_token = ?2 AND state IN ('pending', 'failed')
+                 RETURNING landed IS NOT NULL",
+                params![row, client_token],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match deleted {
+            Some(doubt) => {
+                undone.push(*row);
+                in_doubt.extend(doubt.then_some(*row));
+            }
+            None => too_late.push(*row),
         }
     }
-    Ok((undone, too_late))
+    Ok(CalendarOutboxOutcome::Undone {
+        undone,
+        too_late,
+        in_doubt,
+    })
 }
 
 /// `failed` back to `pending`, due `now`, with its attempts and error gone and a new
@@ -497,12 +525,12 @@ pub(crate) fn outbox_write(
         CalendarOutboxWrite::Recover { account_id } => {
             CalendarOutboxOutcome::Recovered(recover(tx, *account_id, now)?)
         }
-        CalendarOutboxWrite::Undo { rows } => {
-            let (undone, too_late) = undo(tx, rows)?;
-            CalendarOutboxOutcome::Undone { undone, too_late }
-        }
+        CalendarOutboxWrite::Undo { rows } => undo(tx, rows)?,
         CalendarOutboxWrite::Retry { id, client_token } => {
             CalendarOutboxOutcome::Retried(retry(tx, *id, client_token, now)?)
+        }
+        CalendarOutboxWrite::Replace { new, replaces } => {
+            CalendarOutboxOutcome::Replaced(replace(tx, new, replaces, now)?)
         }
     })
 }

@@ -111,6 +111,7 @@ fn write(row: i64, state: WriteState, label: &str, error: Option<&str>) -> Queue
         expires_at: NOW + WRITE_DAYS * DAY,
         last_error: error.map(|e| Untrusted::new(e.into())),
         answer: Some(Answer::Accepted),
+        editable: false,
     }
 }
 

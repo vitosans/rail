@@ -237,6 +237,7 @@ fn variant(outcome: &CalendarOutboxOutcome) -> &'static str {
         CalendarOutboxOutcome::Recovered(_) => "Recovered",
         CalendarOutboxOutcome::Undone { .. } => "Undone",
         CalendarOutboxOutcome::Retried(_) => "Retried",
+        CalendarOutboxOutcome::Replaced(_) => "Replaced",
     }
 }
 

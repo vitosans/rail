@@ -13,6 +13,15 @@ mod calendar_access;
 mod calendar_access_tests;
 #[cfg(test)]
 mod calendar_disable_tests;
+mod calendar_edit;
+mod calendar_edit_checks;
+mod calendar_edit_guests;
+#[cfg(test)]
+mod calendar_edit_refusal_tests;
+#[cfg(test)]
+mod calendar_edit_tests;
+#[cfg(test)]
+mod calendar_edit_update_tests;
 mod calendar_invitations;
 #[cfg(test)]
 mod calendar_invitations_tests;
@@ -100,6 +109,12 @@ pub(crate) fn registry() -> Registry {
     registry.register::<op::ImageRemote, _, _>(remote_image::image);
     registry.register::<op::SavedSearchPut, _, _>(saved::put);
     registry.register::<op::SavedSearchRemove, _, _>(saved::remove);
+    calendar(&mut registry);
+    registry
+}
+
+/// The calendar's handlers.
+fn calendar(registry: &mut Registry) {
     registry.register::<op::CalendarEnableBegin, _, _>(calendar_access::enable_begin);
     registry.register::<op::CalendarDisable, _, _>(calendar_access::disable);
     registry.register::<op::CalendarList, _, _>(calendar_read::list);
@@ -110,5 +125,8 @@ pub(crate) fn registry() -> Registry {
     registry.register::<op::CalendarRetry, _, _>(calendar_write::retry);
     registry.register::<op::CalendarRespond, _, _>(calendar_respond::respond);
     registry.register::<op::CalendarInvitations, _, _>(calendar_invitations::invitations);
-    registry
+    registry.register::<op::CalendarCreate, _, _>(calendar_edit::create);
+    registry.register::<op::CalendarUpdate, _, _>(calendar_edit::update);
+    registry.register::<op::CalendarDelete, _, _>(calendar_edit::delete);
+    registry.register::<op::CalendarChangeRead, _, _>(calendar_edit::change);
 }

@@ -50,6 +50,7 @@ fn failed(row: i64) -> QueuedWrite {
         expires_at: 0,
         last_error: Some(Untrusted::new("Google Calendar refused the request".into())),
         answer: Some(Answer::Accepted),
+        editable: false,
     }
 }
 
