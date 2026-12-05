@@ -3,6 +3,7 @@
 //! `calendar.event` cuts what the provider sent so its answer always fits one frame.
 
 use jiff::civil::{Date, date};
+use serde_json::json;
 
 use super::calendar_read_tests::{
     LOS_ANGELES, WORK, account, event, events, local, reads, remotes, span,
@@ -10,6 +11,7 @@ use super::calendar_read_tests::{
 use crate::calendar::model::{Attendee, EventTime, RemoteEvent, Response, Role};
 use crate::daemon::MAX_FRAME_BYTES;
 use crate::ops::{ATTENDEE_REPLY_BYTES, BODY_REPLY_BYTES, EventDetail, EventWhen, MAX_LINE_CHARS};
+use crate::ops::{WriteKind, WriteState};
 use crate::provider::mock::calendar::{all_day_event, timed_event};
 
 /// One meeting a Teams invitation makes, as test 4 sizes it.
@@ -328,6 +330,58 @@ fn worst_event(start: i64) -> RemoteEvent {
         join_url: Some(format!("https://{}", CONTROL.repeat(MAX_LINE_CHARS - 8))),
         attendees,
         ..half_hour("worst", start)
+    }
+}
+
+/// `calendar.event` answers a waiting new event's `-row` with its draft, behind the same
+/// readable-calendar check as a stored event; any other id below zero is no event.
+#[tokio::test]
+async fn a_waiting_new_events_detail_is_its_draft_and_no_other_id_below_zero_is_an_event() {
+    let (start, end) = (local(monday(), 9, 0), local(monday(), 10, 0));
+    let new = json!({"kind": "create", "zone": LOS_ANGELES, "text": "", "draft": {
+        "title": "Budget sync", "place": "", "description": "Agenda", "meeting": null,
+        "times": {"kind": "timed", "starts_at": start, "ends_at": end}, "repeat": null,
+        "guests": [{"address": "dana@example.com", "name": null, "role": "required"}]}});
+    let answer = json!({"kind": "respond", "answer": "accepted", "comment": null, "notify": true});
+    let home = ("home", "h@example.com");
+    let accounts = [account("work", WORK, true), account(home.0, home.1, false)];
+    let (h, rows) = reads(&accounts, |seed| {
+        let lunch = seed.calendar_of(("work", WORK), "primary", vec![half_hour("lunch", 0)]);
+        let lunch = (seed.event_id(lunch, "lunch"), "lunch");
+        seed.calendar_of(home, "primary", Vec::new());
+        let (work, home) = (seed.account("work", WORK), seed.account(home.0, home.1));
+        [
+            seed.queue(work, "t1", new.clone(), None),
+            seed.queue(work, "t2", answer, Some(lunch)),
+            seed.queue(home, "t3", new, None),
+        ]
+    })
+    .await;
+
+    let detail = event(&h.client, -rows[0]).await;
+
+    let refusal = detail.as_ref().err().map(|error| error.message.as_str());
+    assert_eq!(refusal, None);
+    let detail = detail.unwrap();
+    let body = detail.body.map(|body| body.get().clone());
+    let said = (
+        detail.event.id,
+        detail.event.summary.get().as_str(),
+        body.as_deref(),
+    );
+    assert_eq!(said, (-rows[0], "Budget sync", Some("Agenda")));
+    let guest = &detail.attendees[0];
+    let guest = (
+        guest.address.get().as_str(),
+        guest.response,
+        detail.attendees.len(),
+    );
+    assert_eq!(guest, ("dana@example.com", Response::NeedsAction, 1));
+    let mark = detail.event.write.map(|w| (w.row.row, w.kind, w.state));
+    assert_eq!(mark, Some((rows[0], WriteKind::Create, WriteState::Queued)));
+    for missing in [-999, -rows[1], -rows[2]] {
+        let refused = event(&h.client, missing).await.unwrap_err();
+        assert_eq!(refused.message, format!("no calendar event #{missing}"));
     }
 }
 

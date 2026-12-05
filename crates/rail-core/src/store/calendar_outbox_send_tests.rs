@@ -39,6 +39,7 @@ fn fail(store: &mut super::Store, id: i64, failure: Failure, now: i64) -> (bool,
             id,
             failure,
             found: None,
+            doubt: false,
         },
         now,
     ) {
@@ -152,6 +153,7 @@ fn a_failure_of_a_row_that_is_gone_answers_with_no_row() {
             id: 99,
             failure: transient(NOW),
             found: None,
+            doubt: false,
         },
         NOW,
     );
@@ -171,7 +173,11 @@ fn a_released_row_counts_no_attempt_and_keeps_its_first_claim() {
     claim(&mut store, NOW).expect("due");
     let done = write(
         &mut store,
-        CalendarOutboxWrite::Release { id, found: None },
+        CalendarOutboxWrite::Release {
+            id,
+            found: None,
+            doubt: false,
+        },
         NOW + 1,
     );
     assert_eq!(done, CalendarOutboxOutcome::Done);
@@ -396,7 +402,14 @@ fn a_sent_mark_for_a_row_that_is_not_sending_changes_nothing() {
 /// The event the provider found for row `id`, given with `failure`.
 fn failed_with(store: &mut Store, id: i64, failure: Failure, found: &str) {
     let found = Some(found.to_string());
-    write(store, CalendarOutboxWrite::Fail { id, failure, found }, NOW);
+    let doubt = false;
+    let fail = CalendarOutboxWrite::Fail {
+        id,
+        failure,
+        found,
+        doubt,
+    };
+    write(store, fail, NOW);
 }
 
 #[test]
@@ -416,6 +429,7 @@ fn an_event_found_before_a_failure_or_a_release_is_the_rows() {
         CalendarOutboxWrite::Release {
             id: released,
             found,
+            doubt: false,
         },
         NOW,
     );
@@ -450,7 +464,12 @@ fn a_found_event_is_taken_only_by_a_sending_row_that_names_none() {
     let mut store = invited();
     let waiting = enqueue(&mut store, invitation_answer("t1", None, "m1"));
     let found = Some("found-1".to_string());
-    let release = CalendarOutboxWrite::Release { id: waiting, found };
+    let doubt = false;
+    let release = CalendarOutboxWrite::Release {
+        id: waiting,
+        found,
+        doubt,
+    };
     write(&mut store, release, NOW);
     failed_with(
         &mut store,

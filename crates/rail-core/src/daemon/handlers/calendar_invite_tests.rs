@@ -311,7 +311,7 @@ fn aims(r: &Invited, account_id: i64) -> Vec<Aim> {
 fn snapshot(row: &CalendarOutboxRow) -> Option<InvitationReply> {
     match &row.change {
         Some(CalendarChange::Respond { invitation, .. }) => invitation.clone(),
-        None => None,
+        _ => None,
     }
 }
 

@@ -147,7 +147,7 @@ impl Rig {
         }
     }
 
-    fn write(&self, write: CalendarOutboxWrite, at: i64) -> CalendarOutboxOutcome {
+    pub(super) fn write(&self, write: CalendarOutboxWrite, at: i64) -> CalendarOutboxOutcome {
         let mut store = Store::open(&self.h.db).unwrap();
         match store.calendar_write(&CalendarWrite::Outbox(write), at) {
             Ok(CalendarOutcome::Outbox(outcome)) => *outcome,
@@ -198,6 +198,7 @@ pub(super) fn reply(event: &str, not_before: i64) -> NewCalendarWrite {
         client_token: format!("{event}-{not_before}"),
         message_id: None,
         ical_uid: None,
+        create_key: None,
     }
 }
 

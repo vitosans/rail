@@ -2,6 +2,8 @@
 
 pub mod change;
 #[cfg(test)]
+mod change_event_tests;
+#[cfg(test)]
 mod change_tests;
 pub mod event;
 pub mod event_rules;
@@ -11,6 +13,9 @@ mod event_rules_guest_tests;
 mod event_rules_tests;
 #[cfg(test)]
 mod event_tests;
+pub mod field_check;
+#[cfg(test)]
+mod field_check_tests;
 pub(crate) mod ics;
 #[cfg(test)]
 mod ics_tests;

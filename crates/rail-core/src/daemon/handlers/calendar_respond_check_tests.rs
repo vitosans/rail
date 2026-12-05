@@ -1,6 +1,8 @@
 //! `calendar.respond`'s checks through a real daemon, in their order: the token and the note,
 //! the event readable, the refusals, another person's calendar, and an answer already given.
 
+use serde_json::json;
+
 use super::calendar_outbox_tests::{daemon, standup};
 use super::calendar_read_tests::{WORK, account, reads};
 use super::calendar_respond_tests::{
@@ -194,6 +196,28 @@ async fn an_unknown_event_and_one_of_an_account_with_its_calendar_off_are_not_fo
         assert_eq!(refused.code, ErrorCode::NotFound);
         assert_eq!(refused.message, format!("no calendar event #{id}"));
     }
+}
+
+/// A new event still waiting to be sent is the account's own: its provisional id is refused as
+/// an event the account organizes.
+#[tokio::test]
+async fn a_waiting_new_events_provisional_id_is_refused_as_the_accounts_own_event() {
+    let (start, end) = (nine() + DAY, nine() + DAY + HALF_HOUR);
+    let new = json!({"kind": "create", "zone": "UTC", "text": "", "draft": {
+        "title": "Budget sync", "place": "", "description": "", "meeting": null, "repeat": null,
+        "times": {"kind": "timed", "starts_at": start, "ends_at": end}, "guests": []}});
+    let (r, row) = reads(&[account("work", WORK, true)], |s| {
+        s.calendar_of(("work", WORK), "primary", Vec::new());
+        let work = s.account("work", WORK);
+        s.queue(work, "t1", new, None)
+    })
+    .await;
+
+    let refused = respond(&r.client, &answer_to(-row, Answer::Accepted)).await;
+
+    let said = refused.err().map(|error| (error.code, error.message));
+    let organizer = (ErrorCode::InvalidInput, ORGANIZER.to_string());
+    assert_eq!(said, Some(organizer));
 }
 
 #[tokio::test]

@@ -177,6 +177,7 @@ impl Answering<'_> {
             change: self.change,
             not_before: self.not_before,
             client_token: self.client_token,
+            create_key: None,
         }
     }
 
@@ -203,6 +204,7 @@ impl Answering<'_> {
             change: self.change,
             not_before: self.not_before,
             client_token: self.client_token,
+            create_key: None,
         }
     }
 }

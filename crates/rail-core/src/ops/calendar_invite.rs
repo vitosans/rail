@@ -46,7 +46,7 @@ impl AnsweredBy {
 }
 
 /// What an invitation's answer is now, as far as Rail knows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum InvitationAnswer {
     /// Rail holds no answer and no stored event that waits for one: the user may have answered

@@ -374,6 +374,7 @@ async fn an_answer_that_failed_does_not_count_as_given() {
                 id: row,
                 failure,
                 found: None,
+                doubt: false,
             },
             nine(),
         );
@@ -469,6 +470,7 @@ fn cut_short_series_row(account_id: i64, w1: i64) -> NewCalendarWrite {
         client_token: "tok-1".into(),
         message_id: None,
         ical_uid: None,
+        create_key: None,
     }
 }
 

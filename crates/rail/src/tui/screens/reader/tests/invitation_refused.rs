@@ -57,6 +57,7 @@ pub(super) fn queue_answer(f: &Fixture) {
         client_token: "t1".into(),
         message_id: Some(message),
         ical_uid: Some("uid-1@example.com".into()),
+        create_key: None,
     };
     let write = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(Box::new(new)));
     store.calendar_write(&write, NOW).unwrap();

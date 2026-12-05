@@ -207,7 +207,8 @@ pub struct EventDetail {
     /// How many attendees the reply leaves out.
     pub attendees_left_out: u32,
     /// The provider's etag for the event as stored, which a change made from this reply checks;
-    /// left out, never cut, when longer than `MAX_LINE_CHARS`.
+    /// left out while a queued change is drawn over the event, so the next change is checked
+    /// field by field, and left out, never cut, when longer than `MAX_LINE_CHARS`.
     pub etag: Option<String>,
 }
 

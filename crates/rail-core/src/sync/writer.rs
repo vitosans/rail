@@ -460,6 +460,7 @@ mod tests {
             client_token: "t".into(),
             message_id: None,
             ical_uid: None,
+            create_key: None,
         }
     }
 

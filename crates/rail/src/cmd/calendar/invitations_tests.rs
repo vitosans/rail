@@ -6,7 +6,7 @@ use jiff::tz::TimeZone;
 use rail_core::calendar::model::Answer;
 use rail_core::ops::{
     AnsweredBy, CalendarInvitationsResponse, InvitationAnswer, InvitationStart, InvitationSummary,
-    Untrusted, WriteKind, WriteMark, WriteState,
+    RowToken, Untrusted, WriteKind, WriteMark, WriteState,
 };
 
 use super::*;
@@ -171,7 +171,10 @@ fn outbox(answer: Answer, state: WriteState) -> InvitationAnswer {
     InvitationAnswer::Outbox {
         answer,
         write: WriteMark {
-            row: 14,
+            row: RowToken {
+                row: 14,
+                client_token: "t14".into(),
+            },
             kind: WriteKind::Respond,
             state,
         },

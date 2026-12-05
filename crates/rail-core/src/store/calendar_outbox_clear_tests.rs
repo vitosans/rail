@@ -170,6 +170,7 @@ fn a_reread_leaves_unsent_rows_as_they_are() {
         id: failed,
         failure: Failure::Permanent("refused".into()),
         found: None,
+        doubt: false,
     };
     write(&mut store, refused, NOW);
     let inflight = enqueue(&mut store, answer("t2", "e2", None));
@@ -357,6 +358,7 @@ fn turning_the_calendar_off_drops_the_accounts_rows_and_counts_the_unsent_ones()
         id: failed,
         failure: Failure::Permanent("refused".into()),
         found: None,
+        doubt: false,
     };
     write(&mut store, refused, NOW);
     let sending = enqueue(&mut store, answer("t3", "e3", None));

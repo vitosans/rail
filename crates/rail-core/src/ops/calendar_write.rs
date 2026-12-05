@@ -78,12 +78,23 @@ pub fn respond_refusal(event: &EventSummary, series: bool) -> Option<&'static st
 
 /// The newest change queued for an event, whatever its state: a read draws the queued and
 /// sent ones over the stored event, and a failed one only marks it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WriteMark {
-    /// The calendar outbox row.
-    pub row: i64,
+    /// The calendar outbox row, with the token `calendar.undo` must name.
+    pub row: RowToken,
     pub kind: WriteKind,
     pub state: WriteState,
+}
+
+impl fmt::Debug for WriteMark {
+    /// The row id, the kind and the state: never the token.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WriteMark")
+            .field("row", &self.row.row)
+            .field("kind", &self.kind)
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What a queued change does.
@@ -213,15 +224,18 @@ impl QueuedWrite {
             not_before: row.not_before,
             expires_at: row.expires_at,
             last_error: row.last_error.map(|error| Untrusted::new(cut_line(error))),
-            answer: row.change.as_ref().map(answer_of),
+            answer: row.change.as_ref().and_then(answer_of),
         }
     }
 }
 
 /// The answer a change sends, when it is a reply to an invitation.
-fn answer_of(change: &CalendarChange) -> Answer {
+fn answer_of(change: &CalendarChange) -> Option<Answer> {
     match change {
-        CalendarChange::Respond { answer, .. } => *answer,
+        CalendarChange::Respond { answer, .. } => Some(*answer),
+        CalendarChange::Create { .. } | CalendarChange::Update { .. } | CalendarChange::Delete => {
+            None
+        }
     }
 }
 

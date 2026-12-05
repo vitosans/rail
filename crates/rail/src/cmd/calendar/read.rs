@@ -375,12 +375,12 @@ fn response_word(event: &EventSummary) -> Option<String> {
 
 /// The account's answer, then the mark of a queued answer not sent yet: `accepted (queued)`.
 fn marked_answer(event: &EventSummary) -> Option<String> {
-    answer(event.my_response).map(|word| format!("{word}{}", answer_mark(event.write)))
+    answer(event.my_response).map(|word| format!("{word}{}", answer_mark(event.write.as_ref())))
 }
 
 /// Where a queued answer to the event is, while it is not sent: ` (queued)`, ` (sending)` or
 /// ` (not sent)`; nothing once it is sent, or for a change that is not an answer.
-fn answer_mark(write: Option<WriteMark>) -> &'static str {
+fn answer_mark(write: Option<&WriteMark>) -> &'static str {
     let Some(WriteMark {
         kind: WriteKind::Respond,
         state,

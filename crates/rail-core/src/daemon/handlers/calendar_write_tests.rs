@@ -132,6 +132,7 @@ impl Seeder {
             id: row,
             failure,
             found: None,
+            doubt: false,
         });
         row
     }
@@ -254,6 +255,7 @@ fn acceptance(account_id: i64, token: &str, event: &str) -> NewCalendarWrite {
         client_token: token.into(),
         message_id: None,
         ical_uid: None,
+        create_key: None,
     }
 }
 

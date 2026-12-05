@@ -192,7 +192,7 @@ fn answer_line(event: &EventSummary, key: &str) -> Option<String> {
     }
     let word = word(response);
     let answerable = respond_refusal(event, false).is_none();
-    let line = match (event.write.and_then(respond_mark), response) {
+    let line = match (event.write.as_ref().and_then(respond_mark), response) {
         (Some(mark), _) => format!("Your answer: {word} ({mark})"),
         (None, Response::NeedsAction) if answerable => {
             format!("Your answer: {word} ({key} answers)")
@@ -203,7 +203,7 @@ fn answer_line(event: &EventSummary, key: &str) -> Option<String> {
 }
 
 /// The mark of the event's newest change when it is an answer still to be sent.
-fn respond_mark(write: WriteMark) -> Option<&'static str> {
+fn respond_mark(write: &WriteMark) -> Option<&'static str> {
     if write.kind != WriteKind::Respond {
         return None;
     }

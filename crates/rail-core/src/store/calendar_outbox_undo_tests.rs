@@ -49,6 +49,7 @@ fn failed_row(store: &mut Store, client_token: &str, event: &str) -> i64 {
         id,
         failure: Failure::Permanent("refused".into()),
         found: None,
+        doubt: false,
     };
     write(store, refused, NOW);
     id
@@ -242,7 +243,11 @@ fn a_recovered_row_that_expires_says_its_earlier_try_may_have_reached_the_calend
 /// A row released for a login may have reached the provider before it: its expiry says so.
 #[test]
 fn a_released_row_that_expires_says_its_earlier_try_may_have_reached_the_calendar() {
-    let (store, id) = expired_after_a_claim(|id| CalendarOutboxWrite::Release { id, found: None });
+    let (store, id) = expired_after_a_claim(|id| CalendarOutboxWrite::Release {
+        id,
+        found: None,
+        doubt: false,
+    });
     assert_unconfirmed(&store, id);
 }
 
@@ -316,6 +321,7 @@ fn the_row_that_just_failed_is_kept_even_when_it_is_the_oldest() {
         id,
         failure: Failure::Permanent("refused".into()),
         found: None,
+        doubt: false,
     };
     write(&mut store, refused, NOW);
     assert_eq!(failed_count(&store, 1), MAX_FAILED_WRITES);

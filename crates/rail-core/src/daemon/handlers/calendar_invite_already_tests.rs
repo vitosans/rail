@@ -65,6 +65,7 @@ fn to_event(
         client_token: format!("event-{remote}-{}-{answer:?}", scope.as_str()),
         message_id: None,
         ical_uid: Some(UID.into()),
+        create_key: None,
     }
 }
 
@@ -80,6 +81,7 @@ fn fail(m: &mut Mail, account_id: i64, row: i64) {
         id: row,
         failure: Failure::Permanent("refused".into()),
         found: None,
+        doubt: false,
     });
 }
 

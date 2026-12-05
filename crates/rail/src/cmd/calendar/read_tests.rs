@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use rail_core::calendar::model::{EventStatus, Response, Role};
 use rail_core::ops::{
     AttendeeInfo, CalendarEventsResponse, CalendarInfo, EventDetail, EventSummary, EventWhen,
-    Organizer, Untrusted, WriteKind, WriteMark, WriteState,
+    Organizer, RowToken, Untrusted, WriteKind, WriteMark, WriteState,
 };
 
 use super::*;
@@ -349,7 +349,10 @@ fn detail(event: EventSummary) -> EventDetail {
 fn marked(event: EventSummary, kind: WriteKind, state: WriteState) -> EventSummary {
     EventSummary {
         write: Some(WriteMark {
-            row: 14,
+            row: RowToken {
+                row: 14,
+                client_token: "t14".into(),
+            },
             kind,
             state,
         }),

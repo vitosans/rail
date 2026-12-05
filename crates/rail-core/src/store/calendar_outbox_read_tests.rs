@@ -38,17 +38,23 @@ fn claim_and(store: &mut Store, settle: impl FnOnce(i64) -> CalendarOutboxWrite)
     id
 }
 
+/// Row `id` failed for good, with no doubt about it.
+fn refused(id: i64) -> CalendarOutboxWrite {
+    CalendarOutboxWrite::Fail {
+        id,
+        failure: Failure::Permanent("refused".into()),
+        found: None,
+        doubt: false,
+    }
+}
+
 /// Account 1 with a row in each state, in id order: sent, failed, inflight, pending.
 fn one_row_in_each_state(store: &mut Store) -> [i64; 4] {
     for (token, event) in [("t1", "e1"), ("t2", "e2"), ("t3", "e3"), ("t4", "e4")] {
         enqueue(store, answer(token, event, None));
     }
     let sent = claim_and(store, |id| CalendarOutboxWrite::Sent { id, found: None });
-    let failed = claim_and(store, |id| CalendarOutboxWrite::Fail {
-        id,
-        failure: Failure::Permanent("refused".into()),
-        found: None,
-    });
+    let failed = claim_and(store, refused);
     let inflight = claimed_id(store, NOW).expect("a due row");
     [sent, failed, inflight, inflight + 1]
 }
@@ -247,7 +253,14 @@ fn each_outbox_write_answers_with_its_own_outcome() {
             "Enqueued",
         ),
         (CalendarOutboxWrite::Claim { account_id: 1 }, "Claimed"),
-        (CalendarOutboxWrite::Release { id: 1, found: None }, "Done"),
+        (
+            CalendarOutboxWrite::Release {
+                id: 1,
+                found: None,
+                doubt: false,
+            },
+            "Done",
+        ),
         (CalendarOutboxWrite::Claim { account_id: 1 }, "Claimed"),
         (CalendarOutboxWrite::Sent { id: 1, found: None }, "Done"),
         (
@@ -257,14 +270,7 @@ fn each_outbox_write_answers_with_its_own_outcome() {
         (CalendarOutboxWrite::Claim { account_id: 1 }, "Claimed"),
         (CalendarOutboxWrite::Recover { account_id: 1 }, "Recovered"),
         (CalendarOutboxWrite::Claim { account_id: 1 }, "Claimed"),
-        (
-            CalendarOutboxWrite::Fail {
-                id: 2,
-                failure: Failure::Permanent("refused".into()),
-                found: None,
-            },
-            "Failed",
-        ),
+        (refused(2), "Failed"),
         (
             CalendarOutboxWrite::Retry {
                 id: 2,

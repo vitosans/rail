@@ -4,8 +4,8 @@
 
 use rail_core::calendar::model::Answer;
 use rail_core::ops::{
-    AnsweredBy, InvitationAnswer, InvitationStart, InvitationWarning, WriteKind, WriteMark,
-    WriteState,
+    AnsweredBy, InvitationAnswer, InvitationStart, InvitationWarning, RowToken, WriteKind,
+    WriteMark, WriteState,
 };
 use rail_core::store::invitation_view::InvitationView;
 
@@ -34,7 +34,10 @@ fn plain_rows(answer: &str) -> [String; 5] {
 /// `answer` queued from the message, its row in `state`.
 fn outbox(answer: Answer, state: WriteState) -> InvitationAnswer {
     let write = WriteMark {
-        row: 9,
+        row: RowToken {
+            row: 9,
+            client_token: "t9".into(),
+        },
         kind: WriteKind::Respond,
         state,
     };

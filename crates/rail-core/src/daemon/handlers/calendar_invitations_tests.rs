@@ -20,7 +20,8 @@ use crate::ops::op::{CalendarInvitations, CalendarList};
 use crate::ops::{
     AnsweredBy, CalendarInvitationsRequest, CalendarInvitationsResponse, CalendarListRequest,
     ErrorCode, InvitationAnswer, InvitationStart, InvitationSummary, InvitationWarning,
-    MAX_INVITATIONS, MAX_LINE_CHARS, OpError, Untrusted, WriteKind, WriteMark, WriteState, names,
+    MAX_INVITATIONS, MAX_LINE_CHARS, OpError, RowToken, Untrusted, WriteKind, WriteMark,
+    WriteState, names,
 };
 use crate::provider::mock::calendar::all_day_event;
 use crate::store::invitation_read_tests::{END, GRAPH_REQUEST, Invite, REQUEST, START};
@@ -295,7 +296,8 @@ type Said = (
 fn said(invitation: &InvitationSummary) -> Said {
     let email_to = invitation.email_to.as_ref().map(|to| to.get().clone());
     let warning = invitation.warning;
-    let (message, answer, event) = (invitation.message, invitation.answer, invitation.event);
+    let answer = invitation.answer.clone();
+    let (message, event) = (invitation.message, invitation.event);
     (message, answer, event, email_to, warning)
 }
 
@@ -356,7 +358,10 @@ fn answering_mail(m: &mut Mail) -> Answering {
 fn answering_said(ids: &Answering) -> Vec<Said> {
     let sam = Some("sam@example.com".to_string());
     let write = WriteMark {
-        row: ids.row,
+        row: RowToken {
+            row: ids.row,
+            client_token: "mail-g4-Tentative".into(),
+        },
         kind: WriteKind::Respond,
         state: WriteState::Queued,
     };
@@ -380,7 +385,7 @@ fn answering_said(ids: &Answering) -> Vec<Said> {
             None,
         ),
         (ids.mailed, by(AnsweredBy::Mail), None, sam.clone(), None),
-        (ids.not_listed, unknown, None, None, not_listed),
+        (ids.not_listed, unknown.clone(), None, None, not_listed),
         (ids.queued, outbox, None, sam, None),
         (
             ids.on_calendar,

@@ -99,7 +99,7 @@ pub enum RepeatEnd {
 #[serde(deny_unknown_fields)]
 struct NoFields {}
 
-fn no_fields<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+pub(crate) fn no_fields<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
     NoFields::deserialize(deserializer).map(|NoFields {}| ())
 }
 

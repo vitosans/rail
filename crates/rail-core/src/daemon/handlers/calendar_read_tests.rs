@@ -8,7 +8,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
+use serde_json::Value;
 
+use crate::calendar::change::ChangeScope;
 use crate::calendar::model::{CalendarWindow, RemoteCalendar, RemoteEvent};
 use crate::config::{AccountConfig, load};
 use crate::daemon::{Connector, DaemonClient, ServeConfig, retry_safe};
@@ -21,6 +23,7 @@ use crate::paths::Paths;
 use crate::provider::mock::calendar::{all_day_event, own_calendar, timed_event};
 use crate::store::Store;
 use crate::store::calendar::{CalendarOutcome, CalendarWrite};
+use crate::store::calendar_outbox::{CalendarOutboxOutcome, CalendarOutboxWrite, NewCalendarWrite};
 use crate::test_support::{daemon_context, start_daemon};
 
 pub(super) const LOS_ANGELES: &str = "America/Los_Angeles";
@@ -93,6 +96,43 @@ impl Seeder {
             events,
         };
         self.store.calendar_write(&write, SYNCED_AT).unwrap();
+    }
+
+    /// Queue account `who`'s `change` (its payload) in its calendar `primary` with `token`,
+    /// about the stored event `about` (none for a new event, which gets a create key); its row.
+    pub(super) fn queue(
+        &mut self,
+        who: i64,
+        token: &str,
+        change: Value,
+        about: Option<(i64, &str)>,
+    ) -> i64 {
+        let new = NewCalendarWrite {
+            account_id: who,
+            change: serde_json::from_value(change).unwrap(),
+            scope: ChangeScope::One,
+            calendar_remote: "primary".into(),
+            event_id: about.map(|(id, _)| id),
+            event_remote: about.map(|(_, remote)| remote.into()),
+            series_remote: None,
+            label: String::new(),
+            starts_at: None,
+            start_date: None,
+            not_before: 0,
+            client_token: token.into(),
+            message_id: None,
+            ical_uid: None,
+            create_key: about.is_none().then(|| "k".repeat(26)),
+        };
+        let write = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(Box::new(new)));
+        let outcome = self.store.calendar_write(&write, SYNCED_AT).unwrap();
+        let CalendarOutcome::Outbox(outbox) = outcome else {
+            panic!("an outbox write answers its outcome");
+        };
+        let CalendarOutboxOutcome::Enqueued { row } = *outbox else {
+            panic!("an enqueue answers its row");
+        };
+        row
     }
 
     /// The store id of the calendar's event `remote`.

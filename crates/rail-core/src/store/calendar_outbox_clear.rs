@@ -2,12 +2,16 @@
 //! in the order they were sent, and a calendar that is removed takes its sent rows with it.
 //! Every clear runs in the caller's transaction.
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use super::StoreError;
 use super::calendar_outbox::CLEAR_AFTER_REREADS;
+use super::calendar_view::{EventDetailRow, attendees_of, event_by_remote, holds_event};
 use super::outbox::json;
 use crate::calendar::change::{CalendarChange, ChangeScope};
+use crate::calendar::event::{EventChanges, EventTimes};
+use crate::calendar::event_rules::plain_description;
+use crate::calendar::model::{Attendee, EventStatus, Response};
 
 /// One sent row as a re-read clears it.
 struct SentRow {
@@ -87,25 +91,61 @@ pub(crate) fn clear_sent(tx: &Transaction, calendar_id: i64) -> Result<(), Store
     Ok(())
 }
 
-/// Whether the calendar's stored copy shows `change` on occurrence `event_remote`: its
-/// `my_response` is the answer, or no stored event has that remote id.
+/// Whether the calendar's stored copy shows `change`, made to occurrence `event_remote` (for a
+/// new event, the id it was made under). An answer shows as `my_response`, a change as every
+/// field it changed, a deletion as the event cancelled; for all three a gone event counts as
+/// shown. A new event shows as an event holding its id, as its own or as its series'. A row
+/// with no event, or a change this build cannot read, never shows.
 fn shown(
     tx: &Transaction,
     calendar_id: i64,
     event_remote: Option<&str>,
     change: Option<&CalendarChange>,
 ) -> Result<bool, StoreError> {
-    let (Some(event), Some(CalendarChange::Respond { answer, .. })) = (event_remote, change) else {
+    let (Some(remote), Some(change)) = (event_remote, change) else {
         return Ok(false);
     };
-    let stored: Option<String> = tx
-        .query_row(
-            "SELECT my_response FROM events WHERE calendar_id = ?1 AND remote_id = ?2",
-            params![calendar_id, event],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(stored.is_none_or(|response| response == answer.as_str()))
+    if let CalendarChange::Create { .. } = change {
+        return holds_event(tx, calendar_id, remote);
+    }
+    let Some(stored) = event_by_remote(tx, calendar_id, remote)? else {
+        return Ok(true);
+    };
+    Ok(match change {
+        CalendarChange::Respond { answer, .. } => {
+            stored.event.my_response == Response::from(*answer)
+        }
+        CalendarChange::Update { changes, .. } => {
+            let attendees = attendees_of(tx, stored.event.id)?;
+            changes_shown(&stored, &attendees, changes)
+        }
+        CalendarChange::Delete => stored.event.status == EventStatus::Cancelled,
+        CalendarChange::Create { .. } => false,
+    })
+}
+
+/// Whether `stored`, with its `attendees`, shows every field `changes` changes: each text and
+/// the times equal to the new value (an empty place as none; descriptions as Rail saves them,
+/// so a provider's CRLF line ends and final newline make no difference), every added guest
+/// there with their role, every removed one gone, every moved one in their new role or gone,
+/// and a link when a meeting was asked for. Addresses compare without regard to ASCII case.
+fn changes_shown(stored: &EventDetailRow, attendees: &[Attendee], changes: &EventChanges) -> bool {
+    let event = &stored.event;
+    let place = event.location.as_deref().unwrap_or_default();
+    let body = plain_description(stored.body.as_deref().unwrap_or_default());
+    let fields = (changes.title.as_ref()).is_none_or(|title| event.summary == title.after)
+        && (changes.place.as_ref()).is_none_or(|change| place == change.after)
+        && (changes.times.as_ref())
+            .is_none_or(|times| EventTimes::from(&event.time) == times.after)
+        && (changes.description.as_ref()).is_none_or(|text| body == plain_description(&text.after))
+        && (changes.meeting.is_none() || event.join_url.is_some());
+    let at = |address: &str| (attendees.iter()).find(|a| a.address.eq_ignore_ascii_case(address));
+    let guests = (changes.added.iter())
+        .all(|guest| at(&guest.address).is_some_and(|a| a.role == guest.role))
+        && changes.removed.iter().all(|gone| at(gone.get()).is_none())
+        && (changes.role_changed.iter())
+            .all(|moved| at(moved.address.get()).is_none_or(|a| a.role == moved.role));
+    fields && guests
 }
 
 /// Delete the sent rows of the account's calendars that `kept` does not name, before those

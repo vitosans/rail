@@ -13,7 +13,7 @@ use super::outbox::Failure;
 use crate::calendar::change::{CalendarChange, ChangeScope, InvitationReply};
 use crate::calendar::model::{Answer, Response};
 use crate::ops::{
-    AnsweredBy, InvitationAnswer, InvitationWarning, WriteKind, WriteMark, WriteState,
+    AnsweredBy, InvitationAnswer, InvitationWarning, RowToken, WriteKind, WriteMark, WriteState,
 };
 
 const HALF_HOUR: i64 = 1_800;
@@ -455,6 +455,7 @@ fn acceptance(token: &str, event: i64, remote: &str, calendar_remote: &str) -> N
         client_token: token.into(),
         message_id: None,
         ical_uid: None,
+        create_key: None,
     }
 }
 
@@ -604,7 +605,10 @@ fn the_newest_row_for_the_message_wins_then_the_recorded_answer_then_the_event()
     let queued = InvitationAnswer::Outbox {
         answer: Answer::Tentative,
         write: WriteMark {
-            row: newest,
+            row: RowToken {
+                row: newest,
+                client_token: "t2".into(),
+            },
             kind: WriteKind::Respond,
             state: WriteState::Queued,
         },
@@ -625,12 +629,16 @@ fn a_failed_row_for_the_message_still_shows_marked_as_failed() {
         id: row,
         failure: Failure::Permanent("refused".into()),
         found: None,
+        doubt: false,
     };
     outbox(&mut store, refused);
     let failed = InvitationAnswer::Outbox {
         answer: Answer::Declined,
         write: WriteMark {
-            row,
+            row: RowToken {
+                row,
+                client_token: "t1".into(),
+            },
             kind: WriteKind::Respond,
             state: WriteState::Failed,
         },

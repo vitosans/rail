@@ -5,8 +5,8 @@ use rail_core::calendar::invitation::InviteMethod;
 use rail_core::calendar::model::Answer;
 use rail_core::config::ThreadOrder;
 use rail_core::ops::{
-    AnsweredBy, InvitationAnswer, InvitationStart, InvitationWarning, Untrusted, WriteKind,
-    WriteMark, WriteState,
+    AnsweredBy, InvitationAnswer, InvitationStart, InvitationWarning, RowToken, Untrusted,
+    WriteKind, WriteMark, WriteState,
 };
 use rail_core::store::invitation_view::InvitationView;
 
@@ -103,7 +103,10 @@ fn tones(line: &ReaderLine) -> Vec<Tone> {
 fn outbox(answer: Answer, state: WriteState) -> InvitationAnswer {
     let kind = WriteKind::Respond;
     let write = WriteMark {
-        row: 9,
+        row: RowToken {
+            row: 9,
+            client_token: "t9".into(),
+        },
         kind,
         state,
     };

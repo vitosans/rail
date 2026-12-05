@@ -13,7 +13,8 @@ use super::engine::{SyncError, stopped};
 use super::manager::retry_delay;
 use super::outbox::{MAX_IDLE, MIN_IDLE, words};
 use super::status::StatusBoard;
-use crate::calendar::change::CalendarChange;
+use crate::calendar::change::{CalendarChange, InvitationReply};
+use crate::calendar::model::Answer;
 use crate::config::AccountKind;
 use crate::ops::{CalendarQueueDepth, OpError};
 use crate::provider::ProviderError;
@@ -21,7 +22,7 @@ use crate::provider::calendar::EventTarget;
 use crate::provider::http::Dialect;
 use crate::store::calendar::{CalendarOutcome, CalendarWrite};
 use crate::store::calendar_outbox::{
-    CalendarOutboxOutcome, CalendarOutboxRow, CalendarOutboxWrite,
+    CalendarOutboxKind, CalendarOutboxOutcome, CalendarOutboxRow, CalendarOutboxWrite,
 };
 use crate::store::outbox::Failure;
 
@@ -33,7 +34,7 @@ pub(crate) const SEND_ERROR_WAIT: Duration = MAX_IDLE;
 /// Why a row whose change this build cannot read failed.
 const UNREADABLE: &str = "Rail could not read this queued change";
 /// Why a row that names no event failed.
-const NO_EVENT: &str = "This queued change names no event";
+pub(super) const NO_EVENT: &str = "This queued change names no event";
 
 /// The outbox as one read saw it.
 struct Queue {
@@ -57,6 +58,10 @@ pub(super) enum Unsent {
     /// Rail cannot send it; Rail's words for why.
     Unsendable(&'static str),
     Refused(ProviderError),
+    /// A refusal that leaves a new event in doubt: the try may have made it.
+    InDoubt(ProviderError),
+    /// The event changed elsewhere after the change was made; Rail's words for what changed.
+    Conflicted(String),
 }
 
 /// How a row's change went out.
@@ -235,7 +240,8 @@ impl CalendarTask {
             Ok(Went::Calendar) => "sent",
             Ok(Went::Mail) => "mailed",
             Err(Unsent::Unsendable(_)) => "unsendable",
-            Err(Unsent::Refused(error)) => error.code(),
+            Err(Unsent::Conflicted(_)) => "conflicted",
+            Err(Unsent::Refused(error) | Unsent::InDoubt(error)) => error.code(),
         };
         tracing::info!(account = %self.parts.name, row = row.id, outcome, "a queued calendar change was tried");
         let reread = matches!(called.result, Ok(Went::Calendar));
@@ -246,38 +252,52 @@ impl CalendarTask {
         refused
     }
 
-    /// Send `row`'s change. A row that may have reached the provider before (it was claimed or
-    /// tried already) asks the provider to check first. An answer to an invitation in mail that
-    /// names no event goes to the provider's answer for one; any other answer to its event.
+    /// Send `row`'s change, as its kind is sent.
     async fn call(&self, row: &CalendarOutboxRow) -> Called {
         let Some(change) = &row.change else {
             return unsendable(UNREADABLE);
         };
+        match change {
+            CalendarChange::Respond {
+                answer,
+                comment,
+                notify,
+                invitation,
+            } => {
+                let answer = (*answer, comment.as_deref(), *notify);
+                self.send_answer(row, answer, invitation.as_ref()).await
+            }
+            CalendarChange::Create { draft, zone, .. } => self.send_create(row, draft, zone).await,
+            CalendarChange::Update {
+                base_etag,
+                changes,
+                zone,
+            } => (self.send_update(row, base_etag.as_deref(), changes, zone)).await,
+            CalendarChange::Delete => self.send_delete(row).await,
+        }
+    }
+
+    /// Send `row`'s `(answer, comment, notify)`. A row that may have reached the provider
+    /// before (it was claimed or tried already) asks the provider to check first. An answer to
+    /// the invitation in mail `invitation` that names no event goes to the provider's answer
+    /// for one; any other answer to its event.
+    async fn send_answer(
+        &self,
+        row: &CalendarOutboxRow,
+        (answer, comment, notify): (Answer, Option<&str>, bool),
+        invitation: Option<&InvitationReply>,
+    ) -> Called {
         let check_first = row.inflight_at.is_some() || row.attempts > 0;
-        let CalendarChange::Respond {
-            answer,
-            comment,
-            notify,
-            invitation,
-        } = change;
-        let comment = comment.as_deref();
-        let Some(event_remote) = &row.event_remote else {
+        let Some(target) = event_target(row) else {
             let Some(reply) = invitation else {
                 return unsendable(NO_EVENT);
             };
-            let (answer, notify) = (*answer, *notify);
             return self
                 .answer_invitation(row, reply, answer, comment, notify, check_first)
                 .await;
         };
-        let target = EventTarget {
-            calendar_remote: row.calendar_remote.clone(),
-            event_remote: event_remote.clone(),
-            series_remote: row.series_remote.clone(),
-            scope: row.scope,
-        };
         let calendar = &self.parts.calendar;
-        let sent = calendar.respond(&target, *answer, comment, *notify, check_first);
+        let sent = calendar.respond(&target, answer, comment, notify, check_first);
         Called {
             found: None,
             result: sent.await.map(|()| Went::Calendar).map_err(Unsent::Refused),
@@ -292,24 +312,38 @@ impl CalendarTask {
         called: Called,
     ) -> (CalendarOutboxWrite, Option<SyncError>) {
         let (id, found) = (row.id, called.found);
-        let failure = match called.result {
+        // The failure, or the refused login that releases the row; whether the try left a new
+        // event in doubt.
+        let (failure, doubt) = match called.result {
             Ok(_) => return (CalendarOutboxWrite::Sent { id, found }, None),
-            Err(Unsent::Unsendable(why)) => Failure::Permanent(why.to_string()),
-            Err(Unsent::Refused(error)) => match self.failure(row, &error) {
-                Some(failure) => failure,
-                None => {
-                    return (
-                        CalendarOutboxWrite::Release { id, found },
-                        Some(error.into()),
-                    );
-                }
-            },
+            Err(Unsent::Unsendable(why)) => (Ok(Failure::Permanent(why.to_string())), false),
+            Err(Unsent::Conflicted(words)) => (Ok(Failure::Permanent(words)), false),
+            Err(Unsent::Refused(error)) => (self.failure(row, &error).ok_or(error), false),
+            Err(Unsent::InDoubt(error)) => (self.failure(row, &error).ok_or(error), true),
         };
-        (CalendarOutboxWrite::Fail { id, failure, found }, None)
+        match failure {
+            Ok(failure) => {
+                let fail = CalendarOutboxWrite::Fail {
+                    id,
+                    failure,
+                    found,
+                    doubt,
+                };
+                (fail, None)
+            }
+            Err(login) => {
+                let release = CalendarOutboxWrite::Release { id, found, doubt };
+                (release, Some(login.into()))
+            }
+        }
     }
 
     /// How `error` fails `row`; `None` for a refused login, which releases it uncounted.
-    fn failure(&self, row: &CalendarOutboxRow, error: &ProviderError) -> Option<Failure> {
+    pub(super) fn failure(
+        &self,
+        row: &CalendarOutboxRow,
+        error: &ProviderError,
+    ) -> Option<Failure> {
         let failure = match error {
             ProviderError::NeedsAuth { .. } => return None,
             // A changed copy: the next try checks the provider first, since it was tried.
@@ -317,10 +351,14 @@ impl CalendarTask {
                 error: words(error),
                 retry_at: self.retry_at(row),
             },
-            ProviderError::NotFound => Failure::Permanent(format!(
-                "{} no longer has this event",
-                service(self.parts.kind)
-            )),
+            // A create names no event: what the provider could not find is its calendar.
+            ProviderError::NotFound => Failure::Permanent(match row.kind {
+                CalendarOutboxKind::Create => format!(
+                    "{} could not find the calendar for this event.",
+                    service(self.parts.kind)
+                ),
+                _ => format!("{} no longer has this event", service(self.parts.kind)),
+            }),
             ProviderError::Permanent { .. }
             | ProviderError::CursorExpired
             | ProviderError::PageTokenRejected => Failure::Permanent(words(error)),
@@ -401,15 +439,25 @@ impl CalendarTask {
 }
 
 /// The calendar service of an account of `kind`, as Rail names it.
-fn service(kind: AccountKind) -> &'static str {
+pub(super) fn service(kind: AccountKind) -> &'static str {
     match kind {
         AccountKind::Gmail => Dialect::GoogleCalendar.name(),
         AccountKind::M365 => Dialect::GraphCalendar.name(),
     }
 }
 
+/// The event `row` acts on, for its scope; `None` for a row that names no event.
+pub(super) fn event_target(row: &CalendarOutboxRow) -> Option<EventTarget> {
+    Some(EventTarget {
+        calendar_remote: row.calendar_remote.clone(),
+        event_remote: row.event_remote.clone()?,
+        series_remote: row.series_remote.clone(),
+        scope: row.scope,
+    })
+}
+
 /// A send Rail did not make, for `why`.
-fn unsendable(why: &'static str) -> Called {
+pub(super) fn unsendable(why: &'static str) -> Called {
     Called {
         found: None,
         result: Err(Unsent::Unsendable(why)),

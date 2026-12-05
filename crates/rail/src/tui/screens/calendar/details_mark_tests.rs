@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crossterm::event::KeyCode;
 use rail_core::calendar::model::{EventStatus, Response};
-use rail_core::ops::{EventDetail, EventSummary, WriteKind, WriteMark, WriteState};
+use rail_core::ops::{EventDetail, EventSummary, RowToken, WriteKind, WriteMark, WriteState};
 
 use super::details::{Read, Source, detail_lines};
 use super::details_tests::{COLS, plain, texts, utc};
@@ -31,7 +31,10 @@ fn answered(response: Response, write: Option<WriteMark>) -> EventSummary {
 /// Row 1, a `kind` change in `state`.
 fn mark(kind: WriteKind, state: WriteState) -> WriteMark {
     WriteMark {
-        row: 1,
+        row: RowToken {
+            row: 1,
+            client_token: "t1".into(),
+        },
         kind,
         state,
     }

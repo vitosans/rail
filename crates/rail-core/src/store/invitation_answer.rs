@@ -14,7 +14,7 @@ use super::{Store, StoreError};
 use crate::calendar::change::{CalendarChange, ChangeScope};
 use crate::calendar::model::{Answer, Response};
 use crate::config::AccountKind;
-use crate::ops::{AnsweredBy, InvitationAnswer, InvitationWarning, WriteMark};
+use crate::ops::{AnsweredBy, InvitationAnswer, InvitationWarning, RowToken, WriteMark};
 
 /// The stored event an invitation is for, on one of the account's own calendars.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,7 +213,10 @@ impl Store {
             && let Some(CalendarChange::Respond { answer, .. }) = row.change
         {
             let write = WriteMark {
-                row: row.id,
+                row: RowToken {
+                    row: row.id,
+                    client_token: row.client_token,
+                },
                 kind: row.kind.into(),
                 state: row.state.into(),
             };
@@ -248,7 +251,7 @@ impl Store {
             .filter(live)
             .find_map(|row| match row.change {
                 Some(CalendarChange::Respond { answer, .. }) => Some((row.id, answer)),
-                None => None,
+                _ => None,
             });
         let whole_series = hit.is_some_and(|hit| hit.scope == ChangeScope::Series);
         let by_event = match hit {

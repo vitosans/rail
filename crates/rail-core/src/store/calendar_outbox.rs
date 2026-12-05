@@ -44,20 +44,28 @@ pub enum CalendarOutboxWrite {
     Enqueue(Box<NewCalendarWrite>),
     /// The account's next row to send, now inflight.
     Claim { account_id: i64 },
-    /// The provider took the change: the row stays, `sent`, until a re-read shows it. One that
-    /// still names no event was answered by mail and goes. An answer to an invitation in mail is
-    /// recorded on the invitation. In this write and the next two, `found` is the event the
-    /// provider found for an answer to an invitation that named none, even when the answer then
-    /// failed: a row still sending and naming no event takes it.
+    /// The provider took the change: the row stays, `sent`, until a re-read shows it. An answer
+    /// that still names no event went by mail and goes; a new event with no id stays sent. An
+    /// answer to an invitation in mail is recorded on the invitation. In this write and the next
+    /// two, `found` is the event the provider found for an answer to an invitation that named
+    /// none, even when the answer then failed: a row still sending and naming no event takes it.
+    /// In the next two writes, `doubt` says the try ended without Rail learning whether the
+    /// provider made a new event: a create row is then marked in doubt (`landed`), at the
+    /// write's time. Nothing marks any other kind, and nothing clears the mark.
     Sent { id: i64, found: Option<String> },
     Fail {
         id: i64,
         failure: Failure,
         found: Option<String>,
+        doubt: bool,
     },
     /// Inflight back to pending, no attempt counted (the account needs a login).
-    Release { id: i64, found: Option<String> },
-    /// Every inflight row of the account back to pending (daemon start).
+    Release {
+        id: i64,
+        found: Option<String>,
+        doubt: bool,
+    },
+    /// Every inflight row of the account back to pending (daemon start); a create goes in doubt.
     Recover { account_id: i64 },
     /// Take back the named rows that are still pending or failed.
     Undo { rows: Vec<RowToken> },
@@ -114,8 +122,9 @@ pub(crate) fn enqueue(
     tx.execute(
         "INSERT INTO calendar_outbox (account_id, kind, scope, calendar_remote, event_id,
            event_remote, series_remote, label, starts_at, start_date, payload, not_before,
-           expires_at, client_token, created_at, message_id, ical_uid)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+           expires_at, client_token, created_at, message_id, ical_uid, create_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+           ?18)",
         params![
             new.account_id,
             CalendarOutboxKind::of(&new.change).as_str(),
@@ -133,10 +142,22 @@ pub(crate) fn enqueue(
             new.client_token,
             now,
             new.message_id,
-            new.ical_uid
+            new.ical_uid,
+            new.create_key
         ],
     )?;
     Ok(tx.last_insert_rowid())
+}
+
+/// The columns an `UPDATE` sets to mark a new event in doubt, from parameter `?{n}`: the
+/// settle's time when its try left the event in doubt, else NULL. A create row takes
+/// `landed = 'maybe'` and that time; any other row, or a NULL, keeps both columns.
+fn doubt_columns(n: usize) -> String {
+    let marked = format!("?{n} IS NOT NULL AND kind = 'create'");
+    format!(
+        "landed = CASE WHEN {marked} THEN 'maybe' ELSE landed END,
+         doubt_at = CASE WHEN {marked} THEN ?{n} ELSE doubt_at END"
+    )
 }
 
 /// The condition, on a row aliased `o`, that it waits for no older row: none of the account's
@@ -182,13 +203,15 @@ fn next_due(
 }
 
 /// The account's next row to send (`next_due`), now inflight. Its first claim is recorded in
-/// `inflight_at`, which nothing clears; the row returned carries the value from before this
-/// claim, so the sender knows whether an earlier send may have reached the provider.
+/// `inflight_at`, which only a retry of a create clears; the row returned carries the value
+/// from before this claim, so the sender knows whether an earlier send may have reached the
+/// provider, and for a create whether the user retried it.
 ///
 /// A due row whose `expires_at` has come fails here, not sent again and with no attempt
 /// counted, and the claim goes on to the next: the sender never sees it. Its error says it was
-/// not sent when it was never claimed, and that the earlier try may have reached the calendar
-/// when it was. A claim that answers `None` may so still have failed rows.
+/// not sent when it was never claimed (for a create, when it is not in doubt), and that the
+/// earlier try may have reached the calendar when it was. A claim that answers `None` may so
+/// still have failed rows.
 pub(crate) fn claim_next(
     tx: &Transaction,
     account: i64,
@@ -196,11 +219,16 @@ pub(crate) fn claim_next(
 ) -> Result<Option<CalendarOutboxRow>, StoreError> {
     while let Some(row) = next_due(tx, account, now)? {
         if row.expires_at <= now {
-            let error = match row.inflight_at {
-                None => expired_error(),
-                Some(_) => unconfirmed_error(),
+            let tried = match row.kind {
+                CalendarOutboxKind::Create => row.in_doubt,
+                _ => row.inflight_at.is_some(),
             };
-            to_failed(tx, &row, row.attempts, &error)?;
+            let error = if tried {
+                unconfirmed_error()
+            } else {
+                expired_error()
+            };
+            to_failed(tx, &row, row.attempts, &error, None)?;
             continue;
         }
         tx.execute(
@@ -258,16 +286,17 @@ fn take_found(tx: &Transaction, id: i64, found: Option<&str>) -> Result<(), Stor
 }
 
 /// The inflight row reached the provider. It takes the event `found`, if any, and its answer is
-/// recorded on its invitation in mail. A row that still names no event was answered by mail and
+/// recorded on its invitation in mail. An answer that still names no event went by mail and
 /// goes: no re-read could show it. Any other is `sent` at `now`, an earlier attempt's error
-/// gone. A row that is not inflight is left as it is.
+/// gone; a new event the provider named no id for stays so until re-reads clear it. A row that
+/// is not inflight is left as it is.
 fn mark_sent(tx: &Transaction, id: i64, found: Option<&str>, now: i64) -> Result<(), StoreError> {
     take_found(tx, id, found)?;
     let inflight = one(tx, id)?.filter(|row| row.state == CalendarOutboxState::Inflight);
     let Some(row) = inflight else {
         return Ok(());
     };
-    let by_mail = row.event_remote.is_none();
+    let by_mail = row.kind == CalendarOutboxKind::Respond && row.event_remote.is_none();
     let by = if by_mail {
         AnsweredBy::Mail
     } else {
@@ -287,11 +316,13 @@ fn mark_sent(tx: &Transaction, id: i64, found: Option<&str>, now: i64) -> Result
 }
 
 /// Record a failure: back to pending until `retry_at`, or (permanent, or attempt
-/// `MAX_ATTEMPTS`) `failed`. Whether the row is failed now, and the row as it is now.
+/// `MAX_ATTEMPTS`) `failed`; a create marked in doubt at `doubt_at` when given. Whether the
+/// row is failed now, and the row as it is now.
 fn fail(
     tx: &Transaction,
     id: i64,
     failure: &Failure,
+    doubt_at: Option<i64>,
 ) -> Result<(bool, Option<CalendarOutboxRow>), StoreError> {
     let Some(row) = one(tx, id)? else {
         return Ok((false, None));
@@ -300,16 +331,19 @@ fn fail(
     match failure {
         Failure::Transient { error, retry_at } if attempts < MAX_ATTEMPTS => {
             tx.execute(
-                "UPDATE calendar_outbox SET state = 'pending', attempts = ?2, last_error = ?3,
-                   not_before = ?4 WHERE id = ?1",
-                params![id, attempts, error, retry_at],
+                &format!(
+                    "UPDATE calendar_outbox SET state = 'pending', attempts = ?2,
+                       last_error = ?3, not_before = ?4, {} WHERE id = ?1",
+                    doubt_columns(5)
+                ),
+                params![id, attempts, error, retry_at, doubt_at],
             )?;
         }
         Failure::Transient { error, .. } => {
             let gave_up = format!("gave up after {MAX_ATTEMPTS} attempts: {error}");
-            to_failed(tx, &row, attempts, &gave_up)?;
+            to_failed(tx, &row, attempts, &gave_up, doubt_at)?;
         }
-        Failure::Permanent(error) => to_failed(tx, &row, attempts, error)?,
+        Failure::Permanent(error) => to_failed(tx, &row, attempts, error, doubt_at)?,
     }
     let now = one(tx, id)?;
     let gave_up = now
@@ -318,19 +352,23 @@ fn fail(
     Ok((gave_up, now))
 }
 
-/// Every move to `failed` comes here: the row takes `attempts` and `error`. Past
-/// `MAX_FAILED_WRITES` the account's oldest other failed rows go; the row that just failed
-/// stays, so the user always sees the latest failure.
+/// Every move to `failed` comes here: the row takes `attempts` and `error`, and a create the
+/// doubt at `doubt_at` when given. Past `MAX_FAILED_WRITES` the account's oldest other failed
+/// rows go; the row that just failed stays, so the user always sees the latest failure.
 fn to_failed(
     tx: &Transaction,
     row: &CalendarOutboxRow,
     attempts: u32,
     error: &str,
+    doubt_at: Option<i64>,
 ) -> Result<(), StoreError> {
     tx.execute(
-        "UPDATE calendar_outbox SET state = 'failed', attempts = ?2, last_error = ?3
-         WHERE id = ?1",
-        params![row.id, attempts, error],
+        &format!(
+            "UPDATE calendar_outbox SET state = 'failed', attempts = ?2, last_error = ?3, {}
+             WHERE id = ?1",
+            doubt_columns(4)
+        ),
+        params![row.id, attempts, error, doubt_at],
     )?;
     let others_kept = i64::try_from(MAX_FAILED_WRITES.saturating_sub(1)).unwrap_or(i64::MAX);
     tx.execute(
@@ -343,22 +381,29 @@ fn to_failed(
     Ok(())
 }
 
-fn release(tx: &Transaction, id: i64) -> Result<(), StoreError> {
+/// Inflight back to pending; a create marked in doubt at `doubt_at` when given.
+fn release(tx: &Transaction, id: i64, doubt_at: Option<i64>) -> Result<(), StoreError> {
     tx.execute(
-        "UPDATE calendar_outbox SET state = 'pending' WHERE id = ?1 AND state = 'inflight'",
-        [id],
+        &format!(
+            "UPDATE calendar_outbox SET state = 'pending', {}
+             WHERE id = ?1 AND state = 'inflight'",
+            doubt_columns(2)
+        ),
+        params![id, doubt_at],
     )?;
     Ok(())
 }
 
 /// The restart rule: the account's inflight rows are sent again; their ids. Their first claim
-/// stays, so the sender checks before it sends them.
-fn recover(tx: &Transaction, account: i64) -> Result<Vec<i64>, StoreError> {
-    let mut stmt = tx.prepare(
-        "UPDATE calendar_outbox SET state = 'pending'
+/// stays, so the sender checks before it sends them, and a create among them is in doubt from
+/// `now`: its send may have reached the provider.
+fn recover(tx: &Transaction, account: i64, now: i64) -> Result<Vec<i64>, StoreError> {
+    let mut stmt = tx.prepare(&format!(
+        "UPDATE calendar_outbox SET state = 'pending', {}
          WHERE account_id = ?1 AND state = 'inflight' RETURNING id",
-    )?;
-    let ids = stmt.query_map([account], |r| r.get(0))?;
+        doubt_columns(2)
+    ))?;
+    let ids = stmt.query_map(params![account, now], |r| r.get(0))?;
     Ok(ids.collect::<Result<_, _>>()?)
 }
 
@@ -386,11 +431,14 @@ fn undo(tx: &Transaction, rows: &[RowToken]) -> Result<(Vec<i64>, Vec<i64>), Sto
 
 /// `failed` back to `pending`, due `now`, with its attempts and error gone and a new
 /// `MAX_WRITE_AGE` to be sent in. Its first claim stays, so the sender checks the provider
-/// before it sends again. False for any other row or a token that is not the row's.
+/// before it sends again, except on a create: there it goes, so the next claim tells the
+/// sender the user asked for it again, and the doubt and the key stay. False for any other
+/// row or a token that is not the row's.
 fn retry(tx: &Transaction, id: i64, client_token: &str, now: i64) -> Result<bool, StoreError> {
     let changed = tx.execute(
         "UPDATE calendar_outbox SET state = 'pending', attempts = 0, last_error = NULL,
-           not_before = ?3, expires_at = ?4
+           not_before = ?3, expires_at = ?4,
+           inflight_at = CASE WHEN kind = 'create' THEN NULL ELSE inflight_at END
          WHERE id = ?1 AND client_token = ?2 AND state = 'failed'",
         params![id, client_token, now, expiry(now)],
     )?;
@@ -431,18 +479,23 @@ pub(crate) fn outbox_write(
             mark_sent(tx, *id, found.as_deref(), now)?;
             CalendarOutboxOutcome::Done
         }
-        CalendarOutboxWrite::Fail { id, failure, found } => {
+        CalendarOutboxWrite::Fail {
+            id,
+            failure,
+            found,
+            doubt,
+        } => {
             take_found(tx, *id, found.as_deref())?;
-            let (gave_up, row) = fail(tx, *id, failure)?;
+            let (gave_up, row) = fail(tx, *id, failure, doubt.then_some(now))?;
             CalendarOutboxOutcome::Failed { gave_up, row }
         }
-        CalendarOutboxWrite::Release { id, found } => {
+        CalendarOutboxWrite::Release { id, found, doubt } => {
             take_found(tx, *id, found.as_deref())?;
-            release(tx, *id)?;
+            release(tx, *id, doubt.then_some(now))?;
             CalendarOutboxOutcome::Done
         }
         CalendarOutboxWrite::Recover { account_id } => {
-            CalendarOutboxOutcome::Recovered(recover(tx, *account_id)?)
+            CalendarOutboxOutcome::Recovered(recover(tx, *account_id, now)?)
         }
         CalendarOutboxWrite::Undo { rows } => {
             let (undone, too_late) = undo(tx, rows)?;

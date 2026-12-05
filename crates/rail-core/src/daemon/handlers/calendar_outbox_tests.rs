@@ -12,7 +12,7 @@ use crate::calendar::change::{CalendarChange, ChangeScope};
 use crate::calendar::model::{Answer, Attendee, CalendarWindow, RemoteEvent, Response, Role};
 use crate::config::load;
 use crate::daemon::{Connector, DaemonClient, ServeConfig};
-use crate::ops::{OpError, WriteKind, WriteMark, WriteState};
+use crate::ops::{OpError, RowToken, WriteKind, WriteMark, WriteState};
 use crate::paths::Paths;
 use crate::provider::mock::calendar::{own_calendar, timed_event};
 use crate::store::Store;
@@ -144,6 +144,7 @@ pub(super) fn queue_answer(store: &mut Store, seeded: &Seeded, token: &str, answ
         client_token: token.into(),
         message_id: None,
         ical_uid: None,
+        create_key: None,
     };
     let write = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(Box::new(new)));
     let outcome = store.calendar_write(&write, nine()).unwrap();
@@ -179,7 +180,10 @@ async fn a_queued_answer_shows_on_its_event_with_the_rows_mark() {
     })
     .await;
     let mark = Some(WriteMark {
-        row,
+        row: RowToken {
+            row,
+            client_token: "t1".into(),
+        },
         kind: WriteKind::Respond,
         state: WriteState::Queued,
     });
@@ -188,10 +192,13 @@ async fn a_queued_answer_shows_on_its_event_with_the_rows_mark() {
     let shown: Vec<_> = listed
         .events
         .iter()
-        .map(|e| (e.id, e.my_response, e.write))
+        .map(|e| (e.id, e.my_response, e.write.clone()))
         .collect();
     let lunch_row = (listed.events[1].id, Response::Accepted, None);
-    assert_eq!(shown, vec![(standup, Response::Declined, mark), lunch_row]);
+    assert_eq!(
+        shown,
+        vec![(standup, Response::Declined, mark.clone()), lunch_row]
+    );
 
     let detail = event(&d.client, standup).await.unwrap();
     assert_eq!(detail.event.my_response, Response::Declined);

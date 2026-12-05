@@ -359,7 +359,10 @@ async fn the_mark_comes_from_the_read_the_new_queue_depth_starts() {
         BUDGET_SYNC => EventSummary {
             my_response: Response::Declined,
             write: Some(WriteMark {
-                row: 1,
+                row: RowToken {
+                    row: 1,
+                    client_token: "t1".into(),
+                },
                 kind: WriteKind::Respond,
                 state: WriteState::Queued,
             }),

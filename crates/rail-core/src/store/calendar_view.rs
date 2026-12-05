@@ -4,7 +4,7 @@
 use jiff::Timestamp;
 use jiff::civil::Date;
 use rusqlite::types::Type;
-use rusqlite::{Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::outbox::json;
 use super::{Store, StoreError};
@@ -148,17 +148,8 @@ impl Store {
     /// # Errors
     /// The store could not be read, or holds a value this build does not know.
     pub fn event_detail(&self, id: i64) -> Result<Option<EventDetailRow>, StoreError> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {EVENT_COLUMNS}, body, etag FROM events WHERE id = ?1"
-        ))?;
-        let mut rows = stmt.query_map([id], |r| {
-            Ok(EventDetailRow {
-                event: read_event(r)?,
-                body: r.get(BODY_COLUMN)?,
-                etag: r.get(ETAG_COLUMN)?,
-            })
-        })?;
-        Ok(rows.next().transpose()?)
+        let sql = format!("SELECT {EVENT_COLUMNS}, body, etag FROM events WHERE id = ?1");
+        Ok(self.conn.query_row(&sql, [id], read_detail).optional()?)
     }
 
     /// The event's attendees, in the order the provider listed them; none for an unknown id.
@@ -166,20 +157,7 @@ impl Store {
     /// # Errors
     /// The store could not be read, or holds a value this build does not know.
     pub fn event_attendees(&self, event_id: i64) -> Result<Vec<Attendee>, StoreError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT address, name, role, response FROM event_attendees WHERE event_id = ?1
-             ORDER BY rowid",
-        )?;
-        let rows = stmt.query_map([event_id], |r| {
-            let (role, response): (String, String) = (r.get(2)?, r.get(3)?);
-            Ok(Attendee {
-                address: r.get(0)?,
-                name: r.get(1)?,
-                role: Role::parse(&role).ok_or_else(|| unknown(2, "role"))?,
-                response: Response::parse(&response).ok_or_else(|| unknown(3, "response"))?,
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        attendees_of(&self.conn, event_id)
     }
 
     /// The event's iCalendar UID, as the provider gave it; `None` when it has none or no
@@ -194,6 +172,57 @@ impl Store {
         let mut rows = stmt.query_map([event_id], |r| r.get::<_, Option<String>>(0))?;
         Ok(rows.next().transpose()?.flatten())
     }
+}
+
+/// The attendees of stored event `event_id`, in the order the provider listed them.
+pub(super) fn attendees_of(conn: &Connection, event_id: i64) -> Result<Vec<Attendee>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT address, name, role, response FROM event_attendees WHERE event_id = ?1
+         ORDER BY rowid",
+    )?;
+    let rows = stmt.query_map([event_id], |r| {
+        let (role, response): (String, String) = (r.get(2)?, r.get(3)?);
+        Ok(Attendee {
+            address: r.get(0)?,
+            name: r.get(1)?,
+            role: Role::parse(&role).ok_or_else(|| unknown(2, "role"))?,
+            response: Response::parse(&response).ok_or_else(|| unknown(3, "response"))?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Calendar `calendar_id`'s event `remote` with its body; `None` when it holds none.
+pub(super) fn event_by_remote(
+    conn: &Connection,
+    calendar_id: i64,
+    remote: &str,
+) -> Result<Option<EventDetailRow>, StoreError> {
+    let sql = format!(
+        "SELECT {EVENT_COLUMNS}, body, etag FROM events WHERE calendar_id = ?1 AND remote_id = ?2"
+    );
+    let found = conn.query_row(&sql, params![calendar_id, remote], read_detail);
+    Ok(found.optional()?)
+}
+
+/// Whether calendar `calendar_id` already holds what a new event made under the id `remote`
+/// became: an event with that id, or an occurrence of a series with that id.
+pub(super) fn holds_event(
+    conn: &Connection,
+    calendar_id: i64,
+    remote: &str,
+) -> Result<bool, StoreError> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM events
+               WHERE calendar_id = ?1 AND (remote_id = ?2 OR series_remote = ?2))";
+    Ok(conn.query_row(sql, params![calendar_id, remote], |r| r.get(0))?)
+}
+
+fn read_detail(r: &Row<'_>) -> rusqlite::Result<EventDetailRow> {
+    Ok(EventDetailRow {
+        event: read_event(r)?,
+        body: r.get(BODY_COLUMN)?,
+        etag: r.get(ETAG_COLUMN)?,
+    })
 }
 
 /// One stored event and its body, which only a read of the one event carries.

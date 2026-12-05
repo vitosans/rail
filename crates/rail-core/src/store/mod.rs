@@ -19,7 +19,13 @@ pub mod calendar_outbox;
 mod calendar_outbox_claim_tests;
 mod calendar_outbox_clear;
 #[cfg(test)]
+mod calendar_outbox_clear_event_tests;
+#[cfg(test)]
 mod calendar_outbox_clear_tests;
+#[cfg(test)]
+mod calendar_outbox_doubt_tests;
+#[cfg(test)]
+mod calendar_outbox_event_tests;
 mod calendar_outbox_read;
 #[cfg(test)]
 mod calendar_outbox_read_tests;
@@ -31,6 +37,9 @@ mod calendar_outbox_tests;
 #[cfg(test)]
 mod calendar_outbox_undo_tests;
 pub mod calendar_overlay;
+mod calendar_overlay_event;
+#[cfg(test)]
+mod calendar_overlay_event_tests;
 #[cfg(test)]
 mod calendar_overlay_tests;
 #[cfg(test)]

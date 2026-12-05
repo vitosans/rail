@@ -290,6 +290,7 @@ fn an_answer_queued_from_the_message_shows_with_its_row() {
         client_token: "t1".into(),
         message_id: Some(message),
         ical_uid: Some("uid-1@example.com".into()),
+        create_key: None,
     };
     let enqueue = CalendarOutboxWrite::Enqueue(Box::new(new));
     store

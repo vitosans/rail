@@ -38,9 +38,14 @@ fn drawn(store: &Store, calendars: &[i64]) -> Vec<(String, Response, Option<Writ
         .collect()
 }
 
+/// The mark of answer row `row`. Each test here queues its rows in a new store under the
+/// tokens `t1`, `t2`, … in turn, so row N carries `tN`.
 fn mark(row: i64, state: WriteState) -> WriteMark {
     WriteMark {
-        row,
+        row: RowToken {
+            row,
+            client_token: format!("t{row}"),
+        },
         kind: WriteKind::Respond,
         state,
     }
@@ -223,11 +228,11 @@ fn a_sending_or_sent_row_draws_its_answer_and_a_failed_row_only_marks() {
         },
         NOW,
     );
-    let refused = Failure::Permanent("refused".into());
     let fail = CalendarOutboxWrite::Fail {
         id: failed,
-        failure: refused,
+        failure: Failure::Permanent("refused".into()),
         found: None,
+        doubt: false,
     };
     write(&mut store, fail, NOW);
     assert_eq!(

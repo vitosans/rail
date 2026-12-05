@@ -45,6 +45,9 @@ impl CalendarOutboxKind {
     pub fn of(change: &CalendarChange) -> Self {
         match change {
             CalendarChange::Respond { .. } => Self::Respond,
+            CalendarChange::Create { .. } => Self::Create,
+            CalendarChange::Update { .. } => Self::Update,
+            CalendarChange::Delete => Self::Delete,
         }
     }
 }
@@ -111,6 +114,8 @@ pub struct NewCalendarWrite {
     /// The event's iCalendar UID: an answer to a stored event copies it from the event, an
     /// answer to an invitation from the invitation.
     pub ical_uid: Option<String>,
+    /// The key every try of a new event sends; only a create has one.
+    pub create_key: Option<String>,
 }
 
 /// One row, as the sender needs it. `label` and `last_error` hold provider text, kept as given.
@@ -148,13 +153,17 @@ pub struct CalendarOutboxRow {
     /// The message whose invitation the row answers, as `NewCalendarWrite` has it.
     pub message_id: Option<i64>,
     pub ical_uid: Option<String>,
+    pub create_key: Option<String>,
+    /// A create a try of which ended without Rail learning the provider's answer, and that no
+    /// lookup has found since: it may already be on the calendar.
+    pub in_doubt: bool,
 }
 
 /// Every column of a row, in the order `read_row` reads them.
 pub(super) const COLUMNS: &str = "id, account_id, kind, scope, calendar_remote, event_id, \
     event_remote, series_remote, label, starts_at, start_date, payload, state, not_before, \
     expires_at, attempts, inflight_at, sent_at, rereads, last_error, client_token, created_at, \
-    message_id, ical_uid";
+    message_id, ical_uid, create_key, landed IS NOT NULL";
 
 /// A row as `COLUMNS` reads it. A kind, scope or state this build does not name is an error; a
 /// payload that does not parse is a row without its change.
@@ -186,6 +195,8 @@ pub(super) fn read_row(r: &Row<'_>) -> rusqlite::Result<CalendarOutboxRow> {
         created_at: r.get(21)?,
         message_id: r.get(22)?,
         ical_uid: r.get(23)?,
+        create_key: r.get(24)?,
+        in_doubt: r.get(25)?,
     })
 }
 
@@ -199,6 +210,7 @@ impl fmt::Debug for NewCalendarWrite {
             .field("event_id", &self.event_id)
             .field("event_remote", &self.event_remote)
             .field("series_remote", &self.series_remote)
+            .field("create_key", &self.create_key)
             .field("label_len", &self.label.len())
             .field("not_before", &self.not_before)
             .finish_non_exhaustive()
@@ -216,6 +228,8 @@ impl fmt::Debug for CalendarOutboxRow {
             .field("event_id", &self.event_id)
             .field("event_remote", &self.event_remote)
             .field("series_remote", &self.series_remote)
+            .field("create_key", &self.create_key)
+            .field("in_doubt", &self.in_doubt)
             .field("label_len", &self.label.len())
             .field("readable", &self.change.is_some())
             .field("state", &self.state)

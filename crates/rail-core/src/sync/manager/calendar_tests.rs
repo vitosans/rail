@@ -328,6 +328,7 @@ async fn an_outbox_change_puts_the_new_depth_on_the_board() {
         client_token: "t1".into(),
         message_id: None,
         ical_uid: None,
+        create_key: None,
     };
     let enqueue = CalendarWrite::Outbox(CalendarOutboxWrite::Enqueue(Box::new(later)));
     let writer = ctx.sync.writer(&ctx).await.unwrap();
@@ -383,6 +384,7 @@ fn decline_standup(account_id: i64) -> NewCalendarWrite {
         client_token: "decline-standup".into(),
         message_id: None,
         ical_uid: None,
+        create_key: None,
     }
 }
 

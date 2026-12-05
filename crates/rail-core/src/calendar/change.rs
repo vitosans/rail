@@ -6,12 +6,23 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::event::{EventChanges, EventDraft, no_fields};
 use super::model::Answer;
 
 /// A new Google event whose id Google says is taken, while a read of that id finds no event: an
 /// earlier try may have made it, and a lagging read or lost access may hide it.
 pub const TAKEN_UNSEEN: &str = "Google Calendar holds the id Rail chose but does not show the \
     event; look for it after the next sync.";
+
+/// A new event an earlier try made that Google Calendar shows as deleted or moved since: a
+/// retry looks again and sends nothing.
+pub const CREATE_GONE: &str =
+    "An earlier try added this event, and it was deleted or moved in Google Calendar since.";
+
+/// A new Microsoft 365 event a try of which went unanswered, which the lookup did not find: it
+/// is sent again only when the user retries it.
+pub const NOT_RESENT: &str = "Rail does not send a new Microsoft 365 event again on its own once \
+    a try went unanswered";
 
 /// One queued change. Its JSON names the kind in a `kind` field, as the outbox's `kind` column
 /// does.
@@ -30,10 +41,30 @@ pub enum CalendarChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         invitation: Option<InvitationReply>,
     },
+    /// Add a new event, its times read in `zone` (an IANA name).
+    Create {
+        draft: EventDraft,
+        zone: String,
+        /// The event file as the user saved it, so a change that failed can be opened again.
+        text: String,
+    },
+    /// Change a stored event: the fields the user changed, each with the value the event
+    /// showed. `base_etag` is the version they started from; none for a whole series.
+    Update {
+        base_etag: Option<String>,
+        changes: EventChanges,
+        zone: String,
+    },
+    /// Delete a stored event, or its whole series. Read through `no_fields`, which refuses a
+    /// stray key as the other kinds do.
+    #[serde(deserialize_with = "no_fields")]
+    Delete,
 }
 
 impl fmt::Debug for CalendarChange {
-    /// Every field as written but the user's note, which shows only as there being one.
+    /// The kind, then what each field is without its text: an answer as written but its note,
+    /// which shows only as there being one; a draft's and a change's lengths, times and counts
+    /// through their own `Debug`; the saved file's length.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Respond {
@@ -48,6 +79,23 @@ impl fmt::Debug for CalendarChange {
                 .field("notify", notify)
                 .field("invitation", invitation)
                 .finish(),
+            Self::Create { draft, zone, text } => f
+                .debug_struct("Create")
+                .field("draft", draft)
+                .field("zone", zone)
+                .field("text_len", &text.len())
+                .finish(),
+            Self::Update {
+                base_etag,
+                changes,
+                zone,
+            } => f
+                .debug_struct("Update")
+                .field("base_etag", base_etag)
+                .field("changes", changes)
+                .field("zone", zone)
+                .finish(),
+            Self::Delete => f.write_str("Delete"),
         }
     }
 }

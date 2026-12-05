@@ -93,6 +93,8 @@ fn row() -> CalendarOutboxRow {
         created_at: 1_790_000_000,
         message_id: None,
         ical_uid: None,
+        create_key: None,
+        in_doubt: false,
     }
 }
 

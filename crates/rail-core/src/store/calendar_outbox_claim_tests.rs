@@ -38,6 +38,7 @@ pub(super) fn answer(token: &str, event: &str, series: Option<&str>) -> NewCalen
         client_token: token.into(),
         message_id: None,
         ical_uid: None,
+        create_key: None,
     }
 }
 
@@ -335,6 +336,7 @@ fn a_row_waits_for_an_older_live_row_of_its_message() {
         id: first,
         failure: Failure::Permanent("refused".into()),
         found: None,
+        doubt: false,
     };
     write(&mut store, refused, NOW);
     assert_eq!(claimed_id(&mut store, NOW), Some(second));
@@ -377,6 +379,7 @@ fn a_row_with_no_uid_and_no_event_waits_for_an_older_row_of_its_message() {
         id: first,
         failure: Failure::Permanent("refused".into()),
         found: None,
+        doubt: false,
     };
     write(&mut store, refused, NOW);
     let after_failure = claimed_id(&mut store, NOW);
