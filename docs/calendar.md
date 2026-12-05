@@ -14,6 +14,9 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [Day and Agenda](#day-and-agenda)
   - [The inspector](#the-inspector)
   - [Answering invitations](#answering-invitations)
+- [Writing an event](#writing-an-event)
+  - [What a change can do](#what-a-change-can-do)
+  - [Editing a failed change again](#editing-a-failed-change-again)
 - [Changes waiting to be sent](#changes-waiting-to-be-sent)
 - [Invitations in mail](#invitations-in-mail)
   - [Answering from the reader](#answering-from-the-reader)
@@ -466,6 +469,106 @@ Declined "Budget sync" (#812). Queued as r14: rail calendar queue shows it, rail
 
 See [Commands](commands.md#calendar) for its other answers.
 
+## Writing an event
+
+Rail writes an event as a short file under mail's rules (see [The file](writing.md#the-file)):
+one header per line, a blank line, then the description. A line that starts with a space
+continues the one before, CRLF line ends are read too, and a header Rail does not know, or a line
+that is not `Name: value`, is refused with its line number. A new event's file:
+
+```text
+Title: Budget sync
+Start: 2025-10-08 08:30
+End: 2025-10-08 09:00
+Where: Room 4
+Guests: sam@example.com, Dana Reyes <dana@example.com>
+Optional:
+Meeting: no
+Repeat: no
+
+Agenda in the doc.
+```
+
+Which headers a file has depends on what it is for:
+
+| Header | A new event | One event | Every occurrence of a series |
+|---|---|---|---|
+| `Title`, `Where`, `Guests`, `Optional` | yes | yes | yes |
+| `Start`, `End` | yes | yes | no |
+| `Meeting` | yes | only while the event has no meeting link | the same |
+| `Repeat` | yes | no | no |
+
+A header outside its column is refused with its line number and the reason, and so is a header
+given twice, on its second line.
+
+- **Left out or empty:** a header left out of a change keeps the event's value, and an empty one
+  clears it, except `Start` and `End`, which cannot be empty. A new event needs `Title`, `Start`
+  and `End`; without the others it has no place, no guests, no meeting and no repeat.
+- **Times:** `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD` for a whole day, in the system's time zone, as
+  the grid shows them (see [Reading your calendar](#reading-your-calendar)). A whole day's `End`
+  is its last day. `Start` and `End` both have a time, or are both dates. A time the clocks skip
+  is refused; one that happens twice, when the clocks go back, is the earlier. A time left as Rail
+  wrote it keeps its seconds. One event may switch between a time and whole days; one occurrence
+  of a series may not.
+- **Guests and Optional:** addresses separated by commas, each `address` or `Name <address>`, a
+  name in double quotes when it holds a comma. Rail leaves out rooms and your own address, and a
+  room on the event stays on it. A guest whose address cannot be written as one entry of the
+  file, or reads the same as another guest's, stays on the event and is left out of the file, as
+  rooms are. A guest is matched by address, so a new name changes nothing;
+  moving an address to the other list changes only its role, and an address in both is refused.
+  Adding guests is refused when the two lists together would pass 200.
+- **Meeting:** `meet` or `teams` asks for a meeting link, and `no` for none. An event that has a
+  link keeps it.
+- **Repeat**, for a new event: `no`, `daily`, `weekdays`, `weekly`, `every 2 weeks`, `monthly`
+  or `yearly`, then optionally `until YYYY-MM-DD` (its last day) or `N times` (1 to 999). Weekly
+  repeats fall on the start's weekday and monthly ones on its day of the month. A weekdays repeat
+  starts on a weekday; a monthly one starts on the 28th or earlier, and a yearly one not on 29
+  February, because Google and Microsoft 365 handle the missing days differently.
+- **The description** is everything after the blank line, without the blank lines and spaces
+  that end it. A changed description is saved as plain text, so links and formatting made
+  elsewhere are lost. One you did not change is never sent.
+- **Limits:** a title, which cannot be empty, and a place hold at most 1,024 characters each, and a
+  description 64 KiB.
+
+### What a change can do
+
+- **Only your events:** Rail changes only events you organize, on calendars you can write to. An
+  invitation you received is answered instead (see [Answering invitations](#answering-invitations)).
+- **Every occurrence:** a change to every occurrence of a series can change its title, place,
+  guests, meeting and description, but not its times or how it repeats.
+- **Changes made elsewhere:** before it sends a change to one event, Rail reads the event again.
+  When a field you changed was also changed in the calendar after you opened the file, the change
+  fails and names the fields, so you can edit it again. A change to every occurrence is not
+  checked: a change made elsewhere between opening its file and sending it is not detected.
+- **What Rail does not show:** a description longer than Rail shows (see
+  [What Rail cuts](#what-rail-cuts)) cannot be changed in Rail; change it in Google Calendar or
+  Outlook. Guests Rail does not show stay on the event, because a change adds, removes and moves
+  only the guests you edit.
+
+### Editing a failed change again
+
+A failed change to an event can always be edited again. Its file shows the event as Rail last
+read it, with your changes written over it, so a field someone changed since keeps their value
+unless you changed it too. A sync reads the event again: after a conflict, the field changed
+elsewhere shows once the next sync has read it.
+
+A failed new event can be edited again when the calendar answered its every try, for instance by
+refusing it. When a try ended without an answer (a timeout, a dropped connection, a busy server, a
+restart while it was sending, or no connection at all, such as a save made offline), the event may
+already exist. Rail says it could not tell whether the calendar added it, and the change can only
+be retried or taken back. A retry first looks for the event, and sends it again only when it is
+not found. Taking back such a change cannot remove an event an earlier try added; delete it in
+the calendar if it shows after the next sync.
+
+A Microsoft 365 new event in that state is never sent again on its own: Rail looks for it after a
+pause, and when it does not find it the change fails and waits for a retry. Two Microsoft 365
+limits remain:
+
+- On Microsoft 365, if Rail's search misses the earlier event and the resend arrives after
+  Microsoft has stopped recognising the earlier try, a second event can be made.
+- Deleting the event in Outlook while Rail still lists the change as not sent, then retrying it,
+  can make it again.
+
 ## Changes waiting to be sent
 
 A change to your calendar is not sent the moment you make it. It waits in a queue in Rail's store,
@@ -478,13 +581,17 @@ that failed they show the event as Google or Microsoft has it.
 - **Offline:** a change Google or Microsoft cannot take right away is tried again after 1, then 5,
   then 15 minutes, then every 15 minutes, and fails after 20 attempts. While the account needs a
   login its changes wait, and they are sent after `rail calendar enable`. While the daemon is
-  stopped they wait too, and are sent once it runs again.
-- **The 7 days:** a change still not sent 7 days after you made it fails. One Rail never tried
-  fails with `Not sent within 7 days, so Rail did not send it late. Retry to send it now.` One it
-  had already tried (set aside while the account needed a login, or being sent when the daemon
-  stopped) fails with `Tried but not confirmed within 7 days, so Rail did not try again. The
-  earlier try may have reached the calendar. Retry to check and send it.` A retry gives either one
-  7 more days.
+  stopped they wait too, and are sent once it runs again. A Microsoft 365 new event after a try
+  without an answer, or one being sent when the daemon stopped, is not sent again on its own: once
+  Rail can look and does not find it, it fails and waits for a retry.
+- **The 7 days:** a change still not sent 7 days after you made it fails. An answer, a change to
+  an event or a deletion that Rail never tried fails with `Not sent within 7 days, so Rail did not
+  send it late. Retry to send it now.` One it had already tried (set aside while the account
+  needed a login, or being sent when the daemon stopped) fails with `Tried but not confirmed
+  within 7 days, so Rail did not try again. The earlier try may have reached the calendar. Retry
+  to check and send it.` A new event gets the second words only when a try went unanswered or it
+  was being sent when the daemon stopped; one whose every try was answered (set aside for a
+  login, say) gets the first. A retry gives either one 7 more days.
 
 When a change fails, the Calendar screen's key bar says so
 (`Not sent: your answer to "Budget sync". Google Calendar refused the request (HTTP 403)`), the
