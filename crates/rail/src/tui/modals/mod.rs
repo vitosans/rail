@@ -14,6 +14,11 @@ mod command_debug;
 mod command_debug_tests;
 pub mod confirm;
 pub mod errors;
+#[cfg(test)]
+mod errors_tests;
+pub mod event_boxes;
+#[cfg(test)]
+mod event_boxes_tests;
 pub mod event_review;
 #[cfg(test)]
 mod event_tests;
@@ -38,7 +43,8 @@ use url::Url;
 pub use answer::{AnswerBox, InvitationForm, RecipientBlock};
 pub use attachments::{AttachmentList, AttachmentRow, AttachmentTarget};
 pub use confirm::{Confirm, LinkPrompt, link_confirm, refused_link};
-pub use errors::{ErrorList, ErrorRow};
+pub use errors::{Check, ErrorList, ErrorRow};
+pub use event_boxes::{DeleteBox, ScopeBox};
 pub use event_review::{EventReview, ReviewKey};
 pub use filter::FilterLine;
 pub use help::Help;
@@ -155,6 +161,14 @@ pub enum Command {
         answer: rail_core::calendar::model::Answer,
         series: bool,
     },
+    /// The scope box's answer: edit the event it was opened on, for this scope.
+    EditScope(rail_core::ops::WriteScope),
+    /// The delete box's answer: delete the event it was opened on, for this scope.
+    DeleteEvent(rail_core::ops::WriteScope),
+    /// The box over a new event not sent yet was answered yes: take that event back.
+    RemoveNew,
+    /// `e` on a `:errors` entry: open this failed change again.
+    EditChange(rail_core::ops::RowToken),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,12 +195,18 @@ pub enum Modal {
     Prompt(TextPrompt),
     /// The calendar's `y`.
     Answer(AnswerBox),
+    /// The calendar's `e` on a repeating event.
+    Scope(ScopeBox),
+    /// The calendar's `x`.
+    Delete(DeleteBox),
 }
 
 impl Modal {
     pub fn key(&mut self, key: KeyEvent) -> ModalOutcome {
         match self {
             Self::Answer(answer) => answer.key(key),
+            Self::Scope(scope) => scope.key(key),
+            Self::Delete(delete) => delete.key(key),
             Self::Confirm(confirm) => confirm.key(key),
             Self::LinkNumber(prompt) => prompt.key(key),
             Self::Attachments(list) => list.key(key),
@@ -208,6 +228,8 @@ impl Modal {
             Self::Picker(picker) => picker.use_field_keys(keys),
             Self::Prompt(prompt) => prompt.use_field_keys(keys),
             Self::Answer(_)
+            | Self::Scope(_)
+            | Self::Delete(_)
             | Self::Confirm(_)
             | Self::LinkNumber(_)
             | Self::Attachments(_)
@@ -231,6 +253,8 @@ impl Modal {
     pub fn render(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
         match self {
             Self::Answer(answer) => answer.render(frame, area, theme),
+            Self::Scope(scope) => scope.render(frame, area, theme),
+            Self::Delete(delete) => delete.render(frame, area, theme),
             Self::Confirm(confirm) => confirm.render(frame, area, theme),
             Self::LinkNumber(prompt) => prompt.render(frame, area, theme),
             Self::Attachments(list) => list.render(frame, area, theme),

@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/change_snapshot_tests.rs
+expression: shown
+---
+▍Calendar · October 2025                                            ● Synced 12:39 │ 12:40
+ MON        │ TUE        │ WED        │ THU        │ FRI        │ SAT        │ SUN
+ 29 Sep     │ 30         │  1 Oct     │  2         │  3         │  4         │  5
+            │            │            │            │            │            │
+         ┌ Save changes ────────────────────────────────────────────────────────┐
+         │Budget sync                                                           │
+─────────│Fri 10 Oct 2025, 15:30 to 16:00                                       │─────────
+  6      │                                                                      │
+         │Title: Budget review (was Budget sync)                                │
+         │Start: 2025-10-13 15:30 (was 2025-10-10 15:30)                        │
+         │End: 2025-10-13 16:00 (was 2025-10-10 16:00)                          │
+─────────│Adds: lee@example.com                                                 │─────────
+ 13      │Description: changed, 4 lines                                         │
+         │                                                                      │
+         │Saving sends the change to 3 guests.                                  │
+─────────│The description is saved as plain text: formatting and links made     │─────────
+ 20      │elsewhere are lost.                                                   │
+         │                                                                      │
+         │y save   e edit   Esc discard                                         │
+─────────└──────────────────────────────────────────────────────────────────────┘─────────
+ 27         │ 28         │ 29         │ 30         │ 31         │  1 Nov     │  2
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+C mail  Enter open  n new  w week  t today  g d go to  ? help                     ● work ✓

@@ -11,7 +11,7 @@ use crossterm::event::KeyCode;
 use rail_core::calendar::model::{Answer, Response};
 use rail_core::ops::{
     CalendarQueueDepth, CalendarUndoResponse, EventSummary, OpError, RespondOutcome, RowToken,
-    WriteKind, WriteMark, WriteState,
+    UNDO_DOUBT, WriteKind, WriteMark, WriteState,
 };
 
 use super::CalendarScreen;
@@ -137,6 +137,28 @@ async fn the_undo_answer_says_undone_too_late_or_undone_in_part() {
 
         assert_eq!(screen.status.notice(), Some(notice));
         assert!(!screen.status.notice_is_error());
+    }
+}
+
+/// An undo that took back a new event an earlier try may have added lists the warning in
+/// `:errors` as its own entry, and the notice stays the undo's; one with nothing in doubt lists
+/// nothing.
+#[tokio::test]
+async fn z_on_a_new_event_the_answer_names_in_doubt_lists_the_doubt_warning_in_errors() {
+    for (in_doubt, listed) in [(vec![1], vec![UNDO_DOUBT]), (vec![], vec![])] {
+        let (mut screen, fake) = declined().await;
+        fake.undo_answer(Ok(CalendarUndoResponse {
+            undone: vec![1],
+            too_late: Vec::new(),
+            in_doubt,
+        }));
+
+        press(&mut screen, KeyCode::Char('z')).await;
+
+        assert_eq!(screen.status.notice(), Some("undone"));
+        assert!(!screen.status.notice_is_error());
+        let errors: Vec<&str> = screen.status.errors().map(|e| e.text.as_str()).collect();
+        assert_eq!(errors, listed);
     }
 }
 

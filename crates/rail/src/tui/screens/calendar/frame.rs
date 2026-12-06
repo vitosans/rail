@@ -31,7 +31,7 @@ use crate::tui::theme::Theme;
 /// What goes between the header's parts, as mail's header joins its own.
 const TITLE_SEP: &str = " · ";
 /// The body when the clock's zone has no IANA name, and how to give it one.
-const NO_ZONE_NAME: &str = "Rail can't tell your time zone's name.";
+pub(super) const NO_ZONE_NAME: &str = "Rail can't tell your time zone's name.";
 const START_WITH_TZ: &str = "Start it with `TZ` set, for example `TZ=Europe/Berlin`.";
 
 /// What the body shows: one of the states without a grid, or the grid.

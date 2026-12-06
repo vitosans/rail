@@ -9,6 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
+use super::event_boxes::held;
 use super::scroll::ScrollBox;
 use super::{Command, ModalOutcome, boxed};
 use crate::tui::text::wrap;
@@ -16,10 +17,23 @@ use crate::tui::theme::Theme;
 
 /// One `:errors` entry, on the mail and the calendar screen alike: its escaped text, and the
 /// outbox row `Enter` retries, if any (a mail action's, or a calendar change's).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ErrorRow {
     pub text: String,
     pub retry: Option<rail_core::ops::RowToken>,
+    /// The failed calendar change `e` opens again.
+    pub edit: Option<rail_core::ops::RowToken>,
+    /// A new event Rail could not confirm: what its retry checks first.
+    pub checks: Option<Check>,
+}
+
+/// What `Enter` on a new event Rail could not confirm does before anything is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// The retry looks the event up, and sends it again only if the calendar does not have it.
+    SendsAgain,
+    /// An earlier try added it, and it was deleted or moved since: the retry sends nothing.
+    Again,
 }
 
 pub struct ErrorList {
@@ -34,7 +48,10 @@ impl ErrorList {
     pub fn new(rows: Vec<String>, icons: Icons) -> Self {
         Self::with_retries(
             rows.into_iter()
-                .map(|text| ErrorRow { text, retry: None })
+                .map(|text| ErrorRow {
+                    text,
+                    ..ErrorRow::default()
+                })
                 .collect(),
             icons,
         )
@@ -76,6 +93,12 @@ impl ErrorList {
                 self.selected = self.selected.saturating_sub(1);
                 ModalOutcome::Stay
             }
+            KeyCode::Char('e') if !held(key) => {
+                match self.rows.get(self.selected).and_then(|r| r.edit.clone()) {
+                    Some(row) => ModalOutcome::Run(Command::EditChange(row)),
+                    None => ModalOutcome::Stay,
+                }
+            }
             _ => ModalOutcome::Stay,
         }
     }
@@ -94,8 +117,8 @@ impl ErrorList {
             let selected = self.retryable() && i == self.selected;
             let style = if selected { theme.selected } else { theme.text };
             let start = lines.len();
-            let text = match row.retry {
-                Some(_) => format!("{} (Enter retries)", row.text),
+            let text = match hint(row) {
+                Some(hint) => format!("{} {hint}", row.text),
                 None => row.text.clone(),
             };
             lines.extend(
@@ -114,4 +137,15 @@ impl ErrorList {
             self.scroll.render(frame, inner, lines, theme);
         }
     }
+}
+
+/// What `Enter`, and `e` where it works, do on `row`; nothing when it offers neither.
+fn hint(row: &ErrorRow) -> Option<&'static str> {
+    row.retry.as_ref()?;
+    Some(match (row.checks, &row.edit) {
+        (Some(Check::SendsAgain), _) => "(Enter checks and sends again)",
+        (Some(Check::Again), _) => "(Enter checks again)",
+        (None, Some(_)) => "(Enter retries, e edits)",
+        (None, None) => "(Enter retries)",
+    })
 }

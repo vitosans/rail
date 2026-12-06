@@ -456,10 +456,14 @@ fn errors_with_a_retry_move_a_highlight_and_enter_retries_it() {
         ErrorRow {
             text: "Could not archive: gone".into(),
             retry: Some(token()),
+            edit: None,
+            checks: None,
         },
         ErrorRow {
             text: "The store could not be read".into(),
             retry: None,
+            edit: None,
+            checks: None,
         },
     ];
     let mut list = ErrorList::with_retries(rows, Icons::Ascii);

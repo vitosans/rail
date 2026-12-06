@@ -80,13 +80,6 @@ fn merged(file: ParsedFile, opened: &ParsedFile) -> ParsedFile {
 ///
 /// # Errors
 /// The first header or value the saved file gets wrong.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the calendar's edit flow opens edit files through it"
-    )
-)]
 pub fn changes(shown: &EventDetail, saved: &str, ctx: &FileContext) -> Result<Outcome, FileError> {
     let has_link = shown.event.join_url.is_some();
     let opened = parse(&render(shown, ctx), ctx, has_link)?;
@@ -255,13 +248,6 @@ fn in_both(address: &str) -> String {
 /// The file of `shown` with each new value of `changes` written over it, and its meeting asked
 /// for again. The fields `changes` leaves alone show `shown`'s values.
 #[must_use]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the calendar's edit flow opens edit files through it"
-    )
-)]
 pub fn reopen(shown: &EventDetail, changes: &EventChanges, ctx: &FileContext) -> String {
     let after = |change: &Option<TextChange>| {
         (change.as_ref()).map(|change| Untrusted::new(change.after.clone()))

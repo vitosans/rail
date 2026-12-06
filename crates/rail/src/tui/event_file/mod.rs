@@ -37,13 +37,6 @@ use crate::tui::screens::compose::file::{
 };
 
 /// What a save that changed nothing says.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the calendar's edit flow opens edit files through it"
-    )
-)]
 pub const UNCHANGED: &str = "No changes, so nothing was saved.";
 /// A new event's file without a Start or an End.
 const NEEDS_TIMES: &str = "An event needs a Start and an End.";
@@ -119,13 +112,6 @@ impl Header {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileMode {
     Create,
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "unused until the edit flow calls it, though Rust 1.90 counts it as used"
-        )
-    )]
     EditOne,
     EditSeries,
 }
@@ -154,13 +140,6 @@ pub struct FileError {
 
 /// What a saved edit file changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "unused until the edit flow calls it, though Rust 1.90 counts it as used"
-    )
-)]
 pub enum Outcome {
     Unchanged,
     Changed(Box<EventChanges>),
@@ -230,13 +209,6 @@ impl ParsedFile {
 
 /// The file of `shown`, written for `ctx.mode` in `ctx.zone`.
 #[must_use]
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "unused until the edit flow calls it, though Rust 1.90 counts it as used"
-    )
-)]
 pub fn render(shown: &EventDetail, ctx: &FileContext) -> String {
     render_with(shown, ctx, None)
 }

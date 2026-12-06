@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use rail_core::ops::{CalendarUndoResponse, OpError, RowToken, UNDO_GRACE};
+use rail_core::ops::{CalendarUndoResponse, OpError, RowToken, UNDO_DOUBT, UNDO_GRACE};
 
 use super::CalendarScreen;
 use crate::tui::app::Effect;
@@ -19,7 +19,7 @@ const UNDOING: &str = "undoing…";
 /// The newest queued answer, while `z` can take it back.
 pub(super) struct LastWrite {
     /// The rows the daemon queued, each with the token it was queued under.
-    rows: Vec<RowToken>,
+    pub(super) rows: Vec<RowToken>,
     /// When `UNDO_GRACE` of wall time has passed: ticks stop while the terminal is suspended,
     /// so `until` alone could offer `z` after the answer was sent.
     deadline: Instant,
@@ -70,6 +70,10 @@ impl CalendarScreen {
     pub(super) fn undone(&mut self, result: Result<CalendarUndoResponse, OpError>) {
         match result {
             Ok(answer) => {
+                if !answer.in_doubt.is_empty() {
+                    self.status
+                        .error(UNDO_DOUBT.to_string(), self.ctx.clock.now(), self.tick);
+                }
                 let late = !answer.too_late.is_empty();
                 let text = match (late, answer.undone.is_empty()) {
                     (true, false) => "undone in part: some were already sent",

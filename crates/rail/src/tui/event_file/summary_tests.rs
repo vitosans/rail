@@ -1,15 +1,29 @@
 //! The review box's rows for a new event: the calendar, then each header given in the file's
-//! own forms, and the note on who is emailed.
+//! own forms, and the note on who is emailed. For a change, the event, then a row per changed
+//! field and the notes; for a deletion, the event and who is told.
 
 use rail_core::calendar::model::Role;
-use rail_core::ops::{EventDraft, EventTimes, Guest, MeetingKind, Repeat, RepeatEnd, RepeatEvery};
+use rail_core::ops::{
+    EventChanges, EventDraft, EventTimes, Guest, MeetingKind, Repeat, RepeatEnd, RepeatEvery,
+    RoleChange, TextChange, TimesChange,
+};
 
 use super::FileMode;
 use super::changes::draft;
-use super::summary::{REVIEW_LIST, create_note, create_rows};
+use super::summary::{
+    REVIEW_LIST, ReviewRow, create_note, create_rows, delete_rows, guests_told, update_notes,
+    update_rows,
+};
 use super::tests::{OWN, ZONE, at, ctx};
 
 const CALENDAR: &str = "Work (work)";
+const WHEN: &str = "Wed 8 Oct 2025, 08:30 to 09:00";
+const ROOM: &str = "room4@resource.example.com";
+const PLAIN_TEXT: &str =
+    "The description is saved as plain text: formatting and links made elsewhere are lost.";
+const TWO_UPDATES: &str = "Microsoft 365 takes this as two updates, so guests may get two emails.";
+/// No note at all.
+const NO_NOTES: [&str; 0] = [];
 
 /// A new event called `title` on 8 October 2025 from 08:30 to 09:00, with nothing else.
 fn bare(title: &str) -> EventDraft {
@@ -231,4 +245,238 @@ fn rooms_and_the_organizer_get_no_invitation_and_none_leaves_the_note_out() {
     ]);
     assert_eq!(create_note(&none, OWN), None);
     assert_eq!(create_note(&bare("Lunch"), OWN), None);
+}
+
+fn text(before: &str, after: &str) -> TextChange {
+    TextChange {
+        before: before.to_string().into(),
+        after: after.into(),
+    }
+}
+
+fn timed(start: &str, end: &str) -> EventTimes {
+    EventTimes::Timed {
+        starts_at: at(start),
+        ends_at: at(end),
+    }
+}
+
+fn addresses(of: &[&str]) -> Vec<rail_core::ops::Untrusted<String>> {
+    of.iter()
+        .map(|address| address.to_string().into())
+        .collect()
+}
+
+/// Each row's two parts as one line.
+fn joined(rows: &[ReviewRow]) -> Vec<String> {
+    (rows.iter())
+        .map(|row| format!("{}{}", row.text, row.muted))
+        .collect()
+}
+
+#[test]
+fn an_update_gives_the_event_then_a_row_per_changed_field() {
+    let changes = EventChanges {
+        title: Some(text("Budget sync", "Budget review")),
+        place: Some(text("", "Room 5")),
+        times: Some(TimesChange {
+            before: timed("2025-10-08T08:30:00", "2025-10-08T09:00:00"),
+            after: timed("2025-10-09T08:30:00", "2025-10-09T09:00:00"),
+        }),
+        description: Some(text("Old", "One\nTwo\nThree\nFour")),
+        added: vec![guest("kim@example.com", Role::Required)],
+        removed: addresses(&["sam@example.com"]),
+        role_changed: vec![
+            RoleChange {
+                address: "dana@example.com".to_string().into(),
+                role: Role::Optional,
+            },
+            RoleChange {
+                address: "lee@example.com".to_string().into(),
+                role: Role::Required,
+            },
+        ],
+        meeting: Some(MeetingKind::Meet),
+    };
+    let rows = update_rows("Budget sync", Some(WHEN), false, &changes, ZONE);
+    assert_eq!(
+        joined(&rows),
+        [
+            "Budget sync",
+            WHEN,
+            "",
+            "Title: Budget review (was Budget sync)",
+            "Start: 2025-10-09 08:30 (was 2025-10-08 08:30)",
+            "End: 2025-10-09 09:00 (was 2025-10-08 09:00)",
+            "Where: Room 5",
+            "Adds: kim@example.com",
+            "Removes: sam@example.com",
+            "Makes optional: dana@example.com",
+            "Makes required: lee@example.com",
+            "Meeting: adds Google Meet",
+            "Description: changed, 4 lines",
+        ]
+    );
+    let parts = |row: &ReviewRow| (row.text.clone(), row.muted.clone());
+    assert_eq!(parts(&rows[0]), ("Budget sync".into(), String::new()));
+    assert_eq!(parts(&rows[1]), (String::new(), WHEN.into()));
+    let was = (" (was Budget sync)").to_string();
+    assert_eq!(parts(&rows[3]), ("Title: Budget review".into(), was));
+    assert_eq!(parts(&rows[6]), ("Where: Room 5".into(), String::new()));
+}
+
+#[test]
+fn a_series_says_so_and_an_emptied_field_says_removed() {
+    let changes = EventChanges {
+        place: Some(text("Room 4", "")),
+        description: Some(text("Agenda", "")),
+        meeting: Some(MeetingKind::Teams),
+        ..EventChanges::default()
+    };
+    let when = "Mon 6 Oct 2025, 09:00 to 09:15, repeats";
+    let rows = update_rows("Standup", Some(when), true, &changes, ZONE);
+    assert_eq!(
+        joined(&rows),
+        [
+            "Standup",
+            when,
+            "For: the whole series",
+            "",
+            "Where: removed (was Room 4)",
+            "Meeting: adds Microsoft Teams",
+            "Description: removed",
+        ]
+    );
+    assert_eq!(rows[4].muted, " (was Room 4)");
+}
+
+#[test]
+fn only_the_time_that_moved_has_a_row_and_one_line_is_singular() {
+    let changes = EventChanges {
+        times: Some(TimesChange {
+            before: timed("2025-10-08T08:30:00", "2025-10-08T09:00:00"),
+            after: timed("2025-10-08T08:30:00", "2025-10-08T09:30:00"),
+        }),
+        description: Some(text("", "Agenda")),
+        ..EventChanges::default()
+    };
+    let rows = update_rows("Lunch", None, false, &changes, ZONE);
+    assert_eq!(
+        joined(&rows),
+        [
+            "Lunch",
+            "",
+            "End: 2025-10-08 09:30 (was 2025-10-08 09:00)",
+            "Description: changed, 1 line",
+        ]
+    );
+}
+
+#[test]
+fn long_lists_in_a_change_stop_after_six() {
+    let many = |n: usize| (1..=n).map(|i| format!("g{i}@example.com"));
+    let changes = EventChanges {
+        added: many(10).map(|a| guest(&a, Role::Optional)).collect(),
+        removed: many(7).map(Into::into).collect(),
+        ..EventChanges::default()
+    };
+    let rows = joined(&update_rows("Lunch", None, false, &changes, ZONE));
+    let six = "g1@example.com, g2@example.com, g3@example.com, g4@example.com, \
+               g5@example.com, g6@example.com";
+    assert_eq!(rows[2], format!("Adds: {six} and 4 more"));
+    assert_eq!(rows[3], format!("Removes: {six} and 1 more"));
+}
+
+#[test]
+fn update_rows_stay_unescaped_for_each_front_end_to_escape() {
+    let changes = EventChanges {
+        title: Some(text("Old\u{7}", "New\u{202e}")),
+        ..EventChanges::default()
+    };
+    let rows = update_rows("Old\u{7}", Some(WHEN), false, &changes, ZONE);
+    assert_eq!(rows[0].text, "Old\u{7}");
+    assert_eq!(joined(&rows)[3], "Title: New\u{202e} (was Old\u{7})");
+}
+
+#[test]
+fn the_change_note_counts_each_guest_before_and_after_once() {
+    let before = [
+        (OWN, Role::Required),
+        ("sam@example.com", Role::Required),
+        ("dana@example.com", Role::Optional),
+        (ROOM, Role::Resource),
+    ];
+    let changes = EventChanges {
+        added: vec![
+            guest("kim@example.com", Role::Required),
+            guest("SAM@example.com", Role::Optional),
+        ],
+        removed: addresses(&["dana@example.com"]),
+        ..EventChanges::default()
+    };
+    let notes = update_notes(before, &changes, OWN);
+    assert_eq!(notes, ["Saving sends the change to 3 guests."]);
+    let one = [(OWN, Role::Required), ("sam@example.com", Role::Required)];
+    let notes = update_notes(one, &EventChanges::default(), OWN);
+    assert_eq!(notes, ["Saving sends the change to 1 guest."]);
+    let none = [(OWN, Role::Required), (ROOM, Role::Resource)];
+    assert_eq!(update_notes(none, &EventChanges::default(), OWN), NO_NOTES);
+}
+
+#[test]
+fn the_plain_text_note_comes_only_with_a_description_change() {
+    let described = EventChanges {
+        description: Some(text("Old", "New")),
+        meeting: Some(MeetingKind::Meet),
+        ..EventChanges::default()
+    };
+    assert_eq!(update_notes([], &described, OWN), [PLAIN_TEXT]);
+    let titled = EventChanges {
+        title: Some(text("Old", "New")),
+        ..EventChanges::default()
+    };
+    assert_eq!(update_notes([], &titled, OWN), NO_NOTES);
+}
+
+#[test]
+fn the_two_update_note_comes_only_with_teams_and_a_description_change() {
+    let both = EventChanges {
+        description: Some(text("Old", "New")),
+        meeting: Some(MeetingKind::Teams),
+        ..EventChanges::default()
+    };
+    let guests = [("sam@example.com", Role::Required)];
+    let notes = update_notes(guests, &both, OWN);
+    let count = "Saving sends the change to 1 guest.";
+    assert_eq!(notes, [count, PLAIN_TEXT, TWO_UPDATES]);
+    let teams = EventChanges {
+        meeting: Some(MeetingKind::Teams),
+        ..EventChanges::default()
+    };
+    assert_eq!(update_notes([], &teams, OWN), NO_NOTES);
+}
+
+#[test]
+fn delete_rows_name_the_event_its_calendar_and_who_is_told() {
+    let three = delete_rows("Budget sync", Some(WHEN), CALENDAR, 3);
+    let told = "3 guests are told it is cancelled.";
+    assert_eq!(three, ["Budget sync", WHEN, "Calendar: Work (work)", told]);
+    let one = delete_rows("Budget sync", Some(WHEN), CALENDAR, 1);
+    assert_eq!(one[3], "1 guest is told it is cancelled.");
+    let none = delete_rows("Lunch\u{7}", None, CALENDAR, 0);
+    assert_eq!(none, ["Lunch\u{7}", "Calendar: Work (work)"]);
+}
+
+#[test]
+fn the_guests_told_are_counted_once_without_rooms_or_the_organizer() {
+    let entries = [
+        (OWN, Role::Required),
+        ("sam@example.com", Role::Required),
+        ("Sam@Example.com", Role::Optional),
+        ("dana@example.com", Role::Optional),
+        (ROOM, Role::Resource),
+        ("ME@example.com", Role::Optional),
+    ];
+    assert_eq!(guests_told(entries, OWN), 2);
+    assert_eq!(guests_told([], OWN), 0);
 }

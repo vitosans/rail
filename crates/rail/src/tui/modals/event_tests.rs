@@ -1,5 +1,5 @@
-//! The review box for a new event: what each key asks for in each state, and its drawing at
-//! every size, each part in its theme role.
+//! The review box for a new event or for changes: what each key asks for in each state, and
+//! its drawing at every size, each part in its theme role.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rail_core::config::Icons;
@@ -9,6 +9,7 @@ use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Style};
 
 use super::event_review::{EventReview, ReviewKey};
+use crate::tui::event_file::summary::ReviewRow;
 use crate::tui::test_util::{key, render_lines};
 use crate::tui::theme::Theme;
 
@@ -279,6 +280,94 @@ fn a_box_taller_than_the_screen_scrolls_its_rows_and_keeps_the_hint_last() {
     press(&mut review, KeyCode::Char('k'));
     press(&mut review, KeyCode::Up);
     assert_ne!(inside(&review, 12), after);
+}
+
+const WHEN_ROW: &str = "Wed 8 Oct 2025, 08:30 to 09:00";
+const CHANGES_QUESTION: &str = "Discard these changes? y discards, n keeps";
+
+fn changes_review() -> EventReview {
+    let row = |text: &str, muted: &str| ReviewRow {
+        text: text.into(),
+        muted: muted.into(),
+    };
+    let rows = vec![
+        row("Budget sync", ""),
+        row("", WHEN_ROW),
+        row("", ""),
+        row("Title: Budget review", " (was Budget sync)"),
+    ];
+    let notes = vec![
+        "Saving sends the change to 4 guests.".into(),
+        "The description is saved as plain text: formatting and links made elsewhere are lost."
+            .into(),
+    ];
+    EventReview::changes(rows, notes, Icons::Unicode)
+}
+
+#[test]
+fn the_changes_form_is_titled_save_changes_with_its_notes_and_question() {
+    let mut review = changes_review();
+    let expected = [
+        "Budget sync",
+        WHEN_ROW,
+        "",
+        "Title: Budget review (was Budget sync)",
+        "",
+        "Saving sends the change to 4 guests.",
+        "The description is saved as plain text: formatting and links made",
+        "elsewhere are lost.",
+        "",
+        HINT,
+    ];
+    assert_eq!(inside(&review, 24), expected);
+    let rows = drawn(&review, BOX_WIDTH, 24);
+    assert!(
+        rows.iter().any(|r| r.starts_with("┌ Save changes ─")),
+        "{rows:?}"
+    );
+    assert_eq!(press(&mut review, KeyCode::Esc), ReviewKey::Stay);
+    let last = inside(&review, 24).last().cloned();
+    assert_eq!(last.as_deref(), Some(CHANGES_QUESTION));
+    assert_eq!(press(&mut review, KeyCode::Char('y')), ReviewKey::Discard);
+}
+
+#[test]
+fn a_changes_file_error_is_titled_save_changes_and_draws_only_the_error() {
+    let mut review = EventReview::changes_error(FILE_ERROR, Icons::Unicode);
+
+    assert_eq!(inside(&review, 24), [FILE_ERROR, "", ERROR_HINT]);
+    let rows = drawn(&review, BOX_WIDTH, 24);
+    let titled = rows.iter().any(|r| r.starts_with("┌ Save changes ─"));
+    assert!(titled, "{rows:?}");
+    assert_eq!(press(&mut review, KeyCode::Char('y')), ReviewKey::Stay);
+    assert_eq!(press(&mut review, KeyCode::Esc), ReviewKey::Stay);
+    let last = inside(&review, 24).last().cloned();
+    assert_eq!(last.as_deref(), Some(CHANGES_QUESTION));
+}
+
+#[test]
+fn the_changes_form_draws_the_when_line_and_what_a_field_was_muted() {
+    let theme = Theme {
+        text: Style::new().fg(Color::Green),
+        ..Theme::default()
+    };
+    let buffer = buffer(&changes_review(), BOX_WIDTH, 24, &theme);
+    let at = |text: &str| {
+        let rows = (0..24).map(|y| (0..BOX_WIDTH).map(|x| buffer[(x, y)].symbol()).collect());
+        let found = rows.enumerate().find_map(|(y, line): (usize, String)| {
+            let x = line.find(text)?;
+            Some((line[..x].chars().count(), y))
+        });
+        let (x, y) = found.unwrap();
+        (u16::try_from(x).unwrap(), u16::try_from(y).unwrap())
+    };
+    assert_eq!(buffer[at("Budget sync")].fg, theme.text.fg.unwrap());
+    assert_eq!(buffer[at(WHEN_ROW)].fg, theme.muted.fg.unwrap());
+    assert_eq!(
+        buffer[at("Title: Budget review")].fg,
+        theme.text.fg.unwrap()
+    );
+    assert_eq!(buffer[at("(was Budget sync)")].fg, theme.muted.fg.unwrap());
 }
 
 #[test]

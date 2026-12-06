@@ -119,6 +119,7 @@ impl CalendarScreen {
     /// Mail is shown instead.
     pub fn hidden(&mut self) {
         self.reads.shown = false;
+        self.drop_read();
     }
 
     /// After the cursor or the view moved: a read when the shown range changed.

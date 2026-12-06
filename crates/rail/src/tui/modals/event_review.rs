@@ -1,6 +1,7 @@
-//! The review box a saved event file opens: what saving would do, and keys to save, edit
-//! again or discard. The calendar screen holds it, not `Modal`, because a modal closes before
-//! its command runs. Its keys are fixed literals, as every modal's are.
+//! The review box a saved event file opens: what saving would do, for a new event or for
+//! changes to a stored one, and keys to save, edit again or discard. The calendar screen holds
+//! it, not `Modal`, because a modal closes before its command runs. Its keys are fixed
+//! literals, as every modal's are.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rail_core::config::Icons;
@@ -10,17 +11,41 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::answer::{Role, line};
 use super::boxed;
 use super::scroll::ScrollBox;
-use crate::tui::text::{escape, fit, wrap};
+use crate::tui::event_file::summary::ReviewRow;
+use crate::tui::text::{escape, wrap};
 use crate::tui::theme::Theme;
 
 /// The box's width, its border included: a confirmation's.
 const REVIEW_WIDTH: u16 = 72;
-const TITLE: &str = "New event";
 /// The border's two rows, the blank row above the hint, and the hint.
 const FRAME_ROWS: usize = 4;
 const SAVING: &str = "Saving…";
+
+/// What the box reviews, which names it and asks its discard question.
+#[derive(Clone, Copy)]
+enum Form {
+    New,
+    Changes,
+}
+
+impl Form {
+    fn title(self) -> &'static str {
+        match self {
+            Self::New => "New event",
+            Self::Changes => "Save changes",
+        }
+    }
+
+    fn question(self) -> &'static str {
+        match self {
+            Self::New => "Discard this new event? ",
+            Self::Changes => "Discard these changes? ",
+        }
+    }
+}
 
 /// What a key in the review box asks the screen to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,10 +65,11 @@ enum ReviewError {
     Refused(String),
 }
 
-/// The review of a new event: its rows and note in plain text, drawn escaped.
+/// The review of a new event or of changes: its rows and notes in plain text, drawn escaped.
 pub struct EventReview {
-    rows: Vec<String>,
-    note: Option<String>,
+    form: Form,
+    rows: Vec<ReviewRow>,
+    notes: Vec<String>,
     error: Option<ReviewError>,
     /// `Esc` or `q` asked whether to discard.
     asking: bool,
@@ -52,15 +78,30 @@ pub struct EventReview {
 }
 
 impl EventReview {
-    /// A box over `rows` with `note` below them, both plain text.
+    /// A box over a new event's `rows` with `note` below them, both plain text.
     pub fn new(rows: Vec<String>, note: Option<String>, icons: Icons) -> Self {
+        let rows = rows.into_iter().map(|text| ReviewRow {
+            text,
+            muted: String::new(),
+        });
         Self {
-            rows,
-            note,
+            form: Form::New,
+            rows: rows.collect(),
+            notes: note.into_iter().collect(),
             error: None,
             asking: false,
             saving: false,
             scroll: ScrollBox::new(icons),
+        }
+    }
+
+    /// "Save changes" over a change's `rows`, each part in its role, with `notes` below them.
+    pub fn changes(rows: Vec<ReviewRow>, notes: Vec<String>, icons: Icons) -> Self {
+        Self {
+            form: Form::Changes,
+            rows,
+            notes,
+            ..Self::new(Vec::new(), None, icons)
         }
     }
 
@@ -69,6 +110,14 @@ impl EventReview {
         Self {
             error: Some(ReviewError::File(message.to_string())),
             ..Self::new(Vec::new(), None, icons)
+        }
+    }
+
+    /// "Save changes" showing only why the saved file cannot be used.
+    pub fn changes_error(message: &str, icons: Icons) -> Self {
+        Self {
+            form: Form::Changes,
+            ..Self::file_error(message, icons)
         }
     }
 
@@ -118,7 +167,8 @@ impl EventReview {
         let cols = usize::from(area.width.min(REVIEW_WIDTH).saturating_sub(2)).max(1);
         let body = self.body(cols, theme);
         let height = u16::try_from(body.len() + FRAME_ROWS).unwrap_or(u16::MAX);
-        let inner = boxed(frame, area, REVIEW_WIDTH, height, TITLE, theme);
+        let title = self.form.title();
+        let inner = boxed(frame, area, REVIEW_WIDTH, height, title, theme);
         let rows = Rect {
             height: inner.height.saturating_sub(2),
             ..inner
@@ -132,8 +182,8 @@ impl EventReview {
         frame.render_widget(Paragraph::new(self.hint(theme)), hint);
     }
 
-    /// The rows above the blank row and the hint: a file error alone; else the rows, the note
-    /// after a blank row, and any error after another.
+    /// The rows above the blank row and the hint: a file error alone; else the rows, each cut
+    /// to `cols` with its muted part, the notes after a blank row, and any error after another.
     fn body(&self, cols: usize, theme: &Theme) -> Vec<Line<'static>> {
         let wrapped = |text: &str, style: Style| {
             (wrap(&escape(text), cols).into_iter()).map(move |row| Line::styled(row, style))
@@ -141,11 +191,19 @@ impl EventReview {
         if let Some(ReviewError::File(message)) = &self.error {
             return wrapped(message, theme.error).collect();
         }
+        let parts = |row: &ReviewRow| {
+            [
+                (escape(&row.text), Role::Text),
+                (escape(&row.muted), Role::Muted),
+            ]
+        };
         let mut lines: Vec<Line> = (self.rows.iter())
-            .map(|row| Line::styled(fit(row, cols), theme.text))
+            .map(|row| line(&parts(row), cols, false, theme))
             .collect();
-        if let Some(note) = &self.note {
+        if !self.notes.is_empty() {
             lines.push(Line::raw(""));
+        }
+        for note in &self.notes {
             lines.extend(wrapped(note, theme.muted));
         }
         if let Some(ReviewError::Refused(error)) = &self.error {
@@ -161,12 +219,9 @@ impl EventReview {
         if self.saving {
             return Line::styled(SAVING, theme.muted);
         }
+        let question = self.form.question();
         let pairs: &[(&str, &str)] = if self.asking {
-            &[
-                ("", "Discard this new event? "),
-                ("y", " discards, "),
-                ("n", " keeps"),
-            ]
+            &[("", question), ("y", " discards, "), ("n", " keeps")]
         } else if self.error.is_some() {
             &[("e", " edit   "), ("Esc", " discard")]
         } else {

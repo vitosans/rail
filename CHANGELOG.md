@@ -72,10 +72,12 @@ All notable changes to Rail are recorded here. The format follows
   answer waits 10 seconds, and `z` takes it back. With the account's calendar off, `y` says how to
   turn it on. `rail calendar invitations` lists the invitations in mail and
   `rail calendar rsvp m<id>` answers one. See [Calendar](docs/calendar.md#invitations-in-mail).
-- **Add events from the calendar.** `n` opens your editor on a new event for the cursor's day,
+- **Add, edit and delete events.** `n` opens your editor on a new event for the cursor's day,
   asking first which calendar when several take new events, then a review box shows what saving
-  does and whom it emails, and once `y` queues the event, `z` takes it back for 10 seconds. See
-  [Calendar](docs/calendar.md#adding-events).
+  does and whom it emails, and once `y` queues the event, `z` takes it back for 10 seconds. `e`
+  edits the chosen event (one occurrence or the whole series), `x` deletes it after saying who is
+  told, and `e` in `:errors` opens a failed change again. See
+  [Calendar](docs/calendar.md#writing-an-event).
 
 ### Changed
 

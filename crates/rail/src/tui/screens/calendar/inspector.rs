@@ -18,7 +18,7 @@ use ratatui::widgets::Paragraph;
 use super::CalendarScreen;
 use super::cell::Look;
 use super::day_list::{DayList, day_list};
-use super::details::{DetailLine, Source, detail_lines};
+use super::details::{ChangeKeys, DetailLine, Source, detail_lines};
 use super::glyphs::GridGlyphs;
 use super::layout::{
     INSPECTOR_LIST_PERCENT, Joins, MIN_LIST_ROWS, box_style, grid_lines, join_box,
@@ -123,6 +123,8 @@ impl CalendarScreen {
         let Some(event) = self.chosen_event() else {
             return Vec::new();
         };
+        let keys = &self.ctx.keymap;
+        let first = |action| keys.bindings(action).first().map(ToString::to_string);
         detail_lines(&Source {
             event,
             read: self.choice.detail.read(),
@@ -130,6 +132,10 @@ impl CalendarScreen {
             clock: &self.ctx.clock,
             cols,
             answer_key: self.ctx.keymap.label(Action::CalendarAnswer),
+            change_keys: ChangeKeys {
+                edit: first(Action::CalendarEdit),
+                delete: first(Action::CalendarDelete),
+            },
         })
     }
 

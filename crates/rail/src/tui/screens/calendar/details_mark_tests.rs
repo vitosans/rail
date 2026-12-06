@@ -3,19 +3,23 @@
 //! reply` without a mark says which key answers, by the keys in force; and the line stays out
 //! for the organizer and for an event with no answer to give. The inspector's snapshots of a
 //! queued answer are here too. A new event on its way has its own muted mark after the answer
-//! line's place, and its `-row` is read like any other event.
+//! line's place, and its `-row` is read like any other event; so do a change on its way or
+//! failed and a failed deletion, a failed one's mark plain. The organizer's own line names the
+//! keys that edit and delete while the calendar takes changes and no deletion is on its way.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
 use rail_core::calendar::model::{EventStatus, Response, Role};
-use rail_core::ops::{EventDetail, EventSummary, RowToken, WriteKind, WriteMark, WriteState};
+use rail_core::ops::{
+    CalendarInfo, EventDetail, EventSummary, Organizer, RowToken, WriteKind, WriteMark, WriteState,
+};
 
 use super::choice_tests::pass_completes;
-use super::details::{DetailLine, Read, Source, detail_lines};
+use super::details::{ChangeKeys, DetailLine, Read, Source, detail_lines};
 use super::details_tests::{COLS, plain, texts, utc};
-use super::fixtures::{Setup, attendee, detail, october};
+use super::fixtures::{Setup, WIDE, attendee, calendar, detail, october};
 use super::inspector_fixtures::{
     SIZES, Shot, beside, budget_sync, details, inspector, keys, october_event,
 };
@@ -53,6 +57,7 @@ fn answer_line(event: &EventSummary, key: &str, clock: &Clock) -> Option<String>
         clock,
         cols: COLS,
         answer_key: key.into(),
+        change_keys: ChangeKeys::default(),
     }));
     lines
         .into_iter()
@@ -210,6 +215,7 @@ fn summary_of(event: &EventSummary) -> Vec<DetailLine> {
         clock: &utc(),
         cols: COLS,
         answer_key: "y".into(),
+        change_keys: ChangeKeys::default(),
     })
 }
 
@@ -301,4 +307,238 @@ async fn a_new_event_is_read_like_any_other_until_the_daemon_no_longer_has_it() 
     assert_eq!(screen.choice.id, None);
     assert_eq!(screen.status.notice(), None);
     assert_eq!(screen.status.errors().count(), 0);
+}
+
+/// Work's calendar, taking changes as `can_write` says.
+fn work(can_write: bool) -> CalendarInfo {
+    CalendarInfo {
+        can_write,
+        ..calendar(1, "work", None, WIDE)
+    }
+}
+
+fn change_keys(edit: Option<&str>, delete: Option<&str>) -> ChangeKeys {
+    let key = |key: Option<&str>| key.map(str::to_string);
+    ChangeKeys {
+        edit: key(edit),
+        delete: key(delete),
+    }
+}
+
+/// The organizer line of `event` on `calendar`, `keys` editing and deleting.
+fn organizer(
+    event: &EventSummary,
+    calendar: Option<&CalendarInfo>,
+    keys: ChangeKeys,
+) -> Option<String> {
+    let lines = texts(&detail_lines(&Source {
+        event,
+        read: Read::NotAsked,
+        calendar,
+        clock: &utc(),
+        cols: COLS,
+        answer_key: "y".into(),
+        change_keys: keys,
+    }));
+    lines
+        .into_iter()
+        .find(|line| line.starts_with("Organizer:"))
+}
+
+/// `plain()` as the account's own event, its newest change `write`.
+fn mine(write: Option<WriteMark>) -> EventSummary {
+    answered(Response::Organizer, write)
+}
+
+#[test]
+fn the_organizers_line_names_the_keys_that_edit_and_delete_and_drops_an_unbound_one() {
+    let cases = [
+        (
+            (Some("e"), Some("x")),
+            "Organizer: you (e edits, x deletes)",
+        ),
+        (
+            (Some("E"), Some("Delete")),
+            "Organizer: you (E edits, Delete deletes)",
+        ),
+        ((None, Some("x")), "Organizer: you (x deletes)"),
+        ((Some("e"), None), "Organizer: you (e edits)"),
+        ((None, None), "Organizer: you"),
+    ];
+    let calendar = work(true);
+    for ((edit, delete), expected) in cases {
+        let line = organizer(&mine(None), Some(&calendar), change_keys(edit, delete));
+        assert_eq!(line.as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn a_read_only_or_unknown_calendar_a_deletion_on_its_way_or_a_guest_names_no_keys() {
+    let both = || change_keys(Some("e"), Some("x"));
+    let (writable, read_only) = (work(true), work(false));
+    let bare = Some("Organizer: you");
+    assert_eq!(
+        organizer(&mine(None), Some(&read_only), both()).as_deref(),
+        bare
+    );
+    assert_eq!(organizer(&mine(None), None, both()).as_deref(), bare);
+    for state in [WriteState::Queued, WriteState::Sending] {
+        let doomed = mine(Some(mark(WriteKind::Delete, state)));
+        let line = organizer(&doomed, Some(&writable), both());
+        assert_eq!(line.as_deref(), bare, "{state:?}");
+    }
+    for state in [WriteState::Failed, WriteState::Sent] {
+        let kept = mine(Some(mark(WriteKind::Delete, state)));
+        let line = organizer(&kept, Some(&writable), both());
+        let named = Some("Organizer: you (e edits, x deletes)");
+        assert_eq!(line.as_deref(), named, "{state:?}");
+    }
+    let guest = EventSummary {
+        organizer: Some(Organizer {
+            address: "dana@example.com".into(),
+            name: None,
+        }),
+        ..answered(Response::Accepted, None)
+    };
+    let line = organizer(&guest, Some(&writable), both());
+    assert_eq!(line.as_deref(), Some("Organizer: dana@example.com"));
+}
+
+/// `e` and `x` act on a new event only while its create waits; being sent, sent, failed or
+/// unmarked, both only refuse, so the line names neither.
+#[test]
+fn a_new_event_names_the_keys_only_while_its_create_waits() {
+    let writable = work(true);
+    let line =
+        |event: &EventSummary| organizer(event, Some(&writable), change_keys(Some("e"), Some("x")));
+    let waiting = new_event(plain(), WriteState::Queued);
+    let named = "Organizer: you (e edits, x deletes)";
+    assert_eq!(line(&waiting).as_deref(), Some(named));
+    for state in [WriteState::Sending, WriteState::Sent, WriteState::Failed] {
+        let refused = new_event(plain(), state);
+        assert_eq!(
+            line(&refused).as_deref(),
+            Some("Organizer: you"),
+            "{state:?}"
+        );
+    }
+    let unmarked = EventSummary {
+        write: None,
+        ..waiting
+    };
+    assert_eq!(line(&unmarked).as_deref(), Some("Organizer: you"));
+}
+
+/// The mark is a whole muted line while the change is on its way, and a plain one once it failed.
+#[test]
+fn a_change_or_a_failed_deletion_has_its_mark_after_the_organizer_muted_until_it_failed() {
+    use WriteKind::{Delete, Update};
+    use WriteState::{Failed, Queued, Sending, Sent};
+    let cases = [
+        (Update, Queued, Some(("Your changes: queued", true))),
+        (Update, Sending, Some(("Your changes: sending", true))),
+        (
+            Update,
+            Failed,
+            Some(("Your changes: not sent, see :errors", false)),
+        ),
+        (Update, Sent, None),
+        (
+            Delete,
+            Failed,
+            Some(("Deletion: not sent, see :errors", false)),
+        ),
+        (Delete, Queued, None),
+        (Delete, Sending, None),
+        (Delete, Sent, None),
+    ];
+    for (kind, state, expected) in cases {
+        let lines = summary_of(&mine(Some(mark(kind, state))));
+        let marks = ["Your changes:", "Deletion:"];
+        let at = (lines.iter()).position(|line| marks.iter().any(|m| line.text.starts_with(m)));
+        let case = format!("{kind:?} {state:?}");
+        let got = at.map(|at| (lines[at].text.as_str(), lines[at].muted));
+        assert_eq!(got, expected, "{case}");
+        let count = 3 + usize::from(expected.is_some());
+        assert_eq!(lines.len(), count, "the title, when and organizer: {case}");
+        if let Some(at) = at {
+            assert_eq!(lines[at - 1].text, "Organizer: you", "{case}");
+        }
+    }
+}
+
+/// Budget sync as the account's own event, its newest change `write`.
+fn own_budget_sync(write: Option<WriteMark>) -> EventDetail {
+    let detail = budget_sync();
+    let event = EventSummary {
+        my_response: Response::Organizer,
+        organizer: None,
+        write,
+        ..detail.event
+    };
+    EventDetail { event, ..detail }
+}
+
+/// October with Budget sync the account's own event, its newest change `write`.
+fn october_own(write: Option<&WriteMark>) -> Setup {
+    let own = |event: EventSummary| EventSummary {
+        my_response: Response::Organizer,
+        write: write.cloned(),
+        ..event
+    };
+    let events = october().into_iter();
+    let events = events.map(|e| if e.id == 5 { own(e) } else { e });
+    Setup {
+        events: events.collect(),
+        ..Setup::october()
+    }
+}
+
+#[tokio::test]
+async fn the_organizers_line_names_the_configured_edit_key() {
+    let (mut screen, fake) = october_own(None).shown_with_fake().await;
+    fake.set_event(own_budget_sync(None));
+    let keymap = keymap_from("[keys]\n\"calendar.edit\" = \"E\"\n");
+    screen.set_keymap(Arc::new(keymap));
+    let wednesday = [KeyCode::Char('h'), KeyCode::Char('h'), KeyCode::Char('J')];
+    keys(&mut screen, &wednesday).await;
+
+    let shown = inspector(&screen);
+
+    let line = "Organizer: you (E edits, x deletes)";
+    assert!(shown.iter().any(|row| row == line), "{shown:#?}");
+}
+
+fn own(fake: &FakeCalendar) {
+    fake.set_event(own_budget_sync(None));
+}
+
+fn own_failed(fake: &FakeCalendar) {
+    let failed = mark(WriteKind::Update, WriteState::Failed);
+    fake.set_event(own_budget_sync(Some(failed)));
+}
+
+/// A snapshot's name, the mark its event carries, and how the scripted daemon is set for it.
+type Case<'a> = (&'a str, Option<&'a WriteMark>, fn(&FakeCalendar));
+
+#[tokio::test]
+async fn calendar_inspector_organizer_and_changes_failed_snapshots() {
+    let failed = mark(WriteKind::Update, WriteState::Failed);
+    let shots: [Case<'_>; 2] = [
+        ("organizer", None, own),
+        ("changes_failed", Some(&failed), own_failed),
+    ];
+    let wednesday = [KeyCode::Char('h'), KeyCode::Char('h'), KeyCode::Enter];
+    for (name, write, prepare) in shots {
+        for (width, height) in SIZES {
+            let shot = Shot {
+                prepare,
+                ..Shot::new(october_own(write), &wednesday)
+            };
+            insta::assert_snapshot!(
+                format!("calendar_inspector_{name}_{width}x{height}"),
+                shot.drawn(width, height).await
+            );
+        }
+    }
 }

@@ -16,6 +16,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [Answering invitations](#answering-invitations)
 - [Writing an event](#writing-an-event)
   - [Adding events](#adding-events)
+  - [Changing and deleting events](#changing-and-deleting-events)
   - [What a change can do](#what-a-change-can-do)
   - [Meetings, time zones and notifications](#meetings-time-zones-and-notifications)
   - [Editing a failed change again](#editing-a-failed-change-again)
@@ -354,6 +355,7 @@ inspector's rows and the details the rest; with fewer than six rows inside the i
 | `j` / `k`, `PageDown` / `PageUp`, `Home` / `End` | In the inspector: scroll the details by a line, a page or to either end. |
 | `g j` | Join the chosen event's meeting. |
 | `y` | Answer the chosen event (see [Answering invitations](#answering-invitations)). |
+| `e` / `x` | Edit / delete the chosen event (see [Changing and deleting events](#changing-and-deleting-events)). |
 
 The focused pane has the focus colour on its border, and the grid's cursor stays drawn while the
 inspector has focus. Moving to another day clears the choice, unless the key chooses an event
@@ -379,11 +381,14 @@ What the details show, each line only when the event has it:
 - the summary, and `Cancelled.` for a cancelled event;
 - when: `Wed 8 Oct 2025, 08:30 to 09:00`, or `Wed 8 Oct 2025, all day`, with `, repeats` for a
   repeating event;
-- `Calendar:` with the account, `Where:`, `Organizer:` (`you` for your own event) and
+- `Calendar:` with the account, `Where:`, `Organizer:` (`you` for your own event, followed by
+  `(e edits, x deletes)` when Rail can change it, naming the keys in force) and
   `Your answer:`, with the state of an answer waiting to be sent (see
   [Answering invitations](#answering-invitations));
-- `New event: queued`, then `New event: sending`, while an event you added waits to be sent (see
-  [Adding events](#adding-events));
+- the state of your own change waiting to be sent (see
+  [Changing and deleting events](#changing-and-deleting-events)): `New event: queued`, then
+  `New event: sending`, for an event you added; `Your changes: queued`, `sending` or
+  `not sent, see :errors`; and `Deletion: not sent, see :errors`;
 - `Join:` and the link, cut to one line;
 - `Attendees: 3 (1 accepted, 1 declined, 1 needs reply)`, then each attendee with their answer,
   and `(optional)` or `(resource)` where it applies;
@@ -440,7 +445,7 @@ summary, when it is, its calendar and your answer now, then the keys:
   it was not queued or another answer followed. Mail's `z` takes back only mail's actions (an
   answer given from mail's reader is one, see
   [Answering from the reader](#answering-from-the-reader)), and the calendar's `z` only its
-  answers and [new events](#adding-events).
+  answers, [new events](#adding-events), [changes and deletions](#changing-and-deleting-events).
 - **Already given:** an answer the occurrence already has, without a note, sends nothing:
   `You already accepted.` (`answered tentative`, `declined`). A series answer is always queued.
 - **Refused:** an event you organize says
@@ -602,8 +607,82 @@ event has guests (your own address is not counted).
   back, with the words an answer gets (see [Answering invitations](#answering-invitations)), and
   `rail calendar undo` still takes it back until it is sent.
 - **The file** is deleted when the event is saved or discarded, when nothing was written, when the
-  editor cannot run, or when Rail quits. A file left behind, by a crash say, is deleted by a later
-  `n` once it is a day old; Rail does not recover it.
+  editor cannot run, or when Rail quits. A file left behind, by a crash say, is deleted by the next
+  `n`, `e` or `:errors` `e` once it is a day old; Rail does not recover it.
+
+### Changing and deleting events
+
+`e` (`calendar.edit`) edits the chosen event and `x` (`calendar.delete`) deletes it. Both work
+only on events you organize, on calendars you can write to (see
+[What a change can do](#what-a-change-can-do)); otherwise the key bar says why, as in
+`You did not organize this event, so Rail cannot change or delete it; answer it instead.` With
+nothing chosen it says `Choose an event first: J or K`. Each reads the event again first, with
+`Reading the event…` in the key bar, and checks again on what it reads. A new event not sent yet
+is not in the calendar to read: `x` asks at once, and `e` reads the file you saved. An event whose
+calendar or account Rail does not have says
+`Rail does not have this event's calendar or account, so it cannot change it.` A read, an opening
+of a change, a deletion or a removal of a new event that fails says why in the key bar:
+`Could not read the event: <reason>` (`Could not open the change`, `Could not delete the event`,
+`Could not remove the new event`).
+
+- **The scope box:** `e` on a repeating event first asks `Edit a repeating event`, with the
+  event's summary and when. `s` switches between `this occurrence` and `the whole series`,
+  `Enter` or `e` edits, and `Esc` or `q` cancels.
+- **The editor** opens on the event's file, with the headers its column of the table above gives,
+  under the rules for a new event: an unchanged file says `No changes, so nothing was saved.`,
+  and any other exit status asks `Keep what you wrote?`.
+- **The review box,** `Save changes`, shows the event's summary and when, then
+  `For: the whole series` for a whole series, then one row per change
+  (`Where: Room 5 (was Room 4)`, `Adds: kim@example.com`, `Description: changed, 4 lines`), then
+  what saving does: `Saving sends the change to 4 guests.`, and, for a changed description, that
+  it is saved as plain text. `y` saves, `e` edits the text again, and `Esc` asks
+  `Discard these changes? y discards, n keeps`. Saved, the key bar says
+  `saved your changes to "Budget sync" · z undoes` (`for the series` for a whole series). A failed
+  change saved again says `saved your changes to "Budget sync" again · z drops them`: the failed
+  change went when you saved, so `z` leaves the event as the calendar has it.
+- **The delete box,** `Delete event`, shows the event's summary, when and calendar, and how many
+  guests are told it is cancelled. On a repeating event `s` switches between deleting
+  `this occurrence` and `the whole series`. `y`, `Y` or `Enter` deletes it, and `n`, `N`, `q` or
+  `Esc` keeps it. Deleted, the key bar says `deleted "Budget sync" · z undoes`.
+- **A deletion on its way:** while a deletion waits to be sent, the event can be neither edited
+  nor deleted again (`This event is waiting to be deleted; undo the delete first.`); `z`, or
+  `rail calendar undo`, takes the deletion back.
+- **A new event not sent yet:** `e` opens its file again as you saved it, and saving it takes the
+  queued one's place (`saved the new event "Lunch" again · z removes it`). `x` asks
+  `Remove the new event`, saying Rail has not confirmed it with the calendar yet, and `y` takes it
+  back: `removed the new event "Lunch"`. Once it is being sent it is too late: `e` says
+  `Rail has sent that change, or is sending it now; edit the event again once the next sync shows it.`
+  and `x` says `Too late: Rail is adding this event now. Delete it once the next sync shows it.`
+- **The file** of an edit is deleted as a new event's is.
+
+`Delete` is free on the Calendar screen; `"calendar.delete" = "delete"` under `[keys]` puts
+`calendar.delete` there (see [Keys](keys.md#every-action)).
+
+What the inspector's marks mean (see [The inspector](#the-inspector)):
+
+- `New event: queued`: waiting to be sent, `z` and `rail calendar undo` still take it back. `e`
+  opens its file again, and saving takes its place.
+- `Your changes: queued` / `sending`: while it is queued, `rail calendar undo` takes it back, and
+  `z` takes back the newest write for 10 seconds. `e` edits the event as it now shows, your waiting
+  change included. Saving queues a further change after it, and guests are told of each.
+- `New event: sending`: the daemon is sending it now; it can no longer be taken back or opened
+  again.
+- `Your changes: not sent, see :errors` and `Deletion: not sent, see :errors`: it failed; `:errors`
+  lists it with its reason.
+
+Only a failed change, or a new event still waiting, opens again with its saved text, with `e` on
+its event or on its entry in `:errors`, and only those saves take the old one's place. `:errors`
+offers `e` only for a change the daemon can open again. Before the calendars are read, that `e`
+says `Rail is still reading your calendars; try again in a moment.` as `e` does, and without the
+time zone's name it says `Rail can't tell your time zone's name.` A new event Rail could not confirm (a try ended without an
+answer; see [Editing a failed change again](#editing-a-failed-change-again)) reads
+`Rail could not tell whether Google Calendar added it.` and offers only `Enter`, which looks for
+the event first and sends it again only if the calendar does not have it. One an earlier try
+added, deleted or moved in the calendar since, offers `Enter` to check again. Such an event is
+taken back with `x` while it waits to be sent again, and `:errors` then lists the warning
+`An earlier try may have added this event; if it shows after the next sync, delete it there.`
+Once it has failed, `rail calendar undo r<id>` takes it back (the `r<id>` that
+`rail calendar queue` lists).
 
 ### What a change can do
 
@@ -705,9 +784,17 @@ screen reaches the daemon.
   `the deletion of`, the event's summary in quotes (`(no title)` for none), and the error. In
   `:errors` the entry starts with its time and ends with `(Enter retries)`:
   `09:41  Not sent: your answer to "Budget sync". Google Calendar refused the request (HTTP 403) (Enter retries)`.
+  It ends with `(Enter retries, e edits)` for a change Rail can open again, and
+  `(Enter checks and sends again)` for a new event Rail could not confirm, whose line adds
+  `Rail could not tell whether Google Calendar added it.` (`Microsoft 365` on a Microsoft 365
+  account). One an earlier try added that was deleted or moved since keeps its own line and ends
+  with `(Enter checks again)`.
 - **`Enter`** on it says `sending again`, `That change is no longer waiting for a retry.` when it
-  no longer is, or `Could not retry: …` with the reason. A change sent again and failing again is
-  listed again.
+  no longer is, or `Could not retry: …` with the reason. For a new event Rail could not confirm it
+  says `looking for it, then sending again`, and `checking again` for one deleted or moved since.
+  A change sent again and failing again is listed again.
+- **`e`** on an entry that offers it opens the change again (see
+  [Changing and deleting events](#changing-and-deleting-events)).
 - **A queue it cannot read** says `Could not read the calendar's waiting changes: …`, and the
   screen asks again on the next sync status.
 - **Its own list:** the Calendar screen's `:errors` is not mail's. It also holds the screen's other
@@ -717,6 +804,7 @@ screen reaches the daemon.
 A failed change stays in the queue through later syncs until:
 
 - a retry sends it: `Enter` in `:errors`, or `rail calendar retry r<id>`;
+- a save from `e`, on its event or in `:errors`, takes its place;
 - or `rail calendar undo r<id>` takes it back.
 
 Rail keeps up to 200 failed changes per account, and drops the oldest past that.

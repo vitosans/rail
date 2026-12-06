@@ -660,13 +660,12 @@ fn the_event_keys_resolve_in_rails_own_keymap() {
     }
 }
 
-/// Edit, delete, note and open find their keys free, and so does `r`; `y` answers and `n` adds.
+/// Note and open find their keys free, and so do `r` and `Delete`; `y` answers, `n` adds, `e`
+/// edits and `x` deletes.
 #[test]
 fn the_keys_left_for_later_pieces_stay_free_in_the_grid_and_the_inspector() {
     let map = configured("").unwrap();
     let free = [
-        char_key('e'),
-        char_key('x'),
         named(KeyCode::Delete),
         char_key('a'),
         char_key('o'),

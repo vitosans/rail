@@ -1,48 +1,54 @@
-//! Writing a new event: the editor on its file, "Keep what you wrote?" after a non-zero exit,
-//! the review box over the screen, and `calendar.create` with grace. The file is deleted at
-//! every end. The file's text, the draft and the path never reach a log or a `Debug`.
+//! Writing an event: the editor on its file, "Keep what you wrote?" after a non-zero exit, and
+//! the review box over the screen; `save` sends what it saves. The file is deleted at every end.
+//! The file's text, the draft, the changes and the path never reach a log or a `Debug`.
 
 use std::{fmt, io};
 
 use crossterm::event::KeyEvent;
 use rail_core::ops::{
-    CalendarCreateRequest, CalendarInfo, CalendarWriteResponse, EventDraft, OpError,
-    calendar_label, client_token, meeting_refusal,
+    CalendarInfo, EventChanges, EventDetail, EventDraft, RowToken, WriteScope, calendar_label,
+    meeting_refusal,
 };
 
 use super::CalendarScreen;
-use super::undo::LastWrite;
+use super::delete::{Doomed, Waiting};
+use super::edit::Next;
 use crate::tui::app::Effect;
-use crate::tui::data::EventWriteAnswer;
-use crate::tui::event_file::FileContext;
 use crate::tui::event_file::changes::draft;
 use crate::tui::event_file::disk::EventFile;
 use crate::tui::event_file::summary::{create_note, create_rows};
-use crate::tui::keys::Action;
+use crate::tui::event_file::{FileContext, FileError, UNCHANGED};
 use crate::tui::modals::{Command, Confirm, EventReview, Modal, ReviewKey};
 use crate::tui::screens::compose::file::plain_line_ends;
-use crate::tui::screens::mail::UNDO_TICKS;
-use crate::tui::screens::mail::status::error_line;
 use crate::tui::text::escape;
 
 const KEEP_TITLE: &str = "Keep what you wrote?";
 const KEEP_LINE: &str = "Yes reviews the text; no discards it.";
 const NOTHING_WRITTEN: &str = "Nothing written, so no event was added.";
 
-/// The write flow: the calendars the picker offered, the stage, and how many saves were sent.
+/// The write flow: the calendars the picker offered, the stage, how many requests were sent,
+/// and the newest deletion still waiting for its answer.
 #[derive(Default)]
 pub(super) struct Editing {
     /// The calendars the open picker lists, in its rows' order.
     pub(super) choices: Vec<CalendarInfo>,
-    stage: Stage,
-    /// How many saves were sent: the newest one's number.
-    sent: u64,
+    pub(super) stage: Stage,
+    /// How many reads, saves and deletions were sent: the newest one's number.
+    pub(super) sent: u64,
+    /// The newest deletion or removal sent, until its answer comes back.
+    pub(super) waiting: Option<Waiting>,
 }
 
 #[derive(Default)]
-enum Stage {
+pub(super) enum Stage {
     #[default]
     Idle,
+    /// Read number `.0` is out, for `.1`.
+    Reading(u64, Next),
+    /// The scope box is open over the event read for `e`.
+    Scope(Box<EventDetail>),
+    /// The delete box is open.
+    Delete(Box<Doomed>),
     /// The editor has the terminal.
     Editor(Box<Opened>),
     /// The editor exited with an error code: "Keep what you wrote?" is open.
@@ -53,34 +59,60 @@ enum Stage {
     Saving(Box<Reviewing>, u64),
 }
 
-/// A new event's file and what it was written for; dropping it deletes the file.
+/// An event's file and what it was written for; dropping it deletes the file.
 pub(super) struct Opened {
     pub(super) calendar: CalendarInfo,
     pub(super) context: FileContext,
     pub(super) file: EventFile,
     /// The text first written, to tell an untouched file.
     pub(super) template: String,
+    pub(super) purpose: Purpose,
 }
 
-/// The review box over a saved file, and what `y` sends when the file reads as a new event
-/// that passes the checks.
-struct Reviewing {
-    opened: Box<Opened>,
-    review: EventReview,
-    saved: Option<Saved>,
+/// What saving the file sends.
+pub(super) enum Purpose {
+    /// A new event, taking the place of the waiting or failed new event `replaces`.
+    Create { replaces: Option<RowToken> },
+    /// A change to `shown`, the event as read for it, for `scope`, taking the place of the
+    /// failed change `replaces`.
+    Update {
+        shown: Box<EventDetail>,
+        scope: WriteScope,
+        replaces: Option<RowToken>,
+    },
 }
 
-/// A saved file's text and the new event it reads as.
-struct Saved {
-    draft: EventDraft,
-    text: String,
+/// The review box over a saved file, and what `y` sends when the file passes the checks.
+pub(super) struct Reviewing {
+    pub(super) opened: Box<Opened>,
+    pub(super) review: EventReview,
+    pub(super) saved: Option<Saved>,
 }
 
-/// The stage's name, the number of choices and saves: no title, guest, text or path.
+/// A saved file that passes the checks: the event's title after the save, and what it sends.
+pub(super) struct Saved {
+    pub(super) title: String,
+    pub(super) write: Write,
+}
+
+pub(super) enum Write {
+    /// A new event, and the file's text kept with it.
+    Draft {
+        draft: EventDraft,
+        text: String,
+    },
+    Changes(Box<EventChanges>),
+}
+
+/// The stage's name, the number of choices and requests, and whether a deletion waits: no
+/// title, guest, text or path.
 impl fmt::Debug for Editing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let stage = match self.stage {
             Stage::Idle => "Idle",
+            Stage::Reading(..) => "Reading",
+            Stage::Scope(_) => "Scope",
+            Stage::Delete(_) => "Delete",
             Stage::Editor(_) => "Editor",
             Stage::Keep(_) => "Keep",
             Stage::Review(_) => "Review",
@@ -90,6 +122,7 @@ impl fmt::Debug for Editing {
             .field("stage", &stage)
             .field("choices", &self.choices.len())
             .field("sent", &self.sent)
+            .field("waiting", &self.waiting.is_some())
             .finish()
     }
 }
@@ -99,7 +132,7 @@ impl Editing {
     pub(super) fn review(&self) -> Option<&EventReview> {
         match &self.stage {
             Stage::Review(reviewing) | Stage::Saving(reviewing, _) => Some(&reviewing.review),
-            Stage::Idle | Stage::Editor(_) | Stage::Keep(_) => None,
+            _ => None,
         }
     }
 
@@ -107,12 +140,47 @@ impl Editing {
     pub(super) fn reviewing(&self) -> bool {
         self.review().is_some()
     }
+
+    /// A read still out is dropped, so its answer finds nothing waiting for it.
+    pub(super) fn drop_read(&mut self) {
+        if matches!(self.stage, Stage::Reading(..)) {
+            self.stage = Stage::Idle;
+        }
+    }
+
+    /// What read `seq` was for, when it is the one out; any other stage stays.
+    pub(super) fn take_read(&mut self, seq: u64) -> Option<Next> {
+        match std::mem::take(&mut self.stage) {
+            Stage::Reading(sent, next) if sent == seq => Some(next),
+            other => {
+                self.stage = other;
+                None
+            }
+        }
+    }
+}
+
+impl Purpose {
+    /// The queued change this save takes the place of.
+    pub(super) fn replaces(&self) -> Option<&RowToken> {
+        match self {
+            Self::Create { replaces } | Self::Update { replaces, .. } => replaces.as_ref(),
+        }
+    }
 }
 
 /// The saved text is the text first written, line ends and trailing newlines aside.
 fn untouched(text: &str, template: &str) -> bool {
     let plain = |text: &str| plain_line_ends(text).trim_end_matches('\n').to_string();
     plain(text) == plain(template)
+}
+
+/// A file error as the box shows it: `Line 3: …`, or the words alone.
+pub(super) fn file_message(error: FileError) -> String {
+    match error.line {
+        Some(line) => format!("Line {line}: {}", error.message),
+        None => error.message,
+    }
 }
 
 impl CalendarScreen {
@@ -167,28 +235,36 @@ impl CalendarScreen {
     }
 
     /// A modal closed without an answer: "Keep what you wrote?" answered no discards the text,
-    /// and a closed calendar picker forgets its calendars.
+    /// a closed calendar picker forgets its calendars, and a closed scope or delete box its
+    /// event.
     pub(super) fn event_modal_closed(&mut self) {
         self.editing.choices.clear();
-        if matches!(self.editing.stage, Stage::Keep(_)) {
+        if matches!(
+            self.editing.stage,
+            Stage::Keep(_) | Stage::Scope(_) | Stage::Delete(_)
+        ) {
             self.editing.stage = Stage::Idle;
         }
     }
 
-    /// The saved file read back: nothing when it is untouched, else the review box.
+    /// The saved file read back: a change goes to its own review; a new event's untouched
+    /// file says so, else its review box opens.
     fn review_file(&mut self, opened: Box<Opened>) -> Vec<Effect> {
         let text = match std::fs::read_to_string(opened.file.path()) {
             Ok(text) => text,
             Err(error) => return self.unread(opened, &error),
         };
+        let reopened = match &opened.purpose {
+            Purpose::Update { .. } => return self.review_changes(opened, &text),
+            Purpose::Create { replaces } => replaces.is_some(),
+        };
         if untouched(&text, &opened.template) {
             drop(opened);
-            self.status.notify(NOTHING_WRITTEN, self.tick);
+            let words = if reopened { UNCHANGED } else { NOTHING_WRITTEN };
+            self.status.notify(words, self.tick);
             return Vec::new();
         }
-        let reviewing = self.reviewed(opened, text);
-        self.editing.stage = Stage::Review(Box::new(reviewing));
-        Vec::new()
+        self.review_new(opened, text)
     }
 
     /// The file could not be read back. Gone, the flow ends with why; else the file stays and
@@ -201,33 +277,38 @@ impl CalendarScreen {
                 .error(escape(&text), self.ctx.clock.now(), self.tick);
             return Vec::new();
         }
-        let review = EventReview::file_error(&text, self.ctx.icons);
+        let review = match opened.purpose {
+            Purpose::Create { .. } => EventReview::file_error(&text, self.ctx.icons),
+            Purpose::Update { .. } => EventReview::changes_error(&text, self.ctx.icons),
+        };
+        self.show_review(opened, review, None)
+    }
+
+    /// The review box open on `opened`, `y` sending `saved` when there is one.
+    pub(super) fn show_review(
+        &mut self,
+        opened: Box<Opened>,
+        review: EventReview,
+        saved: Option<Saved>,
+    ) -> Vec<Effect> {
         let reviewing = Reviewing {
             opened,
             review,
-            saved: None,
+            saved,
         };
         self.editing.stage = Stage::Review(Box::new(reviewing));
         Vec::new()
     }
 
-    /// The box for `text`: its first error alone, or its rows and note, with the daemon's
-    /// words when the calendar cannot make the meeting it asks for.
-    fn reviewed(&self, opened: Box<Opened>, text: String) -> Reviewing {
+    /// The box for a new event's `text`: its first error alone, or its rows and note, with the
+    /// daemon's words when the calendar cannot make the meeting it asks for.
+    fn review_new(&mut self, opened: Box<Opened>, text: String) -> Vec<Effect> {
         let icons = self.ctx.icons;
         let draft = match draft(&text, &opened.context) {
             Ok(draft) => draft,
             Err(error) => {
-                let message = match error.line {
-                    Some(line) => format!("Line {line}: {}", error.message),
-                    None => error.message,
-                };
-                let review = EventReview::file_error(&message, icons);
-                return Reviewing {
-                    opened,
-                    review,
-                    saved: None,
-                };
+                let review = EventReview::file_error(&file_message(error), icons);
+                return self.show_review(opened, review, None);
             }
         };
         let label = calendar_label(&opened.calendar);
@@ -242,13 +323,12 @@ impl CalendarScreen {
                 review.set_error(refusal);
                 None
             }
-            None => Some(Saved { draft, text }),
+            None => Some(Saved {
+                title: draft.title.clone(),
+                write: Write::Draft { draft, text },
+            }),
         };
-        Reviewing {
-            opened,
-            review,
-            saved,
-        }
+        self.show_review(opened, review, saved)
     }
 
     /// A key in the open review box.
@@ -256,9 +336,7 @@ impl CalendarScreen {
         let pressed = match &mut self.editing.stage {
             Stage::Review(reviewing) => reviewing.review.key(key),
             // While a save is out every key waits.
-            Stage::Idle | Stage::Editor(_) | Stage::Keep(_) | Stage::Saving(..) => {
-                return Vec::new();
-            }
+            _ => return Vec::new(),
         };
         let Stage::Review(reviewing) = std::mem::take(&mut self.editing.stage) else {
             return Vec::new();
@@ -270,62 +348,5 @@ impl CalendarScreen {
             ReviewKey::Stay => self.editing.stage = Stage::Review(reviewing),
         }
         Vec::new()
-    }
-
-    /// `y`: `calendar.create` with grace for the saved file, and the box waits for its answer.
-    fn save(&mut self, mut reviewing: Box<Reviewing>) -> Vec<Effect> {
-        let Some(saved) = &reviewing.saved else {
-            self.editing.stage = Stage::Review(reviewing);
-            return Vec::new();
-        };
-        let request = CalendarCreateRequest {
-            calendar: reviewing.opened.calendar.id,
-            draft: saved.draft.clone(),
-            zone: reviewing.opened.context.zone.clone(),
-            text: saved.text.clone(),
-            replaces: None,
-            grace: true,
-            client_token: client_token(),
-        };
-        self.editing.sent += 1;
-        reviewing.review.set_saving();
-        self.editing.stage = Stage::Saving(reviewing, self.editing.sent);
-        vec![self.ctx.link.create(request, self.editing.sent)]
-    }
-
-    /// An event write answered: only the save the box waits on counts.
-    pub(super) fn event_written(&mut self, answer: EventWriteAnswer) -> Vec<Effect> {
-        let EventWriteAnswer::Created { seq, result } = answer;
-        match std::mem::take(&mut self.editing.stage) {
-            Stage::Saving(reviewing, sent) if sent == seq => self.created(reviewing, result),
-            other => self.editing.stage = other,
-        }
-        Vec::new()
-    }
-
-    /// Queued: the box closes, the file goes, and `z` can take the event back. Refused: the
-    /// box stays with why, so `e` still has the text.
-    fn created(
-        &mut self,
-        mut reviewing: Box<Reviewing>,
-        result: Result<CalendarWriteResponse, OpError>,
-    ) {
-        match result {
-            Ok(written) => {
-                self.answers.last = Some(LastWrite::new(written.row, None, self.tick));
-                let title =
-                    (reviewing.saved.as_ref()).map_or("", |saved| saved.draft.title.as_str());
-                let key = self.ctx.keymap.label(Action::GlobalUndo);
-                let text = format!("added \"{}\" · {key} undoes", escape(title));
-                self.status.notify_for(text, self.tick, UNDO_TICKS);
-            }
-            Err(error) => {
-                tracing::warn!(code = ?error.code, "a new event request failed");
-                reviewing
-                    .review
-                    .set_error(format!("Could not save: {}", error_line(&error)));
-                self.editing.stage = Stage::Review(reviewing);
-            }
-        }
     }
 }

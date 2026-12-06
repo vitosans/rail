@@ -225,6 +225,8 @@ actions! {
     CalendarUnchoose => "calendar.unchoose", [Calendar], ["esc"], "Clear the chosen event";
     CalendarJoin => "calendar.join", [Calendar, Event], ["g j"], "Open the chosen event's join link";
     CalendarNew => "calendar.new", [Calendar, Event], ["n"], "Add an event on the cursor's date";
+    CalendarEdit => "calendar.edit", [Calendar, Event], ["e"], "Edit the chosen event";
+    CalendarDelete => "calendar.delete", [Calendar, Event], ["x"], "Delete the chosen event (asks first)";
     CalendarAnswer => "calendar.answer", [Calendar, Event, Reader], ["y"], "Answer the invitation";
     EventBack => "event.back", [Event], ["q", "esc"], "Back to the grid";
     EventDown => "event.down", [Event], ["j", "down"], "Next line";

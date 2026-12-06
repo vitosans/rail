@@ -26,7 +26,7 @@ use rail_core::ops::{
 use super::{MailEvent, job};
 use crate::tui::app::{Effect, TaskResult, TaskSink};
 
-mod event_writes;
+pub(super) mod event_writes;
 #[cfg(test)]
 #[path = "calendar_link_fake.rs"]
 mod fake;

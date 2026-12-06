@@ -33,14 +33,14 @@ const SERIES: &str = "the whole series";
 
 /// Which theme role a part of a row is drawn in.
 #[derive(Clone, Copy)]
-enum Role {
+pub(super) enum Role {
     Text,
     Muted,
     Key,
 }
 
 /// A row as parts of text, each with its role. The text is already escaped.
-type Row = Vec<(String, Role)>;
+pub(super) type Row = Vec<(String, Role)>;
 
 /// Asks how to answer the chosen event or invitation.
 pub struct AnswerBox {
@@ -201,7 +201,7 @@ fn answer_of(c: char) -> Answer {
 }
 
 /// A row of key letters, each followed by its words.
-fn keyed(pairs: &[(&str, &str)]) -> Row {
+pub(super) fn keyed(pairs: &[(&str, &str)]) -> Row {
     pairs
         .iter()
         .flat_map(|(letter, words)| {
@@ -216,7 +216,12 @@ fn keyed(pairs: &[(&str, &str)]) -> Row {
 /// `row` in `cols` columns, cut as `text::fit` cuts it, or ending in `…` when rows below it
 /// were left out; each part keeps its role's style, the `…` its last drawn part's, or the
 /// row's first role, muted for an empty row, when no part was drawn.
-fn line(row: &[(String, Role)], cols: usize, more: bool, theme: &Theme) -> Line<'static> {
+pub(super) fn line(
+    row: &[(String, Role)],
+    cols: usize,
+    more: bool,
+    theme: &Theme,
+) -> Line<'static> {
     let whole: String = row.iter().map(|(text, _)| text.as_str()).collect();
     let shown = if more {
         ellipsise(&whole, cols)

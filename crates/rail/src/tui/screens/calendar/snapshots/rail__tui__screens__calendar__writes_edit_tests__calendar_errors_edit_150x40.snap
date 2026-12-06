@@ -1,0 +1,43 @@
+---
+source: crates/rail/src/tui/screens/calendar/writes_edit_tests.rs
+expression: shown
+---
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Calendar · October 2025                                                                                                     ● Synced 12:39 │ 12:40 │
+└───────────────────────────────┌ Recent errors ─────────────────────────────────────────────────────────────────────┐───────────────────────────────┘
+┌──────────────┬──────────────┬─│12:40  Not sent: the new event "Standup". An earlier try added this event, and it   │───────────────────────────────┐
+│ MON          │ TUE          │ │was deleted or moved in Google Calendar since. (Enter checks again)                 │ TODAY                         │
+│ 29 Sep       │ 30           │ │12:40  Not sent: the new event "Standup". Google Calendar did not answer. Rail could│                               │
+│              │              │ │not tell whether Google Calendar added it. (Enter checks and sends again)           │                               │
+│              │              │ │12:40  Not sent: your changes to "Retro". Google Calendar refused the request (Enter│                               │
+│              │              │ │retries, e edits)                                                                   │                               │
+│              │              │ │12:40  Not sent: the new event "Standup". Google Calendar refused the request (Enter│                               │
+│              │              │ │retries, e edits)                                                                   │                               │
+├──────────────┼──────────────┼─│                                                                                    │                               │
+│  6           │  7           │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │───────────────────────────────┤
+│              │              │ │                                                                                    │                               │
+├──────────────┼──────────────┼─│                                                                                    │                               │
+│ 13           │ 14           │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+├──────────────┼──────────────┼─│                                                                                    │                               │
+│ 20           │ 21           │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+├──────────────┼──────────────┼─│                                                                                    │                               │
+│ 27           │ 28           │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+│              │              │ │                                                                                    │                               │
+└──────────────┴──────────────┴─│                                                                                    │───────────────────────────────┘
+                                └────────────────────────────────────────────────────────────────────────────────────┘
+Not sent: the new event "Standup". An earlier try added this event, and it was deleted or moved in Google Calendar since.            ● work ✓ 4 failed

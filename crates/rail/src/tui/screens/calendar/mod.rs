@@ -11,7 +11,9 @@ mod choice;
 mod dates;
 mod day;
 mod day_list;
+mod delete;
 mod details;
+mod edit;
 mod editing;
 mod frame;
 mod free;
@@ -26,6 +28,8 @@ mod new_event;
 mod palette;
 mod place;
 mod read;
+mod reopen;
+mod save;
 mod status;
 mod undo;
 mod week;
@@ -35,6 +39,7 @@ use std::sync::Arc;
 
 use crossterm::event::KeyEvent;
 use rail_core::config::{FieldKeys, Icons, TimeFormat};
+use rail_core::ops::WriteScope;
 use rail_core::paths::Paths;
 
 pub(in crate::tui::screens) use self::answer::{done, note_prompt, verb};
@@ -225,6 +230,8 @@ impl CalendarScreen {
                 Vec::new()
             }
             Action::CalendarNew if self.body() == Body::Events => self.new_event(),
+            Action::CalendarEdit if self.body() == Body::Events => self.edit_event(),
+            Action::CalendarDelete if self.body() == Body::Events => self.delete_event(),
             _ => Vec::new(),
         }
     }
@@ -271,6 +278,10 @@ impl CalendarScreen {
                     }
                     Command::NewEventIn(index) => self.new_event_in(index),
                     Command::KeepText => self.keep_text(),
+                    Command::EditScope(scope) => self.edit_scope(scope),
+                    Command::DeleteEvent(scope) => self.delete_chosen(scope),
+                    Command::RemoveNew => self.delete_chosen(WriteScope::One),
+                    Command::EditChange(row) => self.edit_change(row),
                     // Mail's questions and pickers: the calendar opens none of them.
                     _ => Vec::new(),
                 }
@@ -360,6 +371,8 @@ mod answer_tests;
 #[cfg(test)]
 mod cell_tests;
 #[cfg(test)]
+mod change_snapshot_tests;
+#[cfg(test)]
 mod choice_tests;
 #[cfg(test)]
 mod dates_tests;
@@ -368,11 +381,21 @@ mod day_list_tests;
 #[cfg(test)]
 mod day_tests;
 #[cfg(test)]
+mod delete_tests;
+#[cfg(test)]
 mod details_body_tests;
 #[cfg(test)]
 mod details_mark_tests;
 #[cfg(test)]
 mod details_tests;
+#[cfg(test)]
+mod edit_checks_tests;
+#[cfg(test)]
+mod edit_ends_tests;
+#[cfg(test)]
+mod edit_tests;
+#[cfg(test)]
+mod edit_words_tests;
 #[cfg(test)]
 pub(in crate::tui::screens) mod fixtures;
 #[cfg(test)]
@@ -416,11 +439,15 @@ mod place_tests;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]
+mod reopen_tests;
+#[cfg(test)]
 mod undo_tests;
 #[cfg(test)]
 mod view_tests;
 #[cfg(test)]
 mod week_tests;
+#[cfg(test)]
+mod writes_edit_tests;
 #[cfg(test)]
 mod writes_listed_tests;
 #[cfg(test)]

@@ -7,7 +7,7 @@ use rail_core::calendar::model::{EventStatus, Response, Role};
 use rail_core::config::TimeFormat;
 use rail_core::ops::{CalendarInfo, EventDetail, EventSummary, Organizer};
 
-use super::details::{DetailLine, Read, Source, detail_lines};
+use super::details::{ChangeKeys, DetailLine, Read, Source, detail_lines};
 use super::fixtures::{BLUE, WIDE, all_day, attendee, calendar, detail, timed};
 use crate::tui::clock::Clock;
 use crate::tui::test_util::NOW;
@@ -56,6 +56,7 @@ fn pending(event: &EventSummary, clock: &Clock) -> Vec<String> {
         clock,
         cols: COLS,
         answer_key: "y".into(),
+        change_keys: ChangeKeys::default(),
     };
     texts(&detail_lines(&source))
 }
@@ -126,6 +127,7 @@ fn budget_sync_reads_line_by_line() {
         clock: &clock,
         cols: COLS,
         answer_key: "y".into(),
+        change_keys: ChangeKeys::default(),
     });
 
     assert_eq!(
@@ -353,6 +355,7 @@ fn until_the_read_answers_the_summary_lines_show_with_a_note() {
         clock: &clock,
         cols: COLS,
         answer_key: "y".into(),
+        change_keys: ChangeKeys::default(),
     };
 
     let reading = detail_lines(&source(Read::Pending));
@@ -385,6 +388,7 @@ fn the_read_event_replaces_the_summary_in_hand() {
         clock: &clock,
         cols: COLS,
         answer_key: "y".into(),
+        change_keys: ChangeKeys::default(),
     });
 
     assert_eq!(texts(&lines), vec!["Budget sync, moved", PLAIN_WHEN]);

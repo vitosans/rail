@@ -91,6 +91,11 @@ fn standup(id: i64, day: u8) -> EventSummary {
     timed(id, "UTC", &start, &end, "Standup")
 }
 
+/// An event the account organizes.
+pub(super) fn organized(id: i64, summary: &str) -> EventSummary {
+    answered(base(id, summary), Response::Organizer)
+}
+
 fn answered(mut event: EventSummary, response: Response) -> EventSummary {
     event.my_response = response;
     event

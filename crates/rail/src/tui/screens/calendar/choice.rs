@@ -203,6 +203,7 @@ impl CalendarScreen {
             self.choice.id = id;
             self.choice.scroll = ScrollPanel::default();
             self.choice.detail.forget();
+            self.drop_read();
         }
     }
 

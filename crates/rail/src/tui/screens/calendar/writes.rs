@@ -9,18 +9,21 @@
 //! retry; its answer owes a fresh read. The screen never takes a failed change back: that is
 //! `rail calendar undo`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use rail_core::calendar::change::CREATE_GONE;
+use rail_core::config::AccountKind;
 use rail_core::error::ErrorClass;
 use rail_core::ops::{
     CalendarQueueDepth, CalendarRetryResponse, CalendarWritesResponse, ErrorCode, OpError,
-    OutboxId, QueuedWrite, RowToken, WriteKind, WriteState,
+    OutboxId, QueuedWrite, RowToken, WriteKind, WriteState, doubt_line,
 };
 
 use super::CalendarScreen;
 use super::details::NO_TITLE;
 use super::status::calendar_of;
 use crate::tui::app::Effect;
+use crate::tui::modals::Check;
 use crate::tui::screens::mail::status::error_line;
 use crate::tui::text::escape;
 
@@ -45,8 +48,8 @@ pub(super) struct Writes {
     owed_again: bool,
     /// The failed changes listed in `:errors`. A reconnect keeps them.
     listed: HashSet<OutboxId>,
-    /// The changes sent again whose `calendar.retry` has not answered: no answer lists them.
-    retrying: HashSet<OutboxId>,
+    /// The changes sent again whose `calendar.retry` has not answered, and what each checks.
+    retrying: HashMap<OutboxId, Option<Check>>,
     /// The changes whose retry answered while a `calendar.writes` was out: that read may
     /// predate the retry, so its answer does not list them.
     skip_next: HashSet<OutboxId>,
@@ -113,8 +116,9 @@ impl CalendarScreen {
     }
 
     /// Each failed change, in row order, not listed, not offered for a retry already and not
-    /// being retried, goes to `:errors` with its retry. A whole answer forgets the listed
-    /// changes it no longer holds as failed; a cut one cannot tell.
+    /// being retried, goes to `:errors` with its retry: `e` too for a change the daemon opens
+    /// again, and a check first for a new event Rail could not confirm. A whole answer forgets
+    /// the listed changes it no longer holds as failed; a cut one cannot tell.
     fn list_failed(&mut self, answer: &CalendarWritesResponse) {
         let (now, tick) = (self.ctx.clock.now(), self.tick);
         let failed: Vec<&QueuedWrite> = (answer.writes.iter())
@@ -124,13 +128,18 @@ impl CalendarScreen {
             let id = write.row.row;
             let writes = &self.writes;
             let held = writes.listed.contains(&id)
-                || writes.retrying.contains(&id)
+                || writes.retrying.contains_key(&id)
                 || writes.skip_next.contains(&id);
             if held || self.status.offers_retry(id) {
                 continue;
             }
-            self.status
-                .error_with_retry(not_sent(write), now, tick, write.row.clone());
+            let kind = (self.accounts.iter()).find(|a| a.name == write.account);
+            let (text, row) = (not_sent(write, kind.map(|a| a.kind)), write.row.clone());
+            match check_for(write) {
+                _ if write.editable => self.status.error_with_edit(text, now, tick, row),
+                Some(check) => self.status.error_with_check(text, now, tick, row, check),
+                None => self.status.error_with_retry(text, now, tick, row),
+            }
             self.writes.listed.insert(id);
         }
         if !answer.truncated {
@@ -142,9 +151,10 @@ impl CalendarScreen {
     /// `Enter` on a failed change in `:errors`: no entry offers it again, no answer lists it
     /// until the retry answers, and the daemon sends it again.
     pub(super) fn retry_write(&mut self, row: RowToken) -> Vec<Effect> {
+        let check = self.status.check_of(row.row);
         self.status.retried(row.row);
         self.writes.listed.remove(&row.row);
-        self.writes.retrying.insert(row.row);
+        self.writes.retrying.insert(row.row, check);
         vec![self.ctx.link.retry(row)]
     }
 
@@ -155,13 +165,17 @@ impl CalendarScreen {
         row: OutboxId,
         result: Result<CalendarRetryResponse, OpError>,
     ) {
-        self.writes.retrying.remove(&row);
+        let sent = match self.writes.retrying.remove(&row).flatten() {
+            Some(Check::Again) => "checking again",
+            Some(Check::SendsAgain) => "looking for it, then sending again",
+            None => SENDING_AGAIN,
+        };
         if self.writes.asking {
             self.writes.skip_next.insert(row);
         }
         self.writes.owe();
         match result {
-            Ok(answer) if answer.retried => self.status.notify(SENDING_AGAIN, self.tick),
+            Ok(answer) if answer.retried => self.status.notify(sent, self.tick),
             Ok(_) => self.status.notify(NOT_WAITING, self.tick),
             Err(error) => {
                 tracing::warn!(row, code = ?error.code, "a calendar change could not be sent again");
@@ -183,9 +197,21 @@ impl CalendarScreen {
     }
 }
 
+/// What the retry of a failed new event Rail could not confirm checks first: one deleted or
+/// moved since is looked for again, any other before it is sent again.
+fn check_for(write: &QueuedWrite) -> Option<Check> {
+    let gone = (write.last_error.as_ref()).is_some_and(|error| error.get() == CREATE_GONE);
+    match (write.kind, write.editable) {
+        (WriteKind::Create, false) if gone => Some(Check::Again),
+        (WriteKind::Create, false) => Some(Check::SendsAgain),
+        _ => None,
+    }
+}
+
 /// `Not sent: {what} "{label}". {error}`: the label escaped, and `(no title)` unquoted for a
-/// blank one; without an error it ends after the label.
-fn not_sent(write: &QueuedWrite) -> String {
+/// blank one; without an error it ends after the label. A new event Rail could not confirm
+/// adds what Rail could not tell, in the words of `kind`, its account's provider.
+fn not_sent(write: &QueuedWrite, kind: Option<AccountKind>) -> String {
     let what = match write.kind {
         WriteKind::Respond => "your answer to",
         WriteKind::Create => "the new event",
@@ -201,6 +227,10 @@ fn not_sent(write: &QueuedWrite) -> String {
     match &write.last_error {
         Some(error) => {
             let line = error_line(&stored_error(error.get()));
+            let line = match kind.filter(|_| check_for(write).is_some()) {
+                Some(kind) => doubt_line(&line, kind),
+                None => line,
+            };
             format!("Not sent: {what} {title}. {line}")
         }
         None => format!("Not sent: {what} {title}."),

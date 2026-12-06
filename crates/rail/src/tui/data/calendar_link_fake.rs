@@ -38,7 +38,7 @@ pub struct FakeCalendar {
     /// The `calendar.respond` replies waiting for `answer_held`, while replies are held.
     held: std::sync::Mutex<Option<Vec<HeldReply>>>,
     /// Every later `calendar.undo`'s answer, once set.
-    undo: std::sync::Mutex<Option<Result<CalendarUndoResponse, OpError>>>,
+    pub(super) undo: std::sync::Mutex<Option<Result<CalendarUndoResponse, OpError>>>,
     pub reads: std::sync::Mutex<Vec<FakeRead>>,
     answers: std::sync::Mutex<FakeAnswers>,
     /// What the event writes answer (`event_writes.rs`).
@@ -255,7 +255,7 @@ impl FakeCalendar {
     }
 
     /// `None` while reads are held.
-    fn event_answer(&self, event: i64) -> Option<Result<EventDetail, OpError>> {
+    pub(super) fn event_answer(&self, event: i64) -> Option<Result<EventDetail, OpError>> {
         let answers = self.answers.lock().unwrap();
         if answers.held {
             return None;

@@ -4,10 +4,12 @@
 
 use std::sync::Arc;
 
-use rail_core::calendar::model::Answer;
+use rail_core::calendar::model::{Answer, EventStatus, Response};
 use rail_core::ops::{
-    CalendarRetryResponse, CalendarWriteResponse, OpError, QueuedWrite, RespondOutcome, RowToken,
-    Untrusted, WriteKind, WriteScope, WriteState,
+    CalendarChangeResponse, CalendarDeleteRequest, CalendarRetryResponse, CalendarUndoResponse,
+    CalendarUpdateRequest, CalendarWriteResponse, EventChanges, EventDetail, EventSummary,
+    EventWhen, OpError, QueuedWrite, RespondOutcome, RowToken, Untrusted, WriteKind, WriteScope,
+    WriteState,
 };
 use tokio::sync::mpsc;
 
@@ -16,7 +18,10 @@ use super::{
     SentAnswer,
 };
 use crate::tui::app::{Effect, TaskResult, TaskSink};
-use crate::tui::data::MailEvent;
+use crate::tui::data::{FakeWriteCall, MailEvent};
+
+/// An event write's answer, or a read's: its name, its number and its error.
+type Sent = (&'static str, u64, Option<OpError>);
 
 /// The answer the job behind `effect` sends.
 async fn answer(effect: Effect) -> CalendarEvent {
@@ -189,4 +194,192 @@ fn a_created_answer_debugs_its_number_and_outcome_but_not_its_token() {
     let result = Err(OpError::internal("refused"));
     let refused = CalendarEvent::EventWrite(EventWriteAnswer::Created { seq: 3, result });
     assert_eq!(format!("{refused:?}"), "Created { seq: 3, ok: false }");
+}
+
+/// A stored event whose title, place and description hold `secret`.
+fn secret_detail(secret: &str) -> EventDetail {
+    let event = EventSummary {
+        id: 30,
+        calendar_id: 1,
+        summary: secret.to_string().into(),
+        location: Some(secret.to_string().into()),
+        when: EventWhen::AllDay {
+            start_date: "2025-10-10".into(),
+            end_date: "2025-10-11".into(),
+        },
+        status: EventStatus::Confirmed,
+        my_response: Response::Organizer,
+        organizer: None,
+        join_url: None,
+        recurring: false,
+        write: None,
+    };
+    EventDetail {
+        event,
+        body: Some(secret.to_string().into()),
+        body_cut: false,
+        attendees: Vec::new(),
+        attendees_left_out: 0,
+        etag: None,
+    }
+}
+
+/// A queued write's answer, its row's token `secret-token`.
+fn written() -> CalendarWriteResponse {
+    let row = RowToken {
+        row: 7,
+        client_token: "secret-token".into(),
+    };
+    CalendarWriteResponse { row }
+}
+
+/// A failed change read back, its text `secret-token`.
+fn secret_change() -> CalendarChangeResponse {
+    CalendarChangeResponse {
+        kind: WriteKind::Update,
+        state: WriteState::Failed,
+        calendar: 1,
+        event: Some(30),
+        scope: WriteScope::One,
+        text: Some("secret-token".into()),
+        changes: None,
+    }
+}
+
+#[test]
+fn every_other_change_answer_debugs_its_name_number_and_outcome_alone() {
+    fn refused<T>() -> Result<T, OpError> {
+        Err(OpError::internal("secret-token"))
+    }
+    let shown = |answer: EventWriteAnswer| format!("{:?}", CalendarEvent::EventWrite(answer));
+    let undone = CalendarUndoResponse {
+        undone: vec![7],
+        too_late: Vec::new(),
+        in_doubt: Vec::new(),
+    };
+
+    let mut got = Vec::new();
+    let (seq, result) = (4, Ok(written()));
+    got.push(shown(EventWriteAnswer::Updated { seq, result }));
+    let (seq, result) = (4, refused());
+    got.push(shown(EventWriteAnswer::Updated { seq, result }));
+    let (seq, result) = (5, Ok(Box::new(secret_detail("secret-token"))));
+    got.push(shown(EventWriteAnswer::Read { seq, result }));
+    let (seq, result) = (5, refused());
+    got.push(shown(EventWriteAnswer::Read { seq, result }));
+    let (seq, result) = (6, Ok(Box::new(secret_change())));
+    got.push(shown(EventWriteAnswer::Change { seq, result }));
+    let (seq, result) = (6, refused());
+    got.push(shown(EventWriteAnswer::Change { seq, result }));
+    let (seq, result) = (8, Ok(written()));
+    got.push(shown(EventWriteAnswer::Deleted { seq, result }));
+    let (seq, result) = (8, refused());
+    got.push(shown(EventWriteAnswer::Deleted { seq, result }));
+    let (seq, result) = (9, Ok(undone));
+    got.push(shown(EventWriteAnswer::Removed { seq, result }));
+    let (seq, result) = (9, refused());
+    got.push(shown(EventWriteAnswer::Removed { seq, result }));
+
+    let expected = [
+        "Updated { seq: 4, ok: true }",
+        "Updated { seq: 4, ok: false }",
+        "Read { seq: 5, ok: true }",
+        "Read { seq: 5, ok: false }",
+        "Change { seq: 6, ok: true }",
+        "Change { seq: 6, ok: false }",
+        "Deleted { seq: 8, ok: true }",
+        "Deleted { seq: 8, ok: false }",
+        "Removed { seq: 9, ok: true }",
+        "Removed { seq: 9, ok: false }",
+    ];
+    assert_eq!(got, expected);
+}
+
+fn sent(answer: EventWriteAnswer) -> Sent {
+    match answer {
+        EventWriteAnswer::Created { seq, result } => ("Created", seq, result.err()),
+        EventWriteAnswer::Updated { seq, result } => ("Updated", seq, result.err()),
+        EventWriteAnswer::Read { seq, result } => ("Read", seq, result.err()),
+        EventWriteAnswer::Change { seq, result } => ("Change", seq, result.err()),
+        EventWriteAnswer::Deleted { seq, result } => ("Deleted", seq, result.err()),
+        EventWriteAnswer::Removed { seq, result } => ("Removed", seq, result.err()),
+    }
+}
+
+/// What the job behind `effect` answers before its panic goes on to the supervisor.
+async fn sent_before_the_panic(effect: Effect) -> Vec<Sent> {
+    let Effect::Spawn(job) = effect else {
+        panic!("a job");
+    };
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let ran = tokio::spawn(job(TaskSink::new(tx, 0))).await;
+    assert!(ran.is_err_and(|e| e.is_panic()), "the panic goes on");
+    let mut answers = Vec::new();
+    while let Ok((_, TaskResult::Calendar(CalendarEvent::EventWrite(answer)))) = rx.try_recv() {
+        answers.push(sent(answer));
+    }
+    answers
+}
+
+/// A change to event 30 that changes nothing.
+fn update_request() -> CalendarUpdateRequest {
+    CalendarUpdateRequest {
+        event: 30,
+        scope: WriteScope::One,
+        base_etag: None,
+        changes: EventChanges::default(),
+        zone: "UTC".into(),
+        replaces: None,
+        grace: true,
+        client_token: "t4".into(),
+    }
+}
+
+/// The deletion of event 30.
+fn delete_request() -> CalendarDeleteRequest {
+    CalendarDeleteRequest {
+        event: 30,
+        scope: WriteScope::One,
+        grace: true,
+        client_token: "t8".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_write_or_read_whose_call_panics_still_answers_with_an_internal_error() {
+    let fake = Arc::new(FakeCalendar::default());
+    let link = CalendarLink::fake(fake.clone());
+    for call in [
+        FakeWriteCall::Update,
+        FakeWriteCall::ReadForWrite,
+        FakeWriteCall::Change,
+        FakeWriteCall::Delete,
+        FakeWriteCall::RemoveNew,
+    ] {
+        fake.panics_in(call);
+    }
+    let effects = [
+        link.update(update_request(), 4),
+        link.read_for_write(30, 5),
+        link.change(token(6), 6),
+        link.delete(delete_request(), 8),
+        link.remove_new(token(9), 9),
+    ];
+
+    let mut got = Vec::new();
+    for effect in effects {
+        got.extend(sent_before_the_panic(effect).await);
+    }
+
+    let save = || Some(OpError::internal("the save stopped on an internal error"));
+    let read = || Some(OpError::internal("the read stopped on an internal error"));
+    let expected = [
+        ("Updated", 4, save()),
+        ("Read", 5, read()),
+        ("Change", 6, read()),
+        ("Deleted", 8, save()),
+        ("Removed", 9, save()),
+    ];
+    assert_eq!(got, expected);
+    assert_eq!(calls(&fake).len(), 5, "each call reached the daemon");
 }

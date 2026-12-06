@@ -7,9 +7,10 @@
 use rail_core::calendar::model::{EventStatus, Response, Role};
 use rail_core::ops::{
     AttendeeInfo, BODY_REPLY_BYTES, CalendarInfo, EventDetail, EventSummary, EventWhen, Untrusted,
-    WriteKind, WriteMark, WriteState, respond_refusal,
+    WriteKind, WriteState, edit_refusal, respond_refusal,
 };
 
+use super::edit::{delete_waiting, takes_change_keys};
 use super::place::days_of;
 use crate::tui::clock::Clock;
 use crate::tui::text::{escape, expand_tabs, fit};
@@ -76,6 +77,15 @@ pub(super) struct Source<'a> {
     pub(super) cols: usize,
     /// The key that answers an invitation, as the keys in force name it: `needs reply` says it.
     pub(super) answer_key: String,
+    /// The keys that edit and delete the organizer's event: `Organizer: you` names them.
+    pub(super) change_keys: ChangeKeys,
+}
+
+/// The first key of `calendar.edit` and `calendar.delete` as hints name it; `None` for none.
+#[derive(Default)]
+pub(super) struct ChangeKeys {
+    pub(super) edit: Option<String>,
+    pub(super) delete: Option<String>,
 }
 
 /// The details' lines: the summary lines, then a note while the read is out or after it
@@ -103,8 +113,8 @@ pub(super) fn title(summary: &Untrusted<String>) -> String {
     present(Some(summary)).map_or_else(|| NO_TITLE.to_string(), escape)
 }
 
-/// The lines an `EventSummary` gives, in the order the details show them: a new event's muted
-/// mark follows the answer line's place.
+/// The lines an `EventSummary` gives, in the order the details show them: a change's mark
+/// follows the answer line's place.
 fn summary_lines(event: &EventSummary, source: &Source<'_>) -> Vec<DetailLine> {
     let cancelled = event.status == EventStatus::Cancelled;
     let calendar = source.calendar.map(calendar_line);
@@ -116,26 +126,28 @@ fn summary_lines(event: &EventSummary, source: &Source<'_>) -> Vec<DetailLine> {
         when_line(event, source.clock),
         calendar,
         present(event.location.as_ref()).map(|at| format!("Where: {}", escape(at))),
-        organizer_line(event),
+        organizer_line(event, source),
         answer_line(event, &source.answer_key),
     ];
     let lines = plain.into_iter().flatten().map(DetailLine::plain);
-    let mark = create_mark(event).map(DetailLine::muted);
-    lines
-        .chain(mark)
-        .chain(join.map(DetailLine::plain))
-        .collect()
+    let lines = lines.chain(write_mark(event));
+    lines.chain(join.map(DetailLine::plain)).collect()
 }
 
-/// `New event: queued` or `sending` while the event is a new one on its way; nothing once
-/// sent. A failed new event is not drawn at all.
-fn create_mark(event: &EventSummary) -> Option<&'static str> {
-    let write = (event.write.as_ref()).filter(|write| write.kind == WriteKind::Create)?;
-    match write.state {
-        WriteState::Queued => Some("New event: queued"),
-        WriteState::Sending => Some("New event: sending"),
-        WriteState::Sent | WriteState::Failed => None,
-    }
+/// `New event: queued`, `Your changes: sending` or `Deletion: not sent, see :errors`: the
+/// event's newest change on its way, muted, or failed, plain. None once sent, for a deletion
+/// still to be sent, or for a failed new event, which is not drawn at all.
+fn write_mark(event: &EventSummary) -> Option<DetailLine> {
+    let write = event.write.as_ref()?;
+    let what = match (write.kind, write.state) {
+        (WriteKind::Create, WriteState::Queued | WriteState::Sending) => "New event",
+        (WriteKind::Update, _) => "Your changes",
+        (WriteKind::Delete, WriteState::Failed) => "Deletion",
+        _ => return None,
+    };
+    let text = format!("{what}: {}", state_words(write.state)?);
+    let muted = write.state != WriteState::Failed;
+    Some(DetailLine { text, muted })
 }
 
 /// `Calendar: name (account)`, both escaped.
@@ -182,10 +194,11 @@ pub(in crate::tui::screens) fn when_words(
     Some(format!("{line}{repeats}"))
 }
 
-/// `Organizer: you` when the account organizes it, else the organizer's name and address.
-fn organizer_line(event: &EventSummary) -> Option<String> {
+/// `Organizer: you` when the account organizes it, then the keys that change it as
+/// `change_hint` names them; else the organizer's name and address.
+fn organizer_line(event: &EventSummary, source: &Source<'_>) -> Option<String> {
     if event.my_response == Response::Organizer {
-        return Some("Organizer: you".to_string());
+        return Some(format!("Organizer: you{}", change_hint(event, source)));
     }
     let organizer = event.organizer.as_ref()?;
     let address = escape(organizer.address.get());
@@ -193,6 +206,21 @@ fn organizer_line(event: &EventSummary) -> Option<String> {
         Some(name) => format!("Organizer: {} <{address}>", escape(name)),
         None => format!("Organizer: {address}"),
     })
+}
+
+/// ` (e edits, x deletes)` when Rail can change `event`, leaving out a key not bound.
+fn change_hint(event: &EventSummary, source: &Source<'_>) -> String {
+    let refused = |calendar| edit_refusal(calendar, Some(event), delete_waiting(event));
+    let ChangeKeys { edit, delete } = &source.change_keys;
+    let named: Vec<String> = ([(edit, "edits"), (delete, "deletes")].into_iter())
+        .filter_map(|(key, verb)| Some(format!("{} {verb}", key.as_ref()?)))
+        .collect();
+    match source.calendar.map(refused) {
+        Some(None) if !named.is_empty() && takes_change_keys(event) => {
+            format!(" ({})", named.join(", "))
+        }
+        _ => String::new(),
+    }
 }
 
 /// `Your answer: accepted`, followed by the mark of an answer not sent yet, or, for `needs
@@ -205,7 +233,8 @@ fn answer_line(event: &EventSummary, key: &str) -> Option<String> {
     }
     let word = word(response);
     let answerable = respond_refusal(event, false).is_none();
-    let line = match (event.write.as_ref().and_then(respond_mark), response) {
+    let answer = (event.write.as_ref()).filter(|write| write.kind == WriteKind::Respond);
+    let line = match (answer.and_then(|write| state_words(write.state)), response) {
         (Some(mark), _) => format!("Your answer: {word} ({mark})"),
         (None, Response::NeedsAction) if answerable => {
             format!("Your answer: {word} ({key} answers)")
@@ -215,12 +244,9 @@ fn answer_line(event: &EventSummary, key: &str) -> Option<String> {
     Some(line)
 }
 
-/// The mark of the event's newest change when it is an answer still to be sent.
-fn respond_mark(write: &WriteMark) -> Option<&'static str> {
-    if write.kind != WriteKind::Respond {
-        return None;
-    }
-    match write.state {
+/// Where a change still to be sent stands, as its mark says; none once sent.
+fn state_words(state: WriteState) -> Option<&'static str> {
+    match state {
         WriteState::Queued => Some("queued"),
         WriteState::Sending => Some("sending"),
         WriteState::Failed => Some("not sent, see :errors"),

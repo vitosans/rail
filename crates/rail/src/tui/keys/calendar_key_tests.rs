@@ -1,7 +1,8 @@
 //! The calendar's view keys: `d` opens Day and `A` opens Agenda in every preset, beside `m` for
 //! Month and `w` for Week; `y` answers the chosen event in the grid and the inspector, and the
 //! invitation in mail's reader, where a `[keys]` entry giving it to another action clashes;
-//! `n` adds an event in the grid and the inspector.
+//! `n` adds an event in the grid and the inspector, `e` edits the chosen one and `x` deletes
+//! it, while `Delete` stays free unless `[keys]` gives it.
 
 use std::path::Path;
 
@@ -93,6 +94,52 @@ fn y_answers_in_the_grid_the_inspector_and_the_reader_in_every_preset() {
                 preset.as_str()
             );
         }
+    }
+}
+
+/// `e` edits the chosen event and `x` deletes it, in the grid and the inspector in every
+/// preset; the same keys held with Ctrl or Alt do neither, and `Delete` does nothing there.
+#[test]
+fn e_edits_and_x_deletes_in_the_grid_and_the_inspector_in_every_preset() {
+    let plain = [
+        (char_key('e'), "calendar.edit"),
+        (char_key('x'), "calendar.delete"),
+    ];
+    let delete = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+    for &preset in KeymapPreset::ALL {
+        let map = preset_map(preset);
+        for view in [View::Calendar, View::Event] {
+            for (key, id) in plain {
+                assert_eq!(
+                    resolved_id(&map, view, key),
+                    Some(id),
+                    "{} {view:?} {key:?}",
+                    preset.as_str()
+                );
+                for held in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+                    let found = resolved_id(&map, view, KeyEvent::new(key.code, held));
+                    assert_ne!(found, Some(id), "{} {view:?} {held:?}", preset.as_str());
+                }
+            }
+            let found = resolved_id(&map, view, delete);
+            assert_eq!(found, None, "{} {view:?} Delete", preset.as_str());
+        }
+    }
+}
+
+/// `[keys]` can give `Delete` to `calendar.delete` in the grid and the inspector, in place of
+/// `x`.
+#[test]
+fn a_keys_entry_gives_delete_to_calendar_delete_in_the_grid_and_the_inspector() {
+    let text = "[keys]\n\"calendar.delete\" = \"delete\"\n";
+    let path = Path::new(PATH);
+    let config = rail_core::config::parse(text, path).expect("valid TOML");
+    let map = Keymap::from_config(&config.keys, config.general.keymap, text, path).unwrap();
+    let delete = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+    for view in [View::Calendar, View::Event] {
+        let found = resolved_id(&map, view, delete);
+        assert_eq!(found, Some("calendar.delete"), "{view:?}");
+        assert_eq!(resolved_id(&map, view, char_key('x')), None, "{view:?} x");
     }
 }
 

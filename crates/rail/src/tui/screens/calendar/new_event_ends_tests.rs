@@ -53,7 +53,7 @@ async fn the_box_keeps_the_file_for_e_until_discarded(flow: &mut Flow) {
 }
 
 /// The screen dropped, as quitting Rail drops it: the event files still on disk after it.
-fn left_after_dropping(flow: Flow) -> Vec<PathBuf> {
+pub(super) fn left_after_dropping(flow: Flow) -> Vec<PathBuf> {
     let Flow {
         _tmp, screen, dir, ..
     } = flow;

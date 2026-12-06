@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/details_mark_tests.rs
+expression: "shot.drawn(width, height).await"
+---
+▍Calendar · October 2025                                            ● Synced 12:39 │ 12:40
+WED 8 OCT
+▸● 08:00-08:45 Budget sync
+ ● 09:00-09:15 Standup
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────
+Budget sync                                                                              ▲
+Wed 8 Oct 2025, 08:00 to 08:45, repeats                                                  █
+Calendar: work calendar (work)                                                           █
+Where: Room 4                                                                            █
+Organizer: you (e edits, x deletes)                                                      █
+Your changes: not sent, see :errors                                                      █
+Join: https://meet.example.com/abc-defg                                                  █
+Attendees: 3 (1 accepted, 1 declined, 1 needs reply)                                     ║
+accepted    Ana Diaz                                                                     ║
+needs reply Kim Park                                                                     ║
+declined    Sam Roe (optional)                                                           ║
+                                                                                         ║
+Q4 numbers first, then hiring.                                                           ▼
+J/K event  g j join  q back  ? help                                               ● work ✓

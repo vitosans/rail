@@ -5,7 +5,7 @@
 use rail_core::calendar::model::{Response, Role};
 use rail_core::ops::{CalendarInfo, EventDetail, EventSummary, Organizer};
 
-use super::details::{DetailLine, Read, Source, detail_lines};
+use super::details::{ChangeKeys, DetailLine, Read, Source, detail_lines};
 use super::details_tests::{COLS, PLAIN_WHEN, from, line, muted, plain, texts, utc};
 use super::fixtures::{BLUE, WIDE, attendee, calendar, detail};
 
@@ -19,6 +19,7 @@ fn held(detail: &EventDetail) -> Vec<DetailLine> {
         clock: &clock,
         cols: COLS,
         answer_key: "y".into(),
+        change_keys: ChangeKeys::default(),
     })
 }
 
@@ -122,6 +123,7 @@ fn every_provider_string_comes_out_escaped() {
         clock: &clock,
         cols: COLS,
         answer_key: "y".into(),
+        change_keys: ChangeKeys::default(),
     }));
 
     assert!(lines.iter().all(|line| !line.contains('\x1b')), "{lines:?}");
