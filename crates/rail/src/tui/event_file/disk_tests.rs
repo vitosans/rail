@@ -55,6 +55,36 @@ fn writing_a_shorter_text_again_leaves_none_of_the_longer() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), TEXT);
 }
 
+/// A link left at the file's name is removed, not followed: what it points to is untouched.
+#[test]
+fn a_symlink_at_the_path_is_replaced_and_what_it_points_to_is_left_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let other = tmp.path().join("other.txt");
+    std::fs::write(&other, "not Rail's\n").unwrap();
+    std::os::unix::fs::symlink(&other, tmp.path().join("new-7-123.txt")).unwrap();
+
+    let path = write(tmp.path(), "new-7-123", TEXT).unwrap();
+
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "not Rail's\n");
+    assert!(std::fs::symlink_metadata(&path).unwrap().is_file());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), TEXT);
+    assert_eq!(mode(&path), 0o600);
+}
+
+/// A file a killed run left with another mode is replaced by a new owner-only one.
+#[test]
+fn a_leftover_readable_by_others_is_replaced_by_an_owner_only_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let left = tmp.path().join("new-7-123.txt");
+    std::fs::write(&left, "left by a killed run\n").unwrap();
+    std::fs::set_permissions(&left, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    let path = write(tmp.path(), "new-7-123", TEXT).unwrap();
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), TEXT);
+    assert_eq!(mode(&path), 0o600);
+}
+
 #[test]
 fn remove_deletes_the_file_and_a_missing_one_is_no_trouble() {
     let tmp = tempfile::tempdir().unwrap();

@@ -5,6 +5,8 @@
 use std::future::Future;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use color_eyre::eyre::{bail, eyre};
@@ -35,7 +37,7 @@ const SAVE: &str = "Save? [y/N] ";
 /// The question after a mistake in the file or a refused save.
 const EDIT_AGAIN: &str = "Edit again? [y/N] ";
 /// Anything but a yes to one of the questions.
-const NOTHING_SAVED: &str = "nothing was saved";
+pub(super) const NOTHING_SAVED: &str = "nothing was saved";
 /// What an event file is for, and so what its save sends.
 pub(super) enum Purpose {
     /// A new event on `calendar`, in place of the waiting one `replaces`.
@@ -83,12 +85,14 @@ impl Daemon for DaemonClient {
     }
 }
 
-/// The terminal a write command runs on: standard input, output and error, and the editor.
+/// The terminal a write command runs on: standard input, output and error, the editor, and
+/// `sent`, up once a save was sent, which the signal watch reads for its words.
 pub(super) struct Terminal<'a> {
     pub(super) input: &'a mut dyn BufRead,
     pub(super) out: &'a mut dyn Write,
     pub(super) err: &'a mut dyn Write,
     pub(super) editor: &'a mut dyn FnMut(&Path) -> Result<i32, String>,
+    pub(super) sent: &'a AtomicBool,
 }
 
 /// What a write command works with: the daemon, the system zone and its name, each configured
@@ -103,8 +107,9 @@ pub(super) struct Session<'a, D> {
 }
 
 /// `flow` on a session for `paths`: the daemon, the system zone, the configured accounts and
-/// editor, and this process's terminal, its signals watched once the editor first runs. Standard
-/// error is not held locked, so the watch can say that nothing was saved.
+/// editor, and this process's terminal, its signals watched once the editor first runs, with the
+/// `sent` flag shared with the watch. Standard error is not held locked, so the watch can say
+/// what was saved.
 pub(super) async fn on_terminal(
     paths: &Paths,
     flow: impl AsyncFnOnce(&mut Session<'_, DaemonClient>) -> color_eyre::Result<()>,
@@ -114,9 +119,10 @@ pub(super) async fn on_terminal(
     let command = editor::command_line(config.general.editor.as_deref(), |n| std::env::var(n).ok());
     let daemon = client(paths).await?;
     let (stdin, stdout, mut stderr) = (io::stdin(), io::stdout(), io::stderr());
+    let sent = Arc::<AtomicBool>::default();
     let mut watch = None;
     let mut editor =
-        |path: &Path| interrupt::edit(&mut watch, path, || editor::run(&command, path));
+        |path: &Path| interrupt::edit(&mut watch, &sent, path, || editor::run(&command, path));
     let mut session = Session {
         daemon: &daemon,
         zone,
@@ -130,6 +136,7 @@ pub(super) async fn on_terminal(
             out: &mut stdout.lock(),
             err: &mut stderr,
             editor: &mut editor,
+            sent: &sent,
         },
     };
     flow(&mut session).await
@@ -212,13 +219,16 @@ impl<D: Daemon> Session<'_, D> {
         (title.unwrap_or(NO_TITLE), when)
     }
 
-    /// `save` sent: the row it queued.
+    /// `save` sent: the row it queued. From the call on, `sent` is up, so a signal says the save
+    /// may be queued; a refusal lowers it again.
     pub(super) async fn send(&self, save: Save) -> Result<OutboxId, OpError> {
+        self.term.sent.store(true, Ordering::SeqCst);
         let written = match save {
-            Save::Create(request) => self.daemon.call::<CalendarCreate>(&request).await?,
-            Save::Update(request) => self.daemon.call::<CalendarUpdate>(&request).await?,
+            Save::Create(request) => self.daemon.call::<CalendarCreate>(&request).await,
+            Save::Update(request) => self.daemon.call::<CalendarUpdate>(&request).await,
         };
-        Ok(written.row.row)
+        self.term.sent.store(written.is_ok(), Ordering::SeqCst);
+        Ok(written?.row.row)
     }
 }
 
@@ -242,3 +252,7 @@ pub(super) mod tests;
 #[cfg(test)]
 #[path = "write_file_tests.rs"]
 mod file_tests;
+
+#[cfg(test)]
+#[path = "write_signal_tests.rs"]
+mod signal_tests;

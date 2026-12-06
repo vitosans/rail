@@ -16,15 +16,22 @@ pub const EVENT_FILE_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// The extension that lets an editor treat the file as plain text.
 const EXTENSION: &str = "txt";
 
-/// Writes `text` to `<dir>/<key>.txt` (directory 0700, file 0600) and returns its path.
+/// Writes `text` to a new `<dir>/<key>.txt` (directory 0700, file 0600) and returns its path.
+/// Whatever is at that path first, such as a file a killed run left, is removed: a symlink
+/// itself, never what it points to. The file is then made new, so it is Rail's own, owner-only.
 ///
 /// # Errors
-/// The directory cannot be made private, or the file cannot be written.
+/// The directory cannot be made private, what is at the path cannot be removed, or the file
+/// cannot be made new (something took the path between) or written.
 pub fn write(dir: &Path, key: &str, text: &str) -> io::Result<PathBuf> {
     create_private_dir(dir)?;
     let path = dir.join(format!("{key}.{EXTENSION}"));
+    match std::fs::remove_file(&path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        Ok(()) | Err(_) => {}
+    }
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

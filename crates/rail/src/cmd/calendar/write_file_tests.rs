@@ -1,7 +1,8 @@
 //! What the event file holds as the write commands open it, and how its save is read back:
 //! the folder swept first, the template and a meeting offered where the calendar makes one,
 //! the session's zone, the guests, a file saved as it was written in other line ends or in bytes
-//! that are not UTF-8, the template kept with its title filled in, and a new event's repeat.
+//! that are not UTF-8, the template kept with its title filled in, a new event's repeat, and
+//! standard input or a file past what a request can carry.
 
 use std::fs::{File, read_dir, read_to_string, write};
 use std::path::Path;
@@ -11,6 +12,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use rail_core::calendar::model::{Response, Role};
+use rail_core::daemon::MAX_FRAME_BYTES;
 use rail_core::ops::{AttendeeInfo, Untrusted, WriteKind, WriteState};
 use rail_core::paths::create_private_dir;
 use serde_json::{Value, json};
@@ -266,6 +268,9 @@ async fn a_file_that_is_not_utf8_asks_to_edit_it_again() {
     assert_eq!(ran.error(), "nothing was saved");
     assert_eq!(runs, 1);
     assert_eq!(daemon.asked(), ["calendar.list"]);
+    let before = ran.out.split("Edit again?").next().unwrap_or_default();
+    let why = before.contains("could not read the event file back: ");
+    assert!(why, "{}", ran.out);
 }
 
 /// `new` with the template kept and only its title filled in, as one edits it, adds the event:
@@ -313,4 +318,47 @@ async fn new_from_standard_input_sends_its_repeat_rule() {
     assert_eq!(daemon.asked(), ["calendar.list", "calendar.create"]);
     let repeat = json!({"every": "weekly", "end": {"kind": "never"}});
     assert_eq!(daemon.request("calendar.create")["draft"]["repeat"], repeat);
+}
+
+/// `new --file -` reads no more than a request could carry: a byte past it is refused before
+/// any request, and input at the limit is read and judged as a file.
+#[tokio::test]
+async fn new_from_standard_input_longer_than_a_request_can_carry_is_refused() {
+    let on_team =
+        || Scripted::default().then("calendar.list", listed(vec![calendar(2, "Team", true)]));
+    let (long, full) = (on_team(), on_team());
+    let (past, at) = ("a".repeat(MAX_FRAME_BYTES + 1), "a".repeat(MAX_FRAME_BYTES));
+
+    let past = ran(&long, &past, &mut no_editor, async |s| {
+        s.new_event(None, Some(Path::new("-"))).await
+    })
+    .await;
+    let at = ran(&full, &at, &mut no_editor, async |s| {
+        s.new_event(None, Some(Path::new("-"))).await
+    })
+    .await;
+
+    let refused = "the event file is longer than 1024 KiB; nothing was saved";
+    assert_eq!(past.error(), refused);
+    assert_eq!(long.asked(), ["calendar.list"]);
+    assert!(!at.error().contains("longer than"), "{}", at.error());
+}
+
+/// `new --file PATH` reads no more of the file than a request could carry: one a byte past it
+/// is refused before any request.
+#[tokio::test]
+async fn new_from_a_file_longer_than_a_request_can_carry_is_refused() {
+    let daemon = Scripted::default().then("calendar.list", listed(vec![calendar(2, "Team", true)]));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.txt");
+    write(&path, "a".repeat(MAX_FRAME_BYTES + 1)).unwrap();
+
+    let ran = ran(&daemon, "", &mut no_editor, async |s| {
+        s.new_event(None, Some(&path)).await
+    })
+    .await;
+
+    let refused = "the event file is longer than 1024 KiB; nothing was saved";
+    assert_eq!(ran.error(), refused);
+    assert_eq!(daemon.asked(), ["calendar.list"]);
 }

@@ -2,6 +2,7 @@
 //! the editor, a change to an event in the editor, and a waiting new event or a failed change
 //! opened again. The file's text, the draft and the path never reach a log or a `Debug`.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::{bail, eyre};
@@ -17,7 +18,8 @@ use rail_core::paths::Paths;
 use super::queue::token_of;
 use super::read::{SUMMARY_CHARS, stored_id, summary_text};
 use super::rsvp::queued_sentence;
-use super::write_flow::{Daemon, Purpose, Save, Session, on_terminal, scope_of};
+use super::write_flow::{Daemon, NOTHING_SAVED, Purpose, Save, Session, on_terminal, scope_of};
+use super::write_review::{read_capped, too_long};
 use crate::cmd::account::{escaped, report};
 use crate::cmd::confirm::require_terminal;
 use crate::cmd::text::escape_field;
@@ -225,18 +227,22 @@ impl<D: Daemon> Session<'_, D> {
         Ok(())
     }
 
-    /// The event file at `path`, or standard input for `-`; never its path in an error.
+    /// The event file at `path`, or standard input for `-`, as `read_capped` reads it, a longer
+    /// one refused; never its path in an error.
     fn read_file(&mut self, path: &Path) -> color_eyre::Result<String> {
         let read = if path == Path::new("-") {
-            let mut text = String::new();
-            self.term.input.read_to_string(&mut text).map(|_| text)
+            read_capped(&mut *self.term.input)
         } else {
-            std::fs::read_to_string(path)
+            File::open(path).and_then(read_capped)
         };
-        read.map_err(|error| {
-            let why = escaped(&error.to_string());
-            eyre!("could not read the event file: {why}")
-        })
+        match read {
+            Ok(Some(text)) => Ok(text),
+            Ok(None) => bail!("{}; {NOTHING_SAVED}", too_long()),
+            Err(error) => {
+                let why = escaped(&error.to_string());
+                bail!("could not read the event file: {why}")
+            }
+        }
     }
 }
 

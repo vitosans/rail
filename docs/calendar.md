@@ -629,16 +629,21 @@ rail calendar new [--calendar <id>] [--file <path>|-]
 - **In the editor:** without `--file`, Rail opens your editor on the file above, so it needs a
   terminal. When the editor exits, Rail prints the review's rows and asks `Save? [y/N]`. A
   mistake, or a save the daemon refuses, is printed and the question becomes `Edit again? [y/N]`,
-  where yes opens the same file again. An editor that exits with an error first asks
+  where yes opens the same file again. A file saved longer than 1024 KiB is such a mistake
+  (`the event file is longer than 1024 KiB`). An editor that exits with an error first asks
   `Keep what you wrote? [y/N]`. A file left as Rail wrote it says
   `Nothing written, so no event was added.` on stderr and exits 0, and a no to any of the
   questions says `nothing was saved` and exits 1. The file is deleted at every end, Ctrl-C, a
-  hangup or a kill signal included: Rail then says `nothing was saved` and exits 130. While the
-  editor runs, Ctrl-C and Ctrl-\ are the editor's. A crash or `kill -9` leaves the file, which the
-  next sweep deletes once it is a day old.
+  hangup or a kill signal included: Rail then says `nothing was saved` and exits 130, or, once a
+  yes to `Save? [y/N]` has sent the save, says
+  ``the change may already be queued; `rail calendar queue` shows it``, since the daemon may have
+  queued it. While the editor runs, Ctrl-C and Ctrl-\ are the editor's. A crash or `kill -9`
+  leaves the file, which the next sweep deletes once it is a day old.
 - **From a file:** `--file <path>` reads the event's file, and `--file -` reads it from standard
   input, so a script can add events. Nothing is asked: a file Rail refuses exits 1 with its line
-  (`line 3: unknown header "Zone"`) or the reason, and one it takes is saved.
+  (`line 3: unknown header "Zone"`) or the reason, and one it takes is saved. Rail reads no more
+  than 1024 KiB, as no request could carry more, and refuses a longer file
+  (`the event file is longer than 1024 KiB; nothing was saved`).
 
 ```sh
 printf 'Title: Lunch\nStart: 2025-10-10 12:00\nEnd: 2025-10-10 12:30\n' | rail calendar new --file -
@@ -759,7 +764,10 @@ Once it has failed, `rail calendar undo r<id>` takes it back (the `r<id>` that
 - **Changes made elsewhere:** before it sends a change to one event, Rail reads the event again.
   When a field you changed was also changed in the calendar after you opened the file, the change
   fails and names the fields, so you can edit it again. A change to every occurrence is not
-  checked: a change made elsewhere between opening its file and sending it is not detected.
+  checked: a change made elsewhere between opening its file and sending it is not detected. A
+  change the calendar already shows in full, as when it is sent again after an update that
+  landed, is not sent a second time, so guests are not told twice; for every occurrence, a
+  meeting asked for counts as shown when the event has one.
 - **What Rail does not show:** a description longer than Rail shows (see
   [What Rail cuts](#what-rail-cuts)) cannot be changed in Rail; change it in Google Calendar or
   Outlook. Guests Rail does not show stay on the event, because a change adds, removes and moves

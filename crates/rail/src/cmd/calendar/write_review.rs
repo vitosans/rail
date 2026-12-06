@@ -2,6 +2,10 @@
 //! the question with the request a yes sends; and what a queued save says. The file's text,
 //! the draft and the changes never reach a log or a `Debug`.
 
+use std::fs::File;
+use std::io::{self, Read};
+
+use rail_core::daemon::MAX_FRAME_BYTES;
 use rail_core::ops::{
     CalendarCreateRequest, CalendarUpdateRequest, EventDetail, EventDraft, MAX_LINE_CHARS,
     OutboxId, RowToken, WriteScope, calendar_label, client_token,
@@ -38,8 +42,9 @@ impl<D: Daemon> Session<'_, D> {
     /// `opened`'s file read back: a new event's untouched text, or a change that changes
     /// nothing, sends nothing; else its first mistake, or its review.
     pub(super) fn saved(&self, opened: &Opened) -> Saved {
-        let text = match std::fs::read_to_string(opened.file.path()) {
-            Ok(text) => text,
+        let text = match File::open(opened.file.path()).and_then(read_capped) {
+            Ok(Some(text)) => text,
+            Ok(None) => return Saved::Mistake(too_long()),
             Err(error) => {
                 let why = escaped(&error.to_string());
                 let words = format!("could not read the event file back: {why}");
@@ -132,6 +137,24 @@ impl<D: Daemon> Session<'_, D> {
             client_token: client_token(),
         }
     }
+}
+
+/// An event file's text, read no further than a byte past `MAX_FRAME_BYTES`, as no request could
+/// carry more: `None` when it is longer. Bytes that are not UTF-8 are an `InvalidData` error.
+pub(super) fn read_capped(source: impl Read) -> io::Result<Option<String>> {
+    let (mut bytes, cap) = (Vec::new(), MAX_FRAME_BYTES as u64 + 1);
+    source.take(cap).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Ok(None);
+    }
+    let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
+    String::from_utf8(bytes).map(Some).map_err(invalid)
+}
+
+/// What Rail says of an event file longer than `read_capped` reads.
+pub(super) fn too_long() -> String {
+    let kib = MAX_FRAME_BYTES / 1024;
+    format!("the event file is longer than {kib} KiB")
 }
 
 /// The text saved is the text first written, line ends and trailing newlines aside.

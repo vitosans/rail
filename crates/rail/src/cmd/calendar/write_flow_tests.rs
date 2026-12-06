@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use std::future::ready;
 
 use rail_core::calendar::model::{EventStatus, Response};
+use rail_core::daemon::MAX_FRAME_BYTES;
 use rail_core::ops::{
     CalendarInfo, EventDetail, EventSummary, EventWhen, NO_SERIES, RowToken, Untrusted, WriteKind,
     WriteMark, WriteState, edit_refusal,
@@ -10,6 +11,9 @@ use rail_core::ops::{
 use serde_json::{Value, json};
 
 use super::*;
+
+#[path = "write_review_tests.rs"]
+mod review_tests;
 
 pub(crate) const ZONE: &str = "America/Los_Angeles";
 /// A new event's file with a title and a time, as `new --file -` reads it.
@@ -20,6 +24,9 @@ pub(crate) const LUNCH: &str = "Title: Lunch\nStart: 2030-01-07 12:00\nEnd: 2030
 pub(crate) struct Scripted {
     answers: RefCell<VecDeque<(&'static str, Result<Value, OpError>)>>,
     asked: RefCell<Vec<(&'static str, Value)>>,
+    /// The flag a session over it raises while a save is sent, and its value at each call.
+    pub(crate) sending: AtomicBool,
+    pub(crate) raised: RefCell<Vec<bool>>,
 }
 
 impl Scripted {
@@ -55,6 +62,8 @@ impl Daemon for Scripted {
     ) -> impl Future<Output = Result<O::Response, OpError>> {
         let sent = serde_json::to_value(request).unwrap();
         self.asked.borrow_mut().push((O::NAME, sent));
+        let up = self.sending.load(Ordering::SeqCst);
+        self.raised.borrow_mut().push(up);
         let next = self.answers.borrow_mut().pop_front();
         let (name, answer) = next.unwrap_or_else(|| panic!("nothing scripted for {}", O::NAME));
         assert_eq!(name, O::NAME, "asked out of order");
@@ -101,6 +110,7 @@ pub(crate) async fn ran(
             out: &mut out,
             err: &mut err,
             editor,
+            sent: &daemon.sending,
         },
     };
     let result = flow(&mut session).await;
@@ -376,6 +386,22 @@ async fn a_file_gone_after_the_editor_ends_the_flow_with_nothing_saved() {
         "{error}"
     );
     assert_eq!((opened, ran.out.as_str(), ran.left), (1, "", Some(0)));
+}
+
+/// A file saved longer than a request can carry is a mistake to fix, not one Rail sends.
+#[tokio::test]
+async fn a_file_saved_longer_than_a_request_can_carry_asks_to_edit_it_again() {
+    let (daemon, long) = (team(), "a".repeat(MAX_FRAME_BYTES + 1));
+    let mut editor = |path: &Path| {
+        std::fs::write(path, &long).unwrap();
+        Ok(0)
+    };
+
+    let ran = new_in_editor(&daemon, "n\n", &mut editor).await;
+
+    let asked = "the event file is longer than 1024 KiB\nEdit again? [y/N] ";
+    assert!(ran.out.ends_with(asked), "{}", ran.out);
+    assert_eq!(ran.error(), "nothing was saved");
 }
 
 #[tokio::test]

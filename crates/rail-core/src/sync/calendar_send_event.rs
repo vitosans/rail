@@ -1,7 +1,8 @@
 //! The calendar task's sends of new events, changes and deletions. A change to one occurrence
 //! is checked against a copy read just before, field by field, and sends only what that copy
-//! does not show yet; a change to a whole series goes as queued. A new event goes under its
-//! create key. A deletion of an event already gone counts as sent.
+//! does not show yet; a change to a whole series goes as queued unless the copy already shows
+//! all of it. A new event goes under its create key. A deletion of an event already gone counts
+//! as sent.
 
 use super::calendar::CalendarTask;
 use super::calendar_send::{Called, NO_EVENT, Unsent, Went, event_target, service, unsendable};
@@ -26,10 +27,12 @@ impl CalendarTask {
     }
 
     /// Send `row`'s `changes`, made from the version `base_etag` and entered in `zone`. The
-    /// event is read afresh first. A whole series goes as queued, on the fresh copy's version;
-    /// one occurrence sends what the field check leaves, nothing when the copy already shows
-    /// every change, and fails when a field changed elsewhere. The check takes a new description
-    /// as the provider reads it back, and whether the copy has a meeting.
+    /// event is read afresh first, and nothing is sent when the copy already shows every change;
+    /// for a whole series, a meeting asked for counts as shown when the copy has one. Else a
+    /// whole series goes as queued, on the fresh copy's version, with no version to check and no
+    /// conflict; one occurrence sends what the field check leaves, and fails when a field
+    /// changed elsewhere. The check takes a new description as the provider reads it back, and
+    /// whether the copy has a meeting.
     pub(super) async fn send_update(
         &self,
         row: &CalendarOutboxRow,
@@ -45,20 +48,18 @@ impl CalendarTask {
             Ok(fresh) => fresh,
             Err(error) => return refused(error),
         };
-        let changes = match row.scope {
-            ChangeScope::Series => changes.clone(),
-            ChangeScope::One => {
-                let etag = Some(fresh.etag.as_str());
-                let read_back = |text: &str| calendar.read_back(text);
-                let meets = fresh.has_meeting;
-                match field_check(changes, base_etag, &fresh.event, etag, &read_back, meets) {
-                    FieldCheck::Send(left) => *left,
-                    FieldCheck::AlreadyThere => return went(None),
-                    FieldCheck::Conflict(fields) => {
-                        let words = conflict_words(&fields, service(self.parts.kind));
-                        return unsent(Unsent::Conflicted(words));
-                    }
-                }
+        let one = row.scope == ChangeScope::One;
+        let (base, etag) = (base_etag.filter(|_| one), Some(fresh.etag.as_str()));
+        let read_back = |text: &str| calendar.read_back(text);
+        let meets = fresh.has_meeting;
+        let changes = match field_check(changes, base, &fresh.event, etag, &read_back, meets) {
+            FieldCheck::AlreadyThere => return went(None),
+            FieldCheck::Send(left) if !one && meets && only_a_meeting(&left) => return went(None),
+            _ if !one => changes.clone(),
+            FieldCheck::Send(left) => *left,
+            FieldCheck::Conflict(fields) => {
+                let words = conflict_words(&fields, service(self.parts.kind));
+                return unsent(Unsent::Conflicted(words));
             }
         };
         match calendar.update(&target, &changes, zone, &fresh).await {
@@ -113,6 +114,15 @@ fn create_refused(error: ProviderError) -> Called {
         | ProviderError::CursorExpired
         | ProviderError::PageTokenRejected => refused(error),
     }
+}
+
+/// Whether `left`, what the field check leaves of a change, asks for nothing but a meeting.
+fn only_a_meeting(left: &EventChanges) -> bool {
+    let rest = EventChanges {
+        meeting: None,
+        ..left.clone()
+    };
+    left.meeting.is_some() && rest.is_empty()
 }
 
 /// A change that went through the calendar, naming the event `found` when the send learned it.
