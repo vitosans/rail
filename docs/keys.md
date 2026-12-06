@@ -135,6 +135,12 @@ The defaults count too:
   `"reader.headers" = "h"` entry stops Rail from starting with
   `[keys] "list.snooze" (h) and "reader.headers" (h) cannot share a key in the reader view` until
   you remove it or bind `list.snooze` to another key.
+- The calendar takes keys that mail left free. `C` switches to the calendar from the list, the
+  sidebar and the reader, and `y` answers an invitation in the reader. `list.refresh` also works
+  on the calendar screen, so its keys meet the calendar's own there: a `"list.refresh" = "x"`
+  entry stops Rail from starting with
+  `[keys] "list.refresh" (x) and "calendar.delete" (x) cannot share a key in the calendar view`
+  until you change it or move the calendar action to another key.
 
 ## Key presets
 

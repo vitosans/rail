@@ -128,6 +128,11 @@ All notable changes to Rail are recorded here. The format follows
   `reader.*` action, or to a `list.*` action that also works in the reader (such as
   `list.archive` or `list.reply`), now stops Rail at startup with a clash error until you bind
   that action, or `calendar.answer`, to another key.
+- `C` now switches to the calendar from the list, the sidebar and the reader, and `list.refresh`
+  now works on the calendar screen too. A `[keys]` entry that binds `C` to an action of those
+  views, or `list.refresh` to one of the calendar's keys that mail leaves free (such as `x` or
+  `t`), now stops Rail at startup with a clash error until you change the entry or move
+  `calendar.switch` or that calendar action to another key.
 
 ## [0.11.0] - 2026-11-28
 
