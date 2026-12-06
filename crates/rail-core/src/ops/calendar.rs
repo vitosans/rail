@@ -461,34 +461,39 @@ impl CalendarEventsRequest {
     /// # Errors
     /// `InvalidInput`, saying which check failed.
     pub fn checked(&self) -> Result<EventSpan, OpError> {
-        let from = parse_date(&self.from, "the first day")?;
-        let to = parse_date(&self.to, "the end day")?;
-        if to <= from {
-            return Err(OpError::invalid_input(
-                "the end day must come after the first day",
-            ));
-        }
-        let days = from.until(to).map_err(|_| out_of_range())?.get_days();
-        if days > MAX_EVENT_DAYS {
-            return Err(OpError::invalid_input(format!(
-                "a span of days may be at most {MAX_EVENT_DAYS} days long"
-            )));
-        }
-        let zone =
-            TimeZone::get(&self.time_zone).map_err(|_| OpError::invalid_input(UNKNOWN_ZONE))?;
-        let start = |day: Date| {
-            day.to_zoned_datetime(zone.clone())
-                .map(|at| at.timestamp())
-                .map_err(|_| out_of_range())
-        };
-        let starts = (start(from)?, start(to)?);
-        Ok(EventSpan {
-            from,
-            to,
-            zone,
-            starts,
-        })
+        checked_span(&self.from, &self.to, &self.time_zone)
     }
+}
+
+/// The span `from` to `to` in `time_zone`, checked as `CalendarEventsRequest::checked` says;
+/// `calendar.notes` checks its span here too, so both refuse in the same words.
+pub(crate) fn checked_span(from: &str, to: &str, time_zone: &str) -> Result<EventSpan, OpError> {
+    let from = parse_date(from, "the first day")?;
+    let to = parse_date(to, "the end day")?;
+    if to <= from {
+        return Err(OpError::invalid_input(
+            "the end day must come after the first day",
+        ));
+    }
+    let days = from.until(to).map_err(|_| out_of_range())?.get_days();
+    if days > MAX_EVENT_DAYS {
+        return Err(OpError::invalid_input(format!(
+            "a span of days may be at most {MAX_EVENT_DAYS} days long"
+        )));
+    }
+    let zone = TimeZone::get(time_zone).map_err(|_| OpError::invalid_input(UNKNOWN_ZONE))?;
+    let start = |day: Date| {
+        day.to_zoned_datetime(zone.clone())
+            .map(|at| at.timestamp())
+            .map_err(|_| out_of_range())
+    };
+    let starts = (start(from)?, start(to)?);
+    Ok(EventSpan {
+        from,
+        to,
+        zone,
+        starts,
+    })
 }
 
 /// `text` as a date, when it is one written `YYYY-MM-DD`.

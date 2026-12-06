@@ -14,6 +14,7 @@ use crate::error::ErrorClass;
 use crate::ops::{ErrorCode, OpError};
 use crate::store::Store;
 use crate::store::calendar::{CalendarOutcome, CalendarWrite};
+use crate::store::notes::{NoteWrite, NoteWritten};
 use crate::store::outbox::{OutboxOutcome, OutboxWrite};
 
 /// Batches that may wait for the writer.
@@ -37,6 +38,8 @@ enum Job {
         Option<i64>,
         oneshot::Sender<Result<CalendarOutcome, OpError>>,
     ),
+    /// A write, stamped with the writer's time.
+    Note(NoteWrite, oneshot::Sender<Result<NoteWritten, OpError>>),
 }
 
 /// Where batches go. Cheap to clone; the writer ends once every handle is dropped.
@@ -140,6 +143,20 @@ impl WriterHandle {
         answer.await.map_err(|_| stopped())?
     }
 
+    /// Queue one note write and wait for its commit. Its base check and its write share one
+    /// transaction, so no sync pass or other write comes between them.
+    ///
+    /// # Errors
+    /// The write's own, or the writer's when it has stopped.
+    pub async fn note(&self, write: NoteWrite) -> Result<NoteWritten, OpError> {
+        let (reply, answer) = oneshot::channel();
+        self.jobs
+            .send(Job::Note(write, reply))
+            .await
+            .map_err(|_| stopped())?;
+        answer.await.map_err(|_| stopped())?
+    }
+
     async fn outbox_job(
         &self,
         write: OutboxWrite,
@@ -198,7 +215,19 @@ fn run_job(store: &mut Store, job: Job) {
             }
             let _ = reply.send(outcome);
         }
+        Job::Note(write, reply) => {
+            let _ = reply.send(write_note(store, &write));
+        }
     }
+}
+
+/// Commit one note write, stamped by the writer's clock. A rollback is logged without the text.
+fn write_note(store: &mut Store, write: &NoteWrite) -> Result<NoteWritten, OpError> {
+    let outcome = store.note_write(write, unix_now()).map_err(OpError::from);
+    if let Err(error) = &outcome {
+        tracing::warn!(error = %error.message, "a note write was rolled back");
+    }
+    outcome
 }
 
 /// Open the store (migrating it) and start the writer thread.

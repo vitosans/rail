@@ -589,7 +589,7 @@ async fn a_series_retry_is_judged_without_the_occurrences_row_too() {
 
 #[test]
 fn the_answer_comes_before_image_remote_and_is_retry_safe() {
-    assert_eq!(names::ALL.len(), 46);
+    assert_eq!(names::ALL.len(), 49);
     assert_eq!(names::ALL[39], names::CALENDAR_RESPOND);
     assert_eq!(names::ALL.last(), Some(&names::IMAGE_REMOTE));
     assert!(retry_safe(names::CALENDAR_RESPOND));

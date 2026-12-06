@@ -20,9 +20,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (13, include_str!("migrations/0013_calendar.sql")),
     (14, include_str!("migrations/0014_calendar_outbox.sql")),
     (15, include_str!("migrations/0015_calendar_meetings.sql")),
+    (16, include_str!("migrations/0016_calendar_notes.sql")),
 ];
 
-pub const LATEST_VERSION: i64 = 15;
+pub const LATEST_VERSION: i64 = 16;
 
 /// Apply every migration newer than the database's `user_version`, each in its own transaction.
 pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {

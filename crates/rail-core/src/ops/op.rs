@@ -41,6 +41,9 @@ use super::drafts::{
     DraftSendResponse,
 };
 use super::guide::{GuideRequest, GuideResponse};
+use super::notes::{
+    CalendarNoteRequest, CalendarNotesRequest, NoteReply, NoteSetReply, NoteSetRequest, NotesReply,
+};
 use super::pending::{CancelRequest, WaitRequest, WaitResponse};
 use super::presets::{
     PresetFetchRequest, PresetFetchResponse, PresetsListRequest, PresetsListResponse,
@@ -102,10 +105,13 @@ pub mod names {
     pub const CALENDAR_UPDATE: &str = "calendar.update";
     pub const CALENDAR_DELETE: &str = "calendar.delete";
     pub const CALENDAR_CHANGE: &str = "calendar.change";
+    pub const CALENDAR_NOTES: &str = "calendar.notes";
+    pub const CALENDAR_NOTE: &str = "calendar.note";
+    pub const CALENDAR_NOTE_SET: &str = "calendar.note.set";
     pub const IMAGE_REMOTE: &str = "image.remote";
 
     /// Every user operation, in the order of the specs' tables.
-    pub const ALL: [&str; 46] = [
+    pub const ALL: [&str; 49] = [
         STATUS,
         ACCOUNTS_LIST,
         PRESETS_LIST,
@@ -151,6 +157,9 @@ pub mod names {
         CALENDAR_UPDATE,
         CALENDAR_DELETE,
         CALENDAR_CHANGE,
+        CALENDAR_NOTES,
+        CALENDAR_NOTE,
+        CALENDAR_NOTE_SET,
         IMAGE_REMOTE,
     ];
 
@@ -489,6 +498,27 @@ operation!(
     names::CALENDAR_CHANGE,
     CalendarChangeRequest,
     CalendarChangeResponse
+);
+operation!(
+    /// The notes of a span of local days, by their first lines. Terminal-only.
+    CalendarNotes,
+    names::CALENDAR_NOTES,
+    CalendarNotesRequest,
+    NotesReply
+);
+operation!(
+    /// One note, whole: a day's, an event's, or a kept note's by its id. Terminal-only.
+    CalendarNote,
+    names::CALENDAR_NOTE,
+    CalendarNoteRequest,
+    NoteReply
+);
+operation!(
+    /// Write or remove a note, unless it changed since the text was begun. Terminal-only.
+    CalendarNoteSet,
+    names::CALENDAR_NOTE_SET,
+    NoteSetRequest,
+    NoteSetReply
 );
 operation!(
     /// Write one picture a mail names by its web address into Rail's image cache for the

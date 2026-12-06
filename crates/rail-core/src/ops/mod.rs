@@ -17,6 +17,8 @@ pub mod daemon;
 pub mod drafts;
 pub mod error;
 pub mod guide;
+pub mod notes;
+mod notes_debug;
 pub mod op;
 pub mod pending;
 pub mod presets;
@@ -40,6 +42,10 @@ mod calendar_tests;
 mod calendar_write_tests;
 #[cfg(test)]
 mod drafts_tests;
+#[cfg(test)]
+mod notes_limits_tests;
+#[cfg(test)]
+mod notes_tests;
 #[cfg(test)]
 mod snooze_tests;
 #[cfg(test)]
@@ -123,6 +129,11 @@ pub use drafts::{
 pub(crate) use error::write_config_text;
 pub use error::{ErrorCode, OpError, preset_file_message};
 pub use guide::{Audience, GuideInputs, GuideRequest, GuideResponse, GuideStep, StepKind};
+pub use notes::{
+    CalendarNoteRequest, CalendarNotesRequest, DayNoteLine, EventNoteLine, MAX_NOTE_BYTES,
+    NOTE_LINE_CHARS, NOTE_TOO_LARGE, NoteBase, NoteBody, NoteReply, NoteSetOutcome, NoteSetReply,
+    NoteSetRequest, NoteTarget, NoteWhen, NotesReply,
+};
 pub use op::{Operation, names};
 pub use pending::{
     CancelRequest, MAX_WAIT_SECS, PendingId, PendingKind, PendingOutcome, PendingState,

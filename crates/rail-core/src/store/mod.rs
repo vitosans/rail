@@ -70,6 +70,16 @@ pub mod invitations;
 #[cfg(test)]
 pub(crate) mod invitations_tests;
 pub mod migrations;
+pub mod notes;
+#[cfg(test)]
+mod notes_key_tests;
+mod notes_read;
+#[cfg(test)]
+mod notes_span_tests;
+#[cfg(test)]
+mod notes_tests;
+#[cfg(test)]
+mod notes_write_tests;
 pub mod outbox;
 mod outbox_drafts;
 #[cfg(test)]

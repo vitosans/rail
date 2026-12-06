@@ -34,6 +34,11 @@ mod calendar_invite_already_tests;
 mod calendar_invite_check_tests;
 #[cfg(test)]
 mod calendar_invite_tests;
+mod calendar_notes;
+#[cfg(test)]
+mod calendar_notes_budget_tests;
+#[cfg(test)]
+mod calendar_notes_tests;
 #[cfg(test)]
 mod calendar_outbox_tests;
 mod calendar_read;
@@ -131,4 +136,7 @@ fn calendar(registry: &mut Registry) {
     registry.register::<op::CalendarUpdate, _, _>(calendar_edit::update);
     registry.register::<op::CalendarDelete, _, _>(calendar_edit::delete);
     registry.register::<op::CalendarChangeRead, _, _>(calendar_edit::change);
+    registry.register::<op::CalendarNotes, _, _>(calendar_notes::notes);
+    registry.register::<op::CalendarNote, _, _>(calendar_notes::note);
+    registry.register::<op::CalendarNoteSet, _, _>(calendar_notes::note_set);
 }
