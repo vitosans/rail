@@ -557,9 +557,15 @@ pub fn work_and_home() -> Vec<AccountEntry> {
     ]
 }
 
-/// A calendar context: a fixed clock in UTC, the default keymap, glyphs and field keys, hints
-/// and clock on, and `fake` answering its daemon calls.
+/// `calendar_ctx_in` with its files under a directory that does not exist.
 pub fn calendar_ctx(fake: Arc<FakeCalendar>) -> CalendarContext {
+    calendar_ctx_in(Paths::all_in(Path::new("/nonexistent/rail-test")), fake)
+}
+
+/// A calendar context: a fixed clock in UTC, the default keymap, glyphs and field keys, hints
+/// and clock on, mail's test editor, its files under `paths`, and `fake` answering its daemon
+/// calls.
+pub fn calendar_ctx_in(paths: Paths, fake: Arc<FakeCalendar>) -> CalendarContext {
     CalendarContext {
         keymap: keymap(),
         clock: Clock::fixed(NOW, jiff::tz::TimeZone::UTC),
@@ -571,6 +577,8 @@ pub fn calendar_ctx(fake: Arc<FakeCalendar>) -> CalendarContext {
         depth: ColorDepth::TrueColor,
         field_keys: rail_core::config::FieldKeys::Readline,
         opener: recording_opener().0,
+        editor: vec!["fake".into()],
+        paths,
     }
 }
 
@@ -592,7 +600,8 @@ pub fn session(paths: &Paths) -> (Session, Arc<FakeDaemon>, Arc<FakeCalendar>) {
     ];
     let mail = MailScreen::new(mail_ctx(paths, fake.clone()), work_and_home());
     let calendar_fake = Arc::new(FakeCalendar::default());
-    let calendar = CalendarScreen::new(calendar_ctx(calendar_fake.clone()), work_and_home());
+    let calendar_ctx = calendar_ctx_in(paths.clone(), calendar_fake.clone());
+    let calendar = CalendarScreen::new(calendar_ctx, work_and_home());
     (Session::new(mail, calendar), fake, calendar_fake)
 }
 

@@ -6,12 +6,15 @@ use std::sync::Arc;
 
 use rail_core::calendar::model::Answer;
 use rail_core::ops::{
-    CalendarRetryResponse, OpError, QueuedWrite, RespondOutcome, RowToken, Untrusted, WriteKind,
-    WriteScope, WriteState,
+    CalendarRetryResponse, CalendarWriteResponse, OpError, QueuedWrite, RespondOutcome, RowToken,
+    Untrusted, WriteKind, WriteScope, WriteState,
 };
 use tokio::sync::mpsc;
 
-use super::{CalendarEvent, CalendarLink, FakeCalendar, FakeCalendarCall, MailAnswer, SentAnswer};
+use super::{
+    CalendarEvent, CalendarLink, EventWriteAnswer, FakeCalendar, FakeCalendarCall, MailAnswer,
+    SentAnswer,
+};
 use crate::tui::app::{Effect, TaskResult, TaskSink};
 use crate::tui::data::MailEvent;
 
@@ -172,4 +175,18 @@ fn mails_answers_debug_only_their_outcome_also_inside_a_mail_event() {
     assert_eq!(format!("{undone:?}"), "Undone { ok: false }");
     let inner = format!("{undone:?}");
     assert_eq!(format!("{:?}", MailEvent::Calendar(undone)), inner);
+}
+
+#[test]
+fn a_created_answer_debugs_its_number_and_outcome_but_not_its_token() {
+    let row = RowToken {
+        row: 7,
+        client_token: "secret-token".into(),
+    };
+    let result = Ok(CalendarWriteResponse { row });
+    let created = CalendarEvent::EventWrite(EventWriteAnswer::Created { seq: 3, result });
+    assert_eq!(format!("{created:?}"), "Created { seq: 3, ok: true }");
+    let result = Err(OpError::internal("refused"));
+    let refused = CalendarEvent::EventWrite(EventWriteAnswer::Created { seq: 3, result });
+    assert_eq!(format!("{refused:?}"), "Created { seq: 3, ok: false }");
 }

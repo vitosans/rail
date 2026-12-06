@@ -1,5 +1,6 @@
 //! Drawing the calendar screen through mail's own draw code: the header, one body pane, the
-//! hint bar, the open modal and the sign-in box over it. It boxes from mail's split threshold,
+//! hint bar, the open modal, a new event's review box and the sign-in box over them. It boxes
+//! from mail's split threshold,
 //! as mail does, so parts drop at the same sizes as mail's. Over the grid, or Day's or Agenda's
 //! list in its place, the header names the shown month, week, day or days and the hint bar gives
 //! the grid's keys; at split widths the inspector (`inspector.rs`) takes the columns on the right.
@@ -68,6 +69,9 @@ impl CalendarScreen {
         );
         if let Some(modal) = &self.modal {
             modal.render(frame, area, theme);
+        }
+        if let Some(review) = self.editing.review() {
+            review.render(frame, area, theme);
         }
         if let Some(sign_in) = &self.sign_in {
             sign_in.render(frame, area, theme);
@@ -282,8 +286,8 @@ impl CalendarScreen {
     }
 
     /// `? help` last. While the inspector has focus the Event view's keys; else `C mail` first
-    /// (the way back cannot be guessed), and over the grid or a list `Enter open`, the other view
-    /// (`w week` over Month, else `m month`), today and the go-to prompt.
+    /// (the way back cannot be guessed), and over the grid or a list `Enter open`, `n new`, the
+    /// other view (`w week` over Month, else `m month`), today and the go-to prompt.
     fn hints(&self, body: Body) -> Vec<Hint> {
         let keys = &self.ctx.keymap;
         let word = |key: String, word: &str| Hint {
@@ -308,6 +312,7 @@ impl CalendarScreen {
             vec![
                 hint(Action::CalendarSwitch, "mail"),
                 hint(Action::CalendarOpen, "open"),
+                hint(Action::CalendarNew, "new"),
                 other,
                 hint(Action::CalendarToday, "today"),
                 hint(Action::CalendarGoTo, "go to"),

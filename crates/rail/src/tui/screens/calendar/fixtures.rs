@@ -29,7 +29,7 @@ use crate::tui::theme::Theme;
 use crate::tui::theme::choice::ColorDepth;
 
 /// A window around every month drawn in the tests.
-pub(super) const WIDE: (&str, &str) = ("2025-01-01", "2028-01-01");
+pub(in crate::tui::screens) const WIDE: (&str, &str) = ("2025-01-01", "2028-01-01");
 /// Work's calendar colour.
 pub(super) const BLUE: &str = "#4285f4";
 
@@ -153,7 +153,7 @@ pub(super) fn detail(
 }
 
 /// Calendar `id` of `account`, its window covering the UTC dates `[from, to)`.
-pub(super) fn calendar(
+pub(in crate::tui::screens) fn calendar(
     id: i64,
     account: &str,
     color: Option<&str>,

@@ -49,7 +49,8 @@ fn standup() -> EventSummary {
     timed(18, "UTC", "2025-10-08T09:30", "2025-10-08T09:45", "Standup")
 }
 
-/// The day's list of `events`, read, synced, nothing chosen, the grid focused.
+/// The day's list of `events`, read, synced, nothing chosen, the grid focused, no key adding an
+/// event.
 fn list<'a>(day: Date, events: &'a [&'a EventSummary]) -> DayList<'a> {
     DayList {
         day,
@@ -59,6 +60,7 @@ fn list<'a>(day: Date, events: &'a [&'a EventSummary]) -> DayList<'a> {
         read: RangeRead::Read,
         chosen: None,
         focused: false,
+        new_key: None,
     }
 }
 
@@ -344,6 +346,26 @@ fn an_empty_day_says_why_in_each_read_state() {
         texts(&draw(&unsynced, COLS, ROWS, TimeFormat::H24)),
         ["WED 8 OCT", "Rail has not synced this day.", "No events."]
     );
+}
+
+/// While a key adds an event, a read empty day names it; a day still reading or not read says
+/// only why it is empty.
+#[test]
+fn a_read_empty_day_names_the_key_that_adds_an_event() {
+    let keyed = |read| DayList {
+        read,
+        new_key: Some("n".into()),
+        ..list(wednesday(), &[])
+    };
+    let cases = [
+        (RangeRead::Read, "No events. n adds one."),
+        (RangeRead::Reading, "Reading…"),
+        (RangeRead::NotRead, "Not read."),
+    ];
+    for (read, expected) in cases {
+        let drawn = draw(&keyed(read), COLS, ROWS, TimeFormat::H24);
+        assert_eq!(texts(&drawn), ["WED 8 OCT", expected], "{read:?}");
+    }
 }
 
 #[test]

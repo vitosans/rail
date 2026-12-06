@@ -12,6 +12,7 @@ mod dates;
 mod day;
 mod day_list;
 mod details;
+mod editing;
 mod frame;
 mod free;
 mod glyphs;
@@ -21,6 +22,7 @@ mod layout;
 mod list_keys;
 mod month;
 mod nav;
+mod new_event;
 mod palette;
 mod place;
 mod read;
@@ -33,12 +35,14 @@ use std::sync::Arc;
 
 use crossterm::event::KeyEvent;
 use rail_core::config::{FieldKeys, Icons, TimeFormat};
+use rail_core::paths::Paths;
 
 pub(in crate::tui::screens) use self::answer::{done, note_prompt, verb};
 pub(in crate::tui::screens) use self::details::{DATE, NO_TITLE, when_words};
 
 use self::answer::Answers;
 use self::choice::{Choice, is_choice_key};
+use self::editing::Editing;
 use self::frame::Body;
 use self::nav::{Nav, is_grid_key};
 use self::read::Reads;
@@ -81,6 +85,10 @@ pub struct CalendarContext {
     pub field_keys: FieldKeys,
     /// Mail's browser opener: a join link goes to it once `y` answers "Open this link?".
     pub opener: Opener,
+    /// Mail's editor command: a new event's file opens in it.
+    pub editor: Vec<String>,
+    /// Where a new event's file is written (`events_dir`).
+    pub paths: Paths,
 }
 
 pub struct CalendarScreen {
@@ -99,6 +107,8 @@ pub struct CalendarScreen {
     choice: Choice,
     writes: Writes,
     answers: Answers,
+    /// A new event on its way: in the editor, asked about, reviewed or being saved.
+    editing: Editing,
 }
 
 impl CalendarScreen {
@@ -117,6 +127,7 @@ impl CalendarScreen {
             choice: Choice::default(),
             writes: Writes::default(),
             answers: Answers::default(),
+            editing: Editing::default(),
         }
     }
 
@@ -170,6 +181,9 @@ impl CalendarScreen {
         if self.sign_in.is_some() {
             return self.sign_in_key(key);
         }
+        if self.editing.reviewing() {
+            return self.review_key(key);
+        }
         if let Some(modal) = self.modal.as_mut() {
             modal.use_field_keys(self.ctx.field_keys);
             let outcome = modal.key(key);
@@ -210,6 +224,7 @@ impl CalendarScreen {
                 self.answer();
                 Vec::new()
             }
+            Action::CalendarNew if self.body() == Body::Events => self.new_event(),
             _ => Vec::new(),
         }
     }
@@ -231,6 +246,7 @@ impl CalendarScreen {
             ModalOutcome::Stay | ModalOutcome::Typed(_) | ModalOutcome::Preview(_) => Vec::new(),
             ModalOutcome::Close => {
                 self.modal = None;
+                self.event_modal_closed();
                 Vec::new()
             }
             ModalOutcome::Run(command) => {
@@ -253,6 +269,8 @@ impl CalendarScreen {
                         self.ask_note(answer, series);
                         Vec::new()
                     }
+                    Command::NewEventIn(index) => self.new_event_in(index),
+                    Command::KeepText => self.keep_text(),
                     // Mail's questions and pickers: the calendar opens none of them.
                     _ => Vec::new(),
                 }
@@ -268,8 +286,9 @@ impl CalendarScreen {
                 let text = format!("internal error: {}; see rail.log", escape(&message));
                 self.status.error(text, self.ctx.clock.now(), self.tick);
             }
-            // Mail's, the wizard's and the editor's: the session gives them to their screens.
-            TaskResult::Wizard(_) | TaskResult::Mail(_) | TaskResult::EditorDone(_) => {}
+            TaskResult::EditorDone(result) => return self.editor_done(result),
+            // Mail's and the wizard's: the session gives them to their screens.
+            TaskResult::Wizard(_) | TaskResult::Mail(_) => {}
         }
         Vec::new()
     }
@@ -316,10 +335,11 @@ impl Screen for CalendarScreen {
         self.captures_text()
     }
 
-    /// The sign-in box, an open modal, a waiting chord and the focused view's own keys are the
-    /// screen's: in the inspector that holds `q`, which goes back to the grid.
+    /// The sign-in box, the review box, an open modal, a waiting chord and the focused view's
+    /// own keys are the screen's: in the inspector that holds `q`, which goes back to the grid.
     fn claims_key(&self, key: KeyEvent) -> bool {
-        if self.sign_in.is_some() || self.modal.is_some() || self.chord.is_pending() {
+        let boxed = self.sign_in.is_some() || self.editing.reviewing() || self.modal.is_some();
+        if boxed || self.chord.is_pending() {
             return true;
         }
         let mut chord = self.chord;
@@ -354,7 +374,7 @@ mod details_mark_tests;
 #[cfg(test)]
 mod details_tests;
 #[cfg(test)]
-mod fixtures;
+pub(in crate::tui::screens) mod fixtures;
 #[cfg(test)]
 mod free_tests;
 #[cfg(test)]
@@ -383,6 +403,14 @@ mod list_view_tests;
 mod month_tests;
 #[cfg(test)]
 mod nav_tests;
+#[cfg(test)]
+mod new_event_context_tests;
+#[cfg(test)]
+mod new_event_ends_tests;
+#[cfg(test)]
+mod new_event_snapshot_tests;
+#[cfg(test)]
+mod new_event_tests;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]

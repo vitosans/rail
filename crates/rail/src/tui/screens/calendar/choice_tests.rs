@@ -43,7 +43,7 @@ async fn keys(screen: &mut CalendarScreen, codes: &[KeyCode]) {
 }
 
 /// Work's calendar pass number `passes` completes, and the reads it sends are answered.
-async fn pass_completes(screen: &mut CalendarScreen, passes: u64) {
+pub(super) async fn pass_completes(screen: &mut CalendarScreen, passes: u64) {
     let work = AccountSyncStatus {
         calendar: Some(CalendarSyncStatus {
             calendars: 1,

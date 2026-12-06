@@ -71,6 +71,7 @@ impl fmt::Debug for Command {
             Self::RemoveSearch { index, name } => derived!(f, RemoveSearch { index, name }),
             Self::CalendarOff { account } => derived!(f, CalendarOff { account }),
             Self::CalendarGoTo { text } => derived!(f, CalendarGoTo { text }),
+            Self::NewEventIn(index) => derived!(f, NewEventIn(index)),
             Self::ClearFilter => f.write_str("ClearFilter"),
             Self::Trash => f.write_str("Trash"),
             Self::KeepKeymap => f.write_str("KeepKeymap"),

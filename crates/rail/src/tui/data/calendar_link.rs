@@ -26,10 +26,12 @@ use rail_core::ops::{
 use super::{MailEvent, job};
 use crate::tui::app::{Effect, TaskResult, TaskSink};
 
+mod event_writes;
 #[cfg(test)]
 #[path = "calendar_link_fake.rs"]
 mod fake;
 
+pub use event_writes::EventWriteAnswer;
 #[cfg(test)]
 pub use fake::{FakeCalendar, FakeCalendarCall, FakeRead, HeldReply};
 
@@ -91,6 +93,8 @@ pub enum CalendarEvent {
     Undone {
         result: Result<CalendarUndoResponse, OpError>,
     },
+    /// A new event, a change or a removal queued, or why not.
+    EventWrite(EventWriteAnswer),
 }
 
 /// What a `calendar.respond` sent: the answer, for a whole series or not, with a note or not.
@@ -127,6 +131,7 @@ impl fmt::Debug for CalendarEvent {
             Self::Retried { result, .. } => ("Retried", result.is_ok()),
             Self::Responded { result, .. } => ("Responded", result.is_ok()),
             Self::Undone { result } => ("Undone", result.is_ok()),
+            Self::EventWrite(answer) => return fmt::Debug::fmt(answer, f),
         };
         f.debug_struct(name).field("ok", &ok).finish()
     }

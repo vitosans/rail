@@ -1,6 +1,7 @@
 //! The calendar's view keys: `d` opens Day and `A` opens Agenda in every preset, beside `m` for
 //! Month and `w` for Week; `y` answers the chosen event in the grid and the inspector, and the
-//! invitation in mail's reader, where a `[keys]` entry giving it to another action clashes.
+//! invitation in mail's reader, where a `[keys]` entry giving it to another action clashes;
+//! `n` adds an event in the grid and the inspector.
 
 use std::path::Path;
 
@@ -88,6 +89,22 @@ fn y_answers_in_the_grid_the_inspector_and_the_reader_in_every_preset() {
             assert_eq!(
                 resolved_id(&map, view, char_key('y')),
                 Some("calendar.answer"),
+                "{} {view:?}",
+                preset.as_str()
+            );
+        }
+    }
+}
+
+/// `n` adds an event in the grid and the inspector in every preset.
+#[test]
+fn n_adds_an_event_in_the_grid_and_the_inspector_in_every_preset() {
+    for &preset in KeymapPreset::ALL {
+        let map = preset_map(preset);
+        for view in [View::Calendar, View::Event] {
+            assert_eq!(
+                resolved_id(&map, view, char_key('n')),
+                Some("calendar.new"),
                 "{} {view:?}",
                 preset.as_str()
             );

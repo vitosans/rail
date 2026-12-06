@@ -18,7 +18,7 @@ use super::{StopsDaemon, WORK_FILE_BACKEND, bounded, rail_cmd, stdout_of, write_
 
 const ZONE: &str = "America/Los_Angeles";
 /// The remote id of the one calendar the mock serves.
-const CALENDAR: &str = "team";
+pub(super) const CALENDAR: &str = "team";
 /// How long the daemon's first calendar pass may take, under load.
 const SYNC_LIMIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(100);

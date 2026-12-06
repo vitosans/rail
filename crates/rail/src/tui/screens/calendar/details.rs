@@ -85,8 +85,7 @@ pub(super) fn detail_lines(source: &Source<'_>) -> Vec<DetailLine> {
         Read::Held(detail) => &detail.event,
         Read::NotAsked | Read::Pending | Read::Failed => source.event,
     };
-    let summary = summary_lines(event, source).into_iter();
-    let mut lines: Vec<DetailLine> = summary.map(DetailLine::plain).collect();
+    let mut lines = summary_lines(event, source);
     match source.read {
         Read::NotAsked => {}
         Read::Pending => lines.push(DetailLine::muted(READING)),
@@ -104,13 +103,14 @@ pub(super) fn title(summary: &Untrusted<String>) -> String {
     present(Some(summary)).map_or_else(|| NO_TITLE.to_string(), escape)
 }
 
-/// The lines an `EventSummary` gives, in the order the details show them.
-fn summary_lines(event: &EventSummary, source: &Source<'_>) -> Vec<String> {
+/// The lines an `EventSummary` gives, in the order the details show them: a new event's muted
+/// mark follows the answer line's place.
+fn summary_lines(event: &EventSummary, source: &Source<'_>) -> Vec<DetailLine> {
     let cancelled = event.status == EventStatus::Cancelled;
     let calendar = source.calendar.map(calendar_line);
     let join =
         (event.join_url.as_ref()).map(|url| fit(&format!("Join: {}", url.get()), source.cols));
-    [
+    let plain = [
         Some(title(&event.summary)),
         cancelled.then(|| "Cancelled.".to_string()),
         when_line(event, source.clock),
@@ -118,11 +118,24 @@ fn summary_lines(event: &EventSummary, source: &Source<'_>) -> Vec<String> {
         present(event.location.as_ref()).map(|at| format!("Where: {}", escape(at))),
         organizer_line(event),
         answer_line(event, &source.answer_key),
-        join,
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    ];
+    let lines = plain.into_iter().flatten().map(DetailLine::plain);
+    let mark = create_mark(event).map(DetailLine::muted);
+    lines
+        .chain(mark)
+        .chain(join.map(DetailLine::plain))
+        .collect()
+}
+
+/// `New event: queued` or `sending` while the event is a new one on its way; nothing once
+/// sent. A failed new event is not drawn at all.
+fn create_mark(event: &EventSummary) -> Option<&'static str> {
+    let write = (event.write.as_ref()).filter(|write| write.kind == WriteKind::Create)?;
+    match write.state {
+        WriteState::Queued => Some("New event: queued"),
+        WriteState::Sending => Some("New event: sending"),
+        WriteState::Sent | WriteState::Failed => None,
+    }
 }
 
 /// `Calendar: name (account)`, both escaped.

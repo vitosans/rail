@@ -286,6 +286,18 @@ impl CalendarScreen {
         held.is_some() && held == self.shown_range()
     }
 
+    /// `None` once `calendar.list` has answered; before that, the list asked for again unless
+    /// a list request is out, so that a failed first list recovers.
+    pub(super) fn calendars_unread(&mut self) -> Option<Vec<Effect>> {
+        let (answered, out) = (self.reads.calendars.is_some(), self.reads.list_id.is_some());
+        (!answered).then(|| if out { Vec::new() } else { self.read_list() })
+    }
+
+    /// Every calendar `calendar.list` gave, in its order; none before it answers.
+    pub(super) fn calendars(&self) -> &[CalendarInfo] {
+        self.reads.calendars.as_deref().unwrap_or_default()
+    }
+
     /// `calendar.list`'s calendar `id`, if it gave one.
     pub(super) fn calendar_info(&self, id: i64) -> Option<&CalendarInfo> {
         let calendars = self.reads.calendars.as_deref().unwrap_or_default();

@@ -14,6 +14,9 @@ mod command_debug;
 mod command_debug_tests;
 pub mod confirm;
 pub mod errors;
+pub mod event_review;
+#[cfg(test)]
+mod event_tests;
 pub mod filter;
 pub mod help;
 pub mod palette;
@@ -36,6 +39,7 @@ pub use answer::{AnswerBox, InvitationForm, RecipientBlock};
 pub use attachments::{AttachmentList, AttachmentRow, AttachmentTarget};
 pub use confirm::{Confirm, LinkPrompt, link_confirm, refused_link};
 pub use errors::{ErrorList, ErrorRow};
+pub use event_review::{EventReview, ReviewKey};
 pub use filter::FilterLine;
 pub use help::Help;
 pub use palette::{Palette, PaletteEntry, Target};
@@ -137,6 +141,8 @@ pub enum Command {
     CalendarGoTo {
         text: String,
     },
+    /// The calendar picker's answer: add the new event to calendar `n` (its position).
+    NewEventIn(usize),
     /// The answer box's answer for the chosen event, or the note prompt's after it: `series`
     /// answers a repeating event's whole series; `note` goes to the organizer.
     Answer {

@@ -70,7 +70,7 @@ fn entry(guest: &AttendeeInfo) -> String {
 
 /// `name` in double quotes, with `"` and `\` escaped, when it holds a comma, a quote or an
 /// angle bracket.
-fn quoted(name: &str) -> Cow<'_, str> {
+pub(super) fn quoted(name: &str) -> Cow<'_, str> {
     if !name.contains(QUOTED_IN_NAME) {
         return Cow::Borrowed(name);
     }

@@ -156,13 +156,14 @@ async fn the_focused_panes_box_and_joins_carry_the_focus_colour() {
 }
 
 /// The Event view's hints while the inspector has focus, 35 columns unboxed and 48 boxed; the
-/// grid's, with `Enter open` after `C mail`, are 73 boxed.
+/// grid's, with `Enter open` after `C mail`, are 83 boxed.
 #[tokio::test]
 async fn the_hint_bar_gives_the_focused_panes_keys() {
     let mut screen = Setup::october().shown().await;
     let event = "J/K event  g j join  q back  ? help ";
     let boxed_event = "│ J/K │ event │ g j │ join │ q │ back │ ? │ help ";
-    let boxed_grid = "│ C │ mail │ Enter │ open │ w │ week │ t │ today │ g d │ go to │ ? │ help ";
+    let boxed_grid =
+        "│ C │ mail │ Enter │ open │ n │ new │ w │ week │ t │ today │ g d │ go to │ ? │ help ";
 
     press(&mut screen, KeyCode::Enter).await;
     let opened = rows(&screen, 90, 24);

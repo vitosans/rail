@@ -86,6 +86,7 @@ impl CalendarScreen {
                 return self.responded(seq, sent, result);
             }
             CalendarEvent::Undone { result } => self.undone(result),
+            CalendarEvent::EventWrite(answer) => return self.event_written(answer),
         }
         Vec::new()
     }

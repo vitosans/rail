@@ -15,6 +15,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [The inspector](#the-inspector)
   - [Answering invitations](#answering-invitations)
 - [Writing an event](#writing-an-event)
+  - [Adding events](#adding-events)
   - [What a change can do](#what-a-change-can-do)
   - [Meetings, time zones and notifications](#meetings-time-zones-and-notifications)
   - [Editing a failed change again](#editing-a-failed-change-again)
@@ -201,9 +202,9 @@ What it shows:
 - **The header:** the daemon's state when it is not connected, else the account whose calendar is
   worst off (`work ! needs login`, `work ! sync failed`, `⟳ Syncing work`), else
   `● Synced 12:39`, the time of the oldest last sync.
-- **The key bar:** `C mail`, the grid's keys once a calendar has synced (`Enter open`, `w week`
-  or `m month`, `t today`, `g d go to`) and `? help`, then each account with its calendar on and
-  its state: `work ✓`, `work ⟳`, `work ! needs login`, `work ! sync failed` or
+- **The key bar:** `C mail`, the grid's keys once a calendar has synced (`Enter open`, `n new`,
+  `w week` or `m month`, `t today`, `g d go to`) and `? help`, then each account with its
+  calendar on and its state: `work ✓`, `work ⟳`, `work ! needs login`, `work ! sync failed` or
   `work - no sync yet`, then, while its changes wait, ` sending…`, ` 2 queued` and ` 1 failed`
   (see [Changes waiting to be sent](#changes-waiting-to-be-sent)). While the inspector has focus
   its keys replace the grid's and `C mail`: `J/K event  g j join  q back  ? help`.
@@ -319,7 +320,9 @@ What Day lists:
   day no calendar's last pass covered, while the day is read, when the read failed and the list
   shows the events Rail read before, or when the events were cut (`Showing the first N events`).
 - **`Rail has not synced this day.`** first, when no calendar's last pass covered the day, and
-  `No events.`, `Reading…` or `Not read.` when there are no rows.
+  `No events. n adds one.`, `Reading…` or `Not read.` when there are no rows. The key named is
+  the first one `calendar.new` has, so it follows `[keys]`, and with `calendar.new` unbound the
+  line reads `No events.`
 
 What Agenda lists:
 
@@ -367,8 +370,9 @@ What the list shows:
   (`09:00-09:30`; `all day`; `from 22:00` on the first day of an event that runs past midnight
   and `to 01:00` on its last) and the summary with the location in parentheses. `▸` marks the
   chosen row. When a row is too narrow, the location is cut first, then the time is left out.
-- **No rows:** `No events.`, `Reading…` while Rail reads the days shown, or `Not read.` when the
-  read failed.
+- **No rows:** `No events. n adds one.`, `Reading…` while Rail reads the days shown, or
+  `Not read.` when the read failed. As in Day, the key follows `[keys]`, and the line reads
+  `No events.` while `calendar.new` is unbound.
 
 What the details show, each line only when the event has it:
 
@@ -378,6 +382,8 @@ What the details show, each line only when the event has it:
 - `Calendar:` with the account, `Where:`, `Organizer:` (`you` for your own event) and
   `Your answer:`, with the state of an answer waiting to be sent (see
   [Answering invitations](#answering-invitations));
+- `New event: queued`, then `New event: sending`, while an event you added waits to be sent (see
+  [Adding events](#adding-events));
 - `Join:` and the link, cut to one line;
 - `Attendees: 3 (1 accepted, 1 declined, 1 needs reply)`, then each attendee with their answer,
   and `(optional)` or `(resource)` where it applies;
@@ -434,7 +440,7 @@ summary, when it is, its calendar and your answer now, then the keys:
   it was not queued or another answer followed. Mail's `z` takes back only mail's actions (an
   answer given from mail's reader is one, see
   [Answering from the reader](#answering-from-the-reader)), and the calendar's `z` only its
-  answers.
+  answers and [new events](#adding-events).
 - **Already given:** an answer the occurrence already has, without a note, sends nothing:
   `You already accepted.` (`answered tentative`, `declined`). A series answer is always queued.
 - **Refused:** an event you organize says
@@ -533,6 +539,71 @@ given twice, on its second line.
   elsewhere are lost. One you did not change is never sent.
 - **Limits:** a title, which cannot be empty, and a place hold at most 1,024 characters each, and a
   description 64 KiB.
+
+### Adding events
+
+`n` (`calendar.new`) on the Calendar screen adds an event on the cursor's day. It offers the
+calendars you can write to, in the order `rail calendar list` prints them:
+
+- **One:** Rail uses it.
+- **Several:** a box titled `Add to` lists them as `<calendar> · <account>`. `Enter` adds to the
+  highlighted one, typing narrows the list, and `Esc` cancels.
+- **None:** the key bar says
+  `No calendar here takes new events: turn the calendar on for an account with a calendar you can write to.`
+- **Not read yet:** until Rail has read your calendars the key bar says
+  `Rail is still reading your calendars; try again in a moment.`, and `n` reads them again if the
+  last read failed.
+
+Rail then opens mail's editor (see [The editor](writing.md#the-editor)) on a new event's file in
+its cache folder (`events/<name>.txt`, mode 0600):
+
+```text
+Title:
+Start: 2025-10-10 15:00
+End: 2025-10-10 15:30
+Where:
+Guests:
+Optional:
+Meeting: no
+Repeat: no
+```
+
+- **The times:** on today, `Start` is the next whole hour, until 23:00; from then on, and on any
+  other day, it is 09:00. `End` is 30 minutes later.
+- **`Meeting: no`** is there only when the calendar can make a meeting (see
+  [Meetings, time zones and notifications](#meetings-time-zones-and-notifications)). A `Meeting:`
+  typed for a calendar that cannot make one is refused in the review box.
+- **When the editor exits:** with status 0, the review box opens, unless the file is as Rail wrote
+  it: then the key bar says `Nothing written, so no event was added.` With any other status, Rail
+  asks `Keep what you wrote?`: yes reviews the text, no discards it. An editor that cannot start
+  (`cannot run …`) adds nothing, and the key bar and `:errors` say why.
+
+The review box, `New event`, shows the calendar and each header you filled in, with the
+description as a count of its lines, then `Saving emails an invitation to 2 guests.` when the
+event has guests (your own address is not counted).
+
+| Keys | What they do |
+|---|---|
+| `y` | Save the event. |
+| `e` | Open the editor again on the same text. |
+| `Esc` / `q` | Ask `Discard this new event? y discards, n keeps`. |
+| `j` / `k` | Scroll the box. |
+
+- **A mistake:** the box shows only the first. A mistake in the file's form shows its line
+  (`Line 3: unknown header "Zone"`); a value Rail refuses shows the reason alone
+  (`An event needs a Start and an End.`). `y` does nothing until `e` fixes it. A save the daemon
+  refuses stays in the box as `Could not save: …`, so `e` still has your text.
+- **Saved:** while the daemon queues the event the box says `Saving…` and keys wait. Then the box
+  closes, the key bar says `added "Lunch" · z undoes`, and the event shows on the grid, in the lists
+  and in the inspector, whose details read `New event: queued`, then `New event: sending`, and
+  nothing more once it is sent.
+- **Taking it back:** the event waits 10 seconds before it is sent (see
+  [Changes waiting to be sent](#changes-waiting-to-be-sent)). For those 10 seconds `z` takes it
+  back, with the words an answer gets (see [Answering invitations](#answering-invitations)), and
+  `rail calendar undo` still takes it back until it is sent.
+- **The file** is deleted when the event is saved or discarded, when nothing was written, when the
+  editor cannot run, or when Rail quits. A file left behind, by a crash say, is deleted by a later
+  `n` once it is a day old; Rail does not recover it.
 
 ### What a change can do
 

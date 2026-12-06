@@ -138,6 +138,11 @@ impl Paths {
         self.cache_dir.join("compose")
     }
 
+    #[must_use]
+    pub fn events_dir(&self) -> PathBuf {
+        self.cache_dir.join("events")
+    }
+
     pub fn attachments_dir(&self) -> PathBuf {
         self.cache_dir.join("attachments")
     }
@@ -519,6 +524,7 @@ mod tests {
         assert_eq!(paths.db_file(), PathBuf::from("/d/rail.db"));
         assert_eq!(paths.secrets_file(), PathBuf::from("/d/secrets.json"));
         assert_eq!(paths.compose_dir(), PathBuf::from("/k/compose"));
+        assert_eq!(paths.events_dir(), PathBuf::from("/k/events"));
         assert_eq!(paths.attachments_dir(), PathBuf::from("/k/attachments"));
         assert_eq!(paths.draft_files_dir(), PathBuf::from("/d/draft-files"));
         assert_eq!(paths.log_dir(), Path::new("/s"));

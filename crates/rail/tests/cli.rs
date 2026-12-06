@@ -721,6 +721,9 @@ mod calendar_rsvp;
 #[path = "cli/calendar_tui.rs"]
 mod calendar_tui;
 
+#[path = "cli/calendar_write.rs"]
+mod calendar_write;
+
 #[path = "cli/daemon.rs"]
 mod daemon;
 

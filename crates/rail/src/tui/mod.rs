@@ -12,10 +12,6 @@ pub mod editor;
 #[cfg(test)]
 mod editor_tests;
 pub mod effects;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the calendar screen and command line use it next")
-)]
 pub mod event_file;
 pub mod handover;
 #[cfg(test)]

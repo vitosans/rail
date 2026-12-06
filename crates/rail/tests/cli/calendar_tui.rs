@@ -23,12 +23,12 @@ use super::pty::{Running, collect, screen, script_available, text, wait_for_exit
 use super::sync::{API, store_tokens};
 use super::{StopsDaemon, WORK_FILE_BACKEND, rail_env, write_config};
 
-const COLS: usize = 100;
-const ROWS: usize = 30;
+pub(super) const COLS: usize = 100;
+pub(super) const ROWS: usize = 30;
 /// Work's calendar, as `calendar_read::google` lists it.
 const WORK_CALENDAR: &str = "team";
 /// A thread the mocked Gmail's inbox holds.
-const THREAD: &str = "Budget for Q3";
+pub(super) const THREAD: &str = "Budget for Q3";
 /// The event the inspector opens, and the part of it a month cell has room for.
 const EVENT: &str = "Planning day";
 const EVENT_IN_CELL: &str = "Planning";
@@ -52,7 +52,7 @@ fn around_today() -> Value {
 }
 
 /// Wait until the screen, as a `COLS` x `ROWS` terminal shows it, passes `check`.
-fn wait_shown(
+pub(super) fn wait_shown(
     what: &str,
     output: &Arc<Mutex<Vec<u8>>>,
     check: impl Fn(&[String]) -> bool + Send + 'static,
@@ -63,7 +63,7 @@ fn wait_shown(
     });
 }
 
-fn shows(rows: &[String], needle: &str) -> bool {
+pub(super) fn shows(rows: &[String], needle: &str) -> bool {
     rows.iter().any(|r| r.contains(needle))
 }
 

@@ -98,6 +98,8 @@ impl CalendarScreen {
                 read,
                 chosen: self.choice.id.filter(|_| cursor == Some(day)),
                 focused: true,
+                // Agenda keeps its own words for a window with no events.
+                new_key: None,
             };
             built.day(&list, cols, look);
         }

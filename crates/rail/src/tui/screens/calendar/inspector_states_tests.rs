@@ -97,7 +97,7 @@ async fn the_list_says_why_a_day_has_no_rows_and_the_details_stay_empty() {
     let empty = inspector(&screen);
     assert_eq!(
         empty.get(..2),
-        Some(&["SAT 11 OCT".into(), "No events.".into()][..])
+        Some(&["SAT 11 OCT".into(), "No events. n adds one.".into()][..])
     );
     assert!(details(&empty).is_empty(), "{empty:?}");
     let cases = [

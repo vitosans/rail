@@ -13,7 +13,7 @@ use ratatui::text::Line;
 use super::CalendarScreen;
 use super::cell::Look;
 use super::day_list::{
-    DayList, NOT_SYNCED, empty_note, event_row, first_shown, note, range_cols, shows_range, times,
+    DayList, NOT_SYNCED, empty_text, event_row, first_shown, note, range_cols, shows_range, times,
 };
 use super::free::{Free, free_spans};
 use super::place::{Placed, by_day};
@@ -53,6 +53,7 @@ impl CalendarScreen {
             read: self.range_read(),
             chosen: self.choice.id,
             focused: true,
+            new_key: self.new_key(),
         };
         let cols = usize::from(cols);
         let fits = shows_range(cols.saturating_sub(NO_MARK_OR_SLOT.len()), look.clock);
@@ -97,7 +98,7 @@ fn day_rows(
         lines.push(note(NOT_SYNCED, cols, look));
     }
     if shown.is_empty() {
-        lines.push(note(empty_note(list.read), cols, look));
+        lines.push(note(&empty_text(list), cols, look));
     }
     let room = rows.saturating_sub(lines.len());
     let is_chosen =

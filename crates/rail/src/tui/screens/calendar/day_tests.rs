@@ -129,7 +129,7 @@ async fn each_state_of_the_days_read_says_so() {
     for (setup, keyed, said) in [
         (held, "d", "Reading…"),
         (failed, "d", "Not read."),
-        (Setup::october(), "ld", "No events."),
+        (Setup::october(), "ld", "No events. n adds one."),
     ] {
         let mut screen = setup.shown().await;
         keys(&mut screen, keyed).await;

@@ -14,6 +14,7 @@ use rail_core::calendar::model::{EventStatus, Response};
 use rail_core::ops::{AccountSyncStatus, CalendarSyncStatus, EventSummary, EventWhen, SyncPhase};
 use rail_core::paths::Paths;
 
+use super::calendar::fixtures;
 use super::session::{Session, Shown};
 use crate::tui::app::{self, App, Effect, Msg, TaskResult};
 use crate::tui::data::{DaemonEvent, FakeCall, FakeRead, MailEvent};
@@ -341,6 +342,30 @@ async fn mails_z_leaves_the_calendars_answer_to_the_calendars_z() {
     assert!(calendar.undo_requests().is_empty(), "mail's z is mail's");
     type_text(&mut f, "Cz").await;
     assert_eq!(calendar.undo_requests().len(), 1, "the calendar's z");
+}
+
+/// The calendar's `n` gives the loop `RunEditor`, and the editor's answer, which the session
+/// hands to the screen shown, reaches the calendar: the untouched file adds nothing.
+#[tokio::test]
+async fn the_editors_answer_reaches_the_calendar_that_opened_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let (mut session, fake, calendar) = session(&paths);
+    *fake.statuses.lock().unwrap() = vec![synced(1)];
+    calendar.set_calendars(vec![fixtures::calendar(1, "work", None, fixtures::WIDE)]);
+    let effects = session.start();
+    settle(&mut session, effects).await;
+    let effects = session.update(Msg::Key(key(KeyCode::Char('C'))));
+    settle(&mut session, effects).await;
+    let effects = session.update(Msg::Key(key(KeyCode::Char('n'))));
+    let [Effect::RunEditor { path, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert!(path.starts_with(paths.events_dir()), "{path:?}");
+    let effects = session.update(Msg::Task(TaskResult::EditorDone(Ok(0))));
+    settle(&mut session, effects).await;
+    assert!(screen_text(&session).contains("Nothing written, so no event was added."));
+    assert!(!path.exists());
 }
 
 /// Through the shell, a paste reaches the calendar's note prompt as one paste, its lines

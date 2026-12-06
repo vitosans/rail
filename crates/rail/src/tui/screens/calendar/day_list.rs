@@ -45,6 +45,8 @@ pub(super) struct DayList<'a> {
     pub(super) chosen: Option<i64>,
     /// The inspector has focus: the chosen row is `selected`, else `accent`.
     pub(super) focused: bool,
+    /// The key that adds an event, while `calendar.new` has one: an empty day read names it.
+    pub(super) new_key: Option<String>,
 }
 
 /// The list in `cols` × `rows`: at most `rows` lines, each row `cols` wide.
@@ -60,7 +62,7 @@ pub(super) fn day_list(
         lines.push(note(NOT_SYNCED, cols, look));
     }
     if list.events.is_empty() {
-        lines.push(note(empty_note(list.read), cols, look));
+        lines.push(note(&empty_text(list), cols, look));
     } else {
         let room = rows.saturating_sub(lines.len());
         let chosen = (list.chosen).and_then(|id| list.events.iter().position(|e| e.id == id));
@@ -84,6 +86,15 @@ pub(super) fn empty_note(read: RangeRead) -> &'static str {
         RangeRead::Reading => READING,
         RangeRead::NotRead => NOT_READ,
         RangeRead::Read => NO_EVENTS,
+    }
+}
+
+/// What an empty day says: why it is empty and, once read, the key that adds an event while
+/// `calendar.new` has one.
+pub(super) fn empty_text(list: &DayList<'_>) -> String {
+    match (list.read, &list.new_key) {
+        (RangeRead::Read, Some(key)) => format!("{NO_EVENTS} {key} adds one."),
+        (read, _) => empty_note(read).to_string(),
     }
 }
 

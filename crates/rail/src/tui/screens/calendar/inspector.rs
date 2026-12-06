@@ -88,6 +88,7 @@ impl CalendarScreen {
             read: self.range_read(),
             chosen: self.choice.id,
             focused: self.choice.focused,
+            new_key: self.new_key(),
         };
         day_list(&list, area.width, area.height, &look)
     }

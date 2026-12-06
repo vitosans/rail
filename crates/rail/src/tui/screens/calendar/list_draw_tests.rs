@@ -16,12 +16,12 @@ use crate::tui::theme::Theme;
 
 /// Budget sync's first two lines of details, as `calendar.event` gives it.
 const BUDGET_SYNC: [&str; 2] = ["Budget sync", "Wed 8 Oct 2025, 08:00 to 08:45, repeats"];
-/// The hint bar over Week, Day and Agenda, 55 columns unboxed and 74 boxed.
-const MONTH_HINTS: &str = "C mail  Enter open  m month  t today  g d go to  ? help";
+/// The hint bar over Week, Day and Agenda, 62 columns unboxed and 84 boxed.
+const MONTH_HINTS: &str = "C mail  Enter open  n new  m month  t today  g d go to  ? help";
 const BOXED_MONTH_HINTS: &str =
-    "│ C │ mail │ Enter │ open │ m │ month │ t │ today │ g d │ go to │ ? │ help ";
+    "│ C │ mail │ Enter │ open │ n │ new │ m │ month │ t │ today │ g d │ go to │ ? │ help ";
 /// The hint bar over Month.
-const WEEK_HINTS: &str = "C mail  Enter open  w week  t today  g d go to  ? help";
+const WEEK_HINTS: &str = "C mail  Enter open  n new  w week  t today  g d go to  ? help";
 /// At 150×40 the list's text starts in column 1, and Wednesday's second row is row 5.
 const LIST_LEFT: u16 = 1;
 const SECOND_ROW: u16 = 5;
@@ -234,8 +234,8 @@ async fn both_lists_draw_at_sizes_too_small_for_them() {
     }
 }
 
-/// Day with notes over its rows, Saturday's `No events.` and Friday's and Saturday's `Rail has
-/// not synced this day.`, in fewer rows than the notes: nothing panics.
+/// Day with notes over its rows, Saturday's `No events. n adds one.` and Friday's and
+/// Saturday's `Rail has not synced this day.`, in fewer rows than the notes: nothing panics.
 #[tokio::test]
 async fn days_with_notes_draw_in_fewer_rows_than_their_notes() {
     let not_synced = || Setup {

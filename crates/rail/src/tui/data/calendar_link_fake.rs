@@ -41,6 +41,8 @@ pub struct FakeCalendar {
     undo: std::sync::Mutex<Option<Result<CalendarUndoResponse, OpError>>>,
     pub reads: std::sync::Mutex<Vec<FakeRead>>,
     answers: std::sync::Mutex<FakeAnswers>,
+    /// What the event writes answer (`event_writes.rs`).
+    pub(super) event_writes: std::sync::Mutex<super::event_writes::FakeWriteAnswers>,
 }
 
 /// One read the fake was asked for.
@@ -88,6 +90,7 @@ pub enum FakeCalendarCall {
     Retry { row: RowToken },
     Respond { request: CalendarRespondRequest },
     Undo { rows: Vec<RowToken> },
+    EventWrite(super::event_writes::FakeEventWrite),
 }
 
 impl FakeCalendar {

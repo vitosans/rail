@@ -61,6 +61,7 @@ Other facts about what is kept:
 | A saved attachment (`s`, `S`, `w`) | A private (0600) file in `attachment_dir`, your download directory unless you set one | — |
 | An opened attachment | A 0600 copy in a 0700 directory of its own under the cache directory (`~/.cache/rail/attachments/` on Linux) | A minute after you close the reader (so a viewer that starts slowly still finds it), or at once when you quit. Any copy older than 24 hours is swept when the daemon starts and before each open. |
 | The editor's working file | The `compose` folder of the cache directory | When a save succeeds. One a crash left behind is removed when the mail screen next starts, once it is seven days old. |
+| A new event's file (see [Adding events](calendar.md#adding-events)) | The `events` folder of the cache directory, a 0600 file in a 0700 folder | When the event is saved or discarded, when nothing was written, when the editor cannot run, when `Keep what you wrote?` is answered no, or when Rail quits. One a crash left behind is removed by the next `n`, once it is a day old. |
 
 A saved attachment never replaces a file that is there: a clash becomes `2-name.pdf`. A name
 beginning with a dot or a dash loses it, so a save cannot hide a file in that directory or leave
