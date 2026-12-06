@@ -88,6 +88,13 @@ impl ReviewRow {
             muted: format!(" (was {before})"),
         }
     }
+
+    /// Both parts as one plain line, `text` then `muted`, for a front end that draws no
+    /// muted text; escaping is the caller's.
+    #[must_use]
+    pub fn joined(&self) -> String {
+        format!("{}{}", self.text, self.muted)
+    }
 }
 
 /// The rows for a change to an event called `summary`: its title, the when line `when` muted,

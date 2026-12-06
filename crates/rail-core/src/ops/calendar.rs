@@ -324,6 +324,13 @@ fn line(text: String) -> Untrusted<String> {
     Untrusted::new(cut_line(text))
 }
 
+/// The refusal of an event no read may see; a front end refuses an id that names no stored
+/// event in the same words.
+#[must_use]
+pub fn no_event(id: i64) -> OpError {
+    OpError::not_found(format!("no calendar event #{id}"))
+}
+
 /// The bytes `c` takes inside a JSON string as `serde_json` writes it: `"`, `\` and the
 /// controls `\b \t \n \f \r` two, any other control six (`\u00XX`), the rest their UTF-8.
 fn json_len(c: char) -> usize {

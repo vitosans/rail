@@ -14,6 +14,7 @@ use rail_core::ops::{
     AttendeeInfo, BODY_REPLY_BYTES, CalendarEventRequest, CalendarEventsRequest,
     CalendarEventsResponse, CalendarInfo, CalendarListRequest, EventDetail, EventSummary,
     EventWhen, MAX_LINE_CHARS, Organizer, Untrusted, WriteKind, WriteMark, WriteState, day_synced,
+    no_event,
 };
 use rail_core::paths::Paths;
 
@@ -39,7 +40,7 @@ const TIME_COLUMN: usize = 11;
 pub(super) const HEADING: &str = "%a %Y-%m-%d";
 pub(super) const CLOCK: &str = "%H:%M";
 const OTHER_DAY_CLOCK: &str = "%a %H:%M";
-const NO_TITLE: &str = "(no title)";
+pub(super) const NO_TITLE: &str = "(no title)";
 const SECS_PER_MINUTE: i64 = 60;
 const SECS_PER_HOUR: i64 = 3_600;
 const SECS_PER_DAY: i64 = 86_400;
@@ -97,6 +98,7 @@ pub async fn agenda(
 
 /// `rail calendar show <id>`: one event, its attendees and its description, then its id.
 pub async fn show(paths: &Paths, id: i64) -> color_eyre::Result<()> {
+    stored_id(id)?;
     let (zone, _) = local_zone()?;
     let detail = client(paths)
         .await?
@@ -105,6 +107,15 @@ pub async fn show(paths: &Paths, id: i64) -> color_eyre::Result<()> {
         .map_err(report)?;
     for line in detail_lines(&detail, &zone)? {
         println!("{line}");
+    }
+    Ok(())
+}
+
+/// An id below 1 names no stored event (a new event Rail is still adding has a negative one):
+/// refused before any request, in the daemon's words.
+pub(super) fn stored_id(id: i64) -> color_eyre::Result<()> {
+    if id < 1 {
+        return Err(report(no_event(id)));
     }
     Ok(())
 }
@@ -162,7 +173,10 @@ fn list_tail(calendar: &CalendarInfo, now: i64) -> String {
         (!calendar.can_write).then_some("read-only"),
     ];
     let mut parts: Vec<String> = markers.into_iter().flatten().map(String::from).collect();
-    parts.push(sync_age(calendar.synced_at, now));
+    parts.extend([
+        sync_age(calendar.synced_at, now),
+        format!("#{}", calendar.id),
+    ]);
     parts.join("  ")
 }
 
@@ -219,7 +233,7 @@ fn day_start(zone: &TimeZone, date: Date) -> color_eyre::Result<Timestamp> {
 
 /// When an event happens, read once from what the daemon sent.
 #[derive(Debug, Clone, Copy)]
-enum Occurs {
+pub(super) enum Occurs {
     Timed {
         start: Timestamp,
         end: Timestamp,
@@ -232,7 +246,7 @@ enum Occurs {
 }
 
 impl Occurs {
-    fn of(when: &EventWhen) -> color_eyre::Result<Self> {
+    pub(super) fn of(when: &EventWhen) -> color_eyre::Result<Self> {
         let unreadable = || eyre!(UNREADABLE_TIME);
         let instant = |secs: i64| Timestamp::from_second(secs).map_err(|_| unreadable());
         let date = |text: &str| text.parse::<Date>().map_err(|_| unreadable());
@@ -343,7 +357,9 @@ fn agenda_line(event: &EventSummary, occurs: Occurs, day: &LocalDay, zone: &Time
         summary_text(&event.summary, SUMMARY_CHARS),
     ];
     parts.extend(response_word(event));
-    parts.push(format!("#{}", event.id));
+    // A new event Rail is still adding has no stored id yet; the daemon gives it a negative one.
+    let id = (event.id > 0).then(|| format!("#{}", event.id));
+    parts.push(id.unwrap_or_else(|| "queued".to_string()));
     format!("  {}", parts.join("  "))
 }
 
@@ -370,31 +386,36 @@ fn response_word(event: &EventSummary) -> Option<String> {
     if event.status == EventStatus::Cancelled {
         return Some("cancelled".to_string());
     }
-    marked_answer(event)
+    marked_answer(event, false)
 }
 
-/// The account's answer, then the mark of a queued answer not sent yet: `accepted (queued)`.
-fn marked_answer(event: &EventSummary) -> Option<String> {
-    answer(event.my_response).map(|word| format!("{word}{}", answer_mark(event.write.as_ref())))
+/// The account's answer, then the mark of its queued change not sent yet: `accepted (queued)`;
+/// `show` also marks a waiting deletion (`write_mark`).
+fn marked_answer(event: &EventSummary, show: bool) -> Option<String> {
+    answer(event.my_response).map(|word| format!("{word}{}", write_mark(event, show)))
 }
 
-/// Where a queued answer to the event is, while it is not sent: ` (queued)`, ` (sending)` or
-/// ` (not sent)`; nothing once it is sent, or for a change that is not an answer.
-fn answer_mark(write: Option<&WriteMark>) -> &'static str {
-    let Some(WriteMark {
-        kind: WriteKind::Respond,
-        state,
-        ..
-    }) = write
-    else {
-        return "";
+/// Where a queued change to the event is, while it is not sent: an answer's ` (queued)`,
+/// ` (sending)` or ` (not sent)`; on the organizer's word a change's ` (changes queued)` and so
+/// on, and a failed deletion's ` (deletion not sent)`, which `show` gives a waiting one too.
+fn write_mark(event: &EventSummary, show: bool) -> String {
+    let Some(WriteMark { kind, state, .. }) = &event.write else {
+        return String::new();
     };
-    match state {
-        WriteState::Queued => " (queued)",
-        WriteState::Sending => " (sending)",
-        WriteState::Failed => " (not sent)",
-        WriteState::Sent => "",
-    }
+    let organizer = event.my_response == Response::Organizer;
+    let what = match kind {
+        WriteKind::Respond => "",
+        WriteKind::Update if organizer => "changes ",
+        WriteKind::Delete if organizer && (show || *state == WriteState::Failed) => "deletion ",
+        WriteKind::Update | WriteKind::Delete | WriteKind::Create => return String::new(),
+    };
+    let state = match state {
+        WriteState::Queued => "queued",
+        WriteState::Sending => "sending",
+        WriteState::Failed => "not sent",
+        WriteState::Sent => return String::new(),
+    };
+    format!(" ({what}{state})")
 }
 
 fn answer(response: Response) -> Option<&'static str> {
@@ -423,7 +444,7 @@ fn detail_lines(detail: &EventDetail, zone: &TimeZone) -> color_eyre::Result<Vec
         )),
         (event.location.as_ref()).map(|at| format!("Where: {}", line_text(at))),
         (event.organizer.as_ref()).map(|who| format!("Organizer: {}", organizer_text(who))),
-        marked_answer(event).map(|word| format!("Your response: {word}")),
+        marked_answer(event, true).map(|word| format!("Your response: {word}")),
         (event.join_url.as_ref()).map(|url| format!("Join: {}", line_text(url))),
     ];
     let mut lines = vec![title];
@@ -437,7 +458,7 @@ fn detail_lines(detail: &EventDetail, zone: &TimeZone) -> color_eyre::Result<Vec
 
 /// `Mon 2026-11-30 09:00-09:30`, `Mon 2026-11-30 23:00 - Tue 2026-12-01 01:00`, `Mon
 /// 2026-11-30, all day` or `Mon 2026-11-30 - Tue 2026-12-01, all day`.
-fn when_text(occurs: Occurs, zone: &TimeZone) -> String {
+pub(super) fn when_text(occurs: Occurs, zone: &TimeZone) -> String {
     match occurs {
         Occurs::Timed { start, end } => {
             let (from, to) = (

@@ -1,5 +1,7 @@
+use std::path::PathBuf;
+
 use clap::{Parser, Subcommand, ValueEnum};
-use rail_core::ops::MAX_UNDO_ROWS;
+use rail_core::ops::{MAX_UNDO_ROWS, OutboxId};
 
 use crate::cmd::calendar::rsvp::RsvpId;
 
@@ -180,6 +182,42 @@ pub enum CalendarCommand {
     Show {
         /// The event's number, the `#` one `rail calendar agenda` prints.
         id: i64,
+    },
+    /// Add an event: from a file, or else written in your editor.
+    New {
+        /// The calendar, `3` or `#3` as `rail calendar list` prints it; needed when more than
+        /// one calendar takes new events.
+        #[arg(long, value_parser = crate::cmd::calendar::write::parse_calendar)]
+        calendar: Option<i64>,
+        /// Read the event from this file, or from standard input with `-`.
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Change an event you organize in your editor, or open a failed change, or a new event
+    /// still waiting, again.
+    Edit {
+        /// The event's number, the `#` one `rail calendar agenda` prints.
+        #[arg(required_unless_present = "change")]
+        id: Option<i64>,
+        /// Change every occurrence of the event's series.
+        #[arg(long)]
+        series: bool,
+        /// The change's row, `r12` or `12`, as `rail calendar queue` prints it.
+        #[arg(
+            long,
+            value_parser = crate::cmd::calendar::queue::parse_row,
+            allow_negative_numbers = true,
+            conflicts_with_all = ["id", "series"]
+        )]
+        change: Option<OutboxId>,
+    },
+    /// Delete an event you organize, after asking.
+    Delete {
+        /// The event's number, the `#` one `rail calendar agenda` prints.
+        id: i64,
+        /// Delete every occurrence of the event's series.
+        #[arg(long)]
+        series: bool,
     },
     /// List the calendar changes waiting to be sent, oldest first, each with its row (`r12`)
     /// and its state.

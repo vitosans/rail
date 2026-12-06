@@ -8,6 +8,243 @@
 //! grace the mocked calendar gets the change, or the deletion, while Rail runs. A new event
 //! the calendar refuses is listed in `:errors`, where `e` opens its saved text again; one an
 //! earlier try added and that is gone since is listed with only `Enter`, which checks again.
+//! `rail calendar new`, `edit` and `delete` refuse what they cannot do before the daemon is
+//! asked, and `new --file` adds an event with no question.
+
+use super::{StopsDaemon, WORK_FILE_BACKEND, rail_cmd, write_config};
+
+/// `rail calendar <args>` in `dir`, with neither standard input nor output a terminal, which
+/// must fail with nothing on standard output; its standard error.
+fn refused(dir: &tempfile::TempDir, args: &[&str]) -> String {
+    let out = rail_cmd(dir).arg("calendar").args(args).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+    assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// No daemon was started for `dir`: nothing was asked of one, so nothing was queued.
+fn no_daemon(dir: &tempfile::TempDir) -> bool {
+    !dir.path().join("run").join("rail.sock").exists()
+}
+
+/// Without a terminal, `new` with no `--file`, `edit` and `delete` are refused before the
+/// daemon is asked; `rail calendar queue` then lists nothing.
+#[test]
+fn new_without_a_file_edit_and_delete_need_a_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    write_config(&dir, &format!("{WORK_FILE_BACKEND}calendar = true\n"));
+    let _stop = StopsDaemon(&dir);
+
+    let new = refused(&dir, &["new", "--calendar", "3"]);
+    let edit = refused(&dir, &["edit", "812", "--series"]);
+    let change = refused(&dir, &["edit", "--change", "r12"]);
+    let delete = refused(&dir, &["delete", "812"]);
+
+    let new_words = "rail calendar new opens your editor, so it needs a terminal; pass --file \
+                     PATH or --file - to read the event instead";
+    assert!(new.contains(new_words), "{new}");
+    for words in [&edit, &change] {
+        let edit_words = "rail calendar edit opens your editor, so it needs a terminal";
+        assert!(words.contains(edit_words), "{words}");
+    }
+    let delete_words = "refusing to delete an event without asking: stdin and stdout are not \
+                        both a terminal; nothing was deleted";
+    assert!(delete.contains(delete_words), "{delete}");
+    let hint = "hint: run `rail calendar delete` yourself in a terminal";
+    assert!(delete.contains(hint), "{delete}");
+    let own_line = |line: &str| line.trim_start().starts_with(hint);
+    assert!(delete.lines().any(own_line), "{delete}");
+    assert!(no_daemon(&dir));
+    if cfg!(debug_assertions) {
+        let queue = rail_cmd(&dir).args(["calendar", "queue"]).output().unwrap();
+        assert!(queue.status.success(), "{queue:?}");
+        assert!(queue.stdout.is_empty(), "{queue:?}");
+    }
+}
+
+/// An id below 1 names no stored event: `show`, `edit` and `delete` refuse it in the daemon's
+/// words before any request, ahead of the terminal check.
+#[test]
+fn show_edit_and_delete_refuse_an_id_below_one_before_asking_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    write_config(&dir, &format!("{WORK_FILE_BACKEND}calendar = true\n"));
+    let _stop = StopsDaemon(&dir);
+    let cases: [(&[&str], &str); 4] = [
+        (&["show", "--", "-12"], "no calendar event #-12"),
+        (&["show", "0"], "no calendar event #0"),
+        (&["edit", "--", "-12"], "no calendar event #-12"),
+        (&["delete", "--", "-12"], "no calendar event #-12"),
+    ];
+
+    for (args, words) in cases {
+        let stderr = refused(&dir, args);
+        assert!(stderr.contains(words), "{args:?}: {stderr}");
+        assert!(no_daemon(&dir), "{args:?} asked the daemon");
+    }
+}
+
+/// `new --file -` against the mocked Google Calendar, whose test URL only a debug build reads.
+#[cfg(debug_assertions)]
+mod from_a_file {
+    use std::io::Write as _;
+    use std::process::{Output, Stdio};
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::super::calendar_read::{CALENDAR, google, synced};
+    use super::super::sync::API;
+    use super::super::{StopsDaemon, finish_within, rail_cmd, stdout_of};
+
+    pub(super) const ZONE: &str = "America/Los_Angeles";
+    pub(super) const LUNCH: &str = "Title: Lunch\nStart: 2030-01-07 12:00\nEnd: 2030-01-07 12:30\n";
+
+    /// `rail calendar new --file - <args>` in `dir` against `server`, `text` on its standard
+    /// input.
+    pub(super) fn new_from(
+        dir: &tempfile::TempDir,
+        server: &MockServer,
+        args: &[&str],
+        text: &str,
+    ) -> Output {
+        let mut child = rail_cmd(dir)
+            .env("TZ", ZONE)
+            .env("RAIL_TEST_GMAIL_URL", format!("{}{API}/", server.uri()))
+            .env(
+                "RAIL_TEST_GCAL_URL",
+                format!("{}/calendar/v3/", server.uri()),
+            )
+            .args(["calendar", "new", "--file", "-"])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(text.as_bytes()).unwrap();
+        drop(input);
+        finish_within(child, Duration::from_secs(30))
+    }
+
+    fn stderr_of(out: &Output) -> String {
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    }
+
+    pub(super) fn ok(body: Value) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(body)
+    }
+
+    /// The account's one calendar takes the event from standard input with no question, and
+    /// Google's insert succeeds, since an online daemon sends it at once; a file with an
+    /// unknown header is refused with its line.
+    #[tokio::test]
+    async fn new_from_standard_input_adds_the_event_and_a_bad_line_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = google(Vec::new()).await;
+        let added = json!({
+            "kind": "calendar#event", "id": "lunch", "status": "confirmed", "summary": "Lunch",
+            "etag": "\"1\"",
+            "start": {"dateTime": "2030-01-07T12:00:00-08:00"},
+            "end": {"dateTime": "2030-01-07T12:30:00-08:00"},
+            "organizer": {"email": "me@example.com", "self": true},
+        });
+        Mock::given(method("POST"))
+            .and(path(format!("/calendar/v3/calendars/{CALENDAR}/events")))
+            .respond_with(ok(added))
+            .mount(&server)
+            .await;
+        let _stop = StopsDaemon(&dir);
+        synced(&dir, &server);
+
+        let out = new_from(&dir, &server, &[], LUNCH);
+        let bad = new_from(
+            &dir,
+            &server,
+            &[],
+            "Title: Lunch\nStart: 2030-01-07 12:00\nZone: x\n",
+        );
+
+        assert!(out.status.success(), "{out:?}");
+        let added = stdout_of(&out);
+        assert!(
+            added.starts_with("Added \"Lunch\" to Team (work). Queued as r"),
+            "{added}"
+        );
+        assert_eq!(bad.status.code(), Some(1), "{bad:?}");
+        assert!(
+            stderr_of(&bad).contains("line 3: unknown header"),
+            "{bad:?}"
+        );
+        assert_eq!(stdout_of(&bad), "");
+    }
+
+    /// Two calendars the account can write to: `new` without `--calendar` names neither.
+    #[tokio::test]
+    async fn new_with_two_writable_calendars_and_no_calendar_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = google(Vec::new()).await;
+        let entry = |id: &str, summary: &str| {
+            json!({
+                "kind": "calendar#calendarListEntry", "id": id, "summary": summary,
+                "accessRole": "owner", "primary": id == CALENDAR, "selected": true,
+                "timeZone": ZONE,
+            })
+        };
+        let both = json!({
+            "kind": "calendar#calendarList",
+            "items": [entry(CALENDAR, "Team"), entry("home", "Home")],
+        });
+        Mock::given(method("GET"))
+            .and(path("/calendar/v3/users/me/calendarList"))
+            .respond_with(ok(both))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/calendar/v3/calendars/home/events"))
+            .respond_with(ok(
+                json!({"kind": "calendar#events", "timeZone": ZONE, "items": []}),
+            ))
+            .mount(&server)
+            .await;
+        let _stop = StopsDaemon(&dir);
+        synced(&dir, &server);
+
+        let out = new_from(&dir, &server, &[], LUNCH);
+
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let words = "several calendars take new events; choose one with --calendar (rail \
+                     calendar list shows their ids)";
+        assert!(stderr_of(&out).contains(words), "{out:?}");
+    }
+
+    /// `list` ends each calendar's line with the id `new --calendar` takes.
+    #[tokio::test]
+    async fn list_ends_each_calendar_line_with_its_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = google(Vec::new()).await;
+        let _stop = StopsDaemon(&dir);
+
+        let list = synced(&dir, &server);
+
+        let tail = list.trim_end().rsplit_once("  #");
+        let id = tail.map(|(_, id)| id.parse::<i64>());
+        assert!(id.is_some_and(|id| id.is_ok_and(|id| id > 0)), "{list}");
+    }
+}
+
+/// `new --calendar` and `queue` against the mocked Google Calendar, with `from_a_file`'s helpers.
+#[cfg(debug_assertions)]
+#[path = "calendar_new_file.rs"]
+mod new_file;
+
+/// `rail calendar edit` and `delete` in a pseudo-terminal, with `terminal`'s helpers.
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[path = "calendar_commands.rs"]
+mod commands;
 
 /// The flows in a pseudo-terminal like `pty`, whose helpers they reuse, so Linux and debug only.
 #[cfg(all(target_os = "linux", debug_assertions))]
@@ -44,9 +281,9 @@ mod terminal {
     /// The editor script's name in the test's directory.
     const EDITOR: &str = "editor.sh";
     /// An editor that moves the event to Room 5: it rewrites the file's `Where:` line in place.
-    const TO_ROOM_5: &str = "sed -i 's/^Where:.*/Where: Room 5/' \"$1\"\n";
+    pub(super) const TO_ROOM_5: &str = "sed -i 's/^Where:.*/Where: Room 5/' \"$1\"\n";
     /// An editor for a flow that never opens one: it fails.
-    const NEVER_OPENED: &str = "exit 1\n";
+    pub(super) const NEVER_OPENED: &str = "exit 1\n";
     /// An editor that names the new event "Lunch" as `NAMES_IT_LUNCH` does, then on its next
     /// run copies the file it was given, unchanged, beside itself as `<script>.seen`.
     const LUNCH_THEN_COPIES: &str = r#"if [ -e "$0.ran" ]; then
@@ -184,7 +421,7 @@ fi
     /// The account's own all-day event `summary`, from yesterday to tomorrow in UTC, the zone
     /// Rail runs in here, so still on the cursor's day if the test crosses midnight; `fields`
     /// are set over it.
-    fn own_event(id: &str, summary: &str, fields: Value) -> Value {
+    pub(super) fn own_event(id: &str, summary: &str, fields: Value) -> Value {
         let today = Timestamp::now().to_zoned_datetime(TimeZone::UTC).date();
         let mut event = json!({
             "kind": "calendar#event", "id": id, "status": "confirmed", "summary": summary,
@@ -209,7 +446,7 @@ fi
 
     /// Google takes a change to any event: a fresh read gives `event`, and a `PATCH` or a
     /// `DELETE` succeeds, so a send after the grace is clean.
-    async fn takes_changes(server: &MockServer, event: &Value) {
+    pub(super) async fn takes_changes(server: &MockServer, event: &Value) {
         let read = ResponseTemplate::new(200).set_body_json(event);
         for verb in ["GET", "PATCH"] {
             Mock::given(method(verb))
@@ -266,7 +503,7 @@ fi
 
     /// The first `verb` request on `path` the mocked calendar got, looked for until the grace
     /// and `AFTER_GRACE` have passed since the change was queued.
-    async fn sent(server: &MockServer, verb: &str, path: &str) -> Request {
+    pub(super) async fn sent(server: &MockServer, verb: &str, path: &str) -> Request {
         let deadline = Instant::now() + UNDO_GRACE + AFTER_GRACE;
         loop {
             let requests = server.received_requests().await.unwrap_or_default();
@@ -283,7 +520,7 @@ fi
     }
 
     /// No event file is left in `dir`'s cache.
-    fn no_event_file(dir: &tempfile::TempDir) {
+    pub(super) fn no_event_file(dir: &tempfile::TempDir) {
         let events = dir.path().join("cache").join("events");
         let left = std::fs::read_dir(&events).unwrap().count();
         assert_eq!(left, 0, "an event file outlived its flow");

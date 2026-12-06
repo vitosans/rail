@@ -14,7 +14,7 @@ use crate::config::{AccountConfig, Config};
 use crate::daemon::registry::Call;
 use crate::ops::{
     CalendarRespondRequest, EventSummary, OCCURRENCE_TOKEN_SUFFIX, OpError, RespondOutcome,
-    RespondTarget, RowToken, UNDO_GRACE, respond_refusal,
+    RespondTarget, RowToken, UNDO_GRACE, no_event, respond_refusal,
 };
 use crate::paths::Paths;
 use crate::store::Store;
@@ -91,7 +91,7 @@ fn plan_event(
     note: Option<String>,
     now: i64,
 ) -> Result<Option<Rows>, OpError> {
-    let missing = || OpError::not_found(format!("no calendar event #{id}"));
+    let missing = || no_event(id);
     let (config, store) = open(paths)?;
     let shown = store.event_shown(id)?.ok_or_else(missing)?.detail.event;
     let owner = owner(&config, &store, &shown)?.ok_or_else(missing)?;

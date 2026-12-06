@@ -142,11 +142,13 @@ fn the_sync_age_reads_in_minutes_hours_and_days_and_a_future_time_is_just_now() 
 #[test]
 fn list_lines_align_the_account_and_name_columns_and_mark_primary_and_read_only() {
     let team = CalendarInfo {
+        id: 3,
         is_primary: true,
         synced_at: Some(NOW - 2 * MINUTE),
         ..calendar("work", "Team", None)
     };
     let birthdays = CalendarInfo {
+        id: 12,
         can_write: false,
         synced_at: None,
         ..calendar("personal-long", "Birthdays\u{1b}[2J", None)
@@ -155,9 +157,12 @@ fn list_lines_align_the_account_and_name_columns_and_mark_primary_and_read_only(
     assert_eq!(
         list_lines(&[team, birthdays], NOW),
         [
-            format!("{:<13}  {:<18}  primary  synced 2 min ago", "work", "Team"),
             format!(
-                "{:<13}  {escaped_name:<18}  read-only  not synced yet",
+                "{:<13}  {:<18}  primary  synced 2 min ago  #3",
+                "work", "Team"
+            ),
+            format!(
+                "{:<13}  {escaped_name:<18}  read-only  not synced yet  #12",
                 "personal-long"
             ),
         ]
@@ -439,6 +444,75 @@ fn show_marks_an_answer_not_sent_yet_on_its_response_line() {
         lines.contains(&"Your response: accepted (queued)".to_string()),
         "{lines:?}"
     );
+}
+
+#[test]
+fn an_organizers_word_marks_a_change_and_a_failed_deletion_in_the_agenda() {
+    let mon = "2026-11-30";
+    let own = |id: i64, hour: i8, kind, state| {
+        let sync = on_day(id, "Sync", mon, (hour, 0), (hour, 30));
+        marked(answered(sync, Response::Organizer), kind, state)
+    };
+    let (update, delete) = (WriteKind::Update, WriteKind::Delete);
+    let events = vec![
+        own(1, 8, update, WriteState::Queued),
+        own(2, 9, update, WriteState::Sending),
+        own(3, 10, update, WriteState::Failed),
+        own(4, 11, update, WriteState::Sent),
+        own(5, 12, delete, WriteState::Failed),
+        own(6, 13, delete, WriteState::Queued),
+    ];
+
+    let lines = agenda_of(&synced_all(), events, false, (mon, "2026-12-01"));
+
+    let tails: Vec<&str> = (lines.iter())
+        .filter_map(|line| line.split("Sync  ").nth(1))
+        .collect();
+    let marks = [
+        "organizer (changes queued)  #1",
+        "organizer (changes sending)  #2",
+        "organizer (changes not sent)  #3",
+        "organizer  #4",
+        "organizer (deletion not sent)  #5",
+        "organizer  #6",
+    ];
+    assert_eq!(tails, marks);
+}
+
+#[test]
+fn show_marks_the_organizers_change_and_a_deletion_waiting_or_not_sent() {
+    let sync = on_day(12, "Sync", "2026-11-30", (9, 0), (9, 30));
+    let sync = answered(sync, Response::Organizer);
+    let (update, delete) = (WriteKind::Update, WriteKind::Delete);
+    let cases = [
+        (update, WriteState::Queued, "organizer (changes queued)"),
+        (update, WriteState::Failed, "organizer (changes not sent)"),
+        (delete, WriteState::Queued, "organizer (deletion queued)"),
+        (delete, WriteState::Sending, "organizer (deletion sending)"),
+        (delete, WriteState::Failed, "organizer (deletion not sent)"),
+        (delete, WriteState::Sent, "organizer"),
+    ];
+
+    for (kind, state, words) in cases {
+        let event = marked(sync.clone(), kind, state);
+        let lines = detail_lines(&detail(event), &los_angeles()).unwrap();
+        let line = format!("Your response: {words}");
+        assert!(lines.contains(&line), "{line}: {lines:?}");
+    }
+}
+
+#[test]
+fn a_new_event_rail_is_still_adding_says_queued_where_its_id_would_be() {
+    let mon = "2026-11-30";
+    let lunch = on_day(-7, "Lunch", mon, (12, 0), (12, 30));
+    let lunch = answered(lunch, Response::Organizer);
+    let events = vec![marked(lunch, WriteKind::Create, WriteState::Queued)];
+
+    let lines = agenda_of(&synced_all(), events, false, (mon, "2026-12-01"));
+
+    let line = (lines.iter()).find(|line| line.contains("Lunch"));
+    let line = line.map(String::as_str).unwrap_or_default();
+    assert!(line.ends_with("  Lunch  organizer  queued"), "{lines:?}");
 }
 
 #[test]

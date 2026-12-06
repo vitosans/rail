@@ -80,6 +80,15 @@ async fn calendar(paths: &Paths, command: CalendarCommand) -> color_eyre::Result
             account,
         } => cmd::calendar::read::agenda(paths, from, days, account).await,
         CalendarCommand::Show { id } => cmd::calendar::read::show(paths, id).await,
+        CalendarCommand::New { calendar, file } => {
+            cmd::calendar::write::new(paths, calendar, file).await
+        }
+        CalendarCommand::Edit { id, series, change } => {
+            cmd::calendar::write::edit(paths, id, series, change).await
+        }
+        CalendarCommand::Delete { id, series } => {
+            cmd::calendar::delete::delete(paths, id, series).await
+        }
         CalendarCommand::Queue { account } => cmd::calendar::queue::queue(paths, account).await,
         CalendarCommand::Undo { rows } => cmd::calendar::queue::undo(paths, &rows).await,
         CalendarCommand::Retry { row } => cmd::calendar::queue::retry(paths, &row).await,

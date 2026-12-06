@@ -12,6 +12,7 @@ use crate::accounts::find_account;
 use crate::calendar::model::{Attendee, EventTime};
 use crate::config::{self, AccountConfig, Config};
 use crate::daemon::registry::Call;
+pub(super) use crate::ops::no_event;
 use crate::ops::{
     ATTENDEE_REPLY_BYTES, AttendeeInfo, CalendarEventRequest, CalendarEventsRequest,
     CalendarEventsResponse, CalendarInfo, CalendarListRequest, CalendarListResponse, EventDetail,
@@ -183,11 +184,6 @@ pub(super) fn shown_event(
     let calendar_id = shown.detail.event.calendar_id;
     let calendar = calendars.into_iter().find(|c| c.id == calendar_id);
     Ok(calendar.map(|calendar| (shown, calendar)))
-}
-
-/// The refusal of an event no read may see.
-pub(super) fn no_event(id: i64) -> OpError {
-    OpError::not_found(format!("no calendar event #{id}"))
 }
 
 /// The reply for one event: its body cut to `BODY_REPLY_BYTES`, its attendees in the store's

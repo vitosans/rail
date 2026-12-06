@@ -28,12 +28,12 @@ pub(crate) struct Words {
     pub plan_changed: &'static str,
 }
 
-/// Refuse unless stdin and stdout are both a terminal.
-pub(crate) fn require_terminal(words: &Words) -> color_eyre::Result<()> {
+/// Refuse with `message` unless stdin and stdout are both a terminal.
+pub(crate) fn require_terminal(message: &str) -> color_eyre::Result<()> {
     if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
         return Ok(());
     }
-    bail!("{}", words.not_a_terminal)
+    bail!("{message}")
 }
 
 /// Send `probe` (unconfirmed). When the daemon needs a confirmation, show its text, ask, and

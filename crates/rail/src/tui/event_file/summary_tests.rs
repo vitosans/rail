@@ -267,13 +267,6 @@ fn addresses(of: &[&str]) -> Vec<rail_core::ops::Untrusted<String>> {
         .collect()
 }
 
-/// Each row's two parts as one line.
-fn joined(rows: &[ReviewRow]) -> Vec<String> {
-    (rows.iter())
-        .map(|row| format!("{}{}", row.text, row.muted))
-        .collect()
-}
-
 #[test]
 fn an_update_gives_the_event_then_a_row_per_changed_field() {
     let changes = EventChanges {
@@ -300,7 +293,7 @@ fn an_update_gives_the_event_then_a_row_per_changed_field() {
     };
     let rows = update_rows("Budget sync", Some(WHEN), false, &changes, ZONE);
     assert_eq!(
-        joined(&rows),
+        rows.iter().map(ReviewRow::joined).collect::<Vec<_>>(),
         [
             "Budget sync",
             WHEN,
@@ -336,7 +329,7 @@ fn a_series_says_so_and_an_emptied_field_says_removed() {
     let when = "Mon 6 Oct 2025, 09:00 to 09:15, repeats";
     let rows = update_rows("Standup", Some(when), true, &changes, ZONE);
     assert_eq!(
-        joined(&rows),
+        rows.iter().map(ReviewRow::joined).collect::<Vec<_>>(),
         [
             "Standup",
             when,
@@ -362,7 +355,7 @@ fn only_the_time_that_moved_has_a_row_and_one_line_is_singular() {
     };
     let rows = update_rows("Lunch", None, false, &changes, ZONE);
     assert_eq!(
-        joined(&rows),
+        rows.iter().map(ReviewRow::joined).collect::<Vec<_>>(),
         [
             "Lunch",
             "",
@@ -380,7 +373,8 @@ fn long_lists_in_a_change_stop_after_six() {
         removed: many(7).map(Into::into).collect(),
         ..EventChanges::default()
     };
-    let rows = joined(&update_rows("Lunch", None, false, &changes, ZONE));
+    let rows = update_rows("Lunch", None, false, &changes, ZONE);
+    let rows: Vec<String> = rows.iter().map(ReviewRow::joined).collect();
     let six = "g1@example.com, g2@example.com, g3@example.com, g4@example.com, \
                g5@example.com, g6@example.com";
     assert_eq!(rows[2], format!("Adds: {six} and 4 more"));
@@ -395,7 +389,7 @@ fn update_rows_stay_unescaped_for_each_front_end_to_escape() {
     };
     let rows = update_rows("Old\u{7}", Some(WHEN), false, &changes, ZONE);
     assert_eq!(rows[0].text, "Old\u{7}");
-    assert_eq!(joined(&rows)[3], "Title: New\u{202e} (was Old\u{7})");
+    assert_eq!(rows[3].joined(), "Title: New\u{202e} (was Old\u{7})");
 }
 
 #[test]

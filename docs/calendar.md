@@ -138,7 +138,7 @@ including one hidden in the provider's own calendar list. With no calendar to re
 
 - **`list`:** one line per calendar: the account, the calendar's name, `primary` and `read-only`
   when they apply, then `synced 3 min ago` (or `just now`, `2 h ago`, `4 days ago`) or
-  `not synced yet`.
+  `not synced yet`, and last its `#` number, which `rail calendar new --calendar` takes.
 - **`agenda`:** `--days` days (7 unless given, at most 60) from `--from` (today unless given).
   Each day has a heading, `Mon 2026-11-30`, then its events:
 
@@ -151,6 +151,11 @@ including one hidden in the provider's own calendar list. With no calendar to re
 
   - The answer is yours: `organizer`, `accepted`, `tentative`, `declined` or `needs reply`, or
     `cancelled` for a cancelled event. An event with nothing to answer shows none.
+  - A change of yours not sent yet follows the answer: `accepted (queued)` for an answer, and on
+    an event you organize `organizer (changes queued)` (`sending`, `not sent`) for a change and
+    `organizer (deletion not sent)` for a deletion that failed. `show` also says
+    `(deletion queued)` or `(deletion sending)` while a deletion waits. A new event has no number
+    until a sync reads it back, so its line ends with `queued` instead.
   - An event that runs past midnight is listed under each day it touches; a time on another day
     carries that day's name.
   - `(not synced)` under a day means no calendar's last pass covered it: the day is outside the
@@ -163,8 +168,9 @@ including one hidden in the provider's own calendar list. With no calendar to re
   before the host (`https://meet.google.com@example.com/` opens `example.com`), is left out.
 
 Times are in the system's time zone: `TZ`, or the system setting. `agenda` and `show` (and
-`queue`, see [Changes waiting to be sent](#changes-waiting-to-be-sent)) need the zone's IANA
-name, such as `America/Los_Angeles`. A zone given as a POSIX rule
+`queue`, see [Changes waiting to be sent](#changes-waiting-to-be-sent), `rail calendar new` with
+or without `--file`, `rail calendar edit` and `rail calendar delete`) need the zone's IANA name,
+such as `America/Los_Angeles`. A zone given as a POSIX rule
 (`TZ=PST8PDT,M3.2.0,M11.1.0`) has none, and they ask you to set `TZ` to a name.
 
 Text from the provider is printed escaped: a control or invisible formatting character shows as
@@ -608,7 +614,39 @@ event has guests (your own address is not counted).
   `rail calendar undo` still takes it back until it is sent.
 - **The file** is deleted when the event is saved or discarded, when nothing was written, when the
   editor cannot run, or when Rail quits. A file left behind, by a crash say, is deleted by the next
-  `n`, `e` or `:errors` `e` once it is a day old; Rail does not recover it.
+  `n`, `e`, `:errors` `e`, `rail calendar new` without `--file` or `rail calendar edit` once it is
+  a day old; Rail does not recover it.
+
+`rail calendar new` adds an event from the command line. It has no grace: the event is sent at
+once, and `rail calendar undo` takes it back only while it still waits.
+
+```sh
+rail calendar new [--calendar <id>] [--file <path>|-]
+```
+
+- **The calendar:** `--calendar` takes the `#` number `rail calendar list` prints (`3` or `#3`).
+  Without it Rail uses the one calendar you can write to; with several it asks for `--calendar`.
+- **In the editor:** without `--file`, Rail opens your editor on the file above, so it needs a
+  terminal. When the editor exits, Rail prints the review's rows and asks `Save? [y/N]`. A
+  mistake, or a save the daemon refuses, is printed and the question becomes `Edit again? [y/N]`,
+  where yes opens the same file again. An editor that exits with an error first asks
+  `Keep what you wrote? [y/N]`. A file left as Rail wrote it says
+  `Nothing written, so no event was added.` on stderr and exits 0, and a no to any of the
+  questions says `nothing was saved` and exits 1. The file is deleted at every end, Ctrl-C, a
+  hangup or a kill signal included: Rail then says `nothing was saved` and exits 130. While the
+  editor runs, Ctrl-C and Ctrl-\ are the editor's. A crash or `kill -9` leaves the file, which the
+  next sweep deletes once it is a day old.
+- **From a file:** `--file <path>` reads the event's file, and `--file -` reads it from standard
+  input, so a script can add events. Nothing is asked: a file Rail refuses exits 1 with its line
+  (`line 3: unknown header "Zone"`) or the reason, and one it takes is saved.
+
+```sh
+printf 'Title: Lunch\nStart: 2025-10-10 12:00\nEnd: 2025-10-10 12:30\n' | rail calendar new --file -
+```
+
+```text
+Added "Lunch" to Team (work). Queued as r15: rail calendar queue shows it, rail calendar undo r15 takes it back while it waits.
+```
 
 ### Changing and deleting events
 
@@ -657,6 +695,34 @@ of a change, a deletion or a removal of a new event that fails says why in the k
 
 `Delete` is free on the Calendar screen; `"calendar.delete" = "delete"` under `[keys]` puts
 `calendar.delete` there (see [Keys](keys.md#every-action)).
+
+From the command line, `rail calendar edit` and `rail calendar delete` take the `#` number
+`agenda` prints. They refuse the events `e` and `x` refuse, in the same words, before any file or
+question, and send at once, with no grace.
+
+```sh
+rail calendar edit <id> [--series]
+rail calendar delete <id> [--series]
+```
+
+- **`edit`** opens your editor on the event's file, for every occurrence with `--series`, which
+  an event that does not repeat refuses (`This event does not repeat, so it has no series.`). It
+  then prints the review's rows and asks `Save? [y/N]`, as `rail calendar new` does (see
+  [Adding events](#adding-events)); an unchanged file says `No changes, so nothing was saved.` on
+  stderr and exits 0. Saved, it prints `Saved your changes to "Budget sync" (#812).`
+  (`(#812) for the series.`) and the queue line. On an event with a change of yours still
+  waiting, it queues a further change.
+- **No `--file` for edits:** Rail compares the saved file with the event as it wrote it, so only
+  the fields you changed are sent. A file written from an earlier copy of the event would
+  quietly put back the old values of fields someone else changed since.
+- **`delete`** prints the delete box's rows (the summary, when, the calendar, and how many guests
+  are told it is cancelled), then asks `Delete? [y/N]`, `Delete this occurrence? [y/N]` for a
+  repeating event, or `Delete the whole series? [y/N]` with `--series`. Yes prints
+  `Deleting "Budget sync" (#812).` and the queue line; anything else says `nothing was deleted`
+  and exits 1.
+- **Why `delete` always asks:** a deletion is the one change no other command puts right. Making
+  the event again loses the guests' answers and its meeting link, and the command line sends at
+  once. So `delete` has no form that skips the question, and it needs a terminal.
 
 What the inspector's marks mean (see [The inspector](#the-inspector)):
 
@@ -749,6 +815,14 @@ limits remain:
 - Deleting the event in Outlook while Rail still lists the change as not sent, then retrying it,
   can make it again.
 
+`rail calendar edit --change <row>` opens a failed change, or a new event still waiting, again
+from the command line, by the `r<id>` `rail calendar queue` prints, and saving takes its place:
+`Saved the new event "Lunch" again (replaces r12).` or
+`Saved your changes to "Budget sync" again (replaces r12).` A new event Rail could not confirm is
+refused with the reason; `rail calendar retry` looks for it before sending it again, and
+`rail calendar undo` takes it back with a warning (see
+[Changes waiting to be sent](#changes-waiting-to-be-sent)).
+
 ## Changes waiting to be sent
 
 A change to your calendar is not sent the moment you make it. It waits in a queue in Rail's store,
@@ -804,7 +878,8 @@ screen reaches the daemon.
 A failed change stays in the queue through later syncs until:
 
 - a retry sends it: `Enter` in `:errors`, or `rail calendar retry r<id>`;
-- a save from `e`, on its event or in `:errors`, takes its place;
+- a save from `e`, on its event or in `:errors`, or from `rail calendar edit --change r<id>`,
+  takes its place;
 - or `rail calendar undo r<id>` takes it back.
 
 Rail keeps up to 200 failed changes per account, and drops the oldest past that.
@@ -828,14 +903,25 @@ rail calendar retry <row>
   - The state: `queued, sends 09:41` before its time, `queued, waiting since 09:41` once it is due
     but not yet sent (while offline, for example), `sending`, `sent` until the next sync or two
     read the event back, or `failed:` and the error. A time on another day carries the day.
+  - A failed new event Rail could not confirm adds
+    `Rail could not tell whether Google Calendar added it.` to its error (`Microsoft 365` on a
+    Microsoft 365 account), when `config.toml` names its account; one an earlier try added that
+    was deleted or moved since keeps its own words.
   - Times are in the system's time zone, and like `agenda`, `queue` needs its IANA name (see
     [Reading your calendar](#reading-your-calendar)).
   - With nothing waiting it says `No calendar changes are waiting.` on stderr.
 - **`undo`:** takes back each change given, up to 64, that is waiting or failed: `Took back r12.`
   One being sent, or already sent, is too late:
-  `Too late to take back r12; it is being sent or was sent.`
+  `Too late to take back r12; it is being sent or was sent.` A new event an earlier try may have
+  added is followed by
+  `An earlier try may have added this event; if it shows after the next sync, delete it there.`:
+  taking back the change cannot remove the event that try made.
 - **`retry`:** sends a failed change again, now: `Sending r12 again.`, or
-  `r12 is not waiting for a retry.` when it is not failed.
+  `r12 is not waiting for a retry.` when it is not failed. A new event Rail could not confirm
+  says `Looking for r12 first; Rail sends it again if Google Calendar does not have it.`
+  (`Microsoft 365` on a Microsoft 365 account) when `config.toml` names its account, and
+  `Sending r12 again.` when it does not; one an earlier try added that was deleted or moved since
+  says `Checking r12 again.` either way.
 
 A row is written `r12`, as `queue` prints it, or `12`. `undo` and `retry` read the queue first,
 so a row it does not hold (`no queued change r99`) stops them before anything is sent.

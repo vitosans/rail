@@ -6,8 +6,8 @@
 use rail_core::calendar::model::Answer;
 use rail_core::ops::op::{CalendarEvent, CalendarRespond};
 use rail_core::ops::{
-    CalendarEventRequest, CalendarRespondRequest, EventSummary, RespondOutcome, RespondTarget,
-    client_token,
+    CalendarEventRequest, CalendarRespondRequest, EventSummary, OutboxId, RespondOutcome,
+    RespondTarget, client_token,
 };
 use rail_core::paths::Paths;
 
@@ -132,16 +132,20 @@ pub(super) fn answered_line(
     let whole = if series { " for the series" } else { "" };
     let said = format!("{} {what}{whole} ({id}).", verb(answer));
     let Some(second) = occurrence else {
-        let row = row.row;
-        return format!(
-            "{said} Queued as r{row}: rail calendar queue shows it, rail calendar undo r{row} \
-             takes it back while it waits."
-        );
+        return format!("{said} {}", queued_sentence(row.row));
     };
     let (first, second) = (row.row, second.row);
     format!(
         "{said} Queued as r{first} and r{second}: rail calendar queue shows them, rail calendar \
          undo r{first} r{second} takes them back while they wait."
+    )
+}
+
+/// What follows a change queued as `row`: the commands that show it and take it back.
+pub(super) fn queued_sentence(row: OutboxId) -> String {
+    format!(
+        "Queued as r{row}: rail calendar queue shows it, rail calendar undo r{row} takes it back \
+         while it waits."
     )
 }
 

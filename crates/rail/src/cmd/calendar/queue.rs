@@ -8,12 +8,14 @@ use color_eyre::eyre::eyre;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use rail_core::calendar::change::CREATE_GONE;
+use rail_core::config::{AccountKind, load_text_or_empty};
 use rail_core::daemon::DaemonClient;
 use rail_core::ops::op::{CalendarRetry, CalendarUndo, CalendarWrites};
 use rail_core::ops::{
     CalendarRetryRequest, CalendarRetryResponse, CalendarUndoRequest, CalendarUndoResponse,
-    CalendarWritesRequest, CalendarWritesResponse, OutboxId, QueuedWrite, RowToken, WriteKind,
-    WriteScope, WriteStart, WriteState,
+    CalendarWritesRequest, CalendarWritesResponse, OutboxId, QueuedWrite, RowToken, UNDO_DOUBT,
+    WriteKind, WriteScope, WriteStart, WriteState, calendar_service, doubt_line,
 };
 use rail_core::paths::Paths;
 
@@ -30,12 +32,14 @@ const MORE_WAITING: &str = "More changes are waiting; use --account to see one a
 const GAP: &str = "  ";
 /// A failed change's error on its `queue` line.
 const ERROR_CHARS: usize = 200;
+/// Each configured account's name and kind.
+type Kinds = [(String, AccountKind)];
 
 /// `rail calendar queue [--account A]`: one line per change, oldest first.
 pub async fn queue(paths: &Paths, account: Option<String>) -> color_eyre::Result<()> {
     let (zone, _) = local_zone()?;
     let reply = writes(&client(paths).await?, account).await?;
-    let (lines, note) = queue_output(&reply, &zone, Timestamp::now());
+    let (lines, note) = queue_output(&reply, &zone, Timestamp::now(), &account_kinds(paths));
     if let Some(note) = note {
         eprintln!("{note}");
     }
@@ -67,12 +71,54 @@ pub async fn retry(paths: &Paths, row: &str) -> color_eyre::Result<()> {
     let id = parse_row(row)?;
     let client = client(paths).await?;
     let listing = writes(&client, None).await?;
-    let request = CalendarRetryRequest {
-        row: token_of(&listing.writes, id)?,
-    };
+    let write = listed(&listing.writes, id)?;
+    let row = write.row.clone();
+    let request = CalendarRetryRequest { row };
     let answer = (client.call::<CalendarRetry>(&request).await).map_err(report)?;
-    println!("{}", retry_line(id, &answer));
+    println!("{}", retried_line(write, &answer, &account_kinds(paths)));
     Ok(())
+}
+
+/// What `retry` says of `write` after `answer`: a new event in doubt's check, else as before.
+fn retried_line(write: &QueuedWrite, answer: &CalendarRetryResponse, kinds: &Kinds) -> String {
+    match answer.retried.then(|| checking_line(write, kinds)) {
+        Some(Some(line)) => line,
+        _ => retry_line(write.row.row, answer),
+    }
+}
+
+/// Each configured account's kind; none from a `config.toml` Rail cannot read, as before.
+fn account_kinds(paths: &Paths) -> Vec<(String, AccountKind)> {
+    let read = load_text_or_empty(&paths.config_file());
+    let accounts = read.map_or_else(|_| Vec::new(), |(_, config)| config.accounts);
+    let kinds = (accounts.into_iter()).map(|account| (account.name, account.kind));
+    kinds.collect()
+}
+
+/// What `retry` says of a failed new event Rail could not confirm: `Checking r13 again.` for one
+/// gone since, else what it looks for first; none for any other row or an unknown kind.
+fn checking_line(write: &QueuedWrite, kinds: &Kinds) -> Option<String> {
+    let row = write.row.row;
+    let error = write.last_error.as_ref().filter(|_| in_doubt(write));
+    if error?.get() == CREATE_GONE {
+        return Some(format!("Checking r{row} again."));
+    }
+    let service = calendar_service(doubt_kind(write, kinds)?);
+    Some(format!(
+        "Looking for r{row} first; Rail sends it again if {service} does not have it."
+    ))
+}
+
+/// A new event that failed after a try Rail could not confirm: not editable until it is settled.
+fn in_doubt(write: &QueuedWrite) -> bool {
+    write.kind == WriteKind::Create && write.state == WriteState::Failed && !write.editable
+}
+
+/// The kind of the account of `write` when it is a new event in doubt; none for any other row,
+/// or an account `kinds` does not name.
+fn doubt_kind(write: &QueuedWrite, kinds: &Kinds) -> Option<AccountKind> {
+    let found = (kinds.iter()).find(|(name, _)| *name == write.account && in_doubt(write));
+    found.map(|(_, kind)| *kind)
 }
 
 async fn writes(
@@ -97,12 +143,13 @@ fn queue_output(
     reply: &CalendarWritesResponse,
     zone: &TimeZone,
     now: Timestamp,
+    kinds: &Kinds,
 ) -> (Vec<String>, Option<&'static str>) {
     if reply.writes.is_empty() {
         return (Vec::new(), Some(NOTHING_WAITING));
     }
     let mut lines: Vec<String> = (reply.writes.iter())
-        .map(|write| queue_line(write, zone, now))
+        .map(|write| queue_line(write, zone, now, kinds))
         .collect();
     if reply.truncated {
         lines.push(MORE_WAITING.to_string());
@@ -112,7 +159,7 @@ fn queue_output(
 
 /// `r12  work  answer: accepted  Budget sync  Wed 2025-10-08 08:30  queued, sends 09:41`; a
 /// change with no start (or one Rail cannot read) has no start column.
-fn queue_line(write: &QueuedWrite, zone: &TimeZone, now: Timestamp) -> String {
+fn queue_line(write: &QueuedWrite, zone: &TimeZone, now: Timestamp, kinds: &Kinds) -> String {
     let mut columns = vec![
         format!("r{}", write.row.row),
         escaped(&write.account),
@@ -120,7 +167,7 @@ fn queue_line(write: &QueuedWrite, zone: &TimeZone, now: Timestamp) -> String {
         summary_text(&write.label, SUMMARY_CHARS),
     ];
     columns.extend(start_words(write.starts.as_ref(), zone));
-    columns.push(state_words(write, zone, now));
+    columns.push(state_words(write, zone, now, kinds));
     columns.join(GAP)
 }
 
@@ -162,7 +209,7 @@ fn start_words(start: Option<&WriteStart>, zone: &TimeZone) -> Option<String> {
 
 /// `queued, sends <when>` before its time, `queued, waiting since <when>` from it on;
 /// `sending`, `sent`, and `failed: <error>`.
-fn state_words(write: &QueuedWrite, zone: &TimeZone, now: Timestamp) -> String {
+fn state_words(write: &QueuedWrite, zone: &TimeZone, now: Timestamp, kinds: &Kinds) -> String {
     match write.state {
         WriteState::Queued => {
             let Ok(due) = Timestamp::from_second(write.not_before) else {
@@ -178,7 +225,11 @@ fn state_words(write: &QueuedWrite, zone: &TimeZone, now: Timestamp) -> String {
         WriteState::Sending => "sending".to_string(),
         WriteState::Sent => "sent".to_string(),
         WriteState::Failed => match &write.last_error {
-            Some(error) => format!("failed: {}", escape_field(error.get(), ERROR_CHARS)),
+            Some(error) => {
+                let line = escape_field(error.get(), ERROR_CHARS);
+                let doubt = doubt_kind(write, kinds).map(|kind| doubt_line(&line, kind));
+                format!("failed: {}", doubt.unwrap_or(line))
+            }
             None => "failed".to_string(),
         },
     }
@@ -195,7 +246,7 @@ fn when_words(at: Timestamp, zone: &TimeZone, now: Timestamp) -> String {
 }
 
 /// `12` or `r12` as a row; anything else is not one.
-fn parse_row(arg: &str) -> color_eyre::Result<OutboxId> {
+pub(crate) fn parse_row(arg: &str) -> color_eyre::Result<OutboxId> {
     let digits = arg.strip_prefix('r').unwrap_or(arg);
     let all_digits = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
     let id = all_digits
@@ -209,24 +260,31 @@ fn tokens(listing: &[QueuedWrite], rows: &[OutboxId]) -> color_eyre::Result<Vec<
     rows.iter().map(|row| token_of(listing, *row)).collect()
 }
 
-fn token_of(listing: &[QueuedWrite], row: OutboxId) -> color_eyre::Result<RowToken> {
+pub(super) fn token_of(listing: &[QueuedWrite], row: OutboxId) -> color_eyre::Result<RowToken> {
+    listed(listing, row).map(|write| write.row.clone())
+}
+
+/// Row `row` as the queue was read; one it does not hold fails.
+fn listed(listing: &[QueuedWrite], row: OutboxId) -> color_eyre::Result<&QueuedWrite> {
     let found = listing.iter().find(|write| write.row.row == row);
-    found
-        .map(|write| write.row.clone())
-        .ok_or_else(|| eyre!("no queued change r{row}"))
+    found.ok_or_else(|| eyre!("no queued change r{row}"))
 }
 
 /// One line per row, in the order given: taken back, or too late. A row the daemon names in
-/// neither list counts as too late.
+/// neither list counts as too late. A new event taken back that an earlier try may have added
+/// is followed by what to do if it shows.
 fn undo_lines(rows: &[OutboxId], answer: &CalendarUndoResponse) -> Vec<String> {
-    let line = |row: &OutboxId| {
-        if answer.undone.contains(row) {
+    let lines = |row: &OutboxId| {
+        let undone = answer.undone.contains(row);
+        let line = if undone {
             format!("Took back r{row}.")
         } else {
             format!("Too late to take back r{row}; it is being sent or was sent.")
-        }
+        };
+        let doubt = (undone && answer.in_doubt.contains(row)).then(|| UNDO_DOUBT.to_string());
+        [Some(line), doubt].into_iter().flatten()
     };
-    rows.iter().map(line).collect()
+    rows.iter().flat_map(lines).collect()
 }
 
 fn retry_line(row: OutboxId, answer: &CalendarRetryResponse) -> String {

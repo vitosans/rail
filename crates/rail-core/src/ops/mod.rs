@@ -89,7 +89,7 @@ pub use calendar::{
     CalendarDisableResponse, CalendarEnableRequest, CalendarEventRequest, CalendarEventsRequest,
     CalendarEventsResponse, CalendarInfo, CalendarListRequest, CalendarListResponse, EventDetail,
     EventSpan, EventSummary, EventWhen, MAX_EVENT_DAYS, MAX_EVENTS, MAX_LINE_CHARS, Organizer,
-    cut_body, cut_line, day_synced,
+    cut_body, cut_line, day_synced, no_event,
 };
 pub use calendar_edit::{
     CalendarChangeRequest, CalendarChangeResponse, CalendarCreateRequest, CalendarDeleteRequest,

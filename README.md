@@ -91,7 +91,9 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   Microsoft for the calendar permissions; `rail calendar disable` turns it off again and deletes
   what Rail stored. `rail calendar list`, `agenda` and `show` print what it synced, in your time
   zone. `n`, `e` and `x` on the calendar screen add, edit and delete events: you write one in
-  your editor, review it, and `z` takes it back for 10 seconds. Invitations are answered from the
+  your editor, review it, and `z` takes it back for 10 seconds. `rail calendar new`, `edit` and
+  `delete` add, change and delete from the command line, sent at once: `new --file -` reads an
+  event from standard input, and `delete` always asks first. Invitations are answered from the
   calendar, mail's reader or the command line: `y` on the calendar screen or in the reader, and
   `rail calendar rsvp`. A message
   with an invitation opens in the reader with what it is, when, the meeting on your calendar when

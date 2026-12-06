@@ -76,7 +76,9 @@ All notable changes to Rail are recorded here. The format follows
   asking first which calendar when several take new events, then a review box shows what saving
   does and whom it emails, and once `y` queues the event, `z` takes it back for 10 seconds. `e`
   edits the chosen event (one occurrence or the whole series), `x` deletes it after saying who is
-  told, and `e` in `:errors` opens a failed change again. See
+  told, and `e` in `:errors` opens a failed change again. `rail calendar new` (`--file -` for
+  scripts), `edit`, `edit --change` and `delete` work from the command line, sent at once, and
+  `list` now prints the `#` number `new --calendar` takes. See
   [Calendar](docs/calendar.md#writing-an-event).
 
 ### Changed

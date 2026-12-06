@@ -232,7 +232,7 @@ pub async fn list(paths: &Paths) -> color_eyre::Result<()> {
 /// `rail account remove <name-or-address>`: removes only after a person at a terminal read
 /// the daemon's text and said yes (see `confirm`).
 pub async fn remove(paths: &Paths, who: &str) -> color_eyre::Result<()> {
-    confirm::require_terminal(&REMOVE_WORDS)?;
+    confirm::require_terminal(REMOVE_WORDS.not_a_terminal)?;
     let client = client(paths).await?;
     let probe = AccountRemoveRequest {
         account: who.to_string(),
