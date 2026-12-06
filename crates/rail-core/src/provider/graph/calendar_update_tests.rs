@@ -450,6 +450,23 @@ async fn a_series_resend_that_clears_or_finds_a_longer_description_is_refused() 
     }
 }
 
+/// A series change that cuts lines off the description is refused while the copy holds the old
+/// description with join text after it, though that starts with the new one.
+#[tokio::test]
+async fn a_series_resend_finding_the_old_description_and_its_join_text_is_refused() {
+    let body = format!("Agenda\nextra\n\nJoin the meeting: {JOIN}");
+    let server = fake(SERIES, with_meeting(SERIES, &body), saved(SAVED)).await;
+    let shortened = EventChanges {
+        description: Some(text("Agenda\nextra", "Agenda")),
+        ..agenda_and_teams()
+    };
+
+    let sent = change(&server, &series(), &shortened).await;
+
+    assert_eq!(sent, Err(permanent(TEAMS_DESCRIPTION)));
+    assert_eq!(patches(&server).await.len(), 0, "no PATCH");
+}
+
 #[tokio::test]
 async fn an_all_day_date_change_in_a_zone_with_no_windows_name_is_refused_with_no_patch() {
     let server = fake(EVENT, graph_event(EVENT), saved(SAVED)).await;

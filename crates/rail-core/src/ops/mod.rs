@@ -55,7 +55,9 @@ pub use crate::calendar::event_rules::{
     checked_draft, event_zone, guest_count, guest_list, local_start_date, plain_description,
     wall_instant,
 };
-pub use crate::calendar::provider_rules::{after_with_join_text, microsoft_zone_refusal};
+pub use crate::calendar::provider_rules::{
+    TEAMS_DESCRIPTION, after_with_join_text, meeting_refusal, microsoft_zone_refusal,
+};
 pub use accounts::{
     AccountAddRequest, AccountRemoveRequest, AccountRemoveResponse, AgentAccountAdd,
     AgentAccountRemove, BeginResponse, ClientSecretInput, ConsentBeginRequest, LoginBeginRequest,

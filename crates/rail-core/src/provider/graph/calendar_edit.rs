@@ -18,7 +18,7 @@ use super::wire::Page;
 use super::{COST_REQUEST, graph_id};
 use crate::calendar::event::{EventChanges, EventDraft, EventTimes};
 use crate::calendar::provider_rules::{
-    TEAMS_DESCRIPTION, after_with_join_text, microsoft_zone_refusal,
+    TEAMS_DESCRIPTION, change_with_join_text, microsoft_zone_refusal,
 };
 use crate::provider::ProviderError;
 use crate::provider::calendar::{Created, EventTarget, FreshEvent, KeyLookup};
@@ -217,8 +217,9 @@ fn event_path(target: &EventTarget) -> Result<String, ProviderError> {
 
 /// What of `changes` is sent, after the checks made before any request, in this order:
 /// - a description beside a meeting `fresh` has is refused with `TEAMS_DESCRIPTION`, unless the
-///   change also adds a meeting and `after_with_join_text` finds the description there with
-///   Graph's join text after it (a resend after the second `PATCH` landed): then it is dropped;
+///   change also adds a meeting and `change_with_join_text` finds the change landed, with Graph's
+///   join text after the new description (a resend after the second `PATCH` landed): then it is
+///   dropped;
 /// - all-day times need `zone`'s Windows name (`microsoft_zone_refusal`);
 /// - a meeting `fresh` has is not asked for again.
 ///
@@ -232,8 +233,8 @@ fn sendable(
         (Some(text), true) => {
             let body = fresh.event.body.as_deref().unwrap_or_default();
             let join = fresh.event.join_url.as_deref();
-            let there = changes.meeting.is_some() && after_with_join_text(body, &text.after, join);
-            if !there {
+            let landed = change_with_join_text(body, text.before.get(), &text.after, join);
+            if !(changes.meeting.is_some() && landed) {
                 return Err(refused(TEAMS_DESCRIPTION.to_string()));
             }
             None

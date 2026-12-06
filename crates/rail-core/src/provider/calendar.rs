@@ -201,6 +201,11 @@ pub trait CalendarProvider: Send + Sync {
         zone: &str,
         fresh: &FreshEvent,
     ) -> Result<(), ProviderError>;
+    /// The text a later read stores for `description` as this provider is sent it. A provider
+    /// that sends a description as Rail wrote it keeps this default.
+    fn read_back(&self, description: &str) -> String {
+        description.to_string()
+    }
 }
 
 /// How the calendar's dialects read two answers that mail's dialects leave as plain refusals: a

@@ -1,19 +1,29 @@
-//! The calendar task's sends of new events, changes and deletions, through `MockCalendar`: a
-//! change to one occurrence is checked field by field against a fresh copy and sends only what
-//! that copy does not show yet, a change to a whole series goes as queued, a new event goes
-//! under its create key, and a deletion of an event already gone counts as sent.
+//! The calendar task's sends of new events, changes and deletions, through `MockCalendar` (and
+//! once through the Google client against fake Google Calendar): a change to one occurrence is
+//! checked field by field against a fresh copy and sends only what that copy does not show yet,
+//! a change to a whole series goes as queued, a new event goes under its create key, and a
+//! deletion of an event already gone counts as sent.
 
+use std::sync::Arc;
+
+use serde_json::json;
+use tokio::sync::watch;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+use super::calendar::{CalendarParts, CalendarTask};
 use super::calendar_send_tests::{HOUR, PRIMARY, Rig, Watch, passed, reply};
 use super::calendar_tests::NOW;
 use crate::calendar::change::{CalendarChange, ChangeScope};
 use crate::calendar::event::{
-    EventChanges, EventDraft, EventTimes, Guest, TextChange, TimesChange,
+    EventChanges, EventDraft, EventTimes, Guest, MeetingKind, TextChange, TimesChange,
 };
 use crate::calendar::model::{Attendee, RemoteEvent, Response, Role};
 use crate::config::AccountKind;
-use crate::ops::Untrusted;
+use crate::ops::{TEAMS_DESCRIPTION, Untrusted};
 use crate::provider::ProviderError;
 use crate::provider::calendar::{Created, EventTarget};
+use crate::provider::gcal::fixtures::{API_PATH, Gcal, owned, timed_event as google_event, with};
 use crate::provider::mock::calendar::timed_event;
 use crate::provider::mock::calendar_edit::{UpdateCall, series_master};
 use crate::store::Store;
@@ -273,6 +283,52 @@ async fn a_retried_description_whose_fresh_copy_has_crlf_and_a_final_newline_sen
     assert_eq!(rig.h.mock.reads().len(), 1, "the fresh copy is read");
     assert!(rig.h.mock.updates().is_empty(), "nothing is sent");
     assert_went(&rig, id);
+}
+
+/// A description with a tag, an indented line and two blank lines, which Google is sent as HTML.
+const INDENTED: &str = "x <y\n  indented\r\n\ttabbed\n\n\nafter two blank lines";
+/// How Google holds `INDENTED`: the HTML it was sent.
+const HELD: &str =
+    "<span>x &lt;y<br>  indented<br>\ttabbed<br><br><br>after two blank lines</span>";
+
+/// Google reads a description sent as HTML back as that HTML shows it: through the Google
+/// client, a retry whose fresh copy holds the change as Google holds it sends nothing.
+#[tokio::test]
+async fn a_retried_google_description_held_as_html_is_already_there_and_sends_nothing() {
+    let rig = Rig::new();
+    let gcal = Gcal::start().await;
+    gcal.mount_calendars(json!([owned(PRIMARY, "Me")])).await;
+    gcal.mount_events(PRIMARY, json!([])).await;
+    let fields = json!({"etag": "\"e2\"", "description": HELD});
+    let served = ResponseTemplate::new(200).set_body_json(with(google_event(BUDGET), fields));
+    let at = format!("{API_PATH}/calendars/{PRIMARY}/events/{BUDGET}");
+    Mock::given(method("GET"))
+        .and(path(at))
+        .respond_with(served)
+        .mount(&gcal.server)
+        .await;
+    let changes = EventChanges {
+        description: Some(text("Agenda", INDENTED)),
+        ..EventChanges::default()
+    };
+    let one = (ChangeScope::One, Some("\"e1\""));
+    let id = rig.seed(update("t1", (BUDGET, None), one, changes));
+    let parts = CalendarParts {
+        calendar: Arc::new(gcal.provider()),
+        ..rig.parts(AccountKind::Gmail)
+    };
+
+    let next = rig.h.calendar().passes_completed + 1;
+    let mut board = Watch::new(&rig.h.board);
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(CalendarTask::new(parts).run(stopped));
+    board.until(next, passed(next)).await;
+    stop.send(true).unwrap();
+    task.await.unwrap();
+
+    assert_went(&rig, id);
+    let requests = gcal.server.received_requests().await.unwrap();
+    assert!(requests.iter().all(|r| r.method != "PATCH"), "no PATCH");
 }
 
 #[tokio::test(start_paused = true)]
@@ -544,4 +600,84 @@ async fn an_update_adding_a_guest_to_an_event_with_guests_left_out_adds_only_tha
     expected.extend(hidden.map(String::from));
     expected.push("lee@example.com".into());
     assert_eq!(kept, expected);
+}
+
+/// The link Microsoft 365 gives a Teams meeting, with a path.
+const TEAMS_LINK: &str = "https://teams.example/join/abc";
+
+/// A Teams meeting asked for, with `description` beside it.
+fn with_teams(description: Option<TextChange>) -> EventChanges {
+    EventChanges {
+        description,
+        meeting: Some(MeetingKind::Teams),
+        ..EventChanges::default()
+    }
+}
+
+/// The changes each update call carried.
+fn sent(rig: &Rig) -> Vec<EventChanges> {
+    let updates = rig.h.mock.updates().into_iter();
+    updates.map(|call| call.changes).collect()
+}
+
+/// A retry of a change that adds Teams and rewrites the description, made from `e1`, against
+/// the event as `landed` shows it at `e2`.
+async fn teams_retry(landed: RemoteEvent) -> (Rig, i64) {
+    let rig = Rig::new();
+    rig.h.mock.seed_event(PRIMARY, landed);
+    let changes = with_teams(Some(text("Agenda", "New agenda")));
+    let one = (ChangeScope::One, Some("e1"));
+    let id = rig.seed(update("t1", (BUDGET, None), one, changes));
+    set_attempts(&rig, id, 1);
+    send_due(&rig, AccountKind::M365).await;
+    (rig, id)
+}
+
+/// The description landed and the meeting did not: the retry sends only the meeting.
+#[tokio::test(start_paused = true)]
+async fn a_retried_teams_change_whose_description_landed_sends_only_the_meeting() {
+    let landed = RemoteEvent {
+        body: Some("New agenda".into()),
+        ..budget("e2")
+    };
+
+    let (rig, id) = teams_retry(landed).await;
+
+    assert_eq!(sent(&rig), vec![with_teams(None)]);
+    assert_went(&rig, id);
+}
+
+/// Both landed, and Microsoft 365 wrote the meeting's join text after the description: the
+/// retry is no conflict, and sends no description.
+#[tokio::test(start_paused = true)]
+async fn a_retried_teams_change_whose_description_gained_the_join_text_is_no_conflict() {
+    let landed = RemoteEvent {
+        body: Some(format!("New agenda\n\nJoin the meeting: {TEAMS_LINK}")),
+        join_url: Some(TEAMS_LINK.into()),
+        ..budget("e2")
+    };
+
+    let (rig, id) = teams_retry(landed).await;
+
+    assert_eq!(sent(&rig), vec![with_teams(None)]);
+    assert_went(&rig, id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_update_refused_for_a_description_beside_a_teams_link_fails_with_those_words() {
+    let rig = Rig::new();
+    rig.h.mock.seed_event(PRIMARY, budget("e1"));
+    let refused = ProviderError::permanent(TEAMS_DESCRIPTION);
+    rig.h.mock.fail_update(refused);
+    let changes = EventChanges {
+        description: Some(text("Agenda", "New agenda")),
+        ..EventChanges::default()
+    };
+    let one = (ChangeScope::One, Some("e1"));
+    let id = rig.seed(update("t1", (BUDGET, None), one, changes));
+
+    send_due(&rig, AccountKind::M365).await;
+
+    let row = failed(&rig, id);
+    assert_eq!(row.last_error.as_deref(), Some(TEAMS_DESCRIPTION));
 }

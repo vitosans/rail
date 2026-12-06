@@ -6,13 +6,19 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
-use super::body::create_body;
+use super::body::{create_body, description_value};
 use super::body_tests::{KEY, LOS_ANGELES, draft, morning};
 use super::fixtures::{API_PATH, Gcal, errors_shape, timed_event, with};
 use crate::calendar::change::ChangeScope;
+use crate::calendar::event::{EventChanges, TextChange};
+use crate::calendar::field_check::{FieldCheck, field_check};
 use crate::calendar::model::Answer;
+use crate::ops::Untrusted;
 use crate::provider::ProviderError;
 use crate::provider::calendar::{CalendarProvider, EventTarget};
+use crate::provider::graph::GraphCalendar;
+use crate::provider::http::Dialect;
+use crate::provider::mock::calendar::MockCalendar;
 
 const NOT_A_GUEST: &str = "Google Calendar does not list you as a guest of this event, so Rail cannot answer it. You may have been invited through a group or another address.";
 const KEPT_CHANGING: &str = "Google Calendar kept changing the event; Rail tries again later";
@@ -538,4 +544,58 @@ fn a_description_with_a_tag_indented_lines_and_two_blank_lines_is_sent_as_html()
         sent["description"],
         json!("<span>x &lt;y<br>  indented<br>\ttabbed<br><br><br>after two blank lines</span>")
     );
+}
+
+/// A description with a tag, indented lines and two blank lines, which Google is sent as HTML.
+const INDENTED: &str = "x <y\n  indented\r\n\ttabbed\n\n\nafter two blank lines";
+
+/// A later read renders the HTML form: no white space at a line's start, and at most one blank
+/// line. Text with no tag is sent, and so read back, as written.
+#[tokio::test]
+async fn google_reads_back_a_description_sent_as_html_as_the_html_shows_it() {
+    let gcal = Gcal::start().await;
+    let google = gcal.provider();
+    let plain = "plain\n  text & more\n\n\nlines";
+
+    let read = [INDENTED, "x <y", plain].map(|text| google.read_back(text));
+
+    let indented = "x <y\nindented\ntabbed\n\nafter two blank lines";
+    assert_eq!(read, [indented, "x <y", plain]);
+}
+
+#[tokio::test]
+async fn graph_and_the_mock_read_back_a_description_as_it_was_sent() {
+    let gcal = Gcal::start().await;
+    let graph = GraphCalendar::new(gcal.api(Dialect::GraphCalendar));
+    let mock = MockCalendar::new();
+
+    let read = [graph.read_back(INDENTED), mock.read_back(INDENTED)];
+
+    assert_eq!(read, [INDENTED, INDENTED]);
+}
+
+/// Google holds the new description in the HTML form it was sent: read afresh, the copy has
+/// the change, because the field check compares Google's read-back of it.
+#[tokio::test]
+async fn a_fresh_copy_holding_googles_form_of_the_new_description_already_has_it() {
+    let gcal = Gcal::start().await;
+    let sent = json!({"description": description_value(INDENTED)});
+    let landed = with(timed_event("e1"), sent);
+    serve_event(&gcal, &event_path("primary", "e1"), landed).await;
+    let google = gcal.provider();
+    let description = Some(TextChange {
+        before: Untrusted::new("Agenda".into()),
+        after: INDENTED.into(),
+    });
+    let changes = EventChanges {
+        description,
+        ..EventChanges::default()
+    };
+
+    let fresh = google.event(&target("primary", "e1")).await.unwrap();
+    let (event, etag) = (&fresh.event, Some(fresh.etag.as_str()));
+    let read_back = |text: &str| google.read_back(text);
+    let checked = field_check(&changes, None, event, etag, &read_back, fresh.has_meeting);
+
+    assert_eq!(checked, FieldCheck::AlreadyThere);
 }

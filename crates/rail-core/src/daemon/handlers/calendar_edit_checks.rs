@@ -7,18 +7,19 @@
 
 use super::calendar_edit_guests::{guest_cap, guest_changes};
 use super::reply_budget::REPLY_BUDGET_BYTES;
-use crate::calendar::event::{EventChanges, EventDraft, EventTimes, TextChange};
+use crate::calendar::event::{EventChanges, EventDraft, EventTimes, MeetingKind, TextChange};
 use crate::calendar::event_rules::{
     LINK_KEPT, OCCURRENCE_SWITCH, ROOM_GUEST, check_description, check_guest, check_place,
     check_times, check_title, checked_draft, event_zone,
 };
 use crate::calendar::model::{Attendee, EventTime, Role};
-use crate::config::AccountConfig;
+use crate::config::{AccountConfig, AccountKind};
 use crate::ops::calendar::UNKNOWN_ZONE;
 use crate::ops::{
     CalendarChangeResponse, CalendarCreateRequest, CalendarInfo, CalendarUpdateRequest, CutField,
-    EventSummary, MAX_LINE_CHARS, OpError, WriteKind, WriteScope, WriteState, calendar_label,
-    cut_body, cut_refusal, edit_refusal, edit_words, scope_refusal,
+    EventSummary, MAX_LINE_CHARS, OpError, TEAMS_DESCRIPTION, WriteKind, WriteScope, WriteState,
+    calendar_label, cut_body, cut_refusal, edit_refusal, edit_words, meeting_refusal,
+    microsoft_zone_refusal, scope_refusal,
 };
 use crate::store::calendar::{CalendarRow, shared_with_account};
 use crate::store::calendar_outbox::{CalendarOutboxRow, EditBy, edit_rule};
@@ -56,8 +57,8 @@ pub(super) struct Edited<'a> {
 }
 
 /// A new event's checks in their order: a calendar the account cannot write to, another
-/// person's Google calendar, the queued new event it takes the place of, then the draft's own
-/// rules. The draft as the rules read it, and the zone in its database spelling.
+/// person's Google calendar, the queued new event it takes the place of, the draft's own rules,
+/// then the provider's. The draft as the rules read it, and the zone in its database spelling.
 ///
 /// # Errors
 /// `InvalidInput`, with the first refusal's words.
@@ -83,6 +84,8 @@ pub(super) fn checked_create(
     }
     let zone = queued_zone(&request.zone)?;
     let draft = checked_draft(&request.draft, &zone, &target.account.address).map_err(invalid)?;
+    let microsoft = || microsoft_zone_refusal(&draft.times, draft.repeat.is_some(), &zone);
+    provider_refusal(target.account, &target.calendar, draft.meeting, microsoft)?;
     kept_size(&CalendarChangeResponse {
         kind: WriteKind::Create,
         state: WriteState::Queued,
@@ -111,8 +114,9 @@ fn kept_size(answer: &CalendarChangeResponse) -> Result<(), OpError> {
 
 /// A change's checks in their order, after `event_refusal`: the failed change it takes the
 /// place of, the guest changes (`guest_changes`), a meeting on an event with a link, one
-/// occurrence switched between a time and all day, a change to what a read cut, then the
-/// values. The changes left after the drops, and the zone in its database spelling.
+/// occurrence switched between a time and all day, a change to what a read cut, the values,
+/// then the provider's rules. The changes left after the drops, and the zone in its database
+/// spelling.
 ///
 /// # Errors
 /// `InvalidInput`, with the first refusal's words.
@@ -131,6 +135,11 @@ pub(super) fn checked_update(
     shape_refusal(target, request.scope, &changes)?;
     cut_field_refusal(target, &changes)?;
     let (changes, zone) = changed_values(changes, &request.zone, attendees, own)?;
+    let moved = changes.times.as_ref();
+    let teams = changes.description.is_some() && target.shown.detail.event.join_url.is_some();
+    let zone_words = || moved.and_then(|times| microsoft_zone_refusal(&times.after, false, &zone));
+    let microsoft = || zone_words().or_else(|| teams.then(|| TEAMS_DESCRIPTION.to_string()));
+    provider_refusal(target.account, &target.calendar, changes.meeting, microsoft)?;
     kept_size(&CalendarChangeResponse {
         kind: WriteKind::Update,
         state: WriteState::Queued,
@@ -141,6 +150,23 @@ pub(super) fn checked_update(
         changes: Some(changes.clone()),
     })?;
     Ok((changes, zone))
+}
+
+/// The provider's refusals in their order: a `meeting` that `calendar` cannot make, then on a
+/// Microsoft 365 account the words `microsoft` gives (a zone, then a description by a Teams link).
+///
+/// # Errors
+/// `InvalidInput`, with the first refusal's words.
+fn provider_refusal(
+    account: &AccountConfig,
+    calendar: &CalendarInfo,
+    meeting: Option<MeetingKind>,
+    microsoft: impl FnOnce() -> Option<String>,
+) -> Result<(), OpError> {
+    let (kind, label) = (account.kind, calendar_label(calendar));
+    let meeting = meeting.and_then(|ask| meeting_refusal(kind, ask, calendar.can_meet, &label));
+    let words = meeting.or_else(|| (kind == AccountKind::M365).then(microsoft).flatten());
+    words.map(invalid).map_or(Ok(()), Err)
 }
 
 /// A meeting asked for on an event that has a join link, which cannot be removed; and one

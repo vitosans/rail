@@ -28,7 +28,8 @@ impl CalendarTask {
     /// Send `row`'s `changes`, made from the version `base_etag` and entered in `zone`. The
     /// event is read afresh first. A whole series goes as queued, on the fresh copy's version;
     /// one occurrence sends what the field check leaves, nothing when the copy already shows
-    /// every change, and fails when a field changed elsewhere.
+    /// every change, and fails when a field changed elsewhere. The check takes a new description
+    /// as the provider reads it back, and whether the copy has a meeting.
     pub(super) async fn send_update(
         &self,
         row: &CalendarOutboxRow,
@@ -48,7 +49,9 @@ impl CalendarTask {
             ChangeScope::Series => changes.clone(),
             ChangeScope::One => {
                 let etag = Some(fresh.etag.as_str());
-                match field_check(changes, base_etag, &fresh.event, etag) {
+                let read_back = |text: &str| calendar.read_back(text);
+                let meets = fresh.has_meeting;
+                match field_check(changes, base_etag, &fresh.event, etag, &read_back, meets) {
                     FieldCheck::Send(left) => *left,
                     FieldCheck::AlreadyThere => return went(None),
                     FieldCheck::Conflict(fields) => {

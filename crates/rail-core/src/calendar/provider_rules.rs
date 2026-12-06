@@ -6,9 +6,43 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::{AmbiguousOffset, TimeZone};
 
-use super::event::EventTimes;
+use super::event::{EventTimes, MeetingKind};
 use super::event_rules::{event_zone, plain_description};
+use crate::config::AccountKind;
 use crate::provider::graph::windows_zones::windows_name;
+
+/// Why a meeting of `meeting` cannot be asked for on a calendar of an account of `kind`, in the
+/// words to show; `None` when it can. `calendar` is the calendar as `calendar_label` names it
+/// ("Work (work)"), and `can_meet` whether it can make a meeting, as the last sync read it (`None`
+/// before a sync has). The kind comes first: each provider makes only its own.
+#[must_use]
+pub fn meeting_refusal(
+    kind: AccountKind,
+    meeting: MeetingKind,
+    can_meet: Option<bool>,
+    calendar: &str,
+) -> Option<String> {
+    let words = match (kind, meeting, can_meet) {
+        (AccountKind::M365, MeetingKind::Meet, _) => {
+            format!("meet is for Google calendars; {calendar} is Microsoft 365, so use teams.")
+        }
+        (AccountKind::Gmail, MeetingKind::Teams, _) => {
+            format!("teams is for Microsoft 365 calendars; {calendar} is Google, so use meet.")
+        }
+        (_, _, Some(true)) => return None,
+        (AccountKind::Gmail, _, Some(false)) => {
+            format!("Google Calendar does not offer Meet on {calendar}.")
+        }
+        (AccountKind::M365, _, Some(false)) => {
+            format!("Microsoft 365 does not offer Teams on {calendar}.")
+        }
+        (_, _, None) => format!(
+            "Rail has not read whether {calendar} can make meetings yet; try again after the \
+             next sync."
+        ),
+    };
+    Some(words)
+}
 
 /// The refusal of a description change on a Microsoft 365 event with a meeting link.
 pub const TEAMS_DESCRIPTION: &str = "Microsoft 365 keeps a Teams meeting's join details in its \
@@ -30,6 +64,28 @@ pub fn after_with_join_text(fresh: &str, after: &str, join_url: Option<&str>) ->
     fresh
         .strip_prefix(after.as_str())
         .is_some_and(|rest| rest.starts_with('\n') && rest.contains(join_url))
+}
+
+/// Whether the change of a description from `before` to `after` has landed in the event's
+/// description `fresh`, with Microsoft 365's join text for the meeting `join_url` after it:
+/// `after_with_join_text` holds for `after`, unless `before` is `after` followed by a line break
+/// and more, and `after_with_join_text` holds for `before` too. Then `fresh` is the old
+/// description with join text after it, so the change has not landed. `before` and `after` are
+/// compared as `plain_description` gives them.
+#[must_use]
+pub fn change_with_join_text(
+    fresh: &str,
+    before: &str,
+    after: &str,
+    join_url: Option<&str>,
+) -> bool {
+    if !after_with_join_text(fresh, after, join_url) {
+        return false;
+    }
+    let (before_plain, after_plain) = (plain_description(before), plain_description(after));
+    let cut = (before_plain.strip_prefix(after_plain.as_str()))
+        .is_some_and(|rest| rest.starts_with('\n'));
+    !(cut && after_with_join_text(fresh, before, join_url))
 }
 
 /// Why Microsoft 365 cannot take an event with `times` in `zone` (`repeats`: the event repeats),

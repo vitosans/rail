@@ -15,6 +15,8 @@ mod calendar_access_tests;
 mod calendar_disable_tests;
 mod calendar_edit;
 mod calendar_edit_checks;
+#[cfg(test)]
+mod calendar_edit_field_tests;
 mod calendar_edit_guests;
 #[cfg(test)]
 mod calendar_edit_refusal_tests;

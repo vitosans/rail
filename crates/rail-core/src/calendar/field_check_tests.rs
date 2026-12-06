@@ -109,9 +109,14 @@ fn sends(changes: EventChanges) -> FieldCheck {
     FieldCheck::Send(Box::new(changes))
 }
 
+/// A description read back as it was sent.
+fn as_sent(text: &str) -> String {
+    text.to_string()
+}
+
 /// `changes` made from version `e1`, judged against `fresh` at version `e2`.
 fn judged(changes: &EventChanges, fresh: &RemoteEvent) -> FieldCheck {
-    field_check(changes, Some("e1"), fresh, Some("e2"))
+    field_check(changes, Some("e1"), fresh, Some("e2"), &as_sent, false)
 }
 
 /// What each of the three arms gives for one field: the fresh copy as the user saw it, as
@@ -132,7 +137,14 @@ fn equal_versions_send_every_change_whatever_the_fresh_copy_shows() {
         ..fresh()
     };
 
-    let checked = field_check(&changes, Some("e2"), &elsewhere, Some("e2"));
+    let checked = field_check(
+        &changes,
+        Some("e2"),
+        &elsewhere,
+        Some("e2"),
+        &as_sent,
+        false,
+    );
 
     assert_eq!(checked, sends(changes));
 }
@@ -142,7 +154,7 @@ fn equal_versions_send_every_change_whatever_the_fresh_copy_shows() {
 fn a_change_with_no_version_is_judged_field_by_field() {
     let changes = title("Budget review", "Budget sync");
 
-    let checked = field_check(&changes, None, &fresh(), Some("e2"));
+    let checked = field_check(&changes, None, &fresh(), Some("e2"), &as_sent, false);
 
     assert_eq!(checked, FieldCheck::AlreadyThere);
 }
@@ -239,7 +251,7 @@ fn a_description_is_sent_while_unchanged_dropped_once_there_and_a_conflict_when_
 fn an_end_moved_on_an_event_whose_start_has_seconds_is_sent_after_a_guest_answered() {
     let changes = moved(stored_times(), times(at(8, 30, 30), at(9, 30, 0)));
 
-    let checked = field_check(&changes, Some("e1"), &fresh(), Some("e2"));
+    let checked = field_check(&changes, Some("e1"), &fresh(), Some("e2"), &as_sent, false);
 
     assert_eq!(checked, sends(changes));
 }
@@ -255,6 +267,19 @@ fn a_description_sent_back_with_crlf_and_a_final_newline_is_already_there() {
     };
 
     assert_eq!(judged(&changes, &with_crlf), FieldCheck::AlreadyThere);
+}
+
+/// A new description with CRLF line ends, as a command-line or MCP request may carry it, is
+/// already there in a copy that holds the same text with LF line ends.
+#[test]
+fn a_new_description_with_crlf_is_already_there_in_a_copy_with_lf() {
+    let changes = description("Agenda", "New agenda\r\nline two");
+    let with_lf = RemoteEvent {
+        body: Some("New agenda\nline two".into()),
+        ..fresh()
+    };
+
+    assert_eq!(judged(&changes, &with_lf), FieldCheck::AlreadyThere);
 }
 
 fn added(address: &str, role: Role) -> Guest {
@@ -364,7 +389,7 @@ fn a_conflict_names_only_the_field_changed_elsewhere_beside_one_already_there_an
 fn a_check_with_no_version_on_either_side_is_judged_field_by_field() {
     let changes = title("Old title", "New title");
 
-    let checked = field_check(&changes, None, &fresh(), None);
+    let checked = field_check(&changes, None, &fresh(), None, &as_sent, false);
 
     assert_eq!(checked, FieldCheck::Conflict(vec![ChangedField::Title]));
 }
@@ -428,4 +453,122 @@ fn the_conflict_words_name_one_two_three_or_four_fields_and_the_service() {
             format!("Title, location, time and description changed in Microsoft 365 {tail}"),
         ]
     );
+}
+
+/// The meeting link Microsoft 365 writes into a Teams event's description.
+const JOIN: &str = "https://teams.example/join/abc";
+
+/// The fresh copy with the description `body` and the meeting link `join_url`.
+fn copy(body: &str, join_url: Option<&str>) -> RemoteEvent {
+    RemoteEvent {
+        body: Some(body.into()),
+        join_url: join_url.map(Into::into),
+        ..fresh()
+    }
+}
+
+/// `changes` judged against `copy` as `judged` judges, the new description read back by
+/// `read`, the copy holding a meeting when `has_meeting`.
+fn judged_as(
+    changes: &EventChanges,
+    copy: &RemoteEvent,
+    read: &dyn Fn(&str) -> String,
+    has_meeting: bool,
+) -> FieldCheck {
+    field_check(changes, Some("e1"), copy, Some("e2"), read, has_meeting)
+}
+
+fn with_teams(changes: EventChanges) -> EventChanges {
+    EventChanges {
+        meeting: Some(MeetingKind::Teams),
+        ..changes
+    }
+}
+
+/// A provider that sends a description in another form reads it back in that form: the copy
+/// holding the read-back of the new text has it. The text the user saw is compared as stored,
+/// never read back.
+#[test]
+fn a_copy_holding_the_providers_read_back_of_the_new_description_already_has_it() {
+    let unindented = |text: &str| text.replace("\n  ", "\n");
+    let changes = description("Agenda\n  old", "Plan\n  indented");
+
+    let checked = [
+        judged_as(&changes, &copy("Plan\nindented", None), &unindented, false),
+        judged_as(&changes, &copy("Plan\nindented", None), &as_sent, false),
+        judged_as(&changes, &copy("Agenda\nold", None), &unindented, false),
+    ];
+
+    let (there, conflict) = (FieldCheck::AlreadyThere, description_conflict());
+    assert_eq!(checked, [there, conflict.clone(), conflict]);
+}
+
+fn description_conflict() -> FieldCheck {
+    FieldCheck::Conflict(vec![ChangedField::Description])
+}
+
+/// Microsoft 365 writes a Teams meeting's join text after the description: a change that adds
+/// the meeting the copy now has, and whose new description starts the copy's, has landed.
+#[test]
+fn a_description_with_the_join_text_after_it_is_there_when_the_change_added_that_meeting() {
+    let changes = with_teams(description("Agenda", "New agenda"));
+    let body = format!("New agenda\n\nJoin the meeting: {JOIN}");
+    let landed = copy(&body, Some(JOIN));
+
+    let checked = judged_as(&changes, &landed, &as_sent, true);
+
+    assert_eq!(checked, sends(with_teams(EventChanges::default())));
+}
+
+/// The join text follows the description as the provider reads it back, not as it was sent.
+#[test]
+fn the_join_text_follows_the_providers_read_back_of_the_new_description() {
+    let unindented = |text: &str| text.replace("\n  ", "\n");
+    let changes = with_teams(description("Agenda", "Plan\n  indented"));
+    let body = format!("Plan\nindented\n\nJoin the meeting: {JOIN}");
+
+    let checked = judged_as(&changes, &copy(&body, Some(JOIN)), &unindented, true);
+
+    assert_eq!(checked, sends(with_teams(EventChanges::default())));
+}
+
+/// A change that cuts lines off the description has not landed while the copy holds the old
+/// description with join text after it, though that starts with the new one.
+#[test]
+fn a_shortened_description_is_a_conflict_while_the_copy_has_the_old_one_with_join_text() {
+    let changes = with_teams(description("Agenda\nextra", "Agenda"));
+    let body = format!("Agenda\nextra\n\nJoin the meeting: {JOIN}");
+
+    let checked = judged_as(&changes, &copy(&body, Some(JOIN)), &as_sent, true);
+
+    assert_eq!(checked, description_conflict());
+}
+
+/// The join text counts for nothing without a meeting added, a meeting on the copy, a new
+/// description, a line break after it, or the copy's link: each of those is a conflict.
+#[test]
+fn the_join_text_is_a_conflict_without_the_meeting_the_text_the_line_break_or_the_link() {
+    let new = || description("Agenda", "New agenda");
+    let linked = copy(&format!("New agenda\nJoin: {JOIN}"), Some(JOIN));
+    let cleared = || with_teams(description("Agenda", ""));
+    let join_only = copy(&format!("Join: {JOIN}"), Some(JOIN));
+    let after_a_break = copy(&format!("\nJoin: {JOIN}"), Some(JOIN));
+    let shorter = with_teams(description("Notes", "Agenda"));
+    let longer = copy(&format!("Agenda and more\nJoin: {JOIN}"), Some(JOIN));
+    let no_link = copy(&format!("New agenda\nJoin: {JOIN}"), None);
+    let link_elsewhere = copy("New agenda\nSee you there", Some(JOIN));
+    let cases = [
+        (new(), linked.clone(), true),
+        (with_teams(new()), linked, false),
+        (cleared(), join_only, true),
+        (cleared(), after_a_break, true),
+        (shorter, longer, true),
+        (with_teams(new()), no_link, true),
+        (with_teams(new()), link_elsewhere, true),
+    ];
+
+    for (n, (changes, copy, has_meeting)) in cases.iter().enumerate() {
+        let checked = judged_as(changes, copy, &as_sent, *has_meeting);
+        assert_eq!(checked, description_conflict(), "case {n}");
+    }
 }

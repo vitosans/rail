@@ -1,14 +1,17 @@
 //! Microsoft 365's zone refusal, branch by branch in its order: a zone jiff cannot load, a zone
-//! with no Windows name, and a repeating start or end whose wall time happens twice.
+//! with no Windows name, and a repeating start or end whose wall time happens twice. Then the
+//! meeting refusal: a kind the provider does not make, then a calendar that cannot make one.
 
 use jiff::Timestamp;
 use jiff::civil::date;
 use jiff::tz::TimeZone;
 
-use super::event::EventTimes;
+use super::event::{EventTimes, MeetingKind};
 use super::provider_rules::{
-    after_with_join_text, happens_twice, microsoft_zone_refusal, no_microsoft_zone,
+    after_with_join_text, change_with_join_text, happens_twice, meeting_refusal,
+    microsoft_zone_refusal, no_microsoft_zone,
 };
+use crate::config::AccountKind;
 use crate::ops::calendar::UNKNOWN_ZONE;
 
 const LOS_ANGELES: &str = "America/Los_Angeles";
@@ -238,4 +241,99 @@ fn anything_short_of_the_description_a_line_break_and_the_link_is_not_already_th
     for (case, fresh, after, join) in cases {
         assert!(!after_with_join_text(fresh, after, join), "{case}");
     }
+}
+
+/// A change that cuts lines off the description has not landed while the event still holds the
+/// old description with join text after it; one that adds lines has, and so has the new one.
+#[test]
+fn a_shortened_description_is_not_there_while_the_old_one_has_the_join_text_after_it() {
+    let joined = |text: &str| format!("{text}\n\nJoin: https://teams.example/join/abc");
+    let (long, short, more) = ("Agenda\nextra", "Agenda", "Agenda\nmore");
+    let cases = [
+        ("the old description", joined(long), long, short, false),
+        ("the new description", joined(short), long, short, true),
+        ("an added line", joined(more), short, more, true),
+        ("the same description", joined(short), short, short, true),
+        ("an empty description", joined(long), long, "", false),
+    ];
+    for (case, fresh, before, after, there) in cases {
+        let landed = change_with_join_text(&fresh, before, after, JOIN);
+        assert_eq!(landed, there, "{case}");
+    }
+}
+
+const WORK: &str = "Work (work)";
+const HOME: &str = "Home (home)";
+
+/// The kind comes first: the words are the same whether the calendar can make a meeting, cannot,
+/// or has not been read.
+#[test]
+fn a_meeting_of_the_other_providers_kind_is_refused_first_naming_the_calendar() {
+    let cases = [
+        (
+            AccountKind::M365,
+            MeetingKind::Meet,
+            WORK,
+            "meet is for Google calendars; Work (work) is Microsoft 365, so use teams.",
+        ),
+        (
+            AccountKind::Gmail,
+            MeetingKind::Teams,
+            HOME,
+            "teams is for Microsoft 365 calendars; Home (home) is Google, so use meet.",
+        ),
+    ];
+    for (kind, meeting, calendar, words) in cases {
+        for can_meet in [Some(true), Some(false), None] {
+            assert_eq!(
+                meeting_refusal(kind, meeting, can_meet, calendar),
+                Some(words.to_string()),
+                "{kind:?} {can_meet:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_calendar_that_cannot_make_a_meeting_or_was_not_read_yet_is_refused_in_its_words() {
+    let unread = |calendar: &str| {
+        format!(
+            "Rail has not read whether {calendar} can make meetings yet; try again after the next \
+             sync."
+        )
+    };
+    let cases = [
+        (
+            AccountKind::Gmail,
+            Some(false),
+            HOME,
+            "Google Calendar does not offer Meet on Home (home).".to_string(),
+        ),
+        (
+            AccountKind::M365,
+            Some(false),
+            WORK,
+            "Microsoft 365 does not offer Teams on Work (work).".to_string(),
+        ),
+        (AccountKind::M365, None, WORK, unread(WORK)),
+        (AccountKind::Gmail, None, HOME, unread(HOME)),
+    ];
+    for (kind, can_meet, calendar, words) in cases {
+        let meeting = match kind {
+            AccountKind::Gmail => MeetingKind::Meet,
+            AccountKind::M365 => MeetingKind::Teams,
+        };
+        assert_eq!(
+            meeting_refusal(kind, meeting, can_meet, calendar),
+            Some(words),
+            "{kind:?} {can_meet:?}"
+        );
+    }
+}
+
+#[test]
+fn a_meeting_of_the_providers_own_kind_on_a_calendar_that_can_make_one_is_not_refused() {
+    let gmail = meeting_refusal(AccountKind::Gmail, MeetingKind::Meet, Some(true), HOME);
+    let microsoft = meeting_refusal(AccountKind::M365, MeetingKind::Teams, Some(true), WORK);
+    assert_eq!((gmail, microsoft), (None, None));
 }

@@ -212,4 +212,9 @@ impl CalendarProvider for GoogleCalendar {
     ) -> Result<(), ProviderError> {
         self.update_event(target, changes, zone, fresh).await
     }
+
+    /// A description with a tag goes out as HTML, which a later read renders back to text.
+    fn read_back(&self, description: &str) -> String {
+        map::body(&body::description_value(description))
+    }
 }

@@ -16,6 +16,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
   - [Answering invitations](#answering-invitations)
 - [Writing an event](#writing-an-event)
   - [What a change can do](#what-a-change-can-do)
+  - [Meetings, time zones and notifications](#meetings-time-zones-and-notifications)
   - [Editing a failed change again](#editing-a-failed-change-again)
 - [Changes waiting to be sent](#changes-waiting-to-be-sent)
 - [Invitations in mail](#invitations-in-mail)
@@ -507,8 +508,10 @@ given twice, on its second line.
 - **Times:** `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD` for a whole day, in the system's time zone, as
   the grid shows them (see [Reading your calendar](#reading-your-calendar)). A whole day's `End`
   is its last day. `Start` and `End` both have a time, or are both dates. A time the clocks skip
-  is refused; one that happens twice, when the clocks go back, is the earlier. A time left as Rail
-  wrote it keeps its seconds. One event may switch between a time and whole days; one occurrence
+  is refused; one that happens twice, when the clocks go back, is the earlier, though a new
+  repeating Microsoft 365 event refuses it (see
+  [Meetings, time zones and notifications](#meetings-time-zones-and-notifications)). A time left
+  as Rail wrote it keeps its seconds. One event may switch between a time and whole days; one occurrence
   of a series may not.
 - **Guests and Optional:** addresses separated by commas, each `address` or `Name <address>`, a
   name in double quotes when it holds a comma. Rail leaves out rooms and your own address, and a
@@ -518,7 +521,8 @@ given twice, on its second line.
   moving an address to the other list changes only its role, and an address in both is refused.
   Adding guests is refused when the two lists together would pass 200.
 - **Meeting:** `meet` or `teams` asks for a meeting link, and `no` for none. An event that has a
-  link keeps it.
+  link keeps it. [Meetings, time zones and notifications](#meetings-time-zones-and-notifications)
+  says which calendars make which.
 - **Repeat**, for a new event: `no`, `daily`, `weekdays`, `weekly`, `every 2 weeks`, `monthly`
   or `yearly`, then optionally `until YYYY-MM-DD` (its last day) or `N times` (1 to 999). Weekly
   repeats fall on the start's weekday and monthly ones on its day of the month. A weekdays repeat
@@ -544,6 +548,32 @@ given twice, on its second line.
   [What Rail cuts](#what-rail-cuts)) cannot be changed in Rail; change it in Google Calendar or
   Outlook. Guests Rail does not show stay on the event, because a change adds, removes and moves
   only the guests you edit.
+
+### Meetings, time zones and notifications
+
+- **Meetings:** `meet` is for Google calendars and `teams` for Microsoft 365; asking for the other
+  is refused, naming the calendar. Some calendars cannot make a meeting, and Rail refuses one
+  there. Until the first sync after an upgrade, Rail has not read which calendars can, and says
+  so; try again after that sync. A Meet link asked for arrives with a later sync, and until then
+  the inspector shows none.
+- **Teams descriptions:** Microsoft 365 keeps a Teams meeting's join details in the event's
+  description, so Rail refuses to change the description of a Microsoft 365 event that has a
+  meeting link. Its other fields can still be changed.
+- **Links in descriptions:** a Google Calendar description written elsewhere with links shows
+  `[n]` markers in Rail's file. Saving a changed description writes those markers back as text,
+  and the links' addresses are lost.
+- **Microsoft 365 time zones:** a timed event that does not repeat is sent in UTC: Outlook may
+  show UTC as its zone, and its times are right everywhere. A timed change to an event, or to one
+  occurrence of a series, is sent in UTC the same way. All-day and repeating events need the
+  time zone's Microsoft 365 name, which Rail takes from a table made from Unicode CLDR (Unicode
+  License V3) and the tz database. A zone missing from that table is refused for new all-day and
+  repeating events, and for a change that gives an event whole-day dates, a switch to whole days
+  included. A new repeating event that starts or ends at a time that happens twice, when the
+  clocks go back, is refused too, because Microsoft 365 does not say which of the two it would
+  use.
+- **Notifications:** guests hear about every change. Rail asks Google Calendar to notify them,
+  and Microsoft 365 always does. A change that adds a Teams meeting and edits the description may
+  send two update mails.
 
 ### Editing a failed change again
 

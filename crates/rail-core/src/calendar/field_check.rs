@@ -6,6 +6,7 @@
 use super::event::{EventChanges, EventTimes, Guest, RoleChange, TextChange};
 use super::event_rules::plain_description;
 use super::model::{Attendee, RemoteEvent};
+use super::provider_rules::change_with_join_text;
 use crate::ops::Untrusted;
 
 /// What a change to one occurrence sends, judged against a fresh copy.
@@ -57,18 +58,23 @@ fn stand(holds_after: bool, holds_before: bool) -> Stand {
 /// title, place, times and description are each judged, an empty place or description the
 /// same as none; a guest added with the role the fresh copy gives them, removed when not
 /// there, or moved to the role they have or when not there is dropped; a meeting goes as
-/// asked, since the provider judges whether the event has one.
+/// asked, since the provider judges whether the event has one. A new description is compared
+/// as the provider reads it back (`read_back`); when the change adds a meeting and the copy
+/// has one (`has_meeting`), also as the start of a body with the provider's join text after it.
 #[must_use]
 pub fn field_check(
     changes: &EventChanges,
     base_etag: Option<&str>,
     fresh: &RemoteEvent,
     fresh_etag: Option<&str>,
+    read_back: &dyn Fn(&str) -> String,
+    has_meeting: bool,
 ) -> FieldCheck {
     if base_etag.is_some() && base_etag == fresh_etag {
         return FieldCheck::Send(Box::new(changes.clone()));
     }
-    let stands = field_stands(changes, fresh);
+    let join_text = has_meeting && changes.meeting.is_some();
+    let stands = field_stands(changes, fresh, read_back, join_text);
     let conflicts: Vec<ChangedField> = (stands.iter())
         .filter(|(_, stand)| *stand == Some(Stand::Elsewhere))
         .map(|(field, _)| *field)
@@ -95,13 +101,19 @@ pub fn field_check(
 }
 
 /// How each of the four fields stands in `fresh`, in the order Rail names them; `None` for a
-/// field the change leaves alone.
-fn field_stands(changes: &EventChanges, fresh: &RemoteEvent) -> [(ChangedField, Option<Stand>); 4] {
+/// field the change leaves alone. The description as `description_stand` judges it.
+fn field_stands(
+    changes: &EventChanges,
+    fresh: &RemoteEvent,
+    read_back: &dyn Fn(&str) -> String,
+    join_text: bool,
+) -> [(ChangedField, Option<Stand>); 4] {
     let place = fresh.location.as_deref().unwrap_or_default();
     let times = EventTimes::from(&fresh.time);
     let text = |change: &TextChange, value: &str| {
         stand(value == change.after, value == change.before.get())
     };
+    let described = |change| description_stand(fresh, change, read_back, join_text);
     [
         (
             ChangedField::Title,
@@ -117,19 +129,29 @@ fn field_stands(changes: &EventChanges, fresh: &RemoteEvent) -> [(ChangedField, 
         ),
         (
             ChangedField::Description,
-            (changes.description.as_ref()).map(|c| description_stand(fresh.body.as_deref(), c)),
+            (changes.description.as_ref()).map(described),
         ),
     ]
 }
 
-/// How the description `change` stands against the fresh body: both sides compared as Rail
+/// How the description `change` stands against `fresh`'s body: both sides compared as Rail
 /// saves a description (`plain_description`), so a body sent back with CRLF line ends or a
-/// final newline is the same text, and no body counts as an empty one.
-fn description_stand(fresh: Option<&str>, change: &TextChange) -> Stand {
-    let fresh = plain_description(fresh.unwrap_or_default());
-    let holds_after = fresh == plain_description(&change.after);
-    let holds_before = fresh == plain_description(change.before.get());
-    stand(holds_after, holds_before)
+/// final newline is the same text, and no body counts as an empty one. The new value is
+/// compared as `read_back` gives it, and with `join_text` also as `change_with_join_text` judges
+/// it against the copy's meeting link. The value the user saw is compared as stored.
+fn description_stand(
+    fresh: &RemoteEvent,
+    change: &TextChange,
+    read_back: &dyn Fn(&str) -> String,
+    join_text: bool,
+) -> Stand {
+    let body = fresh.body.as_deref().unwrap_or_default();
+    let after = read_back(&change.after);
+    let join_url = fresh.join_url.as_deref();
+    let joined = join_text && change_with_join_text(body, change.before.get(), &after, join_url);
+    let plain = plain_description(body);
+    let holds_after = joined || plain == plain_description(&after);
+    stand(holds_after, plain == plain_description(change.before.get()))
 }
 
 /// The fresh guest at `address`, its ASCII case ignored.
