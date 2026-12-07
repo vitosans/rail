@@ -706,6 +706,12 @@ mod calendar;
 #[path = "cli/calendar_invite.rs"]
 mod calendar_invite;
 
+/// `rail calendar note` in a pseudo-terminal like `pty` and without one (Linux, debug).
+#[cfg(target_os = "linux")]
+#[cfg(debug_assertions)]
+#[path = "cli/calendar_notes.rs"]
+mod calendar_notes;
+
 /// `rail calendar list | agenda | show` against a calendar the daemon synced from a mock.
 #[path = "cli/calendar_read.rs"]
 mod calendar_read;

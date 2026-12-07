@@ -6,6 +6,8 @@ pub(crate) mod differs;
 mod interrupt;
 pub mod invitation_rsvp;
 pub mod invitations;
+pub mod notes;
+mod notes_editor;
 pub mod queue;
 pub mod read;
 pub mod rsvp;

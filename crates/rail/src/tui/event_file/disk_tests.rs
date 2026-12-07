@@ -1,11 +1,12 @@
 //! The event file on disk: private, named by its key, and gone when its flow ends or when a
 //! crash left it behind for a day.
 
+use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use super::disk::{EVENT_FILE_MAX_AGE, remove, sweep, write};
+use super::disk::{EVENT_FILE_MAX_AGE, filled, remove, sweep, write};
 
 const TEXT: &str = "Title: Lunch\nStart: 2025-10-10 15:00\nEnd: 2025-10-10 15:30\n\n";
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -83,6 +84,41 @@ fn a_leftover_readable_by_others_is_replaced_by_an_owner_only_file() {
 
     assert_eq!(std::fs::read_to_string(&path).unwrap(), TEXT);
     assert_eq!(mode(&path), 0o600);
+}
+
+/// A file that takes `room` bytes, as a nearly full disk would, and then refuses the rest.
+struct Full {
+    file: std::fs::File,
+    room: usize,
+}
+
+impl Write for Full {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.room == 0 {
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
+        }
+        let taken = bytes.len().min(self.room);
+        self.room -= taken;
+        self.file.write(&bytes[..taken])
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+/// A write that fails part way removes the file Rail made, so no part of the text is left for a
+/// later edit to take as the user's, and its error comes back.
+#[test]
+fn a_write_that_fails_part_way_removes_the_file_and_returns_its_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("day-2026-12-02.txt");
+    let file = std::fs::File::create_new(&path).unwrap();
+
+    let failed = filled(Full { file, room: 4 }, &path, TEXT).unwrap_err();
+
+    assert_eq!(failed.kind(), io::ErrorKind::StorageFull);
+    assert!(!path.exists(), "the part written stays");
 }
 
 #[test]

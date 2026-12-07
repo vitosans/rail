@@ -80,6 +80,11 @@ All notable changes to Rail are recorded here. The format follows
   scripts), `edit`, `edit --change` and `delete` work from the command line, sent at once, and
   `list` now prints the `#` number `new --calendar` takes. See
   [Calendar](docs/calendar.md#writing-an-event).
+- **Private calendar notes.** `rail calendar note <when>` writes a note for a day (`today`,
+  `2026-12-02`) or an event (`812`) in your editor, `--file` sets it from a file or standard
+  input, and `--remove` always asks first. Notes stay in Rail and are never sent to Google or
+  Microsoft; a note whose event Rail no longer has is kept, as `k5`. See
+  [Calendar](docs/calendar.md#notes).
 
 ### Changed
 

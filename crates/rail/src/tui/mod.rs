@@ -18,6 +18,9 @@ pub mod handover;
 mod handover_tests;
 pub mod keys;
 pub mod modals;
+pub mod note_file;
+#[cfg(test)]
+mod note_file_tests;
 pub mod open;
 pub mod run;
 pub mod screen;

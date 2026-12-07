@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use rail_core::ops::{MAX_UNDO_ROWS, OutboxId};
 
 use crate::cmd::calendar::rsvp::RsvpId;
@@ -151,7 +151,7 @@ pub enum CalendarCommand {
         account: String,
     },
     /// Turn the account's calendar off and delete its stored calendars and events. Its
-    /// tokens stay.
+    /// tokens and your notes stay.
     Disable {
         /// Account name or email address.
         account: String,
@@ -259,6 +259,21 @@ pub enum CalendarCommand {
         /// A note to the organizer: one line of at most 500 characters.
         #[arg(long)]
         note: Option<String>,
+    },
+    /// Edit, set, remove or print your private note for a day or an event; it is never sent.
+    #[command(group(ArgGroup::new("how").args(["file", "remove", "print"]).multiple(false)))]
+    Note {
+        /// A day (`2026-12-02`, `today`), an event's `#` number (`812`), or a kept note (`k5`).
+        when: String,
+        /// Set the note from this file, or from standard input with `-`, without asking.
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Remove the note, after asking.
+        #[arg(long)]
+        remove: bool,
+        /// Print the note.
+        #[arg(long)]
+        print: bool,
     },
 }
 
@@ -454,5 +469,30 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["rail", "calendar", "rsvp", "812"]).is_err());
         assert!(Cli::try_parse_from(["rail", "calendar", "rsvp", "x", "accept"]).is_err());
+    }
+
+    fn note_of(args: &[&str]) -> Result<(String, Option<PathBuf>), clap::error::ErrorKind> {
+        let parsed = Cli::try_parse_from([&["rail", "calendar", "note"], args].concat());
+        match parsed.map_err(|error| error.kind())?.command {
+            Some(Command::Calendar {
+                command: CalendarCommand::Note { when, file, .. },
+            }) => Ok((when, file)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn note_reads_standard_input_from_file_dash() {
+        let piped = note_of(&["today", "--file", "-"]);
+        assert_eq!(piped, Ok(("today".into(), Some("-".into()))));
+    }
+
+    #[test]
+    fn note_refuses_two_of_its_flags_together() {
+        let conflict = Some(clap::error::ErrorKind::ArgumentConflict);
+        for pair in ["--remove --print", "--file=- --print", "--file=a --remove"] {
+            let args: Vec<_> = ["812"].into_iter().chain(pair.split(' ')).collect();
+            assert_eq!(note_of(&args).err(), conflict, "{pair}");
+        }
     }
 }

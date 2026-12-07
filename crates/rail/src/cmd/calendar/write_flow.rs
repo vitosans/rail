@@ -20,7 +20,7 @@ use rail_core::ops::{
 };
 use rail_core::paths::Paths;
 
-use super::interrupt;
+use super::interrupt::{self, Ending};
 use super::read::{NO_TITLE, Occurs, local_zone, when_text};
 use super::write_review::{Saved, saved_line};
 use crate::cmd::account::{error_text, escaped, report};
@@ -35,7 +35,7 @@ const KEEP: &str = "Keep what you wrote? [y/N] ";
 /// The question after the review.
 const SAVE: &str = "Save? [y/N] ";
 /// The question after a mistake in the file or a refused save.
-const EDIT_AGAIN: &str = "Edit again? [y/N] ";
+pub(super) const EDIT_AGAIN: &str = "Edit again? [y/N] ";
 /// Anything but a yes to one of the questions.
 pub(super) const NOTHING_SAVED: &str = "nothing was saved";
 /// What an event file is for, and so what its save sends.
@@ -121,8 +121,10 @@ pub(super) async fn on_terminal(
     let (stdin, stdout, mut stderr) = (io::stdin(), io::stdout(), io::stderr());
     let sent = Arc::<AtomicBool>::default();
     let mut watch = None;
-    let mut editor =
-        |path: &Path| interrupt::edit(&mut watch, &sent, path, || editor::run(&command, path));
+    let mut editor = |path: &Path| {
+        let ending = Ending::deleting(path);
+        interrupt::edit(&mut watch, &sent, ending, || editor::run(&command, path))
+    };
     let mut session = Session {
         daemon: &daemon,
         zone,

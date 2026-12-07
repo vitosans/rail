@@ -138,6 +138,12 @@ impl Paths {
         self.cache_dir.join("compose")
     }
 
+    /// The note files `rail calendar note` opens in the editor.
+    #[must_use]
+    pub fn notes_dir(&self) -> PathBuf {
+        self.cache_dir.join("notes")
+    }
+
     #[must_use]
     pub fn events_dir(&self) -> PathBuf {
         self.cache_dir.join("events")
@@ -531,6 +537,12 @@ mod tests {
         assert_eq!(paths.socket_file(), PathBuf::from("/r/rail.sock"));
         assert_eq!(paths.lock_file(), PathBuf::from("/r/rail.lock"));
         assert_eq!(paths.daemon_lock_file(), PathBuf::from("/r/daemon.lock"));
+    }
+
+    #[test]
+    fn note_files_go_in_the_caches_notes_folder() {
+        let paths = Paths::resolve(PathOverrides::default()).unwrap();
+        assert_eq!(paths.notes_dir(), paths.cache_dir.join("notes"));
     }
 
     #[test]

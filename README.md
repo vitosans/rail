@@ -104,7 +104,8 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   summary), and a warning when the receiving server did not verify the organizer's address, and
   `rail calendar rsvp m<id>` answers one;
   `rail calendar queue`, `undo` and `retry` list, take back and resend the changes waiting to be
-  sent.
+  sent. `rail calendar note` keeps a private note for a day or an event, written in your editor
+  and never sent.
 - **Tokens kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI
   agent.

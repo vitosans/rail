@@ -1,8 +1,10 @@
-//! Ctrl-C, a hangup or a kill signal while a write command's event file exists: the file deleted,
-//! what was saved said, status 130. While the editor runs, its Ctrl-C and Ctrl-\ are its own.
+//! Ctrl-C, a hangup or a kill signal while a command's editor flow runs: the flow's ending (a
+//! write command's event file deleted, what was saved said), status 130. While the editor runs,
+//! its Ctrl-C and Ctrl-\ are its own.
 
+use std::borrow::Cow;
 use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -25,6 +27,28 @@ pub(super) fn signal_words(sent: bool) -> &'static [u8] {
     if sent { MAYBE_QUEUED } else { NOTHING_SAVED }
 }
 
+/// What a signal does as it ends the flow, given whether a save was sent: what it cleans up,
+/// then the words it says. Made for each editor run; the first run's starts the watch.
+pub(super) struct Ending(Box<dyn FnOnce(bool) -> Cow<'static, [u8]> + Send>);
+
+impl Ending {
+    /// The write commands': the event file at `path` deleted, then `signal_words`.
+    pub(super) fn deleting(path: &Path) -> Self {
+        let path = path.to_path_buf();
+        Self(Box::new(move |sent| {
+            disk::remove(&path);
+            Cow::Borrowed(signal_words(sent))
+        }))
+    }
+
+    /// No file deleted, and `words` for whether a save was sent, on a line of their own.
+    pub(super) fn keeping(words: impl FnOnce(bool) -> String + Send + 'static) -> Self {
+        Self(Box::new(|sent| {
+            Cow::Owned(format!("\n{}\n", words(sent)).into_bytes())
+        }))
+    }
+}
+
 /// The signals watched for one event file: `editing` while the editor runs, and `pending` set by
 /// `handlers` as a Ctrl-C or Ctrl-\ comes. Dropped, the watch stops.
 pub(super) struct Watch {
@@ -34,16 +58,16 @@ pub(super) struct Watch {
     task: JoinHandle<()>,
 }
 
-/// The editor `run` on the event file at `path`, its signals watched from the first run on, with
-/// `sent` read for the words: a Ctrl-C or Ctrl-\ that came while it ran is forgotten after. It
-/// gives the editor's exit status, or why it did not run; a watch Rail cannot start ends the flow.
+/// The editor `run`, its signals watched from the first run on, which ends as `ending` says with
+/// `sent` read: a Ctrl-C or Ctrl-\ that came while it ran is forgotten after. It gives the
+/// editor's exit status, or why it did not run; a watch Rail cannot start ends the flow.
 pub(super) fn edit(
     watch: &mut Option<Watch>,
     sent: &Arc<AtomicBool>,
-    path: &Path,
+    ending: Ending,
     run: impl FnOnce() -> Result<i32, String>,
 ) -> Result<i32, String> {
-    let started = watch.take().map_or_else(|| Watch::start(path, sent), Ok);
+    let started = watch.take().map_or_else(|| Watch::start(ending, sent), Ok);
     let watching = started.map_err(|error| format!("cannot watch for Ctrl-C: {error}"))?;
     watching.editing.store(true, Ordering::SeqCst);
     let ran = run();
@@ -54,9 +78,9 @@ pub(super) fn edit(
 }
 
 impl Watch {
-    /// The watch for the file at `path`. The handlers come before the streams, so a signal sets
-    /// `pending` before the task hears of it.
-    fn start(path: &Path, sent: &Arc<AtomicBool>) -> io::Result<Self> {
+    /// The watch that ends as `ending` says. The handlers come before the streams, so a signal
+    /// sets `pending` before the task hears of it.
+    fn start(ending: Ending, sent: &Arc<AtomicBool>) -> io::Result<Self> {
         let (editing, pending) = (Arc::default(), Arc::<AtomicBool>::default());
         let register = |raw| signal_hook::flag::register(raw, Arc::clone(&pending));
         let handlers = vec![register(SIGINT)?, register(SIGQUIT)?];
@@ -64,7 +88,7 @@ impl Watch {
         let [interrupt, quit, hangup, terminate] = made;
         let streams = [interrupt?, quit?, hangup?, terminate?];
         let flags = [Arc::clone(&editing), Arc::clone(&pending), Arc::clone(sent)];
-        let task = tokio::spawn(watched(path.to_path_buf(), flags, streams));
+        let task = tokio::spawn(watched(ending, flags, streams));
         Ok(Self {
             editing,
             pending,
@@ -84,8 +108,8 @@ impl Drop for Watch {
 }
 
 /// Until a signal ends the flow: a hangup or a kill signal at once, Ctrl-C or Ctrl-\ only when
-/// it came outside the editor. Then the file is deleted, Rail says what was saved, and ends.
-async fn watched(path: PathBuf, flags: [Arc<AtomicBool>; 3], streams: [Signal; 4]) {
+/// it came outside the editor. Then the flow ends as `ending` says, and Rail with it.
+async fn watched(ending: Ending, flags: [Arc<AtomicBool>; 3], streams: [Signal; 4]) {
     let ([editing, pending, sent], [mut interrupt, mut quit, mut hangup, mut terminate]) =
         (flags, streams);
     loop {
@@ -100,9 +124,27 @@ async fn watched(path: PathBuf, flags: [Arc<AtomicBool>; 3], streams: [Signal; 4
             break;
         }
     }
-    disk::remove(&path);
-    if let Err(error) = io::stderr().write_all(signal_words(sent.load(Ordering::SeqCst))) {
+    let words = (ending.0)(sent.load(Ordering::SeqCst));
+    if let Err(error) = io::stderr().write_all(&words) {
         tracing::warn!(kind = ?error.kind(), "could not say what was saved");
     }
     std::process::exit(INTERRUPTED);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Ending;
+
+    /// A keeping ending's words stand on a line of their own, apart from the `^C` the terminal
+    /// echoed, whether or not a save was sent.
+    #[test]
+    fn keeping_puts_its_words_on_a_line_of_their_own() {
+        for sent in [false, true] {
+            let Ending(said) = Ending::keeping(|sent| format!("sent: {sent}"));
+
+            let words = said(sent);
+
+            assert_eq!(words.as_ref(), format!("\nsent: {sent}\n").as_bytes());
+        }
+    }
 }

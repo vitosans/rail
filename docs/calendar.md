@@ -24,6 +24,7 @@ an account with the calendar off never asks Google or Microsoft for calendar per
 - [Invitations in mail](#invitations-in-mail)
   - [Answering from the reader](#answering-from-the-reader)
   - [From the command line](#from-the-command-line)
+- [Notes](#notes)
 - [Turning it off](#turning-it-off)
 
 ## Turning it on
@@ -1128,6 +1129,93 @@ rail calendar rsvp m<id> <accept|tentative|decline> [--note <text>]
     cancelled or replaced invitation, or a message without one, exits 1 with the reason
     (`This event was cancelled.`, `no invitation in message 4812`).
 
+## Notes
+
+A note is private text you write for a day or for an event. Notes stay in Rail's database and
+are never sent to Google or Microsoft, so no other copy of a note exists.
+
+```sh
+rail calendar note <when> [--file <path>|- | --remove | --print]
+```
+
+- **What can have one:** each day has one note, which belongs to no account. Each event has one:
+  every occurrence of a repeating event has its own, and the same meeting on two accounts is two
+  events, so it can have two. Any event Rail shows can have a note, whoever organized it and
+  whatever your answer; a new event not sent yet cannot, until a sync reads it back.
+- **`<when>`:** a day, as `g d` takes it (`2026-12-02`, `today`, `fri`, `"dec 2"`; a day without
+  a year is the next one, so a past day needs its year); an event, by the `#` number `agenda`
+  prints (`812` or `#812`); or a kept note, `k` and its number (`k5`). Anything else exits 1 with
+  `not a day, an event id or a note id: <when>`. A day needs the system zone's IANA name, as
+  `agenda` does.
+- **Kept notes:** an event's note is kept while Rail does not have its event: about a month after
+  the meeting, once the event leaves the window Rail syncs, or when its organizer deletes it, its
+  calendar is turned off or its account is removed. Rail keeps the event's title and start with
+  the note, and a kept note is read and written by its own number, as `rail calendar note k5`.
+  When the event is back (the window covers it again, or its calendar is turned on again), the
+  note is on it again.
+
+Without a flag, Rail opens your editor (see [The editor](writing.md#the-editor)) on the note,
+so it needs a terminal; without one it says
+`rail calendar note opens your editor, so it needs a terminal; pass --file PATH or --file - to set the note, or --print to read it`.
+The file holds the note and nothing else, with no headers, so a note can be Markdown. A note is
+at most 64 KiB; Rail drops the spaces and blank lines at its end and turns Windows line ends into
+plain ones.
+
+- **Saved:** `Saved the note for Wed 2026-12-02.`, `Saved your note on "Budget sync" (#812).` or
+  `Saved your note on "Weekly sync" (k5).` A file left as it was says
+  `no changes, so nothing was saved`, and an empty file for a new note
+  `nothing written, so no note was added`, on stderr, and exit 0.
+- **Emptied:** emptying a note is removing it, so Rail prints the note's first line and asks
+  `Remove the note for Wed 2026-12-02? [y/N]`; any other answer says `nothing was removed`.
+- **Changed meanwhile:** when the note changed after Rail read it (by a `--file` in another
+  terminal, say), Rail says `the note changed while you were writing` and asks
+  `Save yours over it? [y/N]`; yes saves yours over the note as it is now. A note removed
+  meanwhile asks `Save yours as a new note? [y/N]`. A no says
+  `nothing was saved; what you wrote opens the next time you edit this note`.
+- **A failed editor:** an editor that exits with an error asks `Save the note anyway? [y/N]`, and
+  a file Rail cannot read back (`The note is not UTF-8 text.`, `A note is at most 64 KiB.`) asks
+  `Edit again? [y/N]`.
+- **Ctrl-C:** while the editor runs, Ctrl-C and Ctrl-\ are the editor's. At a question, or on a
+  hangup or a kill signal, Rail says
+  `nothing was saved; what you wrote opens the next time you edit this note` and exits 130.
+  While a save is being sent it says
+  ``the note may already be saved; `rail calendar note 2026-12-02 --print` shows it``, and while
+  a removal is being sent
+  ``the note may already be removed; `rail calendar note 2026-12-02 --print` shows it``.
+
+The file is in Rail's cache folder, `notes/day-2026-12-02.txt`, `notes/note-5.txt` or
+`notes/event-812.txt` (mode 0600, the folder 0700). It is deleted when the note is saved or
+removed, when nothing changed or nothing was written, when you answer no to
+`Save the note anyway?`, and when you keep the note after emptying it (or its removal finds it
+changed meanwhile). It stays when you keep your text after a change, when you answer no to
+`Edit again?`, when the editor cannot start, when the daemon refuses the save, when a question
+gets no answer because the terminal closed (Rail then exits 1), after a signal and after a crash.
+The next edit of the same note opens it in place of the stored note. When Rail can read it, it
+says `opened the text from your last editor session`; a file it cannot read back (too large, not
+UTF-8) opens as it is, with no notice. A kept note removed while you wrote, or a first note on an
+event Rail no longer has, cannot take the text, and Rail says which file holds it
+(`what you wrote is in …`); an existing note on an event that leaves Rail meanwhile is saved to
+that note, which is now kept.
+
+- **`--file <path>`** sets the note from a file, and `--file -` from standard input, without
+  asking, over whatever note is there, so a script can set notes. It needs no terminal. An empty
+  text is refused before anything is sent:
+  ``the file is empty; to remove a note, run `rail calendar note 2026-12-02 --remove` in a terminal``.
+- **`--remove`** prints the note's first line and asks
+  `Remove the note for Wed 2026-12-02? [y/N]`. With no other copy of a note anywhere, a removal
+  always asks, so it needs a terminal; without one it is refused and the note stays. A day with
+  no note says `there is no note for Wed 2026-12-02`, and a note that changed while you answered
+  is not removed.
+- **`--print`** prints the note and needs no terminal; with no note it prints nothing and exits 0.
+  Newlines and tabs print as they are and other control characters print as their code
+  (`\u{1b}`), so `--print` and `--file -` round-trip a note that holds no other control
+  characters.
+
+```sh
+rail calendar note today --print > today.md
+rail calendar note today --file - < today.md
+```
+
 ## Turning it off
 
 ```sh
@@ -1145,5 +1233,6 @@ Microsoft.
 It keeps:
 
 - the account's tokens and mail;
+- your notes; a note on one of its events becomes a kept note (see [Notes](#notes));
 - the permission you granted. It lasts until you remove Rail in your Google or Microsoft account
   settings; the next `rail account login` asks for mail only.

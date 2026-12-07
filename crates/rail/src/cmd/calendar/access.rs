@@ -34,7 +34,7 @@ pub async fn enable(paths: &Paths, who: &str) -> color_eyre::Result<()> {
 }
 
 /// `rail calendar disable <name-or-address>`: turn the calendar off and delete the account's
-/// stored calendars and events. Its tokens stay.
+/// stored calendars and events. Its tokens and your notes stay.
 pub async fn disable(paths: &Paths, who: &str) -> color_eyre::Result<()> {
     let request = CalendarDisableRequest {
         account: who.to_string(),

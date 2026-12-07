@@ -1,5 +1,6 @@
 //! The event file on disk while the editor has it: `<dir>/<key>.txt`, owner-only, deleted when
-//! its flow ends. Nothing here logs a path or the text, which hold the user's own words.
+//! its flow ends; `write` makes the note file too. Nothing here logs a path or the text, which
+//! hold the user's own words.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -18,11 +19,12 @@ const EXTENSION: &str = "txt";
 
 /// Writes `text` to a new `<dir>/<key>.txt` (directory 0700, file 0600) and returns its path.
 /// Whatever is at that path first, such as a file a killed run left, is removed: a symlink
-/// itself, never what it points to. The file is then made new, so it is Rail's own, owner-only.
+/// itself, never what it points to. The file is then made new, so it is Rail's own, owner-only;
+/// a write to it that fails removes it again.
 ///
 /// # Errors
 /// The directory cannot be made private, what is at the path cannot be removed, or the file
-/// cannot be made new (something took the path between) or written.
+/// cannot be made new (something took the path between, and it is left alone) or written.
 pub fn write(dir: &Path, key: &str, text: &str) -> io::Result<PathBuf> {
     create_private_dir(dir)?;
     let path = dir.join(format!("{key}.{EXTENSION}"));
@@ -37,8 +39,16 @@ pub fn write(dir: &Path, key: &str, text: &str) -> io::Result<PathBuf> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(&path)?.write_all(text.as_bytes())?;
+    filled(options.open(&path)?, &path, text)?;
     Ok(path)
+}
+
+/// `text` written to `file`, the new file Rail made at `path`. A write that fails removes it,
+/// so no part of the text is left for a later edit to take as the user's, and returns its error.
+pub(super) fn filled(mut file: impl Write, path: &Path, text: &str) -> io::Result<()> {
+    let written = file.write_all(text.as_bytes());
+    drop(file);
+    written.inspect_err(|_| remove(path))
 }
 
 /// A new event's file for as long as its flow holds it: dropped, it is deleted, so every end of

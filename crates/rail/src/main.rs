@@ -101,6 +101,12 @@ async fn calendar(paths: &Paths, command: CalendarCommand) -> color_eyre::Result
             series,
             note,
         } => cmd::calendar::rsvp::rsvp(paths, id, answer.into(), series, note).await,
+        CalendarCommand::Note {
+            when,
+            file,
+            remove,
+            print,
+        } => cmd::calendar::notes::note(paths, &when, file, remove, print).await,
     }
 }
 
