@@ -83,8 +83,10 @@ All notable changes to Rail are recorded here. The format follows
 - **Private calendar notes.** `rail calendar note <when>` writes a note for a day (`today`,
   `2026-12-02`) or an event (`812`) in your editor, `--file` sets it from a file or standard
   input, and `--remove` always asks first. Notes stay in Rail and are never sent to Google or
-  Microsoft; a note whose event Rail no longer has is kept, as `k5`. See
-  [Calendar](docs/calendar.md#notes).
+  Microsoft; a note whose event Rail no longer has is kept, as `k5`. `rail calendar notes`
+  lists your notes of a span of days, kept notes included; `rail calendar agenda` shows a day's
+  note under its heading and `note` on an event that has one, and `rail calendar show` prints
+  the event's note under `Your note:`. See [Calendar](docs/calendar.md#notes).
 
 ### Changed
 

@@ -1,5 +1,5 @@
-//! `rail calendar list | agenda | show` in the real binary. The daemon syncs a mocked Google
-//! Calendar (one calendar, `team`) beside the mocked Gmail of `tests/cli/sync.rs`, under
+//! `rail calendar list | agenda | show | notes` in the real binary. The daemon syncs a mocked
+//! Google Calendar (one calendar, `team`) beside the mocked Gmail of `tests/cli/sync.rs`, under
 //! `TZ=America/Los_Angeles`, and each command prints what the pass stored, in local time, with
 //! every provider string escaped.
 
@@ -165,6 +165,16 @@ pub(super) fn id_of(agenda: &str, summary: &str) -> String {
         .unwrap_or_else(|| panic!("no line holds {summary:?}: {agenda}"));
     let (_, id) = line.rsplit_once(" #").expect("the line ends with its id");
     id.to_string()
+}
+
+/// `rail calendar note <when> --file <file>` with `text` in the file, which must succeed.
+#[cfg(debug_assertions)]
+fn noted(dir: &tempfile::TempDir, server: &MockServer, when: &str, text: &str) {
+    let file = dir.path().join("note.md");
+    std::fs::write(&file, text).unwrap();
+    let file = file.to_string_lossy();
+    let out = calendar(dir, server, &["note", when, "--file", &file]);
+    assert!(out.status.success(), "{when}: {out:?}");
 }
 
 /// A day of the week ahead: an all-day offsite and a standup tomorrow, and a call from 23:00
@@ -390,6 +400,102 @@ async fn a_truncated_agenda_and_a_cut_event_say_what_rail_left_out() {
     assert!(left_out > 0 && left_out < CROWD, "{left_out} left out");
 }
 
+/// `notes` lists only the days of its span, and a span with no note says so on stderr, exit 0.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn notes_reads_only_its_span_and_says_none_on_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let _daemon = StopsDaemon(&dir);
+    let server = google(Vec::new()).await;
+    synced(&dir, &server);
+    let (before, first, next) = (day(1), day(2), day(3));
+    noted(&dir, &server, &first.to_string(), "First.");
+    noted(&dir, &server, &next.to_string(), "Second.");
+    let notes = |from: Date| {
+        let from = from.to_string();
+        calendar(&dir, &server, &["notes", "--from", &from, "--days", "1"])
+    };
+
+    let (one, none) = (notes(first), notes(before));
+
+    assert!(one.status.success(), "{one:?}");
+    let listed = format!("{}\n  note         First.\n", heading(first));
+    assert_eq!(stdout_of(&one), listed);
+    assert_eq!(String::from_utf8_lossy(&one.stderr), "");
+    assert!(none.status.success(), "{none:?}");
+    assert_eq!(stdout_of(&none), "");
+    let said = format!("No notes from {0} to {0}.\n", heading(before));
+    assert_eq!(String::from_utf8_lossy(&none.stderr), said);
+}
+
+/// `show` asks for the note of the event it shows, by the event's number: the note here is
+/// the profile's first, `k1`, on an event whose number is not 1.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn show_reads_the_note_of_the_event_it_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let _daemon = StopsDaemon(&dir);
+    let events = vec![
+        all_day("offsite", "Offsite", day(1)),
+        all_day("retro", "Retro", day(1)),
+    ];
+    let server = google(events).await;
+    synced(&dir, &server);
+    let listed = agenda(&dir, &server, day(1), 1);
+    let [offsite, retro] = [id_of(&listed, "Offsite"), id_of(&listed, "Retro")];
+    let (with_note, bare) = if offsite == "1" {
+        (retro, offsite)
+    } else {
+        (offsite, retro)
+    };
+    assert_ne!(with_note, "1", "{listed}");
+    let text = "Bring the sheet.\n\tAnd the pens.";
+    noted(&dir, &server, &with_note, text);
+    let first_note = stdout_of(&calendar(&dir, &server, &["note", "k1", "--print"]));
+    let printed = format!("{text}\n");
+    assert_eq!(first_note, printed, "the profile's first note is k1");
+
+    let (shown, other) = (
+        calendar(&dir, &server, &["show", &with_note]),
+        calendar(&dir, &server, &["show", &bare]),
+    );
+
+    assert!(shown.status.success(), "{shown:?}");
+    let tail = format!("\n\nYour note:\n{text}\n\n#{with_note}\n");
+    assert!(stdout_of(&shown).ends_with(&tail), "{}", stdout_of(&shown));
+    assert!(other.status.success(), "{other:?}");
+    assert!(!stdout_of(&other).contains("Your note:"), "{other:?}");
+}
+
+/// `notes` refuses a `--from` that is not a day, or whose span runs past the dates Rail
+/// handles, before any daemon starts: exit 1 and nothing on stdout. Each case has its own
+/// profile, and every case is checked before the test fails, so each says what it got.
+#[test]
+fn notes_refuses_a_bad_from_before_any_daemon_starts() {
+    let cases = [
+        ("nope", "not a day: nope"),
+        ("9999-12-31", "the days run past the dates Rail handles"),
+    ];
+    let mut wrong = Vec::new();
+
+    for (from, words) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let _daemon = StopsDaemon(&dir);
+        write_config(&dir, &format!("{WORK_FILE_BACKEND}calendar = true\n"));
+        let args = ["calendar", "notes", "--from", from];
+        let out = bounded(rail_cmd(&dir).env("TZ", ZONE).args(args));
+        let said = String::from_utf8_lossy(&out.stderr).contains(words);
+        if out.status.code() != Some(1) || !out.stdout.is_empty() || !said {
+            wrong.push(format!("--from {from}: {out:?}"));
+        }
+        if dir.path().join("run").join("rail.sock").exists() {
+            wrong.push(format!("--from {from} started the daemon"));
+        }
+    }
+
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Agenda and show need the system zone's IANA name, for the daemon reads the days in it.
 #[test]
 fn agenda_and_show_without_a_named_time_zone_say_to_set_tz() {
@@ -435,4 +541,22 @@ fn with_no_calendar_on_list_and_agenda_say_how_to_turn_one_on() {
         stderr.contains("hint: run `rail calendar enable work`"),
         "{stderr}"
     );
+}
+
+/// With no calendar on, `agenda` says so before it works out its days or asks for notes, so a
+/// span past the dates Rail handles is never reached.
+#[test]
+fn with_no_calendar_on_agenda_says_so_before_it_reads_the_days() {
+    let dir = tempfile::tempdir().unwrap();
+    let _daemon = StopsDaemon(&dir);
+    write_config(&dir, WORK_FILE_BACKEND);
+    let note = "No calendars to show. Turn an account's calendar on with rail calendar enable \
+                <account>; one just turned on shows after its first sync.\n";
+
+    let args = ["calendar", "agenda", "--from", "9999-12-31"];
+    let out = bounded(rail_cmd(&dir).env("TZ", ZONE).args(args));
+
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(stdout_of(&out), "");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), note);
 }

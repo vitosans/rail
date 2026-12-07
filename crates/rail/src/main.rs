@@ -107,6 +107,9 @@ async fn calendar(paths: &Paths, command: CalendarCommand) -> color_eyre::Result
             remove,
             print,
         } => cmd::calendar::notes::note(paths, &when, file, remove, print).await,
+        CalendarCommand::Notes { from, days } => {
+            cmd::calendar::notes_list::notes(paths, from, days).await
+        }
     }
 }
 

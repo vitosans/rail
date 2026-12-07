@@ -121,7 +121,7 @@ fn agenda_of(
     let zone = los_angeles();
     let days = local_days(&zone, date(from), date(to)).unwrap();
     let reply = CalendarEventsResponse { events, truncated };
-    agenda_lines(calendars, &reply, &days, &zone).unwrap()
+    agenda_lines(calendars, &reply, &AgendaNotes::default(), &days, &zone).unwrap()
 }
 
 #[test]
@@ -326,7 +326,8 @@ fn a_date_the_daemon_sent_that_rail_cannot_read_is_an_error() {
         events: vec![all_day(1, "Odd", "30/11/2026", "2026-12-01")],
         truncated: false,
     };
-    let error = agenda_lines(&synced_all(), &reply, &days, &zone).unwrap_err();
+    let error =
+        agenda_lines(&synced_all(), &reply, &AgendaNotes::default(), &days, &zone).unwrap_err();
     assert!(error.to_string().contains("cannot read"), "{error}");
 }
 

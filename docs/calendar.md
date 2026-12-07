@@ -145,8 +145,9 @@ including one hidden in the provider's own calendar list. With no calendar to re
 
   ```text
   Mon 2026-11-30
-    all day      Offsite  #812
-    09:00-09:30  Standup  accepted  #813
+    note: Pack for the offsite. …
+    all day      Offsite  note  #812
+    09:00-09:30  Standup  accepted  note  #813
     23:00-Tue 01:00  Late call  organizer  #814
   ```
 
@@ -159,18 +160,24 @@ including one hidden in the provider's own calendar list. With no calendar to re
     until a sync reads it back, so its line ends with `queued` instead.
   - An event that runs past midnight is listed under each day it touches; a time on another day
     carries that day's name.
+  - Your note for the day (see [Notes](#notes)) follows the heading as `note:` and its first
+    line, cut as `rail calendar notes` cuts it, and an event you have a note on says `note`
+    before its number. Too many notes for one answer end the agenda with
+    `(more notes than one answer holds; narrow --days)`.
   - `(not synced)` under a day means no calendar's last pass covered it: the day is outside the
     window Rail syncs (see [Syncing](#syncing)), or no pass has finished yet. Its events may be
     missing.
 - **`show <id>`:** the event whose number `agenda` printed after `#`: its summary, then `When:`,
   `Where:`, `Organizer:`, `Your response:` and `Join:` (each only when the event has it), the
-  attendees with their answers, and the description. It ends with the `#` number. `Join:` is
+  attendees with their answers, and the description. When you have a note on the event,
+  `Your note:` and the whole note follow. It ends with the `#` number. `Join:` is
   the meeting's `https://` link; a link of another kind, or one with a user name or password
   before the host (`https://meet.google.com@example.com/` opens `example.com`), is left out.
 
 Times are in the system's time zone: `TZ`, or the system setting. `agenda` and `show` (and
 `queue`, see [Changes waiting to be sent](#changes-waiting-to-be-sent), `rail calendar new` with
-or without `--file`, `rail calendar edit` and `rail calendar delete`) need the zone's IANA name,
+or without `--file`, `rail calendar edit`, `rail calendar delete` and `rail calendar notes`, see
+[Notes](#notes)) need the zone's IANA name,
 such as `America/Los_Angeles`. A zone given as a POSIX rule
 (`TZ=PST8PDT,M3.2.0,M11.1.0`) has none, and they ask you to set `TZ` to a name.
 
@@ -1215,6 +1222,45 @@ that note, which is now kept.
 rail calendar note today --print > today.md
 rail calendar note today --file - < today.md
 ```
+
+**Listing your notes.**
+
+```sh
+rail calendar notes [--from <day>] [--days <1-400>]
+```
+
+`notes` lists your notes of `--days` days (60 unless given, at most 400) from `--from` (30 days
+before today unless given), kept notes included, in the system's time zone. `--from` takes a day
+as `<when>` does; anything else exits 1 with `not a day: <text>`. Each day with notes has a
+heading, then the day's note and the notes on its events:
+
+```text
+Mon 2026-11-30
+  note         Pack for the offsite. …
+  all day      Offsite  Bring the banner.  #812
+  09:00        Standup  Ask about the release date.  #813
+  10:30        Weekly sync (not in Rail now)  Moved to Thursday.  k5
+```
+
+- **An event's note** is under the day its event starts, with the start (`all day` for an
+  all-day event) and the event's `#` number. A note on an event that started before `--from`
+  and runs into it is under `--from`; an all-day one still says `all day`, and a timed one
+  shows its start with its day name (`Sun 23:00`).
+- **A kept note** ends with `k` and its number, and `(not in Rail now)` follows the title Rail
+  kept. It is listed when its event starts in the span.
+- **A line:** a note shows its first line that is not blank, cut to 50 characters with `…`, or,
+  when it is not cut and more lines follow, with ` …` after it. A title is cut to 40 characters.
+  Both are escaped as event text is.
+- **Too many notes** for one answer end the list with
+  `(more notes than one answer holds; narrow --days)`.
+- **No notes:** `notes` prints `No notes from Thu 2026-10-08 to Sun 2026-12-06.`, naming the
+  span's first and last days, on stderr and exits 0.
+
+`notes` needs the system zone's IANA name, as `agenda` does. `agenda` shows a day's note under
+its heading as `note:` and its first line, and `note` before the number of an event that has
+one; kept notes are listed only by `notes`. `rail calendar show` prints an event's whole note after its description,
+under `Your note:`; newlines and tabs print as they are, and any other control or invisible
+formatting character prints as its code (`\u{1b}`).
 
 ## Turning it off
 

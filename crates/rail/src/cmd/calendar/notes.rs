@@ -73,7 +73,7 @@ pub async fn note(
 }
 
 /// Today in the system zone.
-fn today() -> color_eyre::Result<Date> {
+pub(super) fn today() -> color_eyre::Result<Date> {
     let (zone, _) = local_zone()?;
     Ok(Timestamp::now().to_zoned_datetime(zone).date())
 }

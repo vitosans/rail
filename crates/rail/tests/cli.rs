@@ -712,7 +712,7 @@ mod calendar_invite;
 #[path = "cli/calendar_notes.rs"]
 mod calendar_notes;
 
-/// `rail calendar list | agenda | show` against a calendar the daemon synced from a mock.
+/// `rail calendar list | agenda | show | notes` against a calendar the daemon synced from a mock.
 #[path = "cli/calendar_read.rs"]
 mod calendar_read;
 

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
-use rail_core::ops::{MAX_UNDO_ROWS, OutboxId};
+use rail_core::ops::{MAX_EVENT_DAYS, MAX_UNDO_ROWS, OutboxId};
 
 use crate::cmd::calendar::rsvp::RsvpId;
 
@@ -275,6 +275,20 @@ pub enum CalendarCommand {
         #[arg(long)]
         print: bool,
     },
+    /// List your notes of a span of days, kept notes included.
+    Notes {
+        /// The first day (default: 30 days ago): a date such as 2026-12-02, or a word such as
+        /// today or fri.
+        #[arg(long)]
+        from: Option<String>,
+        /// How many days, 1 to 400.
+        #[arg(
+            long,
+            default_value_t = DEFAULT_NOTES_DAYS,
+            value_parser = clap::value_parser!(u16).range(1..=i64::from(MAX_EVENT_DAYS))
+        )]
+        days: u16,
+    },
 }
 
 /// The answers `rail calendar rsvp` takes.
@@ -289,6 +303,8 @@ pub enum RsvpArg {
 const DEFAULT_AGENDA_DAYS: u8 = 7;
 /// `rail calendar agenda`'s largest `--days`.
 const MAX_AGENDA_DAYS: i64 = 60;
+/// `rail calendar notes`'s default `--days`.
+const DEFAULT_NOTES_DAYS: u16 = 60;
 
 /// The flag form needs a provider, `--address` and `--client-id`; every other flag needs
 /// `--address`. Without `--address` the wizard opens. The combinations are checked in
@@ -389,6 +405,24 @@ mod tests {
         let from = agenda(&["--from", "2026-11-30"]).unwrap().0;
         assert_eq!(from, Some(jiff::civil::date(2026, 11, 30)));
         assert!(agenda(&["--from", "30/11/2026"]).is_err());
+    }
+
+    fn notes_days(args: &[&str]) -> Result<(Option<String>, u16), clap::Error> {
+        let parsed = Cli::try_parse_from(["rail", "calendar", "notes"].iter().chain(args))?;
+        match parsed.command {
+            Some(Command::Calendar {
+                command: CalendarCommand::Notes { from, days },
+            }) => Ok((from, days)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn notes_run_1_to_400_days_and_60_by_default() {
+        assert!(notes_days(&["--days", "0"]).is_err());
+        assert!(notes_days(&["--days", "401"]).is_err());
+        assert_eq!(notes_days(&["--days", "400"]).unwrap().1, 400);
+        assert_eq!(notes_days(&[]).unwrap(), (None, 60));
     }
 
     #[test]

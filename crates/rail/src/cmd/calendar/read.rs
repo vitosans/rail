@@ -18,6 +18,7 @@ use rail_core::ops::{
 };
 use rail_core::paths::Paths;
 
+use super::notes_list::{AgendaNotes, agenda_notes, event_note, with_note};
 use crate::cmd::account::{escape_chars, escaped, report};
 use crate::cmd::pending::client;
 use crate::cmd::text::{escape_field, hides_or_breaks};
@@ -27,8 +28,8 @@ const NO_CALENDARS: &str = "No calendars to show. Turn an account's calendar on 
     calendar enable <account>; one just turned on shows after its first sync.";
 /// The advice of every zone error.
 const TZ_ADVICE: &str = "set TZ to one, such as TZ=America/Los_Angeles";
-const OUT_OF_RANGE: &str = "the days run past the dates Rail handles";
-const UNREADABLE_TIME: &str = "the daemon sent an event time Rail cannot read";
+pub(super) const OUT_OF_RANGE: &str = "the days run past the dates Rail handles";
+pub(super) const UNREADABLE_TIME: &str = "the daemon sent an event time Rail cannot read";
 /// A calendar's name in `list`.
 const CALENDAR_CHARS: usize = 60;
 /// An event's summary on an agenda line.
@@ -36,10 +37,10 @@ pub(super) const SUMMARY_CHARS: usize = 120;
 /// A person's name in `show`.
 const NAME_CHARS: usize = 80;
 /// The width of an agenda line's time, `09:00-09:30`.
-const TIME_COLUMN: usize = 11;
+pub(super) const TIME_COLUMN: usize = 11;
 pub(super) const HEADING: &str = "%a %Y-%m-%d";
 pub(super) const CLOCK: &str = "%H:%M";
-const OTHER_DAY_CLOCK: &str = "%a %H:%M";
+pub(super) const OTHER_DAY_CLOCK: &str = "%a %H:%M";
 pub(super) const NO_TITLE: &str = "(no title)";
 const SECS_PER_MINUTE: i64 = 60;
 const SECS_PER_HOUR: i64 = 3_600;
@@ -90,22 +91,25 @@ pub async fn agenda(
         .await
         .map_err(report)?;
     let days = local_days(&zone, from, to)?;
-    for line in agenda_lines(&calendars, &reply, &days, &zone)? {
+    let notes = agenda_notes(&client, &request).await?;
+    for line in agenda_lines(&calendars, &reply, &notes, &days, &zone)? {
         println!("{line}");
     }
     Ok(())
 }
 
-/// `rail calendar show <id>`: one event, its attendees and its description, then its id.
+/// `rail calendar show <id>`: one event, its attendees and its description, your note on it
+/// when it has one, then its id.
 pub async fn show(paths: &Paths, id: i64) -> color_eyre::Result<()> {
     stored_id(id)?;
     let (zone, _) = local_zone()?;
-    let detail = client(paths)
-        .await?
+    let client = client(paths).await?;
+    let detail = client
         .call::<CalendarEvent>(&CalendarEventRequest { id })
         .await
         .map_err(report)?;
-    for line in detail_lines(&detail, &zone)? {
+    let note = event_note(&client, id).await?;
+    for line in with_note(detail_lines(&detail, &zone)?, note.as_ref()) {
         println!("{line}");
     }
     Ok(())
@@ -287,12 +291,13 @@ impl Occurs {
     }
 }
 
-/// The agenda: each day's heading, `(not synced)` under a day no calendar's window holds, then
-/// the day's events in the reply's order. A truncated reply ends at its last event's first day
-/// and a line that says how many events it shows.
+/// The agenda: each day's heading, the day's note, `(not synced)` under a day no calendar's
+/// window holds, then the day's events in the reply's order. A truncated reply ends at its last
+/// event's first day and a line that says how many events it shows; truncated notes add a line.
 fn agenda_lines(
     calendars: &[CalendarInfo],
     reply: &CalendarEventsResponse,
+    notes: &AgendaNotes,
     days: &[LocalDay],
     zone: &TimeZone,
 ) -> color_eyre::Result<Vec<String>> {
@@ -313,12 +318,13 @@ fn agenda_lines(
     let mut lines = Vec::new();
     for day in &days[..shown.min(days.len())] {
         lines.push(day.date.strftime(HEADING).to_string());
+        lines.extend(notes.day_line(day.date));
         let (start, end) = (day.start.as_second(), day.end.as_second());
         if !day_synced(calendars, start, end) {
             lines.push("  (not synced)".to_string());
         }
         let on_day = events.iter().filter(|(_, occurs)| occurs.on(day));
-        lines.extend(on_day.map(|(event, occurs)| agenda_line(event, *occurs, day, zone)));
+        lines.extend(on_day.map(|(event, occurs)| agenda_line(event, *occurs, day, zone, notes)));
     }
     if reply.truncated {
         lines.push(format!(
@@ -326,12 +332,19 @@ fn agenda_lines(
             reply.events.len()
         ));
     }
+    lines.extend(notes.truncated_line());
     Ok(lines)
 }
 
-/// `  09:00-09:30  <summary>  <response>  #<id>`; an all-day event shows `all day`, and a time
-/// on another day than `day` carries that day's weekday.
-fn agenda_line(event: &EventSummary, occurs: Occurs, day: &LocalDay, zone: &TimeZone) -> String {
+/// `  09:00-09:30  <summary>  <response>  note  #<id>`, `note` when the event has one; an
+/// all-day event shows `all day`, and a time on another day than `day` carries that day's weekday.
+fn agenda_line(
+    event: &EventSummary,
+    occurs: Occurs,
+    day: &LocalDay,
+    zone: &TimeZone,
+    notes: &AgendaNotes,
+) -> String {
     let time = match occurs {
         Occurs::AllDay { .. } => "all day".to_string(),
         Occurs::Timed { start, end } => {
@@ -357,6 +370,7 @@ fn agenda_line(event: &EventSummary, occurs: Occurs, day: &LocalDay, zone: &Time
         summary_text(&event.summary, SUMMARY_CHARS),
     ];
     parts.extend(response_word(event));
+    parts.extend(notes.has_note(event.id).then(|| "note".to_string()));
     // A new event Rail is still adding has no stored id yet; the daemon gives it a negative one.
     let id = (event.id > 0).then(|| format!("#{}", event.id));
     parts.push(id.unwrap_or_else(|| "queued".to_string()));
@@ -563,3 +577,7 @@ fn body_lines(detail: &EventDetail) -> Vec<String> {
 #[cfg(test)]
 #[path = "read_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "read_notes_tests.rs"]
+mod notes_tests;

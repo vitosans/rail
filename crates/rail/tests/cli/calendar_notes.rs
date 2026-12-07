@@ -5,7 +5,8 @@
 //! for the next edit, and a removal is refused. An event's note, saved through its number, is
 //! `k1` in a fresh profile, and a file left for it opens through either. Without a terminal,
 //! `--file -` saves from a pipe, and an empty pipe, a missing file, the editor and `--remove` are
-//! refused before any daemon starts.
+//! refused before any daemon starts. An event's note shows in `show` and `agenda`, a day's in
+//! `agenda`, and once the calendar is off `rail calendar notes` lists the event's as kept.
 
 use std::io::Write as _;
 use std::process::{ChildStdin, Command, Output, Stdio};
@@ -17,7 +18,7 @@ use jiff::{Timestamp, ToSpan};
 use serde_json::{Value, json};
 use wiremock::MockServer;
 
-use super::calendar_read::{agenda, google, id_of, synced};
+use super::calendar_read::{agenda, calendar, google, id_of, synced};
 use super::pty::{LIMIT, Running, collect, script_available, text, wait_for_exit, wait_until};
 use super::sync::API;
 use super::{StopsDaemon, finish_within, rail_cmd, rail_env, stdout_of};
@@ -441,6 +442,91 @@ fn retro() -> Value {
         "end": {"date": today.checked_add(2.days()).unwrap().to_string()},
         "organizer": {"email": "me@example.com", "self": true},
     })
+}
+
+/// The account's own all-day event "Budget sync" on `day`.
+fn budget(day: Date) -> Value {
+    json!({
+        "kind": "calendar#event", "id": "budget", "status": "confirmed",
+        "summary": "Budget sync", "etag": "\"1\"",
+        "start": {"date": day.to_string()},
+        "end": {"date": day.tomorrow().unwrap().to_string()},
+        "organizer": {"email": "me@example.com", "self": true},
+    })
+}
+
+/// Today in `AGENDA_ZONE`. Each flow below takes it once and names it to every command, so no
+/// command picks a day of its own.
+fn agenda_today() -> Date {
+    Timestamp::now()
+        .to_zoned_datetime(TimeZone::get(AGENDA_ZONE).unwrap())
+        .date()
+}
+
+/// The account synced with "Budget sync" on `day`, whose note is set through `--file -`: the
+/// mock and the event's number.
+async fn noted_budget(dir: &tempfile::TempDir, day: Date) -> (MockServer, String) {
+    let server = google(vec![budget(day)]).await;
+    synced(dir, &server);
+    let id = id_of(&agenda(dir, &server, day, 1), "Budget sync");
+    let saved = piped(
+        dir,
+        &[&id, "--file", "-"],
+        "Bring the sheet.\n\tAnd the pens.\n",
+    );
+    assert!(saved.status.success(), "{saved:?}");
+    (server, id)
+}
+
+/// An event's note is what `show` prints under `Your note:`, a tab kept, before the number.
+#[tokio::test]
+async fn show_prints_the_events_note_before_its_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let _daemon = StopsDaemon(&dir);
+    let (server, id) = noted_budget(&dir, agenda_today()).await;
+
+    let out = calendar(&dir, &server, &["show", &id]);
+
+    assert!(out.status.success(), "{out:?}");
+    let shown = stdout_of(&out);
+    let tail = format!("\n\nYour note:\nBring the sheet.\n\tAnd the pens.\n\n#{id}\n");
+    assert!(shown.ends_with(&tail), "{shown:?}");
+}
+
+/// With a note on the day and one on its event, `agenda` prints the day's under its heading and
+/// `note` before the event's number.
+#[tokio::test]
+async fn agenda_prints_the_days_note_and_marks_the_noted_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let _daemon = StopsDaemon(&dir);
+    let day = agenda_today();
+    let (server, id) = noted_budget(&dir, day).await;
+    let saved = piped(&dir, &[&day.to_string(), "--file", "-"], "Plan.\nMore.\n");
+    assert!(saved.status.success(), "{saved:?}");
+
+    let shown = agenda(&dir, &server, day, 1);
+
+    let heading = day.strftime("%a %Y-%m-%d");
+    let event = format!("  all day      Budget sync  organizer  note  #{id}");
+    assert_eq!(shown, format!("{heading}\n  note: Plan. …\n{event}\n"));
+}
+
+/// Once the calendar is off, `notes` lists the event's note as the kept note `k1`.
+#[tokio::test]
+async fn notes_lists_the_note_as_kept_once_the_calendar_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let _daemon = StopsDaemon(&dir);
+    let day = agenda_today();
+    let (server, _) = noted_budget(&dir, day).await;
+    let off = calendar(&dir, &server, &["disable", "work"]);
+    assert!(off.status.success(), "{off:?}");
+
+    let out = calendar(&dir, &server, &["notes", "--from", &day.to_string()]);
+
+    assert!(out.status.success(), "{out:?}");
+    let heading = day.strftime("%a %Y-%m-%d");
+    let kept = "  all day      Budget sync (not in Rail now)  Bring the sheet. …  k1";
+    assert_eq!(stdout_of(&out), format!("{heading}\n{kept}\n"));
 }
 
 /// An event's first note is saved through its number and is `k1` in a fresh profile; a file left
