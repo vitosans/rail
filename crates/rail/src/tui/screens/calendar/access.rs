@@ -78,8 +78,14 @@ impl CalendarScreen {
                 Err(error) => self.failed(&error),
             },
             CalendarEvent::Listed { id, result } => self.listed(id, result),
-            CalendarEvent::Events { id, range, result } => self.events_read(id, range, result),
-            CalendarEvent::Event { id, result } => self.event_read(id, result.map(|got| *got)),
+            CalendarEvent::Events { id, range, result } => {
+                self.events_read(id, range, result);
+                return self.read_note_if_due();
+            }
+            CalendarEvent::Event { id, result } => {
+                self.event_read(id, result.map(|got| *got));
+                return self.read_note_if_due();
+            }
             CalendarEvent::Writes { result } => self.writes_read(result),
             CalendarEvent::Retried { row, result } => self.retry_answered(row, result),
             CalendarEvent::Responded { seq, sent, result } => {
@@ -87,6 +93,7 @@ impl CalendarScreen {
             }
             CalendarEvent::Undone { result } => self.undone(result),
             CalendarEvent::EventWrite(answer) => return self.event_written(answer),
+            CalendarEvent::Notes(event) => return self.note_event(event),
         }
         Vec::new()
     }

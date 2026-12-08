@@ -1,20 +1,24 @@
 //! The inspector's day list: the heading, each row at 150×40, the range forms, what drops as the
 //! columns shrink, the row styles with focus and without, the list's states and its scrolling to
-//! the chosen row.
+//! the chosen row. Then its notes: the note mark after a noted event's slot, the day's note first,
+//! a kept note's row as it shrinks, note rows over the empty line, and scrolling past them.
+
+use std::collections::HashSet;
 
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
 use rail_core::calendar::model::Response;
 use rail_core::config::{Icons, TimeFormat};
-use rail_core::ops::EventSummary;
+use rail_core::ops::{DayNoteLine, EventNoteLine, EventSummary, NoteWhen};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 
 use super::cell::Look;
 use super::dates::GridView;
 use super::day_list::{DayList, day_list};
-use super::fixtures::{all_day, timed};
+use super::fixtures::{all_day, at, day_note, event_note, timed};
 use super::glyphs::GridGlyphs;
+use super::note_rows::DayNotes;
 use super::read::RangeRead;
 use crate::tui::clock::Clock;
 use crate::tui::test_util::NOW;
@@ -51,7 +55,7 @@ fn standup() -> EventSummary {
 
 /// The day's list of `events`, read, synced, nothing chosen, the grid focused, no key adding an
 /// event.
-fn list<'a>(day: Date, events: &'a [&'a EventSummary]) -> DayList<'a> {
+pub(super) fn list<'a>(day: Date, events: &'a [&'a EventSummary]) -> DayList<'a> {
     DayList {
         day,
         today: false,
@@ -61,10 +65,16 @@ fn list<'a>(day: Date, events: &'a [&'a EventSummary]) -> DayList<'a> {
         chosen: None,
         focused: false,
         new_key: None,
+        notes: DayNotes::default(),
     }
 }
 
-fn draw(list: &DayList<'_>, cols: u16, rows: u16, time: TimeFormat) -> Vec<Line<'static>> {
+pub(super) fn draw(
+    list: &DayList<'_>,
+    cols: u16,
+    rows: u16,
+    time: TimeFormat,
+) -> Vec<Line<'static>> {
     let theme = Theme::default();
     let clock = Clock::fixed_with(NOW, TimeZone::UTC, time);
     let color_of = |_: &EventSummary| SLOT;
@@ -78,7 +88,7 @@ fn draw(list: &DayList<'_>, cols: u16, rows: u16, time: TimeFormat) -> Vec<Line<
     day_list(list, cols, rows, &look)
 }
 
-fn texts(lines: &[Line<'_>]) -> Vec<String> {
+pub(super) fn texts(lines: &[Line<'_>]) -> Vec<String> {
     let text = lines.iter().map(ToString::to_string);
     text.map(|line| line.trim_end().to_string()).collect()
 }
@@ -112,8 +122,8 @@ fn each_row_shows_its_mark_range_and_summary_across_the_width() {
         texts(&drawn),
         [
             "WED 8 OCT",
-            "▸? 08:30-09:00 Budget sync (Room 4)",
-            " ● 09:30-09:45 Standup",
+            "▸?  08:30-09:00 Budget sync (Room 4)",
+            " ●  09:30-09:45 Standup",
         ]
     );
     let rows = drawn.iter().skip(1).map(ToString::to_string);
@@ -155,11 +165,11 @@ fn each_kind_of_event_gives_its_range() {
     );
     let holiday = all_day(4, "2025-10-10", "2025-10-11", "Holiday");
     let cases = [
-        (&late, date(2025, 10, 9), " ● from 22:00  Late"),
-        (&late, date(2025, 10, 10), " ● all day     Late"),
-        (&late, date(2025, 10, 11), " ● to 01:00    Late"),
-        (&midnight, date(2025, 10, 10), " ● 23:00-00:00 To midnight"),
-        (&holiday, date(2025, 10, 10), " ● all day     Holiday"),
+        (&late, date(2025, 10, 9), " ●  from 22:00  Late"),
+        (&late, date(2025, 10, 10), " ●  all day     Late"),
+        (&late, date(2025, 10, 11), " ●  to 01:00    Late"),
+        (&midnight, date(2025, 10, 10), " ●  23:00-00:00 To midnight"),
+        (&holiday, date(2025, 10, 10), " ●  all day     Holiday"),
     ];
     for (event, day, expected) in cases {
         assert_eq!(row(event, day, COLS, TimeFormat::H24), expected, "{day}");
@@ -181,10 +191,10 @@ fn a_timed_event_covering_the_day_from_midnight_reads_all_day() {
         "Night shift",
     );
     let cases = [
-        (&offsite, date(2025, 10, 10), " ● all day     Offsite"),
-        (&retreat, date(2025, 10, 10), " ● all day     Retreat"),
-        (&retreat, date(2025, 10, 11), " ● all day     Retreat"),
-        (&night, date(2025, 10, 10), " ● 00:00-09:00 Night shift"),
+        (&offsite, date(2025, 10, 10), " ●  all day     Offsite"),
+        (&retreat, date(2025, 10, 10), " ●  all day     Retreat"),
+        (&retreat, date(2025, 10, 11), " ●  all day     Retreat"),
+        (&night, date(2025, 10, 10), " ●  00:00-09:00 Night shift"),
     ];
     for (event, day, expected) in cases {
         assert_eq!(row(event, day, COLS, TimeFormat::H24), expected, "{day}");
@@ -198,10 +208,10 @@ fn in_12_hour_time_the_ranges_keep_one_column() {
         (
             &budget(),
             wednesday(),
-            " ●  8:30a-9:00a  Budget sync (Room 4)",
+            " ●   8:30a-9:00a  Budget sync (Room 4)",
         ),
-        (&late, date(2025, 10, 9), " ● from 10:00p   Late"),
-        (&late, date(2025, 10, 11), " ● to 1:00a      Late"),
+        (&late, date(2025, 10, 9), " ●  from 10:00p   Late"),
+        (&late, date(2025, 10, 11), " ●  to 1:00a      Late"),
     ];
     for (event, day, expected) in cases {
         let drawn = row(event, day, COLS, TimeFormat::H12);
@@ -211,20 +221,20 @@ fn in_12_hour_time_the_ranges_keep_one_column() {
 }
 
 #[test]
-fn the_range_drops_under_21_columns_in_24h_and_23_in_12h() {
+fn the_range_drops_under_22_columns_in_24h_and_24_in_12h() {
     let standup = standup();
     let on = wednesday();
 
     assert_eq!(
-        row(&standup, on, 21, TimeFormat::H24),
-        " ● 09:30-09:45 Stand…"
+        row(&standup, on, 22, TimeFormat::H24),
+        " ●  09:30-09:45 Stand…"
     );
-    assert_eq!(row(&standup, on, 20, TimeFormat::H24), " ● Standup");
+    assert_eq!(row(&standup, on, 21, TimeFormat::H24), " ●  Standup");
     assert_eq!(
-        row(&standup, on, 23, TimeFormat::H12),
-        " ●  9:30a-9:45a  Stand…"
+        row(&standup, on, 24, TimeFormat::H12),
+        " ●   9:30a-9:45a  Stand…"
     );
-    assert_eq!(row(&standup, on, 22, TimeFormat::H12), " ● Standup");
+    assert_eq!(row(&standup, on, 23, TimeFormat::H12), " ●  Standup");
 }
 
 #[test]
@@ -238,16 +248,16 @@ fn the_location_is_cut_before_the_summary() {
 
     assert_eq!(
         texts(&wide).get(1).map(String::as_str),
-        Some(" ? 08:30-09:00 Budget sync (R…")
+        Some(" ?  08:30-09:00 Budget sync (…")
     );
     let Some(row) = wide.get(1) else {
         panic!("no row: {wide:?}");
     };
     assert_eq!(style_of(row, "Budget sync"), Some(theme.text));
-    assert_eq!(style_of(row, " (R…"), Some(theme.muted));
+    assert_eq!(style_of(row, " (…"), Some(theme.muted));
     assert_eq!(
         texts(&narrow).get(1).map(String::as_str),
-        Some(" ? 08:30-09:00 Budget sy…")
+        Some(" ?  08:30-09:00 Budget s…")
     );
 }
 
@@ -314,7 +324,7 @@ fn a_day_not_synced_says_so_under_the_heading_then_its_events() {
         [
             "WED 8 OCT",
             "Rail has not synced this day.",
-            " ● 09:30-09:45 Standup",
+            " ●  09:30-09:45 Standup",
         ]
     );
     let note = drawn.get(1).and_then(|line| line.spans.first());
@@ -400,7 +410,7 @@ fn summaries_and_locations_come_out_escaped() {
 
     let drawn = row(&event, wednesday(), COLS, TimeFormat::H24);
 
-    assert_eq!(drawn, " ● all day     a\\u{1b}b (r\\u{1b})");
+    assert_eq!(drawn, " ●  all day     a\\u{1b}b (r\\u{1b})");
 }
 
 #[test]
@@ -414,4 +424,169 @@ fn tiny_lists_draw_what_fits() {
     assert_eq!(texts(&draw(&day, COLS, 1, TimeFormat::H24)), ["WED 8 OCT"]);
     let narrow = draw(&day, 2, ROWS, TimeFormat::H24);
     assert!(narrow.iter().all(|line| width(&line.to_string()) <= 2));
+}
+
+/// Wednesday's own note, whose first line has more after it.
+fn wednesday_note() -> DayNoteLine {
+    DayNoteLine {
+        more: true,
+        ..day_note("2025-10-08", "Bring the budget sheet.")
+    }
+}
+
+/// Wednesday's list of `events` with its own `note` and the notes kept from its events.
+fn with_notes<'a>(
+    events: &'a [&'a EventSummary],
+    note: Option<&'a DayNoteLine>,
+    kept: &'a [&'a EventNoteLine],
+) -> DayList<'a> {
+    let notes = DayNotes {
+        day: note,
+        kept,
+        ..DayNotes::default()
+    };
+    DayList {
+        notes,
+        ..list(wednesday(), events)
+    }
+}
+
+/// The mark is accent, and on the chosen row with focus `selected` as the rest of it is.
+#[test]
+fn a_noted_event_has_the_note_mark_after_its_slot_and_the_others_a_blank() {
+    let (budget, standup) = (budget(), standup());
+    let events = [&budget, &standup];
+    let ids = HashSet::from([5]);
+    let theme = Theme::default();
+    let noted = |chosen| DayList {
+        chosen,
+        focused: true,
+        notes: DayNotes {
+            noted: Some(&ids),
+            ..DayNotes::default()
+        },
+        ..list(wednesday(), &events)
+    };
+
+    let plain = draw(&noted(None), COLS, ROWS, TimeFormat::H24);
+    let chosen = draw(&noted(Some(5)), COLS, ROWS, TimeFormat::H24);
+
+    let rows = [
+        " ?✎ 08:30-09:00 Budget sync (Room 4)",
+        " ●  09:30-09:45 Standup",
+    ];
+    assert_eq!(texts(&plain)[1..], rows);
+    let mark = |drawn: &[Line<'static>]| drawn.get(1).and_then(|row| row.spans.get(2)).cloned();
+    let plain_mark = mark(&plain).unwrap_or_default();
+    assert_eq!(
+        (plain_mark.content.as_ref(), plain_mark.style),
+        ("✎", theme.accent)
+    );
+    assert_eq!(mark(&chosen).map(|span| span.style), Some(theme.selected));
+}
+
+#[test]
+fn the_days_note_comes_first_with_note_in_the_range_column() {
+    let standup = standup();
+    let events = [&standup];
+    let note = wednesday_note();
+    let theme = Theme::default();
+    let day = with_notes(&events, Some(&note), &[]);
+
+    let drawn = draw(&day, COLS, ROWS, TimeFormat::H24);
+    let narrow = texts(&draw(&day, 21, ROWS, TimeFormat::H24));
+
+    let first = "  ✎ note        Bring the budget sheet. …";
+    let rows = ["WED 8 OCT", first, " ●  09:30-09:45 Standup"];
+    assert_eq!(texts(&drawn), rows);
+    let row = drawn.get(1).cloned().unwrap_or_default();
+    assert_eq!(style_of(&row, "✎"), Some(theme.accent));
+    assert_eq!(style_of(&row, "note"), Some(theme.muted));
+    assert_eq!(style_of(&row, "Bring"), Some(theme.text));
+    let dropped = ["  ✎ Bring the budget…", " ●  Standup"];
+    assert_eq!(narrow[1..], dropped, "`note` drops with the range");
+}
+
+/// The summary is cut before `(not in Rail now)`, which stands alone once the summary would keep
+/// fewer than two columns, one character and its `…`; muted throughout.
+#[test]
+fn a_kept_rows_summary_is_cut_first_and_its_words_stand_alone_without_room() {
+    let when = NoteWhen::Timed {
+        starts_at: at("UTC", "2025-10-08T11:00"),
+    };
+    let kept = event_note(3, None, "Vendor sync", when, "Bring the contract.");
+    let kept_notes = [&kept];
+    let day = with_notes(&[], None, &kept_notes);
+    let at_width = |cols| draw(&day, cols, ROWS, TimeFormat::H24).swap_remove(1);
+
+    let full = at_width(45);
+
+    assert_eq!(
+        full.to_string(),
+        "  ✎ 11:00       Vendor sync (not in Rail now)"
+    );
+    let muted = Theme::default().muted;
+    assert!(
+        full.spans.iter().all(|span| span.style == muted),
+        "{full:?}"
+    );
+    let cut = [
+        (44, "  ✎ 11:00       Vendor sy… (not in Rail now)"),
+        (36, "  ✎ 11:00       V… (not in Rail now)"),
+        (35, "  ✎ 11:00       (not in Rail now)"),
+        (21, "  ✎ (not in Rail now)"),
+    ];
+    for (cols, expected) in cut {
+        assert_eq!(at_width(cols).to_string().trim_end(), expected, "{cols}");
+    }
+}
+
+/// The empty line still speaks of the events read, under the note rows.
+#[test]
+fn a_day_with_notes_and_no_events_draws_its_note_rows_over_the_empty_line() {
+    let note = day_note("2025-10-08", "Bring the budget sheet.");
+    let when = NoteWhen::AllDay {
+        start_date: "2025-10-08".into(),
+    };
+    let kept = event_note(3, None, "Offsite", when, "Book the train.");
+    let kept_notes = [&kept];
+    let cases = [
+        (RangeRead::Read, "No events. n adds one."),
+        (RangeRead::Reading, "Reading…"),
+    ];
+    for (read, empty) in cases {
+        let day = DayList {
+            read,
+            new_key: Some("n".into()),
+            ..with_notes(&[], Some(&note), &kept_notes)
+        };
+        let rows = [
+            "WED 8 OCT",
+            "  ✎ note        Bring the budget sheet.",
+            "  ✎ all day     Offsite (not in Rail now)",
+            empty,
+        ];
+        assert_eq!(texts(&draw(&day, COLS, ROWS, TimeFormat::H24)), rows);
+    }
+}
+
+/// The chosen event's place among all the rows, the note rows too, keeps it in view.
+#[test]
+fn the_list_scrolls_past_note_rows_to_keep_the_chosen_row_in_view() {
+    let (budget, standup) = (budget(), standup());
+    let events = [&budget, &standup];
+    let note = wednesday_note();
+    let day = DayList {
+        chosen: Some(18),
+        ..with_notes(&events, Some(&note), &[])
+    };
+
+    let drawn = texts(&draw(&day, COLS, 3, TimeFormat::H24));
+
+    let rows = [
+        "WED 8 OCT",
+        " ?  08:30-09:00 Budget sync (Room 4)",
+        "▸●  09:30-09:45 Standup",
+    ];
+    assert_eq!(drawn, rows);
 }

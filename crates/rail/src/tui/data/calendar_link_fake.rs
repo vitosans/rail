@@ -43,6 +43,8 @@ pub struct FakeCalendar {
     answers: std::sync::Mutex<FakeAnswers>,
     /// What the event writes answer (`event_writes.rs`).
     pub(super) event_writes: std::sync::Mutex<super::event_writes::FakeWriteAnswers>,
+    pub note_reads: std::sync::Mutex<Vec<super::notes::FakeNoteRead>>,
+    pub(super) note_answers: std::sync::Mutex<super::notes::FakeNoteAnswers>,
 }
 
 /// One read the fake was asked for.
@@ -174,9 +176,13 @@ impl FakeCalendar {
         self.answers.lock().unwrap().failure = Some(message.into());
     }
 
-    /// Every later read is recorded and left unanswered; a test answers it by hand.
+    /// Every later read, the notes reads too, is recorded and left unanswered; a test answers it.
     pub fn hold_reads(&self) {
         self.answers.lock().unwrap().held = true;
+    }
+
+    pub(super) fn reads_held(&self) -> bool {
+        self.answers.lock().unwrap().held
     }
 
     /// The set failure, or `None` while reads are held: then nothing is sent.

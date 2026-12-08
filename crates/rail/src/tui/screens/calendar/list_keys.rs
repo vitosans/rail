@@ -1,14 +1,15 @@
 //! Day's and Agenda's keys: the grid's cursor keys act on the list. In Day `h`/`l` and the period
 //! keys move a day, `j`/`k` do what `J`/`K` do within it, and the first and last keys choose its
-//! first and last events. In Agenda the rows are the window's events, one per event and day, and
-//! the keys choose among them: `j`/`k` (and `J`/`K`) the next or previous row across days, `h`/`l`
-//! the first row of the day before or after that has events, and the first and last keys the
-//! window's ends; each stops at the window's ends, as lists do. The cursor's day follows the
-//! chosen row, so that the pair picks one row of an event over several days and the other views
-//! open on that day. With nothing chosen the forward keys take the first row on or after the
-//! cursor's day and the backward keys the last before it, else the nearest the other way. The
-//! period keys move the window by `AGENDA_DAYS`, and `t` and `g d` start it on the day they go
-//! to, the cursor on its first day.
+//! first and last events. In Agenda the rows are the window's events, one per event and day:
+//! `j`/`k` (and `J`/`K`) choose the next or previous row across days, and the first and last keys
+//! the window's ends. `h`/`l` go to the day Agenda lists before or after the cursor's, a day with
+//! events or notes (`note_rows.rs`), choosing its first event, or nothing on a day with only
+//! notes. Each stops at the window's ends, as lists do. The cursor's day follows the chosen row,
+//! so that the pair picks one row of an event over several days and the other views open on that
+//! day. With nothing chosen `h`/`l` start from the cursor's day, while `j`/`k` take the first row
+//! on or after it or the last before it, else the nearest the other way. The period keys move the
+//! window by `AGENDA_DAYS`, and `t` and `g d` start it on the day they go to, the cursor on its
+//! first day.
 
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -19,21 +20,19 @@ use super::nav::ListView;
 use super::place::by_day;
 use crate::tui::app::Effect;
 
-/// Where an Agenda key takes the choice.
+/// Where an Agenda key takes the choice among the rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Move {
     Next,
     Prev,
-    NextDay,
-    PrevDay,
     First,
     Last,
 }
 
 impl Move {
-    /// The keys that go forward, which with nothing chosen look on or after the cursor's day.
+    /// The key that goes forward, which with nothing chosen looks on or after the cursor's day.
     fn forward(self) -> bool {
-        matches!(self, Self::Next | Self::NextDay)
+        self == Self::Next
     }
 }
 
@@ -48,6 +47,9 @@ impl CalendarScreen {
                 Step::First | Step::Last => self.choose_day_end(step == Step::Last),
             },
             (ListView::Agenda(_), Some(to)) => self.agenda_move(to),
+            (ListView::Agenda(_), None) if matches!(step, Step::Left | Step::Right) => {
+                self.agenda_day(cursor, step == Step::Right);
+            }
             (ListView::Agenda(anchor), None) => {
                 let days = i64::try_from(AGENDA_DAYS).unwrap_or_default();
                 let days = if step == Step::NextPeriod {
@@ -111,6 +113,33 @@ impl CalendarScreen {
         }
     }
 
+    /// `h`, or `l` when `later`, in Agenda: the cursor goes to the day listed before or after its
+    /// own, choosing that day's first event, or nothing on a day with only notes. At the window's
+    /// ends nothing moves.
+    fn agenda_day(&mut self, cursor: Date, later: bool) {
+        let Some(ListView::Agenda(anchor)) = self.nav.list else {
+            return;
+        };
+        let rows = self.agenda_rows();
+        let has_events = |day: Date| rows.iter().any(|&(on, _)| on == day);
+        let notes = self.notes_index();
+        let window = anchor.series(1.day()).take(AGENDA_DAYS);
+        let mut listed = window.filter(|&day| self.agenda_lists(day, has_events(day), &notes));
+        let to = if later {
+            listed.find(|&day| day > cursor)
+        } else {
+            listed.filter(|&day| day < cursor).last()
+        };
+        let Some(day) = to else {
+            return;
+        };
+        let first = rows.iter().find(|&&(on, _)| on == day).map(|&(_, id)| id);
+        let before = self.note_subject();
+        self.nav.cursor = Some(day);
+        self.set_choice(first);
+        self.subject_moved(before);
+    }
+
     /// Agenda's rows, `(day, event id)`, in its order: by day, then in the order `calendar.events`
     /// gives.
     fn agenda_rows(&self) -> Vec<(Date, i64)> {
@@ -131,16 +160,15 @@ impl CalendarScreen {
     }
 }
 
-/// The Agenda move of one of the grid's cursor keys; the period keys move the window instead.
+/// The Agenda row move of one of the grid's cursor keys; `h`/`l` move over the listed days and
+/// the period keys move the window instead.
 fn agenda_move_of(step: Step) -> Option<Move> {
     match step {
         Step::Down => Some(Move::Next),
         Step::Up => Some(Move::Prev),
-        Step::Right => Some(Move::NextDay),
-        Step::Left => Some(Move::PrevDay),
         Step::First => Some(Move::First),
         Step::Last => Some(Move::Last),
-        Step::PrevPeriod | Step::NextPeriod => None,
+        Step::Left | Step::Right | Step::PrevPeriod | Step::NextPeriod => None,
     }
 }
 
@@ -153,7 +181,6 @@ fn agenda_target(
     to: Move,
 ) -> Option<usize> {
     let last = rows.len().checked_sub(1)?;
-    let day_of = |at: usize| rows.get(at).map(|&(day, _)| day);
     match (to, chosen) {
         (Move::First, _) => Some(0),
         (Move::Last, _) => Some(last),
@@ -168,16 +195,5 @@ fn agenda_target(
         }
         (Move::Next, Some(at)) => Some((at + 1).min(last)),
         (Move::Prev, Some(at)) => Some(at.saturating_sub(1)),
-        (Move::NextDay, Some(at)) => {
-            let after = day_of(at).and_then(|day| rows.iter().position(|&(next, _)| next > day));
-            after.or(Some(at))
-        }
-        (Move::PrevDay, Some(at)) => {
-            let earlier = day_of(at).and_then(|day| rows.iter().rposition(|&(prev, _)| prev < day));
-            let first_of = earlier
-                .and_then(day_of)
-                .and_then(|prev| rows.iter().position(|&(d, _)| d == prev));
-            first_of.or(Some(at))
-        }
     }
 }

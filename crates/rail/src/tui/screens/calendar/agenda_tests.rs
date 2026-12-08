@@ -1,7 +1,9 @@
-//! Agenda's rows: a heading per day with events and the days without left out; an event over
-//! several days on each of them, with its range there; days not synced collapsed into run lines,
-//! one not synced but with events breaking the run; a window with no events giving its runs and
-//! then why; and the chosen event marked on the cursor's day only.
+//! Agenda's rows: a heading per day with events, after the cursor column, and the days without
+//! left out unless they hold the cursor with nothing chosen (days with only notes are in
+//! `agenda_notes_tests.rs`); an event over several days on each of them, with its range there;
+//! days not synced collapsed into run lines, one not synced but with events breaking the run; a
+//! window with no events giving the cursor heading, its runs and then why; and the chosen event
+//! marked on the cursor's day only.
 
 use crossterm::event::KeyCode;
 use rail_core::ops::EventSummary;
@@ -11,13 +13,14 @@ use super::fixtures::{Answers, BLUE, Setup, calendar, october, press, rows, time
 
 /// The body's rows at 24 rows: the terminal's less the header and the hint bar.
 const BODY_ROWS: usize = 22;
-/// Friday 10 October, the test clock's day, in Agenda with nothing chosen.
+/// Friday 10 October, the test clock's day, in Agenda with nothing chosen and the cursor on
+/// another day.
 const FRIDAY: [&str; 5] = [
-    "FRI 10 OCT, TODAY",
-    " ● 09:00-09:15 Standup",
-    " ● 12:00-13:00 Lunch",
-    " ● 14:00-15:00 Retro",
-    " ● 16:00-17:00 Drinks",
+    " FRI 10 OCT, TODAY",
+    " ●  09:00-09:15 Standup",
+    " ●  12:00-13:00 Lunch",
+    " ●  14:00-15:00 Retro",
+    " ●  16:00-17:00 Drinks",
 ];
 
 async fn keys(screen: &mut CalendarScreen, text: &str) {
@@ -63,15 +66,15 @@ async fn days_with_events_get_a_heading_and_the_days_without_are_left_out() {
     .await;
     keys(&mut screen, "hhA").await;
     let mut expected = vec![
-        "WED 8 OCT",
-        " ? 08:00-08:45 Budget sync",
-        " ● 09:00-09:15 Standup",
-        "THU 9 OCT",
-        " ✗ 08:00-08:45 Vendor call",
-        " ● 09:00-09:15 Standup",
+        "▸WED 8 OCT",
+        " ?  08:00-08:45 Budget sync",
+        " ●  09:00-09:15 Standup",
+        " THU 9 OCT",
+        " ✗  08:00-08:45 Vendor call",
+        " ●  09:00-09:15 Standup",
     ];
     expected.extend(FRIDAY);
-    expected.extend(["MON 13 OCT", " ● 09:00-09:15 Standup"]);
+    expected.extend([" MON 13 OCT", " ●  09:00-09:15 Standup"]);
     assert_eq!(agenda(&screen), expected);
 }
 
@@ -82,12 +85,12 @@ async fn an_event_over_three_days_shows_on_each_with_its_range_there() {
     assert_eq!(
         agenda(&screen),
         [
-            "MON 20 OCT, TODAY",
-            " ● from 22:00  Night shift",
-            "TUE 21 OCT",
-            " ● all day     Night shift",
-            "WED 22 OCT",
-            " ● to 01:00    Night shift",
+            "▸MON 20 OCT, TODAY",
+            " ●  from 22:00  Night shift",
+            " TUE 21 OCT",
+            " ●  all day     Night shift",
+            " WED 22 OCT",
+            " ●  to 01:00    Night shift",
         ]
     );
 }
@@ -108,13 +111,14 @@ async fn days_not_synced_collapse_into_runs_and_one_with_events_breaks_the_run()
     .shown()
     .await;
     keys(&mut screen, "A").await;
-    let mut expected = FRIDAY.to_vec();
+    let mut expected = vec!["▸FRI 10 OCT, TODAY"];
+    expected.extend(&FRIDAY[1..]);
     expected.extend([
         "Rail has not synced 12 Oct 2025.",
         "Rail has not synced 20 Oct to 24 Oct 2025.",
-        "SAT 25 OCT",
+        " SAT 25 OCT",
         "Rail has not synced this day.",
-        " ● 10:00-11:00 Fair",
+        " ●  10:00-11:00 Fair",
         "Rail has not synced 26 Oct to 8 Nov 2025.",
     ]);
     assert_eq!(agenda(&screen), expected);
@@ -140,15 +144,16 @@ async fn a_window_with_no_events_gives_its_runs_then_why() {
         ..Setup::on("2025-10-10", Vec::new())
     };
     let cases = [
-        (held, vec!["Reading…"]),
-        (failed, vec!["Not read."]),
+        (held, vec!["▸FRI 10 OCT, TODAY", "Reading…"]),
+        (failed, vec!["▸FRI 10 OCT, TODAY", "Not read."]),
         (
             Setup::on("2025-10-10", Vec::new()),
-            vec!["No events in these 30 days."],
+            vec!["▸FRI 10 OCT, TODAY", "No events in these 30 days."],
         ),
         (
             short,
             vec![
+                "▸FRI 10 OCT, TODAY",
                 "Rail has not synced 20 Oct to 8 Nov 2025.",
                 "No events in these 30 days.",
             ],
@@ -172,9 +177,9 @@ async fn the_chosen_event_is_marked_on_the_cursors_day_only() {
         shown.get(1..4),
         Some(
             &[
-                "▸● from 22:00  Night shift".to_string(),
-                "TUE 21 OCT".to_string(),
-                " ● all day     Night shift".to_string(),
+                "▸●  from 22:00  Night shift".to_string(),
+                " TUE 21 OCT".to_string(),
+                " ●  all day     Night shift".to_string(),
             ][..]
         )
     );

@@ -40,6 +40,7 @@ fn draw(events: &[EventSummary], width: u16, height: u16) -> Vec<String> {
         synced: &|_| true,
         rules: line::NORMAL,
         chosen: None,
+        marked: &|_| false,
     };
     let drawn = month_grid(&month, width, height, &look);
     drawn.lines.iter().map(ToString::to_string).collect()

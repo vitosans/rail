@@ -4,18 +4,19 @@
 
 use std::sync::Arc;
 
+use jiff::civil::date;
 use rail_core::calendar::model::{Answer, EventStatus, Response};
 use rail_core::ops::{
     CalendarChangeResponse, CalendarDeleteRequest, CalendarRetryResponse, CalendarUndoResponse,
-    CalendarUpdateRequest, CalendarWriteResponse, EventChanges, EventDetail, EventSummary,
-    EventWhen, OpError, QueuedWrite, RespondOutcome, RowToken, Untrusted, WriteKind, WriteScope,
-    WriteState,
+    CalendarUpdateRequest, CalendarWriteResponse, DayNoteLine, EventChanges, EventDetail,
+    EventSummary, EventWhen, NoteBody, NotesReply, OpError, QueuedWrite, RespondOutcome, RowToken,
+    Untrusted, WriteKind, WriteScope, WriteState,
 };
 use tokio::sync::mpsc;
 
 use super::{
     CalendarEvent, CalendarLink, EventWriteAnswer, FakeCalendar, FakeCalendarCall, MailAnswer,
-    SentAnswer,
+    NoteEvent, SentAnswer,
 };
 use crate::tui::app::{Effect, TaskResult, TaskSink};
 use crate::tui::data::{FakeWriteCall, MailEvent};
@@ -293,6 +294,70 @@ fn every_other_change_answer_debugs_its_name_number_and_outcome_alone() {
         "Removed { seq: 9, ok: false }",
     ];
     assert_eq!(got, expected);
+}
+
+/// A notes reply whose one day note's first line is `secret`.
+fn secret_notes() -> NotesReply {
+    let days = vec![DayNoteLine {
+        day: "2025-10-08".into(),
+        first_line: "secret".into(),
+        more: true,
+    }];
+    NotesReply {
+        days,
+        events: Vec::new(),
+        truncated: false,
+    }
+}
+
+/// A day's note, its text `secret`.
+fn secret_note() -> NoteBody {
+    NoteBody {
+        text: "secret".into(),
+        digest: "secret-digest".into(),
+        updated_at: 1,
+        note_id: None,
+        summary: None,
+    }
+}
+
+#[test]
+fn a_notes_answer_debugs_its_name_and_outcome_and_none_of_the_notes_text() {
+    let (reply, body) = (secret_notes(), secret_note());
+    let range = (date(2025, 10, 6), date(2025, 10, 13));
+    let shown = |event: NoteEvent| format!("{:?}", CalendarEvent::Notes(event));
+
+    let got = [
+        shown(NoteEvent::Notes {
+            id: 1,
+            range,
+            result: Ok(reply),
+        }),
+        shown(NoteEvent::Notes {
+            id: 2,
+            range,
+            result: Err(OpError::internal("secret")),
+        }),
+        shown(NoteEvent::Note {
+            id: 3,
+            result: Ok(Some(body)),
+        }),
+    ];
+
+    assert_eq!(
+        got,
+        [
+            "Notes { ok: true }",
+            "Notes { ok: false }",
+            "Note { ok: true }"
+        ]
+    );
+    for text in &got {
+        assert!(
+            !text.contains("secret"),
+            "{text} holds none of the note's text"
+        );
+    }
 }
 
 fn sent(answer: EventWriteAnswer) -> Sent {

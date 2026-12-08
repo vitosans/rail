@@ -58,6 +58,7 @@ fn answer_line(event: &EventSummary, key: &str, clock: &Clock) -> Option<String>
         cols: COLS,
         answer_key: key.into(),
         change_keys: ChangeKeys::default(),
+        note: None,
     }));
     lines
         .into_iter()
@@ -216,6 +217,7 @@ fn summary_of(event: &EventSummary) -> Vec<DetailLine> {
         cols: COLS,
         answer_key: "y".into(),
         change_keys: ChangeKeys::default(),
+        note: None,
     })
 }
 
@@ -339,6 +341,7 @@ fn organizer(
         cols: COLS,
         answer_key: "y".into(),
         change_keys: keys,
+        note: None,
     }));
     lines
         .into_iter()

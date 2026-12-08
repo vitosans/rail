@@ -98,7 +98,7 @@ async fn the_title_row_names_each_day_with_the_month_day_lines_marks() {
         "`▸FRI 10 today` is 13 columns, more than a 12-column day holds"
     );
     let wide = rows(&screen, 150, 40);
-    assert_eq!(column(&wide[usize::from(TITLE_150)], 5), "▸FRI 10 today");
+    assert_eq!(column(&wide[usize::from(TITLE_150)], 5), "▸FRI 10");
     let theme = Theme::default();
     let drawn = buffer(&screen, 150, 40);
     let friday = &drawn[(FRIDAY_150, TITLE_150)];

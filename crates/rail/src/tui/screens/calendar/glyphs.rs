@@ -21,14 +21,16 @@ pub(super) struct GridGlyphs {
     /// Declined, or the event is cancelled.
     pub(super) declined: &'static str,
     pub(super) cursor: &'static str,
+    /// A note on the day or on one of its events: mail's draft glyph in Unicode.
+    pub(super) note: &'static str,
 }
 
 impl GridGlyphs {
     pub(super) fn of(icons: Icons) -> Self {
         let mail = Glyphs::of(icons);
-        let (needs_reply, tentative, declined) = match icons {
-            Icons::Unicode => ("?", "◐", "✗"),
-            Icons::Ascii => ("?", "/", "x"),
+        let (needs_reply, tentative, declined, note) = match icons {
+            Icons::Unicode => ("?", "◐", "✗", "✎"),
+            Icons::Ascii => ("?", "/", "x", "="),
         };
         Self {
             dot: mail.account,
@@ -36,6 +38,7 @@ impl GridGlyphs {
             tentative,
             declined,
             cursor: mail.marked,
+            note,
         }
     }
 

@@ -10,7 +10,7 @@ use ratatui::style::Modifier;
 use ratatui::symbols::line;
 use ratatui::text::{Line, Span};
 
-use super::cell::{Day, Look, Tone, cell_lines};
+use super::cell::{Day, Look, Mark, Tone, cell_lines};
 use super::dates::{GridView, WEEK_DAYS, grid};
 use super::layout::{Columns, Drawn, columns, month_rows};
 use super::place::{Placed, by_day};
@@ -31,6 +31,8 @@ pub(super) struct GridDays<'a> {
     pub(super) rules: line::Set<'static>,
     /// The chosen event, drawn out in the cursor's cell.
     pub(super) chosen: Option<i64>,
+    /// Whether a day has a note, or one of its events drawn has.
+    pub(super) marked: &'a dyn Fn(Date) -> bool,
 }
 
 /// One drawn week: its first day's place in the grid, its rows, and each grid day's events.
@@ -164,5 +166,10 @@ fn day_of(days: &GridDays<'_>, first: Date, offset: usize) -> Option<Day> {
         month_name: date.day() == 1 || offset == 0,
         synced: (days.synced)(date),
         chosen: (date == days.cursor).then_some(days.chosen).flatten(),
+        mark: if (days.marked)(date) {
+            Mark::Noted
+        } else {
+            Mark::Plain
+        },
     })
 }

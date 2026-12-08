@@ -20,6 +20,7 @@ fn held(detail: &EventDetail) -> Vec<DetailLine> {
         cols: COLS,
         answer_key: "y".into(),
         change_keys: ChangeKeys::default(),
+        note: None,
     })
 }
 
@@ -124,6 +125,7 @@ fn every_provider_string_comes_out_escaped() {
         cols: COLS,
         answer_key: "y".into(),
         change_keys: ChangeKeys::default(),
+        note: None,
     }));
 
     assert!(lines.iter().all(|line| !line.contains('\x1b')), "{lines:?}");

@@ -6,19 +6,19 @@ expression: "shot.drawn(width, height).await"
 | Calendar · 8 Oct to 6 Nov 2025                                                                                              * Synced 12:39 | 12:40 |
 +----------------------------------------------------------------------------------------------------------------------------------------------------+
 +--------------------------------------------------------------------------------------------------------++------------------------------------------+
-|WED 8 OCT                                                                                               ||Budget sync                              ^|
-|>? 08:00-08:45 Budget sync                                                                              ||Wed 8 Oct 2025, 08:00 to 08:45, repeats  #|
-| * 09:00-09:15 Standup                                                                                  ||Calendar: work calendar (work)           #|
-|THU 9 OCT                                                                                               ||Where: Room 4                            #|
-| x 08:00-08:45 Vendor call                                                                              ||Organizer: Dana Lee <dana@example.com>   #|
-| * 09:00-09:15 Standup                                                                                  ||Your answer: needs reply (y answers)     #|
-|FRI 10 OCT, TODAY                                                                                       ||Join: https://meet.example.com/abc-defg  #|
-| * 09:00-09:15 Standup                                                                                  ||Attendees: 3 (1 accepted, 1 declined, 1  #|
-| * 12:00-13:00 Lunch                                                                                    ||needs reply)                             #|
-| * 14:00-15:00 Retro                                                                                    ||accepted    Ana Diaz                     #|
-| * 16:00-17:00 Drinks                                                                                   ||needs reply Kim Park                     #|
-|MON 13 OCT                                                                                              ||declined    Sam Roe (optional)           #|
-| * 09:00-09:15 Standup                                                                                  ||                                         #|
+| WED 8 OCT                                                                                              ||Budget sync                              ^|
+|>?  08:00-08:45 Budget sync                                                                             ||Wed 8 Oct 2025, 08:00 to 08:45, repeats  #|
+| *  09:00-09:15 Standup                                                                                 ||Calendar: work calendar (work)           #|
+| THU 9 OCT                                                                                              ||Where: Room 4                            #|
+| x  08:00-08:45 Vendor call                                                                             ||Organizer: Dana Lee <dana@example.com>   #|
+| *  09:00-09:15 Standup                                                                                 ||Your answer: needs reply (y answers)     #|
+| FRI 10 OCT, TODAY                                                                                      ||Join: https://meet.example.com/abc-defg  #|
+| *  09:00-09:15 Standup                                                                                 ||Attendees: 3 (1 accepted, 1 declined, 1  #|
+| *  12:00-13:00 Lunch                                                                                   ||needs reply)                             #|
+| *  14:00-15:00 Retro                                                                                   ||accepted    Ana Diaz                     #|
+| *  16:00-17:00 Drinks                                                                                  ||needs reply Kim Park                     #|
+| MON 13 OCT                                                                                             ||declined    Sam Roe (optional)           #|
+| *  09:00-09:15 Standup                                                                                 ||                                         #|
 |                                                                                                        ||Q4 numbers first, then hiring.           #|
 |                                                                                                        ||                                         #|
 |                                                                                                        ||                                         #|

@@ -3,16 +3,16 @@ source: crates/rail/src/tui/screens/calendar/list_snapshot_tests.rs
 expression: "shot.drawn(width, height).await"
 ---
 ▍Calendar · 10 Oct to 8 Nov 2025                                    ● Synced 12:39 │ 12:40
-FRI 10 OCT, TODAY
- ● 09:00-09:15 Standup
- ● 12:00-13:00 Lunch
- ● 14:00-15:00 Retro
- ● 16:00-17:00 Drinks
+▸FRI 10 OCT, TODAY
+ ●  09:00-09:15 Standup
+ ●  12:00-13:00 Lunch
+ ●  14:00-15:00 Retro
+ ●  16:00-17:00 Drinks
 Rail has not synced 12 Oct 2025.
 Rail has not synced 20 Oct to 24 Oct 2025.
-SAT 25 OCT
+ SAT 25 OCT
 Rail has not synced this day.
- ● 10:00-11:00 Fair
+ ●  10:00-11:00 Fair
 Rail has not synced 26 Oct to 8 Nov 2025.
 
 

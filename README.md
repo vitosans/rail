@@ -106,7 +106,8 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   `rail calendar queue`, `undo` and `retry` list, take back and resend the changes waiting to be
   sent. `rail calendar note` keeps a private note for a day or an event, written in your editor
   and never sent. `rail calendar notes` lists your notes, `agenda` shows a day's note and marks
-  an event that has one, and `show` prints an event's note.
+  an event that has one, and `show` prints an event's note. The calendar screen marks the days
+  and events that have notes and shows the notes in its lists and the inspector.
 - **Tokens kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI
   agent.

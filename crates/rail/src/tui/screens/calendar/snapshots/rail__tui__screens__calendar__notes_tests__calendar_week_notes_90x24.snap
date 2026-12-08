@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/notes_tests.rs
+expression: "snapshot(width, height, |frame| screen.view(frame, &Theme::default()))"
+---
+▍Calendar · 6 Oct to 12 Oct 2025                                    ● Synced 12:39 │ 12:40
+ MON 6      │ TUE 7      │ WED 8     ✎│ THU 9      │▸FRI 10    ✎│ SAT 11    ✎│ SUN 12
+●08:00      │◐08:00      │?08:00      │✗08:00      │●09:00      │            │
+ Design rev…│ Book club  │ Budget sync│ Vendor call│ Standup    │            │
+●09:00      │●09:00      │●09:00      │●09:00      │●12:00      │            │
+ Standup    │ Standup    │ Standup    │ Standup    │ Lunch      │            │
+            │            │            │            │●14:00      │            │
+            │            │            │            │ Retro      │            │
+            │            │            │            │●16:00      │            │
+            │            │            │            │ Drinks     │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+C mail  Enter open  n new  m month  t today  g d go to  ? help                    ● work ✓

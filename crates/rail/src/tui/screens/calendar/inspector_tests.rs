@@ -12,11 +12,12 @@ use ratatui::backend::TestBackend;
 use ratatui::style::{Color, Modifier};
 
 use super::CalendarScreen;
-use super::fixtures::{Setup, buffer, press, rows};
+use super::fixtures::{Setup, buffer, note_body, press, rows};
 use super::inspector_fixtures::{
     INNER_TOP, NARROW_RULE, NARROW_TEXT, RULE, SIZES, Shot, beside, budget_sync, details,
     inspector, keys, long_standup, narrow_details, text_of,
 };
+use super::notes_tests::noted;
 use crate::tui::clock::Clock;
 use crate::tui::test_util::NOW;
 use crate::tui::theme::Theme;
@@ -36,8 +37,8 @@ async fn beside_the_grid_the_inspector_draws_the_day_list_a_rule_and_the_details
         Some(
             &[
                 "WED 8 OCT".to_string(),
-                "▸? 08:00-08:45 Budget sync".to_string(),
-                " ● 09:00-09:15 Standup".to_string(),
+                "▸?  08:00-08:45 Budget sync".to_string(),
+                " ●  09:00-09:15 Standup".to_string(),
             ][..]
         )
     );
@@ -77,8 +78,8 @@ async fn below_the_split_the_inspector_opens_over_the_whole_body_unboxed() {
 
     let row = |at: usize| opened.get(at).map(|row| text_of(row, 0, 90));
     assert_eq!(row(1).as_deref(), Some("FRI 10 OCT, TODAY"));
-    assert_eq!(row(2).as_deref(), Some("▸● 09:00-09:15 Standup"));
-    assert_eq!(row(5).as_deref(), Some(" ● 16:00-17:00 Drinks"));
+    assert_eq!(row(2).as_deref(), Some("▸●  09:00-09:15 Standup"));
+    assert_eq!(row(5).as_deref(), Some(" ●  16:00-17:00 Drinks"));
     assert_eq!(row(NARROW_RULE), Some("─".repeat(90)));
     assert_eq!(
         narrow_details(&screen).first().map(String::as_str),
@@ -261,6 +262,50 @@ async fn the_inspector_draws_at_sizes_too_small_for_it() {
     press(&mut screen, KeyCode::Tab).await;
     for (width, height) in [(0, 24), (1, 24), (90, 3), (3, 2), (20, 5), (0, 0)] {
         rows(&screen, width, height);
+    }
+}
+
+/// The inspector alone in `width`×`height`, `boxed` or not; whether every cell is blank.
+fn inspector_blank(screen: &CalendarScreen, (width, height): (u16, u16), boxed: bool) -> bool {
+    let theme = Theme::default();
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+    terminal
+        .draw(|frame| screen.render_inspector(frame, frame.area(), &theme, boxed))
+        .expect("draw");
+    let cells = &terminal.backend().buffer().content;
+    cells.iter().all(|c| c.symbol() == " ")
+}
+
+/// Wednesday with its note, nothing chosen and then Budget sync chosen, at the sizes above. With
+/// fewer than six rows inside only the details draw, from their top: `Your note for Wed 8 Oct:`
+/// and the note's lines with nothing chosen, Budget sync's summary lines once chosen, each cut to
+/// the width beside the scrollbar; 3×2 holds the start of the first row, and 0 or 1 columns
+/// nothing.
+#[tokio::test]
+async fn the_inspector_draws_a_noted_day_at_sizes_too_small_for_it() {
+    let (mut screen, fake) = beside(noted()).await;
+    let note = note_body("Bring the budget sheet.\nAnd the pens.", None, None);
+    fake.set_note(Some(note));
+    keys(&mut screen, &[KeyCode::Char('h'), KeyCode::Char('h')]).await;
+    for choose in [false, true] {
+        if choose {
+            press(&mut screen, KeyCode::Char('J')).await;
+        }
+        for boxed in [false, true] {
+            for size in [(0, 24), (1, 24), (90, 3), (3, 2), (20, 5)] {
+                let blank = inspector_blank(&screen, size, boxed);
+                assert_eq!(
+                    blank,
+                    size.0 <= 1,
+                    "{size:?}, boxed {boxed}, chosen {choose}"
+                );
+            }
+        }
+        press(&mut screen, KeyCode::Tab).await;
+        for (width, height) in [(0, 24), (1, 24), (90, 3), (3, 2), (20, 5), (0, 0)] {
+            rows(&screen, width, height);
+        }
+        press(&mut screen, KeyCode::Tab).await;
     }
 }
 

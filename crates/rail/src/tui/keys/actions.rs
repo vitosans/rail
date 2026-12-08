@@ -204,8 +204,8 @@ actions! {
     WizardRetry => "wizard.retry", [Wizard], ["r"], "Retry after an error";
     WizardCopyUrl => "wizard.copy_url", [Wizard], ["c"], "Copy the URL shown";
     CalendarSwitch => "calendar.switch", [List, Sidebar, Reader, Calendar, Event], ["C"], "Switch between mail and calendar";
-    CalendarLeft => "calendar.left", [Calendar], ["h", "left"], "Previous day; in Agenda, the previous day with events";
-    CalendarRight => "calendar.right", [Calendar], ["l", "right"], "Next day; in Agenda, the next day with events";
+    CalendarLeft => "calendar.left", [Calendar], ["h", "left"], "Previous day; in Agenda, the previous day listed";
+    CalendarRight => "calendar.right", [Calendar], ["l", "right"], "Next day; in Agenda, the next day listed";
     CalendarUp => "calendar.up", [Calendar], ["k", "up"], "Same day last week; previous event in Day and Agenda";
     CalendarDown => "calendar.down", [Calendar], ["j", "down"], "Same day next week; next event in Day and Agenda";
     CalendarPrevPeriod => "calendar.prev_period", [Calendar], ["pageup", "ctrl-u"], "Previous month, week or day; 30 days back in Agenda";

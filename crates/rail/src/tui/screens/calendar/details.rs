@@ -1,6 +1,7 @@
 //! The inspector's details of the chosen event, as lines before wrapping. The summary lines
 //! come from the `EventSummary` in hand until `calendar.event` answers; its answer replaces
-//! them and adds the attendees and the description. A line whose value is absent is left out.
+//! them and adds the attendees and the description. The event's note follows the summary lines
+//! (`note_rows.rs`). A line whose value is absent is left out.
 //! Every provider string is escaped, the description split into lines first because `escape`
 //! also escapes line breaks. The words are `rail calendar show`'s.
 
@@ -11,6 +12,7 @@ use rail_core::ops::{
 };
 
 use super::edit::{delete_waiting, takes_change_keys};
+use super::note_rows::{DetailNote, event_note_lines};
 use super::place::days_of;
 use crate::tui::clock::Clock;
 use crate::tui::text::{escape, expand_tabs, fit};
@@ -41,7 +43,7 @@ pub(super) struct DetailLine {
 }
 
 impl DetailLine {
-    fn plain(text: String) -> Self {
+    pub(super) fn plain(text: String) -> Self {
         Self { text, muted: false }
     }
 
@@ -79,6 +81,8 @@ pub(super) struct Source<'a> {
     pub(super) answer_key: String,
     /// The keys that edit and delete the organizer's event: `Organizer: you` names them.
     pub(super) change_keys: ChangeKeys,
+    /// The event's note as its read stands; `None` when there is none to show.
+    pub(super) note: Option<DetailNote<'a>>,
 }
 
 /// The first key of `calendar.edit` and `calendar.delete` as hints name it; `None` for none.
@@ -88,14 +92,15 @@ pub(super) struct ChangeKeys {
     pub(super) delete: Option<String>,
 }
 
-/// The details' lines: the summary lines, then a note while the read is out or after it
-/// failed, or the attendees and the description once it answered.
+/// The details' lines: the summary lines, the event's note, then a line while the read is out or
+/// after it failed, or the attendees and the description once it answered.
 pub(super) fn detail_lines(source: &Source<'_>) -> Vec<DetailLine> {
     let event = match source.read {
         Read::Held(detail) => &detail.event,
         Read::NotAsked | Read::Pending | Read::Failed => source.event,
     };
     let mut lines = summary_lines(event, source);
+    lines.extend(source.note.into_iter().flat_map(event_note_lines));
     match source.read {
         Read::NotAsked => {}
         Read::Pending => lines.push(DetailLine::muted(READING)),

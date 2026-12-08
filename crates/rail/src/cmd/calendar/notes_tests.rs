@@ -393,8 +393,8 @@ fn a_signal_says_whether_the_save_or_the_removal_may_have_landed() {
     assert_eq!(interrupted_words(true, true, "2026-12-02"), removed);
 }
 
-/// The calendar page explains notes in a section of their own before "Turning it off", whose
-/// list of what stays names them.
+/// The calendar page explains notes, and what the calendar screen shows of them, in a section of
+/// their own before "Turning it off", whose list of what stays names them.
 #[test]
 fn the_calendar_page_explains_notes_and_that_turning_it_off_keeps_them() {
     let page = docs_page("calendar.md");
@@ -414,6 +414,8 @@ fn the_calendar_page_explains_notes_and_that_turning_it_off_keeps_them() {
         "Save yours over it? [y/N]",
         "opened the text from your last editor session",
         KEPT,
+        "**In the calendar screen.**",
+        "put `✎` on the line of a day",
     ];
     for words in words {
         assert!(section.contains(words), "the Notes section lacks `{words}`");

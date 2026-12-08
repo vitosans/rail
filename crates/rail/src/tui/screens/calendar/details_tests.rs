@@ -57,6 +57,7 @@ fn pending(event: &EventSummary, clock: &Clock) -> Vec<String> {
         cols: COLS,
         answer_key: "y".into(),
         change_keys: ChangeKeys::default(),
+        note: None,
     };
     texts(&detail_lines(&source))
 }
@@ -128,6 +129,7 @@ fn budget_sync_reads_line_by_line() {
         cols: COLS,
         answer_key: "y".into(),
         change_keys: ChangeKeys::default(),
+        note: None,
     });
 
     assert_eq!(
@@ -356,6 +358,7 @@ fn until_the_read_answers_the_summary_lines_show_with_a_note() {
         cols: COLS,
         answer_key: "y".into(),
         change_keys: ChangeKeys::default(),
+        note: None,
     };
 
     let reading = detail_lines(&source(Read::Pending));
@@ -389,6 +392,7 @@ fn the_read_event_replaces_the_summary_in_hand() {
         cols: COLS,
         answer_key: "y".into(),
         change_keys: ChangeKeys::default(),
+        note: None,
     });
 
     assert_eq!(texts(&lines), vec!["Budget sync, moved", PLAIN_WHEN]);

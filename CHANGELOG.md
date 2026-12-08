@@ -86,7 +86,8 @@ All notable changes to Rail are recorded here. The format follows
   Microsoft; a note whose event Rail no longer has is kept, as `k5`. `rail calendar notes`
   lists your notes of a span of days, kept notes included; `rail calendar agenda` shows a day's
   note under its heading and `note` on an event that has one, and `rail calendar show` prints
-  the event's note under `Your note:`. See [Calendar](docs/calendar.md#notes).
+  the event's note under `Your note:`. In the calendar screen, days and events with notes are
+  marked, and the lists and the inspector show them. See [Calendar](docs/calendar.md#notes).
 
 ### Changed
 

@@ -11,6 +11,7 @@ use super::fixtures::{BLUE, Setup, buffer, calendar, october, press, rows, timed
 use super::inspector_fixtures::{
     INNER_TOP, NARROW_TEXT, RULE, beside, budget_sync, inspector, text_of,
 };
+use super::notes_tests::noted;
 use crate::tui::keys::{Action, View};
 use crate::tui::theme::Theme;
 
@@ -151,7 +152,7 @@ async fn the_chosen_row_stays_selected_whichever_pane_has_focus() {
     }
 }
 
-/// Friday's heading in Agenda, then the line for Sunday 12, which is not synced.
+/// Monday's heading in Agenda, under the line for Sunday 12, which is not synced.
 #[tokio::test]
 async fn agenda_headings_are_muted_and_bold_and_a_run_line_muted() {
     let mut screen = Setup {
@@ -170,8 +171,8 @@ async fn agenda_headings_are_muted_and_bold_and_a_run_line_muted() {
 
     let drawn = buffer(&screen, 90, 24);
 
-    let (heading, run) = (&drawn[(0, 1)], &drawn[(0, 6)]);
-    assert_eq!((heading.symbol(), run.symbol()), ("F", "R"));
+    let (heading, run) = (&drawn[(1, 7)], &drawn[(0, 6)]);
+    assert_eq!((heading.symbol(), run.symbol()), ("M", "R"));
     assert_eq!((heading.fg, run.fg), (muted, muted));
     assert!(heading.modifier.contains(Modifier::BOLD));
     assert!(!run.modifier.contains(Modifier::BOLD));
@@ -206,8 +207,40 @@ async fn help_shows_every_calendar_and_event_description_whole() {
 /// first row fits, Day's without its range or `free` rows.
 #[tokio::test]
 async fn both_lists_draw_at_sizes_too_small_for_them() {
-    for (view, first) in [("d", " ● Standup"), ("A", "FRI 10 OCT, TODAY")] {
+    for (view, first) in [("d", " ●  Standup"), ("A", "▸FRI 10 OCT, TODAY")] {
         let mut screen = Setup::october().shown().await;
+        typed(&mut screen, view).await;
+
+        let small = rows(&screen, 20, 5);
+
+        assert_eq!(
+            small.get(1).map(|row| row.trim_end()),
+            Some(first),
+            "{view}"
+        );
+        let steps = [
+            None,
+            Some(KeyCode::Char('j')),
+            Some(KeyCode::Tab),
+            Some(KeyCode::Tab),
+        ];
+        for step in steps {
+            if let Some(code) = step {
+                press(&mut screen, code).await;
+            }
+            for (width, height) in [(0, 24), (1, 24), (90, 3), (3, 2), (20, 5), (0, 0)] {
+                rows(&screen, width, height);
+            }
+        }
+    }
+}
+
+/// The same over October's notes, Saturday's note row and Lunch's note mark among the rows: the
+/// first row is the same, and nothing panics.
+#[tokio::test]
+async fn both_lists_draw_notes_at_sizes_too_small_for_them() {
+    for (view, first) in [("d", " ●  Standup"), ("A", "▸FRI 10 OCT, TODAY")] {
+        let mut screen = noted().shown().await;
         typed(&mut screen, view).await;
 
         let small = rows(&screen, 20, 5);

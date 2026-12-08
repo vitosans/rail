@@ -1,5 +1,6 @@
-//! One day's cell: its day line in a 12-column cell, `today` dropped in narrow cells, the
-//! overflow line, the `not synced` line, the time threshold, escaped summaries, and the styles.
+//! One day's cell: its day line in a 12-column cell, `today` dropped in narrow cells, the note
+//! mark in the day line's last two columns, the overflow line, the `not synced` line, the time
+//! threshold, escaped summaries, and the styles.
 
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
@@ -9,7 +10,7 @@ use rail_core::ops::EventSummary;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 
-use super::cell::{Day, Look, Tone, cell_lines};
+use super::cell::{Day, Look, Mark, Tone, cell_lines};
 use super::dates::GridView;
 use super::fixtures::{all_day, timed};
 use super::glyphs::GridGlyphs;
@@ -28,6 +29,7 @@ fn day(date: Date) -> Day {
         month_name: false,
         synced: true,
         chosen: None,
+        mark: Mark::Plain,
     }
 }
 
@@ -120,7 +122,116 @@ fn today_on_a_first_shows_only_where_the_whole_day_line_fits() {
     assert_eq!(texts(&narrow), ["▸ 1 Dec     "]);
     let style = narrow[0].spans[0].style;
     assert!(style.add_modifier.contains(Modifier::BOLD), "{style:?}");
-    assert_eq!(texts(&lines(&first, &[], 13, 1)), ["▸ 1 Dec today"]);
+    assert_eq!(texts(&lines(&first, &[], 15, 1)), ["▸ 1 Dec today  "]);
+}
+
+/// A cell of `date` whose day, or one of its events, has a note.
+fn noted(date: Date) -> Day {
+    Day {
+        mark: Mark::Noted,
+        ..day(date)
+    }
+}
+
+/// In a 12-column cell the text fits before the last two columns, which hold the mark or, without
+/// a note, blanks, so a note does not move the day's text.
+#[test]
+fn a_noted_day_ends_its_line_in_the_note_mark_and_its_text_stays_put() {
+    let wednesday = date(2025, 10, 8);
+    let first = Day {
+        month_name: true,
+        ..noted(date(2025, 10, 1))
+    };
+
+    let marked = texts(&lines(&noted(wednesday), &[], 12, 1));
+    let plain = texts(&lines(&day(wednesday), &[], 12, 1));
+
+    assert_eq!(marked, ["  8        ✎"]);
+    assert_eq!(plain, ["  8         "]);
+    assert_eq!(texts(&lines(&first, &[], 12, 1)), ["  1 Oct    ✎"]);
+}
+
+#[test]
+fn the_note_mark_is_accent_and_the_cursors_day_is_selected_throughout() {
+    let theme = Theme::default();
+    let cursor = Day {
+        cursor: true,
+        ..noted(date(2025, 10, 8))
+    };
+    let bare = Day {
+        cursor: true,
+        ..day(date(2025, 10, 8))
+    };
+
+    let plain = lines(&noted(date(2025, 10, 8)), &[], 12, 1);
+    let marked = lines(&cursor, &[], 12, 1);
+    let unmarked = lines(&bare, &[], 12, 1);
+
+    assert_eq!(style_at(&plain, 0, 0), Some(theme.text));
+    assert_eq!(style_at(&plain, 0, 1), Some(theme.accent), "the mark");
+    let selected = theme.text.patch(theme.selected);
+    assert_eq!(style_at(&marked, 0, 0), Some(selected));
+    let mark = theme.accent.patch(theme.selected);
+    assert_eq!(style_at(&marked, 0, 1), Some(mark));
+    let spans = &unmarked[0].spans;
+    assert!(spans.iter().all(|span| span.style == selected), "{spans:?}");
+    assert_eq!(unmarked[0].width(), 12, "the blank mark columns too");
+}
+
+#[test]
+fn under_five_columns_no_mark_columns_are_kept() {
+    let wednesday = noted(date(2025, 10, 8));
+
+    let four = texts(&lines(&wednesday, &[], 4, 1));
+    let five = texts(&lines(&wednesday, &[], 5, 1));
+
+    assert_eq!(four, ["  8 "]);
+    assert_eq!(five, ["  8 ✎"]);
+}
+
+/// `today` needs its whole width beside the two kept columns, so it drops two columns sooner.
+#[test]
+fn today_gives_way_to_the_mark_columns() {
+    let today = Day {
+        tone: Tone::Today,
+        ..day(date(2025, 10, 10))
+    };
+    let noted_today = Day {
+        mark: Mark::Noted,
+        ..today
+    };
+
+    let ten = texts(&lines(&today, &[], 10, 1));
+    let eleven = texts(&lines(&today, &[], 11, 1));
+
+    assert_eq!(ten, [" 10       "]);
+    assert_eq!(eleven, [" 10 today  "]);
+    assert_eq!(texts(&lines(&noted_today, &[], 11, 1)), [" 10 today ✎"]);
+}
+
+/// A line longer than all but the mark's two columns fills the cell without a note, and a note
+/// cuts it to make room: Month's `1 Oct` at 8 columns, a Week title at 7.
+#[test]
+fn in_a_narrow_cell_a_note_cuts_a_line_that_fills_the_mark_columns() {
+    let first = Day {
+        month_name: true,
+        ..day(date(2025, 10, 1))
+    };
+    let thursday = day(date(2025, 10, 9));
+    let week = |day: &Day| {
+        let drawn = lines_in(day, &[], (7, 1), TimeFormat::H24, GridView::Week);
+        texts(&drawn)
+    };
+
+    let noted_first = Day {
+        mark: Mark::Noted,
+        ..first
+    };
+
+    assert_eq!(texts(&lines(&first, &[], 8, 1)), ["  1 Oct "]);
+    assert_eq!(texts(&lines(&noted_first, &[], 8, 1)), ["  1 O… ✎"]);
+    assert_eq!(week(&thursday), [" THU 9 "]);
+    assert_eq!(week(&noted(thursday.date)), [" THU… ✎"]);
 }
 
 #[test]

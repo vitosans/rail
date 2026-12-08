@@ -19,6 +19,7 @@ use super::glyphs::GridGlyphs;
 use super::layout::{self as grid_layout, Drawn, box_style, grid_lines, join_box};
 use super::month::{GridDays, month_grid};
 use super::nav::ListView;
+use super::note_rows::NotesIndex;
 use super::status::{account_part, calendar_of, summary};
 use super::week::week_grid;
 use crate::tui::keys::{Action, View};
@@ -88,7 +89,7 @@ impl CalendarScreen {
         if let (Body::Events, Some(cursor)) = (body, self.cursor()) {
             left.push_str(TITLE_SEP);
             left.push_str(&self.shown_title(cursor));
-            if let Some(note) = self.read_note() {
+            for note in self.title_notes() {
                 left.push_str(TITLE_SEP);
                 left.push_str(note);
             }
@@ -201,8 +202,9 @@ impl CalendarScreen {
             self.render_inspector(frame, area, theme, boxed);
             return;
         }
+        let notes = self.notes_index();
         let inside = self.pane(frame, grid, theme, boxed, focused);
-        let drawn = self.grid(inside, theme);
+        let drawn = self.grid(inside, theme, &notes);
         let filled = drawn.lines.len() == usize::from(inside.height);
         frame.render_widget(Paragraph::new(drawn.lines), inside);
         if inside != grid && filled {
@@ -211,13 +213,13 @@ impl CalendarScreen {
             join_box(frame.buffer_mut(), grid, &drawn.joins, &rules, style);
         }
         if let Some(inspector) = inspector {
-            self.render_inspector(frame, inspector, theme, boxed);
+            self.render_inspector_with(frame, inspector, theme, boxed, &notes);
         }
     }
 
     /// The month or week holding the cursor in `area`, the read events placed on it, or Day's or
-    /// Agenda's list in its place.
-    fn grid(&self, area: Rect, theme: &Theme) -> Drawn {
+    /// Agenda's list in its place, with the draw's `notes`.
+    fn grid(&self, area: Rect, theme: &Theme, notes: &NotesIndex<'_>) -> Drawn {
         let (Some(cursor), Some(today)) = (self.cursor(), self.ctx.clock.today()) else {
             return Drawn::default();
         };
@@ -233,8 +235,8 @@ impl CalendarScreen {
         if let Some(list) = self.nav.list {
             let (cols, rows) = (area.width, area.height);
             let lines = match list {
-                ListView::Day => self.day_lines(cursor, cols, rows, &look),
-                ListView::Agenda(anchor) => self.agenda_lines(anchor, cols, rows, &look),
+                ListView::Day => self.day_lines(cursor, cols, rows, notes, &look),
+                ListView::Agenda(anchor) => self.agenda_lines(anchor, cols, rows, notes, &look),
             };
             return Drawn {
                 lines,
@@ -249,6 +251,7 @@ impl CalendarScreen {
             synced: &synced,
             rules: grid_lines(self.ctx.icons),
             chosen: self.choice.id,
+            marked: &|day| notes.marked(day),
         };
         match self.nav.view {
             GridView::Month => month_grid(&days, area.width, area.height, &look),

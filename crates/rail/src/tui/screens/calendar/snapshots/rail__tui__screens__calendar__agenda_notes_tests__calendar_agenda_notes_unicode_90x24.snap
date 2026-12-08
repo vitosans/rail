@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/agenda_notes_tests.rs
+expression: "shot.drawn(width, height).await"
+---
+▍Calendar · 8 Oct to 6 Nov 2025                                     ● Synced 12:39 │ 12:40
+ WED 8 OCT
+  ✎ note        Bring the budget sheet. …
+ ?✎ 08:00-08:45 Budget sync
+ ●  09:00-09:15 Standup
+  ✎ 11:00       Vendor sync (not in Rail now)
+ THU 9 OCT
+ ✗  08:00-08:45 Vendor call
+ ●  09:00-09:15 Standup
+ FRI 10 OCT, TODAY
+ ●  09:00-09:15 Standup
+ ●✎ 12:00-13:00 Lunch
+ ●  14:00-15:00 Retro
+ ●  16:00-17:00 Drinks
+▸SAT 11 OCT
+  ✎ note        Call the plumber.
+
+
+
+
+
+
+
+C mail  Enter open  n new  m month  t today  g d go to  ? help                    ● work ✓

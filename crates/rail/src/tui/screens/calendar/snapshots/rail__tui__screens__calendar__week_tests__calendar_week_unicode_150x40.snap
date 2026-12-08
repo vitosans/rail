@@ -6,11 +6,11 @@ expression: "snapshot(150, 40, |frame| screen.view(frame, &Theme::default()))"
 │ Calendar · 6 Oct to 12 Oct 2025                                                                                             ● Synced 12:39 │ 12:40 │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌──────────────┬──────────────┬──────────────┬──────────────┬──────────────┬──────────────┬──────────────┐┌──────────────────────────────────────────┐
-│ MON 6        │ TUE 7        │ WED 8        │ THU 9        │▸FRI 10 today │ SAT 11       │ SUN 12       ││FRI 10 OCT, TODAY                         │
-│●08:00 Design…│◐08:00 Book c…│?08:00 Budget…│✗08:00 Vendor…│●09:00 Standup│              │              ││ ● 09:00-09:15 Standup                    │
-│●09:00 Standup│●09:00 Standup│●09:00 Standup│●09:00 Standup│●12:00 Lunch  │              │              ││ ● 12:00-13:00 Lunch                      │
-│              │              │              │              │●14:00 Retro  │              │              ││ ● 14:00-15:00 Retro                      │
-│              │              │              │              │●16:00 Drinks │              │              ││ ● 16:00-17:00 Drinks                     │
+│ MON 6        │ TUE 7        │ WED 8        │ THU 9        │▸FRI 10       │ SAT 11       │ SUN 12       ││FRI 10 OCT, TODAY                         │
+│●08:00 Design…│◐08:00 Book c…│?08:00 Budget…│✗08:00 Vendor…│●09:00 Standup│              │              ││ ●  09:00-09:15 Standup                   │
+│●09:00 Standup│●09:00 Standup│●09:00 Standup│●09:00 Standup│●12:00 Lunch  │              │              ││ ●  12:00-13:00 Lunch                     │
+│              │              │              │              │●14:00 Retro  │              │              ││ ●  14:00-15:00 Retro                     │
+│              │              │              │              │●16:00 Drinks │              │              ││ ●  16:00-17:00 Drinks                    │
 │              │              │              │              │              │              │              ││                                          │
 │              │              │              │              │              │              │              ││                                          │
 │              │              │              │              │              │              │              ││                                          │

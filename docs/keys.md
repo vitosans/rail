@@ -429,8 +429,8 @@ action's own description.
 | `wizard.retry` | wizard | `r` | Retry after an error. |  |
 | `wizard.copy_url` | wizard | `c` | Copy the URL shown. |  |
 | `calendar.switch` | list, sidebar, reader, calendar, event | `C` | Switch between mail and calendar. |  |
-| `calendar.left` | calendar | `h` `left` | Previous day; in Agenda, the previous day with events. | In Agenda it chooses that day's first event, and stops at the first day of the 30. `Ctrl-b` too in the `emacs` preset. |
-| `calendar.right` | calendar | `l` `right` | Next day; in Agenda, the next day with events. | In Agenda it chooses that day's first event, and stops at the last day of the 30. `Ctrl-f` too in the `emacs` preset. |
+| `calendar.left` | calendar | `h` `left` | Previous day; in Agenda, the previous day listed. | In Agenda it chooses that day's first event, or nothing on a day with only notes, and stops at the first day of the 30. `Ctrl-b` too in the `emacs` preset. |
+| `calendar.right` | calendar | `l` `right` | Next day; in Agenda, the next day listed. | In Agenda it chooses that day's first event, or nothing on a day with only notes, and stops at the last day of the 30. `Ctrl-f` too in the `emacs` preset. |
 | `calendar.up` | calendar | `k` `up` | Same day last week; previous event in Day and Agenda. | In Agenda it goes on to the day before. `Ctrl-p` too in the `emacs` preset. |
 | `calendar.down` | calendar | `j` `down` | Same day next week; next event in Day and Agenda. | In Agenda it goes on to the next day, and the cursor's day follows the chosen event. `Ctrl-n` too in the `emacs` preset. |
 | `calendar.prev_period` | calendar | `pageup` `ctrl-u` | Previous month, week or day; 30 days back in Agenda. | A month back keeps the day inside the month: 31 March goes to 28 February. `Ctrl-b` too in `vim`, `Alt-v` in `emacs`. |
@@ -441,8 +441,8 @@ action's own description.
 | `calendar.go_to` | calendar | `g d` | Go to a date. | Takes `2026-03-08`, `mar 8`, `8 march 2027`, `fri`, `next fri`, `tomorrow` or `next week`. In Agenda the 30 days start on that date. See [Moving around](calendar.md#moving-around). |
 | `calendar.month` | calendar | `m` | Show the month. |  |
 | `calendar.week` | calendar | `w` | Show the week. | Weeks start on Monday. |
-| `calendar.day` | calendar | `d` | Show the day. | All-day events first, then the timed ones, with `free` rows between them. |
-| `calendar.agenda` | calendar | `A` | Show the agenda: 30 days from the cursor's day. | Days with no events are left out. |
+| `calendar.day` | calendar | `d` | Show the day. | Your note for the day first, then the all-day events, then the timed ones, with `free` rows between them; a note whose event is not in Rail now sits among them by its start. |
+| `calendar.agenda` | calendar | `A` | Show the agenda: 30 days from the cursor's day. | Days with no events are left out unless they have a note; with nothing chosen the cursor's day always has a heading. |
 | `calendar.next_event` | calendar, event | `J` | Choose the next event of the day. | With nothing chosen, `J` takes the day's first event. It stops at the last. In Agenda it does what `j` does. |
 | `calendar.prev_event` | calendar, event | `K` | Choose the previous event of the day. | With nothing chosen, `K` takes the day's last event. It stops at the first. In Agenda it does what `k` does. |
 | `calendar.open` | calendar | `enter` | Choose an event if none is chosen; focus the inspector. | It chooses the day's first event, and in Agenda the event `j` would. On a day with no events it opens the inspector, which says why. Below the split width the inspector opens over the whole calendar. |

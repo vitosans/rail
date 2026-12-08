@@ -1,36 +1,45 @@
-//! Agenda: `AGENDA_DAYS` days from its anchor as one list in the grid's rectangle. Each day with
-//! events has the day list's heading over its rows (`day_list.rs`), and an event over several days
-//! shows on each with its range there. A synced day with no events is left out, so the list holds
-//! a month of events in a screen. A run of days not synced and with no events is one line, so a
-//! window that ends early does not fill the list with notes; a day not synced but with events
-//! breaks the run, its heading over the note and its rows. A window with no events gives its runs,
-//! then why it is empty. The chosen row is the chosen event's on the cursor's day, where the
-//! choice is, and the list scrolls to keep it in view.
+//! Agenda: `AGENDA_DAYS` days from its anchor as one list in the grid's rectangle, under
+//! `Notes not read.` while the shown range's last notes read failed. It lists the days with
+//! events, a day note or a kept note, and the cursor's day while nothing is chosen, which `h`/`l`
+//! move over too: each has the day list's heading after a cursor column, over its rows and notes
+//! (`day_list.rs`, `note_rows.rs`); an event over several days shows on each with its range there.
+//! With nothing chosen the cursor's heading holds the cursor, the line `selected`. A synced day
+//! not listed is left out, so the list holds a month of events in a screen; a run of days not
+//! synced and not listed is one line, which a listed day not synced breaks, its heading over that
+//! line and its rows. A window with no events and no notes gives its runs, then why it is empty.
+//! The chosen row is the chosen event's on the cursor's day, where the choice is, and the list
+//! scrolls to keep it in view, or with nothing chosen the cursor's heading.
+
+use std::iter;
 
 use jiff::ToSpan;
 use jiff::civil::Date;
 use rail_core::ops::EventSummary;
-use ratatui::text::Line;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
 
 use super::CalendarScreen;
 use super::cell::Look;
 use super::dates::{AGENDA_DAYS, span_title};
-use super::day_list::{DayList, NOT_SYNCED, empty_note, event_row, first_shown, heading, note};
-use super::place::by_day;
+use super::day_list::{
+    DayList, NOT_SYNCED, NOTES_NOT_READ_LINE, empty_note, first_shown, heading, note, take,
+};
+use super::note_rows::{NotesIndex, list_line, list_rows};
+use super::place::{Placed, by_day};
 use super::read::RangeRead;
 
 /// Agenda's lines as they are built.
 #[derive(Default)]
 struct Built {
     lines: Vec<Line<'static>>,
-    /// The first and last days of a run of days not synced and with no events, not drawn yet.
+    /// The first and last days of a run of days not synced and not listed, not drawn yet.
     run: Option<(Date, Date)>,
-    /// The chosen row's line.
-    chosen: Option<usize>,
+    /// The line to keep in view: the chosen row's, or with nothing chosen the cursor's heading.
+    in_view: Option<usize>,
 }
 
 impl Built {
-    /// `day`, not synced and with no events, joins the run.
+    /// `day`, not synced and not listed, joins the run.
     fn not_synced(&mut self, day: Date) {
         self.run = Some(self.run.map_or((day, day), |(from, _)| (from, day)));
     }
@@ -43,29 +52,33 @@ impl Built {
         }
     }
 
-    /// A day with events: its heading, the note if it is not synced, and its rows.
-    fn day(&mut self, list: &DayList<'_>, cols: usize, look: &Look<'_>) {
+    /// A listed day: its heading, holding the `cursor` or not, the note if not synced, its rows.
+    fn day(&mut self, list: &DayList<'_>, cursor: bool, cols: usize, look: &Look<'_>) {
         self.end_run(cols, look);
-        self.lines.push(heading(list, cols, look));
+        if cursor {
+            self.in_view = Some(self.lines.len());
+        }
+        self.lines.push(agenda_heading(list, cursor, cols, look));
         if !list.synced {
             self.lines.push(note(NOT_SYNCED, cols, look));
         }
-        for event in list.events {
-            if list.chosen == Some(event.id) {
-                self.chosen = Some(self.lines.len());
+        for row in list_rows(list.events, &list.notes, list.day, look.clock.zone()) {
+            if row.is_chosen(list.chosen) {
+                self.in_view = Some(self.lines.len());
             }
-            self.lines.push(event_row(event, list, cols, look));
+            self.lines.push(list_line(&row, list, cols, look));
         }
     }
 }
 
 impl CalendarScreen {
-    /// Agenda's lines from `anchor` in `cols` × `rows`.
+    /// Agenda's lines from `anchor` in `cols` × `rows`, with the shown range's `notes`.
     pub(super) fn agenda_lines(
         &self,
         anchor: Date,
         cols: u16,
         rows: u16,
+        notes: &NotesIndex<'_>,
         look: &Look<'_>,
     ) -> Vec<Line<'static>> {
         let cols = usize::from(cols);
@@ -75,42 +88,74 @@ impl CalendarScreen {
             anchor,
             AGENDA_DAYS,
         );
-        let (today, cursor, read) = (self.ctx.clock.today(), self.cursor(), self.range_read());
         let mut built = Built::default();
+        if notes.not_read() {
+            built.lines.push(note(NOTES_NOT_READ_LINE, cols, look));
+        }
         for (day, placed) in anchor.series(1.day()).zip(&days) {
-            let synced = self.day_is_synced(day);
-            if placed.is_empty() {
-                if synced {
-                    built.end_run(cols, look);
-                } else {
-                    built.not_synced(day);
-                }
-                continue;
-            }
-            let events: Vec<&EventSummary> = placed.iter().map(|placed| placed.event).collect();
-            // The list is the days themselves: its chosen row stays `selected` whichever pane
-            // has focus, as mail's list cursor does while the reader has it.
-            let list = DayList {
-                day,
-                today: today == Some(day),
-                synced,
-                events: &events,
-                read,
-                chosen: self.choice.id.filter(|_| cursor == Some(day)),
-                focused: true,
-                // Agenda keeps its own words for a window with no events.
-                new_key: None,
-            };
-            built.day(&list, cols, look);
+            self.build_day(&mut built, (day, placed), notes, cols, look);
         }
         built.end_run(cols, look);
-        if days.iter().all(Vec::is_empty) {
-            built.lines.push(note(&empty_window(read), cols, look));
+        let mut window = anchor.series(1.day()).zip(&days);
+        if window.all(|(day, placed)| placed.is_empty() && !notes.has_notes(day)) {
+            let why = empty_window(self.range_read());
+            built.lines.push(note(&why, cols, look));
         }
         let rows = usize::from(rows);
-        let first = first_shown(built.chosen, rows);
+        let first = first_shown(built.in_view, rows);
         built.lines.into_iter().skip(first).take(rows).collect()
     }
+
+    /// One day of the window and its `placed` events into `built`: a listed day's lines, else the
+    /// day joins the run when it is not synced and ends it when it is.
+    fn build_day(
+        &self,
+        built: &mut Built,
+        (day, placed): (Date, &[Placed<'_>]),
+        notes: &NotesIndex<'_>,
+        cols: usize,
+        look: &Look<'_>,
+    ) {
+        let synced = self.day_is_synced(day);
+        if !self.agenda_lists(day, !placed.is_empty(), notes) {
+            if synced {
+                built.end_run(cols, look);
+            } else {
+                built.not_synced(day);
+            }
+            return;
+        }
+        let events: Vec<&EventSummary> = placed.iter().map(|placed| placed.event).collect();
+        // The list is the days themselves: its chosen row stays `selected` whichever pane has
+        // focus, as mail's list cursor does while the reader has it.
+        let list = DayList {
+            day,
+            today: self.ctx.clock.today() == Some(day),
+            synced,
+            events: &events,
+            read: self.range_read(),
+            chosen: self.choice.id.filter(|_| self.cursor() == Some(day)),
+            focused: true,
+            // Agenda keeps its own words for a window with no events.
+            new_key: None,
+            notes: notes.day(day),
+        };
+        built.day(&list, self.cursor_heading() == Some(day), cols, look);
+    }
+}
+
+/// The day list's heading after the cursor column, which holds the `cursor` with the whole line
+/// `selected`, as the grid's cursor day is, or is blank.
+fn agenda_heading(list: &DayList<'_>, cursor: bool, cols: usize, look: &Look<'_>) -> Line<'static> {
+    let mut left = cols;
+    let mark = take(if cursor { look.glyphs.cursor } else { " " }, &mut left);
+    let day = heading(list, left, look);
+    let style = day.spans.first().map(|span| span.style).unwrap_or_default();
+    let spans = iter::once(Span::styled(mark, style)).chain(day.spans);
+    let theme = look.theme;
+    let selected = if cursor { theme.selected } else { Style::new() };
+    let spans: Vec<Span<'static>> = spans.map(|span| span.patch_style(selected)).collect();
+    Line::from(spans)
 }
 
 /// What a window with no events says, by where its read stands.

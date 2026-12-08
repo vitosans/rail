@@ -1,11 +1,11 @@
 //! Day's and Agenda's keys, view by view as the Day and Agenda table in `docs/calendar.md` has
 //! them. In Day `h`/`l` and the period keys move a day, `j`/`k` move the chosen event within it,
 //! the first and last keys choose its first and last events, and `t` goes to today. In Agenda
-//! `j`/`k` (and `J`/`K`) cross days with the cursor's day following, `h`/`l` jump to the first
-//! event of the day before or after with events, all of them stopping at the window's ends; with
-//! nothing chosen each move key lands on a row and `Enter` chooses what `j` would; the period
-//! keys, `t` and `g d` move the window and the cursor; and the list scrolls to keep the chosen
-//! row in view.
+//! `j`/`k` (and `J`/`K`) cross days with the cursor's day following, `h`/`l` go to the day listed
+//! before or after, choosing its first event, all of them stopping at the window's ends; with
+//! nothing chosen `h`/`l` start from the cursor's day, the other move keys land on a row, and
+//! `Enter` chooses what `j` would; the period keys, `t` and `g d` move the window and the cursor;
+//! and the list scrolls to keep the chosen row in view.
 
 use crossterm::event::KeyCode;
 use jiff::civil::{Date, date};
@@ -208,23 +208,33 @@ async fn in_agenda_h_and_l_jump_to_the_first_event_of_the_day_before_or_after_wi
     }
 }
 
-/// On entry the cursor's day is the window's first: the forward keys take its first event, and
-/// the backward keys, with nothing before it, the nearest the other way, the same. After `Esc` on
-/// Thursday the forward keys take Thursday's first event and the backward keys Wednesday's last.
+/// On entry the cursor's day is the window's first: `j` and `J` take its first event, and `k` and
+/// `K`, with nothing before it, the nearest the other way, the same; `l` goes to Thursday, the day
+/// listed after, and `h`, with no day listed before, does nothing. After `Esc` on Thursday `j` and
+/// `J` take Thursday's first event and `k` and `K` Wednesday's last, while `l` goes to Friday's
+/// first and `h` to Wednesday's first.
 #[tokio::test]
-async fn in_agenda_with_nothing_chosen_each_move_key_lands_on_a_row() {
-    for key in ['j', 'J', 'l', 'k', 'K', 'h'] {
+async fn in_agenda_with_nothing_chosen_the_move_keys_start_from_the_cursors_day() {
+    let on_entry = [
+        ('j', WEDNESDAY, Some(BUDGET_SYNC)),
+        ('J', WEDNESDAY, Some(BUDGET_SYNC)),
+        ('l', THURSDAY, Some(VENDOR_CALL)),
+        ('k', WEDNESDAY, Some(BUDGET_SYNC)),
+        ('K', WEDNESDAY, Some(BUDGET_SYNC)),
+        ('h', WEDNESDAY, None),
+    ];
+    for (key, day, id) in on_entry {
         let mut screen = agenda().await;
         typed(&mut screen, &key.to_string()).await;
-        assert_eq!(at(&screen), (Some(WEDNESDAY), Some(BUDGET_SYNC)), "{key}");
+        assert_eq!(at(&screen), (Some(day), id), "{key}");
     }
     let after_esc = [
         ('j', THURSDAY, VENDOR_CALL),
         ('J', THURSDAY, VENDOR_CALL),
-        ('l', THURSDAY, VENDOR_CALL),
+        ('l', FRIDAY, FRIDAY_STANDUP),
         ('k', WEDNESDAY, WEDNESDAY_STANDUP),
         ('K', WEDNESDAY, WEDNESDAY_STANDUP),
-        ('h', WEDNESDAY, WEDNESDAY_STANDUP),
+        ('h', WEDNESDAY, BUDGET_SYNC),
     ];
     for (key, day, id) in after_esc {
         let mut screen = agenda().await;
@@ -310,11 +320,11 @@ async fn in_agenda_the_list_scrolls_to_keep_the_chosen_row_in_view() {
     let end = body(&screen);
     assert_eq!(
         end.last().map(String::as_str),
-        Some("▸● 09:00-09:15 Standup")
+        Some("▸●  09:00-09:15 Standup")
     );
     assert_eq!(
         end.get(BODY_ROWS - 2).map(String::as_str),
-        Some("FRI 24 OCT")
+        Some(" FRI 24 OCT")
     );
     keys(&mut screen, &[KeyCode::Home]).await;
     let home = body(&screen);
@@ -322,8 +332,8 @@ async fn in_agenda_the_list_scrolls_to_keep_the_chosen_row_in_view() {
         home.get(..2),
         Some(
             &[
-                "WED 8 OCT".to_string(),
-                "▸? 08:00-08:45 Budget sync".to_string()
+                " WED 8 OCT".to_string(),
+                "▸?  08:00-08:45 Budget sync".to_string()
             ][..]
         )
     );

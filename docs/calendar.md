@@ -272,7 +272,13 @@ stays in the box with examples, and `Esc` closes it. While the box is open every
 What a day shows:
 
 - **Its number**, with the month's name on the 1st and on the grid's first day. Today's is bold,
-  with `today` after it where that fits.
+  with `today` after it where that fits beside the mark.
+- **`✎`** at the end of the line (`=` with `icons = "ascii"`) when the day has a note, a note kept
+  from one of its events, or an event shown with a note (see [Notes](#notes)); an event over
+  several days marks each of them. A day without a note may use the mark's two columns, so a
+  note never moves text that fits beside the mark, as all of it does in a 90×24 or 150×40
+  terminal; in a narrower cell a note cuts a longer line, such as a week's title or `1 Oct`, to
+  make room. A cell narrower than 5 columns shows no mark.
 - **Its events**, all-day ones first, then by start, each after a mark that gives your answer:
   `●` accepted, yours, or nothing to answer; `?` not answered; `◐` tentative; `✗` declined or
   cancelled. With `icons = "ascii"` they are `*`, `?`, `/` and `x`, and the cursor is `>`. The
@@ -289,6 +295,16 @@ The header names the month (`Calendar · October 2025`) or the week
 why. With more events than one answer carries (see [What Rail cuts](#what-rail-cuts)), the key
 bar says `Showing the first N events`.
 
+Rail reads your notes for the days shown each time it reads their events. When that read fails,
+the key bar says `Could not read your notes: …`, the header adds ` · notes not read` unless it
+says ` · not read` already, and the lists say `Notes not read.` over their rows. A failed read of
+the days already shown keeps the notes Rail last read for them. Showing other days drops those
+notes, the header's words and `Notes not read.`: another month or week, another view over other
+days (the week after the month), another 30 days in Agenda, or in Day a day of another week (Day
+reads its whole Monday-to-Sunday week). A failed read of the new days brings the two back, with
+no notes. A read that works takes away all three. With more notes than one answer carries, the
+key bar says `Showing some of your notes: more than one answer holds.`
+
 Days are in the system's time zone, and like `agenda` the grid needs its IANA name: without one,
 the screen says to start Rail with `TZ` set.
 
@@ -297,8 +313,9 @@ the screen says to start Rail with `TZ` set.
 `d` lists the cursor's day in the grid's place, and `A` the agenda: the events of 30 days,
 starting on the cursor's day. `m` and `w` go back to the grid on the cursor's day. The list
 scrolls to keep the chosen event in view. The inspector, beside the list or opened over it, shows
-only the chosen event's details; it works as [the inspector](#the-inspector) says, with the list
-in the grid's place.
+only the details: the chosen event's, or with nothing chosen the cursor's day's notes and, when
+there is an event to choose, how to choose. It works as [the inspector](#the-inspector) says,
+with the list in the grid's place.
 
 The header names the day (`Calendar · Friday 10 October 2025`, or
 `Calendar · Today, Friday 10 October 2025` on today) or the agenda's first and last days
@@ -308,7 +325,7 @@ notes the grid's header adds.
 | Keys | In Day | In Agenda |
 |---|---|---|
 | `j` / `k`, `↓` / `↑` | Choose the next / previous event, as `J` / `K` do. | Choose the next / previous event, on into the next or previous day; `J` / `K` do the same. |
-| `h` / `l`, `←` / `→` | The previous / next day. | Choose the first event of the previous / next day that has events. |
+| `h` / `l`, `←` / `→` | The previous / next day. | The previous / next day listed: choose its first event, or nothing on a day with only notes. |
 | `PageUp` / `PageDown`, `Ctrl-u` / `Ctrl-d` | The previous / next day. | The 30 days before / after. |
 | `Home` / `End`, `g g` / `G` | Choose the day's first / last event. | Choose the first / last event of the 30 days. |
 | `t` | Today. | The 30 days from today. |
@@ -316,38 +333,54 @@ notes the grid's header adds.
 | `Enter` | As over the grid. | With nothing chosen, choose the event `j` would, then focus the inspector. |
 
 In Agenda the cursor's day follows the chosen event, so `m`, `w` or `d` then shows that event's
-day. With nothing chosen, `j`, `J` and `l` take the first event on or after the cursor's day, and
-`k`, `K` and `h` the last one before it, or the nearest the other way when there is none. The
-choice stops at the first and last events of the 30 days: only the page keys, `t` and `g d`
-change the days shown, and they clear the choice as moving to another day does.
+day. `h` and `l` go from the cursor's day to the day listed before or after it and take the
+cursor there, even when they choose nothing, so `h` on the first of the 30 days does nothing.
+With nothing chosen, `j` and `J` take the first event on or after the cursor's day, and `k` and
+`K` the last one before it, or the nearest the other way when there is none. The choice stops at
+the first and last events of the 30 days, and `h` and `l` at the first and last days listed: only
+the page keys, `t` and `g d` change the days shown, and they clear the choice as moving to
+another day does.
 
 What Day lists:
 
-- **The all-day events,** then the timed ones by start, in rows like the inspector's.
+- **Your note for the day** first, when it has one: `✎`, `note` where a row's time goes, then
+  the note's first line that is not blank, with ` …` after it when Rail cut that line short or
+  more lines follow it. The row cuts it again to fit.
+- **The all-day events,** then the timed ones by start, in rows like the inspector's: `✎` after
+  the mark says the event has a note. A note kept from an event Rail no longer has sits among
+  them, muted, with `✎` and its time: `11:00 Vendor sync (not in Rail now)`. An all-day one
+  comes after the all-day events, and a timed one by its start, after an event that starts with
+  it.
 - **`free` rows** in the gaps between the times you are busy: `07:00-09:30 free`, muted. They run
   from 07:00, or the first busy time if it is earlier, to 18:00, or the last busy time if it is
   later. Busy means a timed event that is neither declined nor cancelled; one that began
   yesterday is busy until it ends, and all-day events are not busy. Rail does not keep whether
   the provider shows an event as busy or free, so a `free` row says only that no such event is
   there. A declined event in free time comes after the `free` row that holds it, its `✗` saying
-  why the time is free.
+  why the time is free, and so does a kept note.
 - **No `free` rows** on a day with no busy time, nor when Rail cannot know the time is free: on a
   day no calendar's last pass covered, while the day is read, when the read failed and the list
   shows the events Rail read before, or when the events were cut (`Showing the first N events`).
-- **`Rail has not synced this day.`** first, when no calendar's last pass covered the day, and
-  `No events. n adds one.`, `Reading…` or `Not read.` when there are no rows. The key named is
-  the first one `calendar.new` has, so it follows `[keys]`, and with `calendar.new` unbound the
-  line reads `No events.`
+- **`Notes not read.`** first, when the read of your notes failed, then
+  `Rail has not synced this day.` when no calendar's last pass covered the day.
+- **`No events. n adds one.`**, `Reading…` or `Not read.` when the day has no events, under its
+  note rows if it has any. The key named is the first one `calendar.new` has, so it follows
+  `[keys]`, and with `calendar.new` unbound the line reads `No events.`
 
 What Agenda lists:
 
-- **A heading per day that has events,** `WED 8 OCT`, with `, TODAY` on today, then its events.
-  An event over several days shows under each of them. Days with no events are left out.
-- **One line for a run of days** no calendar's last pass covered:
-  `Rail has not synced 20 Oct to 24 Oct 2025.`, or one date. Such a day that has events keeps its
-  heading, then `Rail has not synced this day.` and its events.
-- **`No events in these 30 days.`**, `Reading…` or `Not read.` when there are no rows, after any
-  run lines.
+- **`Notes not read.`** first, when the read of your notes failed.
+- **A heading per day that has events or notes,** `WED 8 OCT`, with `, TODAY` on today, after a
+  column for the cursor, then its note row, events and kept notes as Day lists them, with no
+  `free` rows and no line for a day without events. An event over several days shows under each
+  of them. Days with no events and no notes are left out, except
+  the cursor's day while nothing is chosen: its heading holds `▸` (`>` with `icons = "ascii"`)
+  and has the selection colour, and the list scrolls to keep it in view.
+- **One line for a run of days** that no calendar's last pass covered and that are not listed:
+  `Rail has not synced 20 Oct to 24 Oct 2025.`, or one date. Such a day that is listed keeps its
+  heading, then `Rail has not synced this day.` and its rows.
+- **`No events in these 30 days.`**, `Reading…` or `Not read.` last, when the 30 days have no
+  events and no notes.
 
 ### The inspector
 
@@ -380,15 +413,19 @@ event's summary is bold in the accent colour in the cursor's day. The keys are t
 
 What the list shows:
 
-- **The heading:** the day, `WED 8 OCT`, with `, TODAY` on today, then
-  `Rail has not synced this day.` when no calendar's last pass covered it.
-- **A row per event**, all-day ones first: the mark that gives your answer, the time
-  (`09:00-09:30`; `all day`; `from 22:00` on the first day of an event that runs past midnight
-  and `to 01:00` on its last) and the summary with the location in parentheses. `▸` marks the
-  chosen row. When a row is too narrow, the location is cut first, then the time is left out.
-- **No rows:** `No events. n adds one.`, `Reading…` while Rail reads the days shown, or
-  `Not read.` when the read failed. As in Day, the key follows `[keys]`, and the line reads
-  `No events.` while `calendar.new` is unbound.
+- **The heading:** the day, `WED 8 OCT`, with `, TODAY` on today, then `Notes not read.` when
+  the read of your notes failed and `Rail has not synced this day.` when no calendar's last pass
+  covered it.
+- **Your note for the day** first, as Day shows it.
+- **A row per event**, all-day ones first: the mark that gives your answer, `✎` when the event
+  has a note, the time (`09:00-09:30`; `all day`; `from 22:00` on the first day of an event that
+  runs past midnight and `to 01:00` on its last) and the summary with the location in
+  parentheses. `▸` marks the chosen row. When a row is too narrow, the location is cut first,
+  then the time is left out. The notes kept from events Rail no longer has sit among the rows as
+  in Day.
+- **No events:** `No events. n adds one.`, `Reading…` while Rail reads the days shown, or
+  `Not read.` when the read failed, under the note rows if there are any. As in Day, the key
+  follows `[keys]`, and the line reads `No events.` while `calendar.new` is unbound.
 
 What the details show, each line only when the event has it:
 
@@ -404,6 +441,13 @@ What the details show, each line only when the event has it:
   `New event: sending`, for an event you added; `Your changes: queued`, `sending` or
   `not sent, see :errors`; and `Deletion: not sent, see :errors`;
 - `Join:` and the link, cut to one line;
+- `Your note:` when the event has a note (see [Notes](#notes)), then the note line by line and a
+  blank line; `Reading your note…` stands for it while Rail reads it, and a note already shown
+  stays while Rail reads it again; `Could not read your note.` shows when that read fails and none
+  was read before. A failed read puts `Could not read your note: …` in the key bar. When Rail no
+  longer has the event, or the note is gone, by the time Rail reads it, the details show no
+  `Your note:`. While the days shown change, `Your note:` and the note wait for the new days'
+  notes, as the marks and rows do;
 - `Attendees: 3 (1 accepted, 1 declined, 1 needs reply)`, then each attendee with their answer,
   and `(optional)` or `(resource)` where it applies;
 - a blank line, then the description.
@@ -412,9 +456,15 @@ The lines down to `Join:` come from what the grid already holds; the attendees a
 description follow once Rail has read the event, with `Reading the attendees and description…`
 until then. When that read fails the details say
 `Could not read the attendees and description.` and the key bar says why. Rail cuts the
-attendees and the description as `show` does (see [What Rail cuts](#what-rail-cuts)). With
-nothing chosen the details say how to choose. Text from the provider is shown escaped, as
-`show` prints it.
+attendees and the description as `show` does (see [What Rail cuts](#what-rail-cuts)). Text from
+the provider is shown escaped, as `show` prints it, and so are your notes, each line of a note
+on a line of its own.
+
+With nothing chosen the details show the cursor's day's note under `Your note for Wed 8 Oct:`,
+read as an event's is. Each note kept from that day's events Rail no longer has follows as
+`Vendor sync, 11:00 (not in Rail now):` and its first line, with ` …` as in Day. Last,
+when there is an event to choose (in Agenda, in any of its 30 days), the details say how to
+choose.
 
 `g j` asks `Open this link?` with the whole link, as a link in mail does, and `y` opens it in
 the browser. Rail opens only `https://` join links: any other is refused with
@@ -1258,9 +1308,18 @@ Mon 2026-11-30
 
 `notes` needs the system zone's IANA name, as `agenda` does. `agenda` shows a day's note under
 its heading as `note:` and its first line, and `note` before the number of an event that has
-one; kept notes are listed only by `notes`. `rail calendar show` prints an event's whole note after its description,
-under `Your note:`; newlines and tabs print as they are, and any other control or invisible
-formatting character prints as its code (`\u{1b}`).
+one; of the commands, only `notes` lists kept notes (the calendar screen lists them too, see
+below). `rail calendar show` prints an event's whole note after its description, under
+`Your note:`; newlines and tabs print as they are, and any other control or invisible formatting
+character prints as its code (`\u{1b}`).
+
+**In the calendar screen.** The month and the week put `✎` on the line of a day that has a note,
+a kept note or an event with a note (see [Moving around](#moving-around)). Day, Agenda and the
+inspector's list show the day's note first, `✎` after the mark of an event that has a note, and
+the kept notes among the events, marked `(not in Rail now)`; Agenda lists a day that has only
+notes (see [Day and Agenda](#day-and-agenda)). The details show the chosen event's note under
+`Your note:`, or with nothing chosen the cursor's day's notes (see
+[The inspector](#the-inspector)).
 
 ## Turning it off
 

@@ -1,7 +1,7 @@
 //! The inspector's states beside the grid: how to choose with nothing chosen, the chosen event
 //! while it is read, when its read failed and while the daemon is away, and the list's notes for
-//! a day with no rows (none, reading, not read) and a day not synced; then each state's
-//! snapshots.
+//! a day with no rows (none, reading, not read), a day not synced and a failed notes read over it;
+//! then each state's snapshots.
 
 use crossterm::event::KeyCode;
 use rail_core::ops::OpError;
@@ -9,6 +9,7 @@ use ratatui::style::Color;
 
 use super::fixtures::{Answers, BLUE, Setup, buffer, calendar, press, rows};
 use super::inspector_fixtures::{INNER_TOP, RULE, SIZES, Shot, beside, details, inspector};
+use super::notes_tests::{noted, pass};
 use crate::tui::data::DaemonEvent;
 use crate::tui::theme::Theme;
 
@@ -137,10 +138,36 @@ async fn a_day_not_synced_says_so_above_its_rows() {
             &[
                 "FRI 10 OCT, TODAY".to_string(),
                 "Rail has not synced this day.".to_string(),
-                " ● 09:00-09:15 Standup".to_string(),
+                " ●  09:00-09:15 Standup".to_string(),
             ][..]
         )
     );
+}
+
+/// A notes read that failed heads the day's rows, before `Rail has not synced this day.`
+#[tokio::test]
+async fn notes_not_read_heads_the_rows_before_a_day_not_synced() {
+    let window = ("2025-10-06", "2025-10-09");
+    let setup = Setup {
+        calendars: vec![calendar(1, "work", Some(BLUE), window)],
+        ..noted()
+    };
+    let (mut screen, fake) = beside(setup).await;
+    fake.fail_notes("the store is busy");
+
+    pass(&mut screen, 2).await;
+
+    let shown = inspector(&screen);
+    let rows = [
+        "FRI 10 OCT, TODAY",
+        "Notes not read.",
+        "Rail has not synced this day.",
+        " ●  09:00-09:15 Standup",
+    ];
+    assert_eq!(shown.get(..4), Some(&rows.map(String::from)[..]));
+    let muted = Theme::default().muted.fg.unwrap_or(Color::Reset);
+    let line = u16::try_from(INNER_TOP + 1).unwrap_or_default();
+    assert_eq!(buffer(&screen, 150, 40)[(107, line)].fg, muted);
 }
 
 /// Each state with the inspector focused, opened at 90×24 and beside the grid at 150×40.

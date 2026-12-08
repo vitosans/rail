@@ -132,12 +132,14 @@ impl CalendarScreen {
     /// Move the cursor to `day` (a step past the dates jiff handles stays put); another day
     /// clears the chosen event, and a new month or week is read.
     pub(super) fn go_to(&mut self, day: Option<Date>) -> Vec<Effect> {
+        let before = self.note_subject();
         if let Some(day) = day {
             if self.cursor() != Some(day) {
                 self.unchoose();
             }
             self.nav.cursor = Some(day);
         }
+        self.subject_moved(before);
         self.range_moved()
     }
 

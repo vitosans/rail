@@ -1,5 +1,6 @@
-//! The slot glyph's precedence in both sets, the one-column width of every glyph, and the slot
-//! colour: the calendar's own with 24-bit colour, the account's otherwise or when malformed.
+//! The slot glyph's precedence in both sets, the one-column width of every glyph, the note
+//! glyph, and the slot colour: the calendar's own with 24-bit colour, the account's otherwise or
+//! when malformed.
 
 use rail_core::calendar::model::{EventStatus, Response};
 use rail_core::config::Icons;
@@ -68,6 +69,18 @@ fn every_glyph_is_one_column_and_ascii_avoids_the_rule_and_state_characters() {
         assert!(glyph.is_ascii(), "{glyph:?}");
         assert!(!["~", "!", "|", "-", "+"].contains(&glyph), "{glyph:?}");
     }
+}
+
+/// The note mark is mail's draft glyph in Unicode and `=` in ASCII, which no other grid glyph,
+/// rule or state character uses.
+#[test]
+fn the_note_glyph_is_a_pencil_in_unicode_and_an_equals_sign_in_ascii() {
+    let unicode = GridGlyphs::of(Icons::Unicode).note;
+    let ascii = GridGlyphs::of(Icons::Ascii).note;
+
+    assert_eq!((unicode, ascii), ("✎", "="));
+    assert_eq!((unicode.width(), ascii.width()), (1, 1));
+    assert!(!all(Icons::Ascii).contains(&ascii));
 }
 
 #[test]

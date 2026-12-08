@@ -5,9 +5,10 @@
 //! goes back to the grid, `d` shows the day and `A` the agenda, `C` again the inbox, and Rail
 //! quits cleanly. `y` then `d` declines the chosen event, and `z` takes the answer back. In
 //! mail's reader, an invitation's message shows its lines, and `y` then `a` accepts it before
-//! `z` takes that answer back.
+//! `z` takes that answer back. A day's note saved with `rail calendar note` shows as the day's
+//! first row, as `✎` in its cell in the month and in the details.
 
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
 use jiff::tz::TimeZone;
@@ -19,9 +20,11 @@ use wiremock::{Mock, ResponseTemplate};
 use super::bulk::type_keys;
 use super::calendar_invite::{UID, calendar_ics, calendar_mail, serve_mail, tomorrow_at_ten};
 use super::calendar_read::google;
-use super::pty::{Running, collect, screen, script_available, text, wait_for_exit, wait_until};
+use super::pty::{
+    LIMIT, Running, collect, screen, script_available, text, wait_for_exit, wait_until,
+};
 use super::sync::{API, store_tokens};
-use super::{StopsDaemon, WORK_FILE_BACKEND, rail_env, write_config};
+use super::{StopsDaemon, WORK_FILE_BACKEND, finish_within, rail_cmd, rail_env, write_config};
 
 pub(super) const COLS: usize = 100;
 pub(super) const ROWS: usize = 30;
@@ -71,6 +74,14 @@ pub(super) fn shows(rows: &[String], needle: &str) -> bool {
 fn titled(rows: &[String], needle: &str) -> bool {
     rows.iter()
         .any(|r| r.contains("Calendar · ") && r.contains(needle))
+}
+
+/// One cell of the month, between the `│` borders of a line, holds both `first` and `second`.
+fn in_one_cell(rows: &[String], first: &str, second: &str) -> bool {
+    rows.iter().any(|r| {
+        r.split('│')
+            .any(|cell| cell.contains(first) && cell.contains(second))
+    })
 }
 
 #[tokio::test]
@@ -175,6 +186,91 @@ fn spawn_rail(dir: &tempfile::TempDir, server: &wiremock::MockServer) -> Running
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     Running(script.spawn().unwrap())
+}
+
+/// The day the note flow's note is for, a fixed date so the flow never crosses midnight, and
+/// the month the grid's title then names.
+const NOTE_DAY: &str = "2026-03-04";
+const NOTE_MONTH: &str = "March 2026";
+/// The note's first line.
+const NOTE_LINE: &str = "Pack the banner.";
+
+/// `rail calendar note <args>` in `dir`, in UTC with the daemon's Gmail and Google Calendar on
+/// `server`, as `spawn_rail` runs Rail; no terminal and nothing on standard input.
+fn note(dir: &tempfile::TempDir, server: &wiremock::MockServer, args: &[&str]) -> Output {
+    let child = rail_cmd(dir)
+        .env("TZ", "UTC")
+        .env("RAIL_TEST_GMAIL_URL", format!("{}{API}/", server.uri()))
+        .env(
+            "RAIL_TEST_GCAL_URL",
+            format!("{}/calendar/v3/", server.uri()),
+        )
+        .args(["calendar", "note"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    finish_within(child, LIMIT)
+}
+
+/// The details hold the note flow's note: its header for 4 March and both its lines.
+fn note_in_details(rows: &[String]) -> bool {
+    shows(rows, "Your note for Wed 4 Mar:")
+        && shows(rows, NOTE_LINE)
+        && shows(rows, "And the tape.")
+}
+
+/// A day's note saved with `--file` before Rail starts: `g d` goes to its day, whose list `d`
+/// shows starts with the note's row, `m` shows `✎` in the day's cell in the month, and `Tab`
+/// opens the details with the whole note.
+#[tokio::test]
+async fn a_days_note_shows_as_the_days_first_row_and_as_the_mark_in_the_month() {
+    if !script_available() {
+        eprintln!("skipping: util-linux `script` is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let _daemon = StopsDaemon(&dir);
+    write_config(&dir, &format!("{WORK_FILE_BACKEND}calendar = true\n"));
+    store_tokens(&dir);
+    let server = google(Vec::new()).await;
+    let file = dir.path().join("note.txt");
+    std::fs::write(&file, format!("{NOTE_LINE}\nAnd the tape.\n")).unwrap();
+    let saved = note(&dir, &server, &[NOTE_DAY, "--file", file.to_str().unwrap()]);
+    assert!(saved.status.success(), "{saved:?}");
+    let mut child = spawn_rail(&dir, &server);
+    let mut keys = child.0.stdin.take().unwrap();
+    let output = collect(child.0.stdout.take().unwrap());
+    wait_shown("the inbox", &output, |rows| shows(rows, THREAD));
+    type_keys(&mut keys, b"C");
+    wait_shown("the calendar screen", &output, |rows| {
+        shows(rows, "Calendar") && !shows(rows, THREAD)
+    });
+    // `g d` once the grid draws, when the header names the days shown after `Calendar · `.
+    wait_shown("the grid", &output, |rows| shows(rows, "Calendar · "));
+    type_keys(&mut keys, b"gd");
+    wait_shown("the date box", &output, |rows| shows(rows, "Go to a date"));
+    type_keys(&mut keys, format!("{NOTE_DAY}\r").as_bytes());
+    wait_shown("the note's month", &output, |rows| titled(rows, NOTE_MONTH));
+    type_keys(&mut keys, b"d");
+    wait_shown("the day's note row", &output, |rows| {
+        titled(rows, "4 March 2026") && shows(rows, "✎ note") && shows(rows, NOTE_LINE)
+    });
+    type_keys(&mut keys, b"m");
+    // The mark in 4 March's own cell, which holds the cursor's `▸`: 3 and 5 March share its line.
+    wait_shown("the month's mark", &output, |rows| {
+        titled(rows, NOTE_MONTH) && in_one_cell(rows, "▸ 4", "✎") && !shows(rows, "✎ note")
+    });
+    // With nothing chosen, `Tab` opens the inspector over the grid at this width, and its
+    // details hold the day's note.
+    type_keys(&mut keys, b"\t");
+    wait_shown("the day's note in the details", &output, note_in_details);
+    type_keys(&mut keys, b"\t");
+    type_keys(&mut keys, b"q");
+    let status = wait_for_exit(&mut child, &output);
+    assert!(status.success(), "{:?}", text(&output));
 }
 
 /// `y` on the chosen event opens the answer box and `d` declines: the box closes, the notice

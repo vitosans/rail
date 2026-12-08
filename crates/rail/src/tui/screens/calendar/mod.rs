@@ -25,6 +25,8 @@ mod list_keys;
 mod month;
 mod nav;
 mod new_event;
+mod note_read;
+mod note_rows;
 mod palette;
 mod place;
 mod read;
@@ -109,6 +111,7 @@ pub struct CalendarScreen {
     tick: usize,
     nav: Nav,
     reads: Reads,
+    notes: note_read::NotesReads,
     choice: Choice,
     writes: Writes,
     answers: Answers,
@@ -129,6 +132,7 @@ impl CalendarScreen {
             tick: 0,
             nav: Nav::default(),
             reads: Reads::default(),
+            notes: note_read::NotesReads::default(),
             choice: Choice::default(),
             writes: Writes::default(),
             answers: Answers::default(),
@@ -365,6 +369,8 @@ impl Screen for CalendarScreen {
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
+mod agenda_notes_tests;
+#[cfg(test)]
 mod agenda_tests;
 #[cfg(test)]
 mod answer_tests;
@@ -434,6 +440,14 @@ mod new_event_ends_tests;
 mod new_event_snapshot_tests;
 #[cfg(test)]
 mod new_event_tests;
+#[cfg(test)]
+mod note_details_tests;
+#[cfg(test)]
+mod note_order_tests;
+#[cfg(test)]
+mod note_reads_tests;
+#[cfg(test)]
+mod notes_tests;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]

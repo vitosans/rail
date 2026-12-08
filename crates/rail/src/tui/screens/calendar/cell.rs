@@ -1,10 +1,10 @@
 //! One day's cell, a Month cell or a Week column: a day line, then event lines, each padded to
 //! the cell's width. The day line is the cursor mark, the day (Month: its number, with the
-//! month's name on each 1st and on the grid's first cell; Week: `MON 6`), and `today` while the
-//! whole line fits. An event line is the slot, the start time where the cell holds it, and the
-//! summary; a Week column too narrow for the time gives a timed event a second line. A day not
-//! synced says so on its second line; on overflow the last line becomes `+N more`, and a chosen
-//! event it would hide takes the place of the last events above it.
+//! month's name on each 1st and on the grid's first cell; Week: `MON 6`), `today` while it fits,
+//! and the note mark in the last two columns. An event line is the slot, the start time where the
+//! cell holds it, and the summary; a Week column too narrow for the time gives a timed event a
+//! second line. A day not synced says so on its second line; on overflow the last line becomes
+//! `+N more`, and a chosen event it would hide takes the place of the last events above it.
 
 use jiff::civil::Date;
 use rail_core::calendar::model::{EventStatus, Response};
@@ -24,6 +24,10 @@ use crate::tui::theme::Theme;
 const TODAY: &str = " today";
 /// What a day with no window holding it says on its second line.
 const NOT_SYNCED: &str = "not synced";
+/// From this many columns the day line keeps its last ones for the note mark.
+const MARK_FLOOR: usize = 5;
+/// The note mark's columns at the day line's end: a blank, then the glyph.
+const MARK_COLS: usize = 2;
 
 /// How a day line is lit: today stands out in bold, a day outside the shown month fades.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +36,14 @@ pub(super) enum Tone {
     Shown,
     /// Outside the shown month.
     Other,
+}
+
+/// Whether a day line ends in the note mark: `Noted` when the day has a note, or one of its
+/// events has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mark {
+    Plain,
+    Noted,
 }
 
 /// What a cell knows about its day.
@@ -44,6 +56,8 @@ pub(super) struct Day {
     pub(super) synced: bool,
     /// The chosen event's id, in the cursor's cell only: its line stands out.
     pub(super) chosen: Option<i64>,
+    /// Whether its day line ends in the note mark.
+    pub(super) mark: Mark,
 }
 
 /// How cells are drawn: the theme, the glyphs, the clock for times, each event's slot colour,
@@ -131,11 +145,19 @@ fn shown_events(sizes: &[usize], room: usize, chosen: Option<usize>) -> Vec<usiz
     shown
 }
 
+/// The day line alone carries the note mark: an event line has no column to spare, as a time
+/// shows only from 13 columns (24h) or 14 (12h) and the 150×40 cell is 14, so a mark there would
+/// take the time from every 12h Month cell. From `MARK_FLOOR` columns `today` never takes the
+/// mark's columns and a noted day's text gets `cols - MARK_COLS`; a day without a note keeps the
+/// whole cell, so a note moves no text that fits in `cols - MARK_COLS`, as all does at 90×24 and
+/// 150×40. In a narrower cell a note cuts a longer line (a Week title, `  1 Oct`) to make room.
 fn day_line(day: &Day, cols: usize, look: &Look<'_>) -> Line<'static> {
     let theme = look.theme;
-    let mark = if day.cursor { look.glyphs.cursor } else { " " };
-    let mut text = format!("{mark}{}", day_name(day, look.view));
-    if day.tone == Tone::Today && width(&text) + width(TODAY) <= cols {
+    let kept = if cols >= MARK_FLOOR { MARK_COLS } else { 0 };
+    let text_cols = cols - kept;
+    let cursor = if day.cursor { look.glyphs.cursor } else { " " };
+    let mut text = format!("{cursor}{}", day_name(day, look.view));
+    if day.tone == Tone::Today && width(&text) + width(TODAY) <= text_cols {
         text.push_str(TODAY);
     }
     let mut style = match day.tone {
@@ -143,10 +165,18 @@ fn day_line(day: &Day, cols: usize, look: &Look<'_>) -> Line<'static> {
         Tone::Shown => theme.text,
         Tone::Other => theme.muted,
     };
+    let mut note_style = theme.accent;
     if day.cursor {
         style = style.patch(theme.selected);
+        note_style = note_style.patch(theme.selected);
     }
-    Line::from(Span::styled(pad(&text, cols), style))
+    match day.mark {
+        Mark::Noted if kept > 0 => Line::from(vec![
+            Span::styled(pad(&text, text_cols), style),
+            Span::styled(format!(" {}", look.glyphs.note), note_style),
+        ]),
+        Mark::Noted | Mark::Plain => Line::from(Span::styled(pad(&text, cols), style)),
+    }
 }
 
 /// The day as its line names it: ` 6` or ` 1 Oct` in Month, `MON 6` in Week.

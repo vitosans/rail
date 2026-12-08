@@ -17,6 +17,7 @@ use super::frame::Body;
 use super::layout::beside;
 use super::list_keys::Move;
 use super::nav::ListView;
+use super::note_read::Subject;
 use super::place::by_day;
 use crate::tui::app::Effect;
 use crate::tui::keys::{Action, View};
@@ -212,6 +213,13 @@ impl CalendarScreen {
         self.set_choice(None);
     }
 
+    /// After a move: a details' subject other than `before`, the one before it, shows from the top.
+    pub(super) fn subject_moved(&mut self, before: Option<Subject>) {
+        if self.note_subject() != before {
+            self.choice.scroll = ScrollPanel::default();
+        }
+    }
+
     /// After a range read: a choice no longer on the cursor's day is cleared, without a notice.
     pub(super) fn keep_choice(&mut self) {
         let Some(id) = self.choice.id else {
@@ -236,24 +244,26 @@ impl CalendarScreen {
     }
 
     /// `calendar.event` for the chosen event, when its details show over a shown grid and it
-    /// was not asked for since it was chosen or since the last range read.
+    /// was not asked for since it was chosen or since the last range read; then the details'
+    /// note, when it is due (`note_read.rs`).
     pub(super) fn read_event_if_due(&mut self) -> Vec<Effect> {
-        let Some(event) = self.choice.id else {
-            return Vec::new();
-        };
-        if self.choice.detail.current || !self.details_show() || !self.grid_shown() {
-            return Vec::new();
+        let mut effects = Vec::new();
+        let due = !self.choice.detail.current && self.details_show() && self.grid_shown();
+        if let Some(event) = self.choice.id.filter(|_| due) {
+            let detail = &mut self.choice.detail;
+            detail.next += 1;
+            detail.asked = Some(detail.next);
+            detail.current = true;
+            effects.push(self.ctx.link.event(detail.next, event));
         }
-        let detail = &mut self.choice.detail;
-        detail.next += 1;
-        detail.asked = Some(detail.next);
-        detail.current = true;
-        vec![self.ctx.link.event(detail.next, event)]
+        effects.extend(self.read_note_if_due());
+        effects
     }
 
-    /// The range is read again, so the chosen event is too.
+    /// The range is read again, so the chosen event and the details' note are too.
     pub(super) fn reread_event(&mut self) -> Vec<Effect> {
         self.choice.detail.current = false;
+        self.note_stale();
         self.read_event_if_due()
     }
 

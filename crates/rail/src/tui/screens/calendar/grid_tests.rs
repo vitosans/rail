@@ -13,6 +13,7 @@ use super::CalendarScreen;
 use super::fixtures::{
     Answers, BLUE, Setup, WIDE, all_day, buffer, calendar, press, rows, statuses, timed,
 };
+use super::notes_tests::noted;
 use crate::tui::clock::Clock;
 use crate::tui::data::{DaemonEvent, FakeCalendar};
 use crate::tui::screen::Screen;
@@ -296,7 +297,7 @@ async fn a_zone_without_an_iana_name_says_how_to_start_rail_in_place_of_the_grid
 
 #[tokio::test]
 async fn both_views_draw_at_sizes_too_small_for_the_grid() {
-    let mut screen = Setup::october().shown().await;
+    let mut screen = noted().shown().await;
     for view in ['m', 'w'] {
         press(&mut screen, KeyCode::Char(view)).await;
         for (width, height) in [(0, 24), (1, 24), (90, 3), (3, 2), (20, 5), (0, 0)] {

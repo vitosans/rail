@@ -23,6 +23,7 @@ use super::glyphs::GridGlyphs;
 use super::layout::{
     INSPECTOR_LIST_PERCENT, Joins, MIN_LIST_ROWS, box_style, grid_lines, join_box,
 };
+use super::note_rows::NotesIndex;
 use crate::tui::keys::Action;
 use crate::tui::theme::Theme;
 use crate::tui::widgets::scroll_panel::line_count;
@@ -36,8 +37,7 @@ const MIN_COLS: u16 = 2;
 const BAR_COLS: u16 = 1;
 
 impl CalendarScreen {
-    /// The inspector in `area`, boxed when `boxed` and a border fits; the box and the rule's
-    /// joins carry the focus colour while the inspector has focus.
+    /// The inspector alone in `area`, with the shown range's notes indexed for this draw.
     pub(super) fn render_inspector(
         &self,
         frame: &mut Frame,
@@ -45,13 +45,26 @@ impl CalendarScreen {
         theme: &Theme,
         boxed: bool,
     ) {
+        self.render_inspector_with(frame, area, theme, boxed, &self.notes_index());
+    }
+
+    /// The inspector in `area` with the draw's `notes`, boxed when `boxed` and a border fits;
+    /// the box and the rule's joins carry the focus colour while the inspector has focus.
+    pub(super) fn render_inspector_with(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        theme: &Theme,
+        boxed: bool,
+        notes: &NotesIndex,
+    ) {
         if area.width < MIN_COLS {
             return;
         }
         let focused = self.choice.focused;
         let inside = self.pane(frame, area, theme, boxed, focused);
         let [list, rule, details] = parts(inside, self.nav.list.is_none());
-        frame.render_widget(Paragraph::new(self.list_lines(list, theme)), list);
+        frame.render_widget(Paragraph::new(self.list_lines(list, theme, notes)), list);
         let rules = grid_lines(self.ctx.icons);
         let across = rules.horizontal.repeat(usize::from(rule.width));
         frame.render_widget(Paragraph::new(Line::styled(across, theme.border)), rule);
@@ -63,11 +76,11 @@ impl CalendarScreen {
             let style = box_style(theme, focused);
             join_box(frame.buffer_mut(), area, &joins, &rules, style);
         }
-        self.render_details(frame, details, theme);
+        self.render_details(frame, details, theme, notes);
     }
 
-    /// The cursor's day's list in `area`.
-    fn list_lines(&self, area: Rect, theme: &Theme) -> Vec<Line<'static>> {
+    /// The cursor's day's list in `area`, with its `notes`.
+    fn list_lines(&self, area: Rect, theme: &Theme, notes: &NotesIndex) -> Vec<Line<'static>> {
         let Some(day) = self.cursor() else {
             return Vec::new();
         };
@@ -89,15 +102,16 @@ impl CalendarScreen {
             chosen: self.choice.id,
             focused: self.choice.focused,
             new_key: self.new_key(),
+            notes: notes.day(day),
         };
         day_list(&list, area.width, area.height, &look)
     }
 
-    /// The details in `area`, scrolled, their scrollbar in its last column. The wrapped rows
-    /// and the height are kept for the scroll keys.
-    fn render_details(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
+    /// The details in `area`, with the shown range's `notes`, scrolled, their scrollbar in its
+    /// last column. The wrapped rows and the height are kept for the scroll keys.
+    fn render_details(&self, frame: &mut Frame, area: Rect, theme: &Theme, notes: &NotesIndex) {
         let text_cols = area.width.saturating_sub(BAR_COLS);
-        let lines = self.details_now(usize::from(text_cols));
+        let lines = self.details_now(usize::from(text_cols), notes);
         let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
         let text = texts.join("\n");
         (self.choice.extent).set((line_count(&text, text_cols), area.height));
@@ -111,14 +125,14 @@ impl CalendarScreen {
         mute(buf, text_area, &lines, scroll.offset(), theme.muted);
     }
 
-    /// The chosen event's details; with nothing chosen but an event to choose, how to choose. An
-    /// event that left the day while a new range is read keeps the details its answer gave.
-    fn details_now(&self, cols: usize) -> Vec<DetailLine> {
+    /// The chosen event's details; with nothing chosen, the cursor day's notes, then how to
+    /// choose while there is an event to choose. An event that left the day while a new range is
+    /// read keeps the details its answer gave.
+    fn details_now(&self, cols: usize, notes: &NotesIndex) -> Vec<DetailLine> {
         if self.choice.id.is_none() {
-            if !self.can_choose() {
-                return Vec::new();
-            }
-            return vec![self.choose_hint()];
+            let mut lines = self.day_note_lines(notes);
+            lines.extend(self.can_choose().then(|| self.choose_hint()));
+            return lines;
         }
         let Some(event) = self.chosen_event() else {
             return Vec::new();
@@ -136,6 +150,7 @@ impl CalendarScreen {
                 edit: first(Action::CalendarEdit),
                 delete: first(Action::CalendarDelete),
             },
+            note: self.detail_note(),
         })
     }
 

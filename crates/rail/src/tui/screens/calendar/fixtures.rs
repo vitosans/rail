@@ -9,13 +9,14 @@ use jiff::tz::TimeZone;
 use rail_core::calendar::model::{EventStatus, Response, Role};
 use rail_core::config::Icons;
 use rail_core::ops::{
-    AccountSyncStatus, AttendeeInfo, CalendarInfo, CalendarSyncStatus, EventDetail, EventSummary,
-    EventWhen, SyncPhase,
+    AccountSyncStatus, AttendeeInfo, CalendarInfo, CalendarSyncStatus, DayNoteLine, EventDetail,
+    EventNoteLine, EventSummary, EventWhen, NoteBody, NoteWhen, NotesReply, SyncPhase,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 
+use super::note_read::no_notes;
 use super::{CalendarContext, CalendarScreen};
 use crate::tui::app::Msg;
 use crate::tui::clock::Clock;
@@ -157,6 +158,45 @@ pub(super) fn detail(
     }
 }
 
+/// A day's note by its first line, as `calendar.notes` gives it.
+pub(super) fn day_note(day: &str, first_line: &str) -> DayNoteLine {
+    DayNoteLine {
+        day: day.into(),
+        first_line: first_line.into(),
+        more: false,
+    }
+}
+
+/// Work's note on an event by its first line; `event_id` is `None` for a kept note.
+pub(super) fn event_note(
+    note_id: i64,
+    event_id: Option<i64>,
+    summary: &str,
+    when: NoteWhen,
+    first_line: &str,
+) -> EventNoteLine {
+    EventNoteLine {
+        note_id,
+        event_id,
+        account: "work".into(),
+        summary: summary.into(),
+        when,
+        first_line: first_line.into(),
+        more: false,
+    }
+}
+
+/// A note whole, as `calendar.note` gives it; a day note has no `note_id` and no `summary`.
+pub(super) fn note_body(text: &str, note_id: Option<i64>, summary: Option<&str>) -> NoteBody {
+    NoteBody {
+        text: text.into(),
+        digest: rail_core::ops::notes::digest(text),
+        updated_at: 0,
+        note_id,
+        summary: summary.map(Into::into),
+    }
+}
+
 /// Calendar `id` of `account`, its window covering the UTC dates `[from, to)`.
 pub(in crate::tui::screens) fn calendar(
     id: i64,
@@ -220,6 +260,7 @@ pub(super) struct Setup {
     pub(super) answers: Answers,
     /// The browser a join link goes to.
     pub(super) opener: Opener,
+    pub(super) notes: NotesReply,
 }
 
 impl Setup {
@@ -233,6 +274,7 @@ impl Setup {
             calendars: vec![calendar(1, "work", Some(BLUE), WIDE)],
             answers: Answers::Whole,
             opener: recording_opener().0,
+            notes: no_notes(),
         }
     }
 
@@ -257,6 +299,7 @@ impl Setup {
         let truncated = matches!(self.answers, Answers::Truncated);
         fake.set_events(self.events, truncated);
         fake.set_calendars(self.calendars);
+        fake.set_notes(self.notes);
         match self.answers {
             Answers::Held => fake.hold_reads(),
             Answers::Failed(message) => fake.fail_reads(message),

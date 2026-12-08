@@ -30,10 +30,12 @@ pub(super) mod event_writes;
 #[cfg(test)]
 #[path = "calendar_link_fake.rs"]
 mod fake;
+pub(super) mod notes;
 
 pub use event_writes::EventWriteAnswer;
 #[cfg(test)]
 pub use fake::{FakeCalendar, FakeCalendarCall, FakeRead, HeldReply};
+pub use notes::NoteEvent;
 
 /// One answer to the calendar screen.
 pub enum CalendarEvent {
@@ -95,6 +97,8 @@ pub enum CalendarEvent {
     },
     /// A new event, a change or a removal queued, or why not.
     EventWrite(EventWriteAnswer),
+    /// A span's notes or one note read, or why not.
+    Notes(NoteEvent),
 }
 
 /// What a `calendar.respond` sent: the answer, for a whole series or not, with a note or not.
@@ -132,6 +136,7 @@ impl fmt::Debug for CalendarEvent {
             Self::Responded { result, .. } => ("Responded", result.is_ok()),
             Self::Undone { result } => ("Undone", result.is_ok()),
             Self::EventWrite(answer) => return fmt::Debug::fmt(answer, f),
+            Self::Notes(event) => return fmt::Debug::fmt(event, f),
         };
         f.debug_struct(name).field("ok", &ok).finish()
     }

@@ -35,7 +35,7 @@ const READING: &str = "reading…";
 /// What the title adds when the shown range was read and holds no events.
 const NO_EVENTS: &str = "no events";
 /// What the title adds when the shown range's last read failed.
-const NOT_READ: &str = "not read";
+pub(super) const NOT_READ: &str = "not read";
 
 /// Where the shown range's `calendar.events` read stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +125,7 @@ impl CalendarScreen {
     /// After the cursor or the view moved: a read when the shown range changed.
     pub(super) fn range_moved(&mut self) -> Vec<Effect> {
         if !self.reads.fresh || self.shown_range() == self.reads.wanted {
-            return Vec::new();
+            return self.read_note_if_due();
         }
         self.read_range()
     }
@@ -196,7 +196,9 @@ impl CalendarScreen {
         let id = self.reads.take_id();
         self.reads.events_id = Some(id);
         self.reads.wanted = Some(range);
-        vec![self.ctx.link.events(id, range, zone)]
+        let mut effects = vec![self.ctx.link.events(id, range, zone)];
+        effects.extend(self.read_notes());
+        effects
     }
 
     /// `calendar.list`'s answer, unless a newer list request is out.
