@@ -179,18 +179,21 @@ impl CalendarScreen {
         }
     }
 
-    /// A new read out for `next`, the notice saying so: its number.
+    /// A new read out for `next`, the notice saying so: its number. A note read still out is
+    /// dropped.
     pub(super) fn next_read(&mut self, next: Next) -> u64 {
+        self.drop_note_read();
         self.editing.sent += 1;
         self.editing.stage = Stage::Reading(self.editing.sent, next);
         self.status.notify(READING, self.tick);
         self.editing.sent
     }
 
-    /// A read still out is dropped, and its notice with it.
+    /// A read still out, the event's or the note's, is dropped, and its notice with it.
     pub(super) fn drop_read(&mut self) {
         self.editing.drop_read();
         self.status.dismiss(READING);
+        self.drop_note_read();
     }
 
     /// What read `seq` was for, when it is the one out. Its notice goes either way; a box opened

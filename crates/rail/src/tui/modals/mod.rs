@@ -169,6 +169,19 @@ pub enum Command {
     RemoveNew,
     /// `e` on a `:errors` entry: open this failed change again.
     EditChange(rail_core::ops::RowToken),
+    /// A note box's yes.
+    Note(NoteAnswer),
+}
+
+/// Which note box was answered yes: Remove note, The note changed (save over it), The note was
+/// removed (save as a new note), Keep what you wrote? and Edit again? (open the same file).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteAnswer {
+    Remove,
+    Overwrite,
+    SaveAsNew,
+    Keep,
+    EditAgain,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -29,7 +29,7 @@ const FRIDAY: &str = "2025-10-10";
 /// Wednesday's note as `calendar.note` gives it, and its block in the details.
 const WEDNESDAY_NOTE: &str = "Bring the budget sheet.\nAnd the pens.";
 const WEDNESDAY_BLOCK: [&str; 3] = [
-    "Your note for Wed 8 Oct:",
+    "Your note for Wed 8 Oct (a edits):",
     "Bring the budget sheet.",
     "And the pens.",
 ];
@@ -161,7 +161,10 @@ async fn a_note_read_again_after_a_failed_read_says_it_is_reading() {
 
     pass(&mut screen, 2).await;
 
-    assert_eq!(block(&screen, 3), ["Your note:", "Reading your note…", ""]);
+    assert_eq!(
+        block(&screen, 3),
+        ["Your note (a edits):", "Reading your note…", ""]
+    );
 }
 
 /// While the week's notes are read, Wednesday's block waits for them; their reply brings it back
@@ -201,7 +204,10 @@ async fn a_new_day_shows_its_details_from_the_top() {
 
     typed(&mut screen, "l").await;
 
-    assert_eq!(details(&inspector(&screen)), [HOW_TO_CHOOSE]);
+    assert_eq!(
+        details(&inspector(&screen)),
+        ["a writes a note for this day.", "", HOW_TO_CHOOSE]
+    );
 }
 
 /// In Agenda over a month without events, Saturday's long note scrolled to its end in the
@@ -237,7 +243,7 @@ async fn in_agenda_a_new_day_with_only_a_note_shows_its_details_from_the_top() {
     let shown = inspector(&screen);
     assert_eq!(
         shown.first().map(String::as_str),
-        Some("Your note for Sun 12 Oct:")
+        Some("Your note for Sun 12 Oct (a edits):")
     );
 }
 
@@ -254,7 +260,7 @@ async fn a_held_note_stays_drawn_while_it_is_read_again() {
 
     let targets = [day(WEDNESDAY), event(BUDGET_SYNC), event(BUDGET_SYNC)];
     assert_eq!(note_targets(&fake), targets, "the second read is out");
-    let block_rows = ["Your note:", "Ask for Q4.", "Then hiring."];
+    let block_rows = ["Your note (a edits):", "Ask for Q4.", "Then hiring."];
     assert_eq!(block(&screen, 3), block_rows);
 }
 
@@ -278,7 +284,7 @@ async fn an_answer_to_an_older_note_read_is_dropped() {
 
     let targets = [day(WEDNESDAY), event(BUDGET_SYNC), day(WEDNESDAY)];
     assert_eq!(note_targets(&fake), targets);
-    let reading = ["Your note for Wed 8 Oct:", "Reading your note…"].map(String::from);
+    let reading = ["Your note for Wed 8 Oct (a edits):", "Reading your note…"].map(String::from);
     assert_eq!(stale.get(..2), Some(&reading[..]));
     let shown = details(&inspector(&screen));
     assert_eq!(shown.get(..3), Some(&wednesday_block()[..]));
@@ -368,7 +374,10 @@ async fn a_new_subjects_note_says_it_is_reading_not_the_last_ones_text() {
 
     typed(&mut screen, "J").await;
 
-    assert_eq!(block(&screen, 3), ["Your note:", "Reading your note…", ""]);
+    assert_eq!(
+        block(&screen, 3),
+        ["Your note (a edits):", "Reading your note…", ""]
+    );
 }
 
 /// Budget sync's note failed to read; the next pass finds none, and the block goes.
@@ -383,7 +392,10 @@ async fn a_good_answer_after_a_failed_read_takes_the_block_away() {
 
     pass(&mut screen, 2).await;
 
-    assert_eq!(failed, ["Your note:", "Could not read your note."]);
+    assert_eq!(
+        failed,
+        ["Your note (a edits):", "Could not read your note."]
+    );
     assert_eq!(block(&screen, 1), Vec::<String>::new());
 }
 
@@ -400,7 +412,7 @@ async fn a_note_gone_at_a_re_read_takes_the_block_away_without_a_notice() {
 
     pass(&mut screen, 2).await;
 
-    assert_eq!(shown, ["Your note:", "Ask for Q4."]);
+    assert_eq!(shown, ["Your note (a edits):", "Ask for Q4."]);
     assert_eq!(block(&screen, 1), Vec::<String>::new());
     assert_eq!(screen.status.notice(), None);
 }

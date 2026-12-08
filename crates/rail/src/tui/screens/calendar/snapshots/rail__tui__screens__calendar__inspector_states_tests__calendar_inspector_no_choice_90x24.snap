@@ -12,7 +12,9 @@ FRI 10 OCT, TODAY
 
 
 ──────────────────────────────────────────────────────────────────────────────────────────
-J or K chooses an event.                                                                 ▲
+a writes a note for this day.                                                            ▲
+                                                                                         █
+J or K chooses an event.                                                                 █
                                                                                          █
                                                                                          █
                                                                                          █
@@ -21,8 +23,6 @@ J or K chooses an event.                                                        
                                                                                          █
                                                                                          █
                                                                                          █
-                                                                                         █
-                                                                                         █
-                                                                                         █
+                                                                                         ║
                                                                                          ▼
-J/K event  g j join  q back  ? help                                               ● work ✓
+J/K event  a note  g j join  q back  ? help                                       ● work ✓

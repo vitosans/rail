@@ -9,8 +9,8 @@ use rail_core::calendar::model::{Answer, EventStatus, Response};
 use rail_core::ops::{
     CalendarChangeResponse, CalendarDeleteRequest, CalendarRetryResponse, CalendarUndoResponse,
     CalendarUpdateRequest, CalendarWriteResponse, DayNoteLine, EventChanges, EventDetail,
-    EventSummary, EventWhen, NoteBody, NotesReply, OpError, QueuedWrite, RespondOutcome, RowToken,
-    Untrusted, WriteKind, WriteScope, WriteState,
+    EventSummary, EventWhen, NoteBody, NoteSetOutcome, NoteSetReply, NotesReply, OpError,
+    QueuedWrite, RespondOutcome, RowToken, Untrusted, WriteKind, WriteScope, WriteState,
 };
 use tokio::sync::mpsc;
 
@@ -352,6 +352,41 @@ fn a_notes_answer_debugs_its_name_and_outcome_and_none_of_the_notes_text() {
             "Note { ok: true }"
         ]
     );
+    for text in &got {
+        assert!(
+            !text.contains("secret"),
+            "{text} holds none of the note's text"
+        );
+    }
+}
+
+#[test]
+fn a_note_saves_answer_debugs_its_name_and_outcome_and_none_of_the_notes_text() {
+    let shown = |result| {
+        format!(
+            "{:?}",
+            CalendarEvent::Notes(NoteEvent::NoteSet { id: 4, result })
+        )
+    };
+    let saved = NoteSetOutcome::Saved {
+        digest: "secret-digest".into(),
+    };
+    let stale = NoteSetOutcome::Stale {
+        current: Some(secret_note()),
+    };
+
+    let got = [
+        shown(Ok(NoteSetReply { outcome: saved })),
+        shown(Ok(NoteSetReply { outcome: stale })),
+        shown(Err(OpError::internal("secret"))),
+    ];
+
+    let want = [
+        "NoteSet { ok: true }",
+        "NoteSet { ok: true }",
+        "NoteSet { ok: false }",
+    ];
+    assert_eq!(got, want);
     for text in &got {
         assert!(
             !text.contains("secret"),

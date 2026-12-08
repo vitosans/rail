@@ -1,7 +1,8 @@
 //! Notes behind the grid and the details. `calendar.notes` goes out beside every
 //! `calendar.events` read (`read.rs`), for the same days and zone, and `calendar.note` for the
 //! details' subject: the chosen event or, with nothing chosen, the cursor's day. Each numbers its
-//! own requests, and an answer to any but the newest is dropped. A failed notes read keeps the
+//! own requests, and an answer to any but the newest is dropped; `calendar.note`'s numbers are
+//! shared with `a`'s read (`notes.rs`), so each answer finds its own read. A failed notes read keeps the
 //! same range's notes, and the bar, the title and the lists say so until the next good reply;
 //! marks, rows and details draw only from the notes of the shown range. The notes' text is the
 //! user's own: nothing here logs it, and nothing that holds it is `Debug`.
@@ -33,8 +34,18 @@ pub(super) struct NotesReads {
     /// The newest `calendar.notes` request, while unanswered: an answer to another is stale.
     asked: Option<u64>,
     held: Option<NotesHeld>,
+    /// The last `calendar.note` request number given, for the details' read or `a`'s.
+    note_next: u64,
     /// The details' `calendar.note`.
     detail: NoteDetail,
+}
+
+impl NotesReads {
+    /// A new `calendar.note` request number.
+    pub(super) fn next_note_id(&mut self) -> u64 {
+        self.note_next += 1;
+        self.note_next
+    }
 }
 
 /// The notes of one range, as last read.
@@ -54,6 +65,18 @@ pub(super) enum Subject {
     Day(Date),
 }
 
+impl Subject {
+    /// What `calendar.note` reads for it.
+    pub(super) fn target(self) -> NoteTarget {
+        match self {
+            Self::Event(id) => NoteTarget::Event { id },
+            Self::Day(day) => NoteTarget::Day {
+                day: day.to_string(),
+            },
+        }
+    }
+}
+
 /// A subject's line in the notes reply: its first line and whether more follows; `None` when
 /// it has no note.
 type NoteLine = Option<(String, bool)>;
@@ -61,8 +84,6 @@ type NoteLine = Option<(String, bool)>;
 /// `calendar.note` for the details' subject: the newest request and the answer held.
 #[derive(Default)]
 struct NoteDetail {
-    /// The last request number given: its own counter.
-    next: u64,
     /// The newest request, while unanswered: an answer to another is stale.
     asked: Option<u64>,
     /// The subject last looked at and its line in the notes then: a change reads again.
@@ -100,10 +121,8 @@ impl CalendarScreen {
     pub(super) fn note_event(&mut self, event: NoteEvent) -> Vec<Effect> {
         match event {
             NoteEvent::Notes { id, range, result } => self.notes_read(id, range, result),
-            NoteEvent::Note { id, result } => {
-                self.note_read(id, result);
-                Vec::new()
-            }
+            NoteEvent::Note { id, result } => self.note_answered(id, result),
+            NoteEvent::NoteSet { id, result } => self.note_set_answered(id, result),
         }
     }
 
@@ -165,9 +184,9 @@ impl CalendarScreen {
         }
     }
 
-    /// `calendar.note`'s answer, unless a newer request is out. No such note, and a note whose
-    /// event the daemon no longer has, leave nothing to show, without a notice.
-    fn note_read(&mut self, id: u64, result: Result<Option<NoteBody>, OpError>) {
+    /// The details' `calendar.note` answer, unless a newer request is out. No such note, and a
+    /// note whose event the daemon no longer has, leave nothing to show, without a notice.
+    pub(super) fn note_read(&mut self, id: u64, result: Result<Option<NoteBody>, OpError>) {
         let detail = &mut self.notes.detail;
         if detail.asked != Some(id) {
             return;
@@ -252,15 +271,9 @@ impl CalendarScreen {
         if !has_note {
             return Vec::new();
         }
-        detail.next += 1;
-        detail.asked = Some(detail.next);
-        let target = match subject {
-            Subject::Event(id) => NoteTarget::Event { id },
-            Subject::Day(day) => NoteTarget::Day {
-                day: day.to_string(),
-            },
-        };
-        vec![self.ctx.link.note(detail.next, target)]
+        let id = self.notes.next_note_id();
+        self.notes.detail.asked = Some(id);
+        vec![self.ctx.link.note(id, subject.target())]
     }
 
     /// A pass completed: the details' note is read again.
@@ -271,7 +284,7 @@ impl CalendarScreen {
     /// The details' note while the shown range's notes are held and the subject looked at last is
     /// the subject now and has a note: the note held, else that its read is out, else that it
     /// failed; `None` otherwise, as after `NotFound`. While a new range is read the block waits for
-    /// its notes, so a chosen event's `Your note:` hides while the rest of its details stay.
+    /// its notes, so a chosen event's `Your note (a edits):` hides while the rest of its details stay.
     pub(super) fn detail_note(&self) -> Option<DetailNote<'_>> {
         self.shown_notes()?;
         let detail = &self.notes.detail;

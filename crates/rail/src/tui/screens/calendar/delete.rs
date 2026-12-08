@@ -152,7 +152,8 @@ impl CalendarScreen {
         let Some(Waiting { title, series, .. }) = newest else {
             return;
         };
-        self.answers.last = Some(LastWrite::new(written.row, None, self.tick));
+        self.answers
+            .set_write(LastWrite::new(written.row, None, self.tick));
         let key = self.ctx.keymap.label(Action::GlobalUndo);
         let series = if series { " for the series" } else { "" };
         let text = format!("deleted \"{title}\"{series} · {key} undoes");
@@ -172,7 +173,7 @@ impl CalendarScreen {
             let now = self.ctx.clock.now();
             self.status.error(UNDO_DOUBT.to_string(), now, self.tick);
         }
-        let held = (self.answers.last.as_ref())
+        let held = (self.answers.write_record())
             .is_some_and(|last| last.rows.iter().any(|row| answer.undone.contains(&row.row)));
         if held {
             self.answers.last = None;

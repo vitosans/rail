@@ -279,7 +279,7 @@ async fn the_note_blocks_header_is_in_the_text_colour() {
     typed(&mut screen, "hhJ").await;
 
     let shown = details(&inspector(&screen));
-    let at = shown.iter().position(|row| row == "Your note:");
+    let at = shown.iter().position(|row| row == "Your note (a edits):");
 
     let Some(at) = at else {
         panic!("no note block: {shown:?}");
@@ -302,7 +302,8 @@ async fn a_kept_notes_details_header_has_its_12h_time_without_padding() {
 
     let shown = details(&inspector(&screen));
     let header = "Vendor sync, 9:00a (not in Rail now):";
-    assert_eq!(shown.first().map(String::as_str), Some(header));
+    let first: Vec<&str> = shown.iter().take(3).map(String::as_str).collect();
+    assert_eq!(first, ["a writes a note for this day.", "", header]);
 }
 
 /// The standup chosen on Friday: Lunch's note mark, off the chosen row, is accent.

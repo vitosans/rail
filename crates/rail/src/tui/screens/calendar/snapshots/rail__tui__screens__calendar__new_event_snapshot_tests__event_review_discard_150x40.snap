@@ -19,9 +19,9 @@ expression: shown
 │●09:00 Standup│●09:00 Standup│●09:00 S│Calendar: work calendar (work)                                        │                                      │
 │              │              │        │Title: Budget sync                                                    │                                      │
 │              │              │        │Start: 2025-10-08 08:30                                               │──────────────────────────────────────┤
-│              │              │        │End: 2025-10-08 09:00                                                 │ K chooses an event; Enter opens it. ▲│
+│              │              │        │End: 2025-10-08 09:00                                                 │ites a note for this day.            ▲│
 ├──────────────┼──────────────┼────────│Where: Room 4                                                         │                                     █│
-│ 13           │ 14           │ 15     │Guests: sam@example.com, Dana Reyes <dana@example.com>                │                                     █│
+│ 13           │ 14           │ 15     │Guests: sam@example.com, Dana Reyes <dana@example.com>                │ K chooses an event; Enter opens it. █│
 │              │              │        │Meeting: Google Meet                                                  │                                     █│
 │              │              │        │Repeat: weekly, until 2025-12-31                                      │                                     █│
 │              │              │        │Description: 1 line                                                   │                                     █│
@@ -35,10 +35,10 @@ expression: shown
 ├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤│                                         █│
 │ 27           │ 28           │ 29           │ 30           │ 31           │  1 Nov       │  2           ││                                         █│
 │              │              │              │              │              │              │              ││                                         █│
-│              │              │              │              │              │              │              ││                                         █│
-│              │              │              │              │              │              │              ││                                         █│
+│              │              │              │              │              │              │              ││                                         ║│
+│              │              │              │              │              │              │              ││                                         ║│
 │              │              │              │              │              │              │              ││                                         ▼│
 └──────────────┴──────────────┴──────────────┴──────────────┴──────────────┴──────────────┴──────────────┘└──────────────────────────────────────────┘
-┌───┐      ┌───────┐      ┌───┐     ┌───┐      ┌───┐       ┌─────┐       ┌───┐
-│ C │ mail │ Enter │ open │ n │ new │ w │ week │ t │ today │ g d │ go to │ ? │ help                                                           ● work ✓
-└───┘      └───────┘      └───┘     └───┘      └───┘       └─────┘       └───┘
+┌───┐      ┌───────┐      ┌───┐     ┌───┐      ┌───┐      ┌───┐       ┌─────┐       ┌───┐
+│ C │ mail │ Enter │ open │ n │ new │ a │ note │ w │ week │ t │ today │ g d │ go to │ ? │ help                                                ● work ✓
+└───┘      └───────┘      └───┘     └───┘      └───┘      └───┘       └─────┘       └───┘

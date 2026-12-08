@@ -24,9 +24,10 @@ const NOT_HELD: &str =
     "Rail does not have this event's calendar or account, so it cannot change it.";
 
 impl CalendarScreen {
-    /// `:errors` `e` on a failed change: the gates `e` has, the calendars read and the zone
-    /// named, then the change read back.
+    /// `:errors` `e` on a failed change: the note read dropped, then the gates `e` has, the
+    /// calendars read and the zone named, then the change read back.
     pub(super) fn edit_change(&mut self, row: RowToken) -> Vec<Effect> {
+        self.drop_note_read();
         if let Some(asked) = self.calendars_unread() {
             self.status.notify(UNREAD, self.tick);
             return asked;

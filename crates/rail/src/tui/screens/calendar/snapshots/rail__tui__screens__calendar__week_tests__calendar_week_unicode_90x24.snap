@@ -25,4 +25,4 @@ expression: "snapshot(90, 24, |frame| screen.view(frame, &Theme::default()))"
             │            │            │            │            │            │
             │            │            │            │            │            │
             │            │            │            │            │            │
-C mail  Enter open  n new  m month  t today  g d go to  ? help                    ● work ✓
+C mail  Enter open  n new  a note  m month  t today  g d go to  ? help            ● work ✓

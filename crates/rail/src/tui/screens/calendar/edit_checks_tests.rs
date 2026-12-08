@@ -352,7 +352,9 @@ async fn e_on_an_event_with_a_queued_change_reads_it_and_says_nothing_of_a_delet
 async fn a_removal_leaves_z_on_another_writes_row() {
     let mut flow = new_event_chosen().await;
     let tick = flow.screen.tick;
-    flow.screen.answers.last = Some(LastWrite::new(row(OTHER_ROW), None, tick));
+    flow.screen
+        .answers
+        .set_write(LastWrite::new(row(OTHER_ROW), None, tick));
 
     flow.press(KeyCode::Char('x')).await;
     flow.press(KeyCode::Char('y')).await;

@@ -4,20 +4,24 @@
 //! never while the details are hidden. Then its block: after `Join:` and before the attendees,
 //! its lines escaped with their breaks kept, while it is read, after its read failed, gone from
 //! the daemon, given by a notes reply; with nothing chosen the day's note and its kept notes over
-//! how to choose; and the blocks' snapshots.
+//! how to choose; the note key in the headers, and on a day with no note the line saying it
+//! writes one, once the range's notes are held and not failed; and the blocks' snapshots.
 
 use crossterm::event::KeyCode;
-use rail_core::ops::{EventNoteLine, NoteTarget, NoteWhen, NotesReply};
+use jiff::civil::date;
+use rail_core::ops::{EventNoteLine, NoteTarget, NoteWhen, NotesReply, OpError};
 use ratatui::style::Color;
 
 use super::CalendarScreen;
+use super::details::DetailLine;
 use super::fixtures::{Answers, Setup, at, buffer, day_note, event_note, note_body, press, rows};
 use super::inspector_fixtures::{
     INNER_TOP, RULE, SIZES, Shot, TEXT_LEFT, beside, budget_sync, details, inspector,
 };
+use super::note_rows::{DetailNote, EventNote, day_block, event_note_lines};
 use super::notes_tests::{Prepare, noted, october_notes, pass, wednesday_noted};
 use crate::tui::app::{Msg, TaskResult};
-use crate::tui::data::{CalendarEvent, FakeCalendar, FakeNoteRead, NoteEvent};
+use crate::tui::data::{CalendarEvent, DaemonEvent, FakeCalendar, FakeNoteRead, NoteEvent};
 use crate::tui::screen::Screen;
 use crate::tui::test_util::settle;
 use crate::tui::theme::Theme;
@@ -177,7 +181,7 @@ async fn the_chosen_events_note_comes_after_join_and_before_the_attendees() {
         .skip(join.map_or(usize::MAX, |at| at + 1))
         .map(String::as_str)
         .collect();
-    let note = ["Your note:", "Ask for Q4.", "Then hiring.", ""];
+    let note = ["Your note (a edits):", "Ask for Q4.", "Then hiring.", ""];
     assert_eq!(after.get(..note.len()), Some(&note[..]));
     let attendees = after.get(note.len()).copied().unwrap_or_default();
     assert!(attendees.starts_with("Attendees: 3"), "{after:?}");
@@ -194,7 +198,12 @@ async fn the_notes_lines_keep_their_breaks_with_tabs_expanded_and_controls_escap
 
     typed(&mut screen, "hhJ").await;
 
-    let rows = ["Your note:", "Ask\\u{1b} for Q4.", "line    two", ""];
+    let rows = [
+        "Your note (a edits):",
+        "Ask\\u{1b} for Q4.",
+        "line    two",
+        "",
+    ];
     assert_eq!(block(&screen, 4), rows);
 }
 
@@ -211,7 +220,7 @@ async fn a_note_being_read_or_not_read_says_so_in_its_block() {
     typed(&mut failed, "hhJ").await;
 
     let read_out = [
-        "Your note:",
+        "Your note (a edits):",
         "Reading your note…",
         "",
         "Reading the attendees and description…",
@@ -219,7 +228,7 @@ async fn a_note_being_read_or_not_read_says_so_in_its_block() {
     assert_eq!(block(&reading, 4), read_out);
     assert_eq!(
         block(&failed, 3),
-        ["Your note:", "Could not read your note.", ""]
+        ["Your note (a edits):", "Could not read your note.", ""]
     );
     let notice = failed.status.notice().map(str::to_string);
     assert_eq!(
@@ -269,7 +278,7 @@ async fn a_notes_reply_giving_the_chosen_event_a_note_shows_its_block() {
     pass(&mut screen, 2).await;
 
     assert_eq!(before, Vec::<String>::new());
-    assert_eq!(block(&screen, 3), ["Your note:", "Demo first."]);
+    assert_eq!(block(&screen, 3), ["Your note (a edits):", "Demo first."]);
 }
 
 /// With nothing chosen on Wednesday: its note, the note kept from Vendor sync, then how to
@@ -283,7 +292,7 @@ async fn with_nothing_chosen_the_details_show_the_days_note_and_its_kept_notes()
     typed(&mut screen, "hh").await;
 
     let expected = [
-        "Your note for Wed 8 Oct:",
+        "Your note for Wed 8 Oct (a edits):",
         "Bring the budget sheet.",
         "And the pens.",
         "",
@@ -321,6 +330,8 @@ async fn a_kept_notes_first_line_in_the_details_is_expanded_escaped_and_marked_w
 
     let shown = details(&inspector(&screen));
     let block = [
+        "a writes a note for this day.",
+        "",
         "Offsite, all day (not in Rail now):",
         "Book    the train.\\u{1b} …",
         "",
@@ -358,4 +369,137 @@ async fn the_details_note_states_at_both_sizes() {
 fn fail_budget_note(fake: &FakeCalendar) {
     fake.set_event(budget_sync());
     fake.fail_note(STORE_BUSY);
+}
+
+/// What the details say on a day with no note, nothing chosen.
+const WRITES_ONE: &str = "a writes a note for this day.";
+
+/// Friday, the day shown first, has no note: with nothing chosen the details say the key that
+/// writes one, muted, then a blank line over how to choose.
+#[tokio::test]
+async fn a_day_with_no_note_says_the_key_that_writes_one_over_how_to_choose() {
+    let (screen, _) = beside(noted()).await;
+    let muted = Theme::default().muted.fg.unwrap_or(Color::Reset);
+    let first = (
+        u16::try_from(TEXT_LEFT),
+        u16::try_from(INNER_TOP + RULE + 1),
+    );
+    let (Ok(x), Ok(y)) = first else {
+        panic!("the details' first cell is off the screen");
+    };
+
+    let shown = details(&inspector(&screen));
+
+    let expected = [WRITES_ONE, "", "J or K chooses an event; Enter opens it."];
+    assert_eq!(shown, expected);
+    assert_eq!(buffer(&screen, 150, 40)[(x, y)].fg, muted);
+}
+
+/// The line waits for the shown range's notes, and a failed notes read leaves it out, since Rail
+/// cannot then say the day has no note.
+#[tokio::test]
+async fn the_no_note_line_waits_for_the_ranges_notes_and_a_failed_read_leaves_it_out() {
+    let held = Setup {
+        answers: Answers::Held,
+        ..Setup::october()
+    };
+    let (mut waiting, _) = beside(held).await;
+    let before = details(&inspector(&waiting));
+    let range = waiting.shown_range().unwrap();
+    let reply = NotesReply {
+        days: Vec::new(),
+        events: Vec::new(),
+        truncated: false,
+    };
+    let event = NoteEvent::Notes {
+        id: 1,
+        range,
+        result: Ok(reply),
+    };
+    let msg = Msg::Task(TaskResult::Calendar(CalendarEvent::Notes(event)));
+    let effects = waiting.update(msg);
+    settle(&mut waiting, effects).await;
+    let (mut failed, fake) = beside(Setup::october()).await;
+    fake.fail_notes(STORE_BUSY);
+
+    pass(&mut failed, 2).await;
+
+    let said = |rows: &[String]| rows.iter().any(|row| row == WRITES_ONE);
+    assert!(!said(&before), "{before:?}");
+    let after = details(&inspector(&waiting));
+    assert_eq!(after.first().map(String::as_str), Some(WRITES_ONE));
+    let not_read = details(&inspector(&failed));
+    assert!(!said(&not_read), "{not_read:?}");
+}
+
+/// A day the range's notes give a note of its own says no line though its own read gave none:
+/// the read found the note gone, or the daemon was lost before it.
+#[tokio::test]
+async fn a_day_with_its_own_note_in_the_ranges_notes_says_no_line_while_its_note_is_not_read() {
+    for lost in [false, true] {
+        let (mut screen, fake) = beside(noted()).await;
+        if lost {
+            screen.daemon(&DaemonEvent::Lost(OpError::internal("gone")));
+        }
+
+        typed(&mut screen, "hh").await;
+
+        assert_eq!(screen.cursor(), Some(date(2025, 10, 8)));
+        let read = note_targets(&fake).contains(&day("2025-10-08"));
+        assert_eq!(read, !lost, "the read goes out unless the daemon is lost");
+        let shown = details(&inspector(&screen));
+        let said = shown.iter().any(|row| row == WRITES_ONE);
+        assert!(!said, "lost: {lost}: {shown:?}");
+    }
+}
+
+/// The note key names itself in both headers and in the line; with none, the headers name no
+/// key and the line is left out.
+#[test]
+fn the_note_key_names_itself_and_with_none_the_headers_name_none_and_the_line_goes() {
+    let wednesday = date(2025, 10, 8);
+    let note = DetailNote::Text("Ask for Q4.");
+    let texts = |lines: Vec<DetailLine>| -> Vec<String> {
+        lines.into_iter().map(|line| line.text).collect()
+    };
+    let event = |key: Option<&str>| {
+        let key = key.map(str::to_string);
+        texts(event_note_lines(&EventNote { note, key }))
+    };
+
+    assert_eq!(
+        event(Some("N")),
+        ["Your note (N edits):", "Ask for Q4.", ""]
+    );
+    assert_eq!(event(None), ["Your note:", "Ask for Q4.", ""]);
+    let day = texts(day_block(wednesday, Some(note), false, Some("N")));
+    assert_eq!(
+        day,
+        ["Your note for Wed 8 Oct (N edits):", "Ask for Q4.", ""]
+    );
+    let day = texts(day_block(wednesday, Some(note), false, None));
+    assert_eq!(day, ["Your note for Wed 8 Oct:", "Ask for Q4.", ""]);
+    let line = texts(day_block(wednesday, None, true, Some("N")));
+    assert_eq!(line, ["N writes a note for this day.", ""]);
+    assert_eq!(
+        texts(day_block(wednesday, None, true, None)),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        texts(day_block(wednesday, None, false, Some("N"))),
+        Vec::<String>::new()
+    );
+}
+
+/// Friday with nothing chosen and no note of its own, opened at 90×24 and focused beside the
+/// grid.
+#[tokio::test]
+async fn the_details_of_a_day_with_no_note_at_both_sizes() {
+    for (width, height) in SIZES {
+        let shot = Shot::new(noted(), &[KeyCode::Tab]);
+        insta::assert_snapshot!(
+            format!("calendar_inspector_no_day_note_{width}x{height}"),
+            shot.drawn(width, height).await
+        );
+    }
 }

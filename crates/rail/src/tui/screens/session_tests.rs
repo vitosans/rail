@@ -5,7 +5,8 @@
 //! while mail is shown, mail's `:field-keys` reaches the calendar's fields at its next showing,
 //! the calendar's go-to prompt takes the view, switch and quit keys as text, `q` in the
 //! calendar's inspector goes back to the grid while `q` in the grid quits, mail's `z` and the
-//! calendar's each undo their own, and a paste reaches the calendar's note prompt.
+//! calendar's each undo their own, a paste reaches the calendar's note prompt, and a note read
+//! answered after `C` showed mail opens no editor.
 
 use std::sync::Arc;
 
@@ -17,7 +18,9 @@ use rail_core::paths::Paths;
 use super::calendar::fixtures;
 use super::session::{Session, Shown};
 use crate::tui::app::{self, App, Effect, Msg, TaskResult};
-use crate::tui::data::{DaemonEvent, FakeCall, FakeRead, MailEvent};
+use crate::tui::data::{
+    CalendarEvent, DaemonEvent, FakeCall, FakeNoteRead, FakeRead, MailEvent, NoteEvent,
+};
 use crate::tui::keys::Action;
 use crate::tui::screen::Screen;
 use crate::tui::snooze::TRY_DAY;
@@ -232,6 +235,42 @@ async fn a_pass_while_mail_is_shown_reads_the_calendar_on_its_next_showing() {
         ),
         "{after:?}"
     );
+}
+
+/// `a` reads the cursor day's note; its answer comes after `C` showed mail, and opens no editor
+/// over mail.
+#[tokio::test]
+async fn a_note_read_answered_after_c_opens_no_editor_over_mail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut session, fake, calendar) = session(&Paths::all_in(tmp.path()));
+    *fake.statuses.lock().unwrap() = vec![synced(1)];
+    let effects = session.start();
+    settle(&mut session, effects).await;
+    let mut f = Fixture {
+        _tmp: tmp,
+        session,
+        fake,
+    };
+    press(&mut f, KeyCode::Char('C')).await;
+    calendar.hold_reads();
+    press(&mut f, KeyCode::Char('a')).await;
+    press(&mut f, KeyCode::Char('C')).await;
+    let reads = calendar.note_reads.lock().unwrap().clone();
+    let id = reads.iter().rev().find_map(|read| match read {
+        FakeNoteRead::Note { id, .. } => Some(*id),
+        FakeNoteRead::Notes { .. } => None,
+    });
+    let id = id.expect("a note read");
+
+    let result = Ok(None);
+    let answer = CalendarEvent::Notes(NoteEvent::Note { id, result });
+    let effects = f.session.update(Msg::Task(TaskResult::Calendar(answer)));
+
+    let editor = effects
+        .iter()
+        .any(|e| matches!(e, Effect::RunEditor { .. }));
+    assert!(!editor, "{effects:?}");
+    assert_eq!(f.session.shown(), Shown::Mail);
 }
 
 #[tokio::test]

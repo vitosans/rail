@@ -12,7 +12,7 @@ use rail_core::ops::{
 
 use super::CalendarScreen;
 use super::details::{calendar_line, title, when_line, word};
-use super::undo::LastWrite;
+use super::undo::{LastWrite, UndoRecord};
 use crate::tui::app::Effect;
 use crate::tui::data::SentAnswer;
 use crate::tui::keys::Action;
@@ -25,12 +25,12 @@ const NOTE_TITLE: &str = "Note to the organizer";
 const NOTE_LABEL: &str = "Note: ";
 const NOTE_HINT: &str = "Enter send · Esc cancel";
 
-/// The event the open answer box, or the note prompt after it, answers, the newest queued
-/// answer `z` can take back, and the newest answer still waiting for its reply.
+/// The event the open answer box, or the note prompt after it, answers, the newest write or
+/// note save `z` can take back, and the newest answer still waiting for its reply.
 #[derive(Default)]
 pub(super) struct Answers {
     target: Option<i64>,
-    pub(super) last: Option<LastWrite>,
+    pub(super) last: Option<UndoRecord>,
     /// How many answers were sent: the newest one's number.
     sent: u64,
     /// The number of the newest answer sent, until its reply comes back.
@@ -125,7 +125,8 @@ impl CalendarScreen {
         match result {
             Ok(RespondOutcome::Queued { row, occurrence }) => {
                 if newest {
-                    self.answers.last = Some(LastWrite::new(row, occurrence, self.tick));
+                    self.answers
+                        .set_write(LastWrite::new(row, occurrence, self.tick));
                 }
                 if undo_wanted {
                     return self.take_back();

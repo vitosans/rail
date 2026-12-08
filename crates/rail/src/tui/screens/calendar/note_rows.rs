@@ -9,9 +9,10 @@
 //! `(not in Rail now)`: an all-day one after the all-day group, a timed one by its start, after
 //! an event that starts with it. A note's first line has its tabs expanded and is escaped.
 //!
-//! The details show the chosen event's note under `Your note:`, or with nothing chosen the cursor
-//! day's under `Your note for Wed 8 Oct:` and then its kept notes' first lines; a note's text is
-//! split into lines before each is escaped, so its line breaks stay.
+//! The details show the chosen event's note under `Your note (a edits):`, or with nothing chosen
+//! the cursor day's under `Your note for Wed 8 Oct (a edits):`, or `a writes a note for this
+//! day.` when it has none, and then its kept notes' first lines; the key is `calendar.note`'s. A
+//! note's text is split into lines before each is escaped, so its line breaks stay.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -28,6 +29,7 @@ use super::details::{DetailLine, title};
 use super::note_read::NotesHeld;
 use super::place::{Placed, by_day};
 use crate::tui::clock::Clock;
+use crate::tui::keys::Action;
 use crate::tui::text::{escape, expand_tabs, fit, pad, width};
 
 /// A note row's blank cursor and slot columns, where an event row has its own.
@@ -40,11 +42,13 @@ const MORE: &str = " …";
 const NOT_IN_RAIL: &str = " (not in Rail now)";
 /// The fewest columns a kept note's summary keeps before it: one character and its `…`.
 const MIN_KEPT_SUMMARY_COLS: usize = 2;
-/// The chosen event's note block's header.
-const EVENT_NOTE: &str = "Your note:";
-/// The cursor day's note block's header, before its day in `NOTE_DAY` and a colon.
+/// The chosen event's note block's header, before ` (a edits)` and a colon.
+const EVENT_NOTE: &str = "Your note";
+/// The cursor day's note block's header, before its day in `NOTE_DAY`, ` (a edits)` and a colon.
 const DAY_NOTE: &str = "Your note for";
 const NOTE_DAY: &str = "%a %-d %b";
+/// What follows `calendar.note`'s key on a day with no note of its own.
+const WRITES_ONE: &str = " writes a note for this day.";
 /// What a note block says while its note is read, and after the read failed.
 const NOTE_READING: &str = "Reading your note…";
 const NOTE_NOT_READ: &str = "Could not read your note.";
@@ -295,9 +299,46 @@ pub(super) enum DetailNote<'a> {
     Text(&'a str),
 }
 
-/// The chosen event's note block: `Your note:`, then as `note_block` writes it.
-pub(super) fn event_note_lines(note: DetailNote<'_>) -> Vec<DetailLine> {
-    note_block(EVENT_NOTE, note)
+/// The chosen event's note as the details show it: its read, and the key that edits notes.
+#[derive(Clone)]
+pub(super) struct EventNote<'a> {
+    pub(super) note: DetailNote<'a>,
+    /// `calendar.note`'s first key; `None` when it has none.
+    pub(super) key: Option<String>,
+}
+
+/// The chosen event's note block: `Your note (a edits):`, then as `note_block` writes it.
+pub(super) fn event_note_lines(note: &EventNote<'_>) -> Vec<DetailLine> {
+    note_block(&header(EVENT_NOTE, note.key.as_deref()), note.note)
+}
+
+/// With nothing chosen, `day`'s note block under `Your note for Wed 8 Oct (a edits):`; with no
+/// `note` and `no_note`, `a writes a note for this day.` muted and a blank line, by `key`, which
+/// with no key is left out.
+pub(super) fn day_block(
+    day: Date,
+    note: Option<DetailNote<'_>>,
+    no_note: bool,
+    key: Option<&str>,
+) -> Vec<DetailLine> {
+    let words = format!("{DAY_NOTE} {}", day.strftime(NOTE_DAY));
+    match (note, key) {
+        (Some(note), _) => note_block(&header(&words, key), note),
+        (None, Some(key)) if no_note => vec![
+            DetailLine::muted(&format!("{key}{WRITES_ONE}")),
+            DetailLine::plain(String::new()),
+        ],
+        (None, _) => Vec::new(),
+    }
+}
+
+/// A note block's header: `words`, then ` (a edits)` by `calendar.note`'s key when it has one,
+/// then a colon.
+fn header(words: &str, key: Option<&str>) -> String {
+    key.map_or_else(
+        || format!("{words}:"),
+        |key| format!("{words} ({key} edits):"),
+    )
 }
 
 /// `header`, then the note's lines, split on line breaks before each has its tabs expanded and
@@ -331,18 +372,28 @@ fn kept_block(note: &EventNoteLine, clock: &Clock) -> [DetailLine; 3] {
 }
 
 impl CalendarScreen {
-    /// With nothing chosen, the cursor day's note block, `Your note for Wed 8 Oct:` over it, then
-    /// the notes kept from its events no longer in Rail.
+    /// With nothing chosen, the cursor day's note block, `Your note for Wed 8 Oct (a edits):`
+    /// over it, or once the shown range's notes are held, not marked failed, with none of the
+    /// day's own, the line that says which key writes one; then the notes kept from its events no
+    /// longer in Rail.
     pub(super) fn day_note_lines(&self, notes: &NotesIndex<'_>) -> Vec<DetailLine> {
         let Some(day) = self.cursor() else {
             return Vec::new();
         };
-        let header = format!("{DAY_NOTE} {}:", day.strftime(NOTE_DAY));
-        let block = self.detail_note().map(|note| note_block(&header, note));
-        let mut lines = block.unwrap_or_default();
+        let held = self.shown_notes().is_some_and(|held| !held.failed);
+        let no_note = held && notes.day(day).day.is_none();
+        let key = self.note_key();
+        let mut lines = day_block(day, self.detail_note(), no_note, key.as_deref());
         let kept = notes.day(day).kept.iter();
         lines.extend(kept.flat_map(|note| kept_block(note, &self.ctx.clock)));
         lines
+    }
+
+    /// `calendar.note`'s first key, which the note headers and the no-note line name; `None`
+    /// when it has none.
+    pub(super) fn note_key(&self) -> Option<String> {
+        let keys = self.ctx.keymap.bindings(Action::CalendarNote);
+        keys.first().map(ToString::to_string)
     }
 
     /// Whether Agenda lists `day`: it has events, its own note or a kept note, or it is the

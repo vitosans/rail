@@ -218,11 +218,11 @@ What it shows:
   worst off (`work ! needs login`, `work ! sync failed`, `⟳ Syncing work`), else
   `● Synced 12:39`, the time of the oldest last sync.
 - **The key bar:** `C mail`, the grid's keys once a calendar has synced (`Enter open`, `n new`,
-  `w week` or `m month`, `t today`, `g d go to`) and `? help`, then each account with its
+  `a note`, `w week` or `m month`, `t today`, `g d go to`) and `? help`, then each account with its
   calendar on and its state: `work ✓`, `work ⟳`, `work ! needs login`, `work ! sync failed` or
   `work - no sync yet`, then, while its changes wait, ` sending…`, ` 2 queued` and ` 1 failed`
   (see [Changes waiting to be sent](#changes-waiting-to-be-sent)). While the inspector has focus
-  its keys replace the grid's and `C mail`: `J/K event  g j join  q back  ? help`.
+  its keys replace the grid's and `C mail`: `J/K event  a note  g j join  q back  ? help`.
 - **Its keys:** `?` lists them, `:` opens the palette, `Ctrl-r` syncs now (or reconnects to the
   daemon) and `q` quits Rail; in the inspector `q` goes back to the grid or list instead. The
   hints, the clock and the time format follow the mail screen's.
@@ -403,6 +403,7 @@ inspector's rows and the details the rest; with fewer than six rows inside the i
 | `g j` | Join the chosen event's meeting. |
 | `y` | Answer the chosen event (see [Answering invitations](#answering-invitations)). |
 | `e` / `x` | Edit / delete the chosen event (see [Changing and deleting events](#changing-and-deleting-events)). |
+| `a` | Write the note of what the details show: the chosen event's, or with nothing chosen the cursor's day's (see [Notes](#notes)). |
 
 The focused pane has the focus colour on its border, and the grid's cursor stays drawn while the
 inspector has focus. Moving to another day clears the choice, unless the key chooses an event
@@ -441,13 +442,13 @@ What the details show, each line only when the event has it:
   `New event: sending`, for an event you added; `Your changes: queued`, `sending` or
   `not sent, see :errors`; and `Deletion: not sent, see :errors`;
 - `Join:` and the link, cut to one line;
-- `Your note:` when the event has a note (see [Notes](#notes)), then the note line by line and a
-  blank line; `Reading your note…` stands for it while Rail reads it, and a note already shown
-  stays while Rail reads it again; `Could not read your note.` shows when that read fails and none
-  was read before. A failed read puts `Could not read your note: …` in the key bar. When Rail no
-  longer has the event, or the note is gone, by the time Rail reads it, the details show no
-  `Your note:`. While the days shown change, `Your note:` and the note wait for the new days'
-  notes, as the marks and rows do;
+- `Your note (a edits):` when the event has a note (see [Notes](#notes)), naming the first key
+  `calendar.note` has (`Your note:` when it has none), then the note line by line and a blank
+  line; `Reading your note…` stands for it while Rail reads it, and a note already shown stays
+  while Rail reads it again; `Could not read your note.` shows when that read fails and none was
+  read before. A failed read puts `Could not read your note: …` in the key bar. When Rail no
+  longer has the event, or the note is gone, by the time Rail reads it, the details show no note.
+  While the days shown change, the note waits for the new days' notes, as the marks and rows do;
 - `Attendees: 3 (1 accepted, 1 declined, 1 needs reply)`, then each attendee with their answer,
   and `(optional)` or `(resource)` where it applies;
 - a blank line, then the description.
@@ -460,8 +461,12 @@ attendees and the description as `show` does (see [What Rail cuts](#what-rail-cu
 the provider is shown escaped, as `show` prints it, and so are your notes, each line of a note
 on a line of its own.
 
-With nothing chosen the details show the cursor's day's note under `Your note for Wed 8 Oct:`,
-read as an event's is. Each note kept from that day's events Rail no longer has follows as
+With nothing chosen the details show the cursor's day's note under
+`Your note for Wed 8 Oct (a edits):`, read as an event's is. A day with no note of its own says
+`a writes a note for this day.` instead, once Rail holds the days' notes and their read did not
+fail: on a day with no events, on a day with only kept notes, and when the events could not be
+read (`Not read.`) too. With no key for `calendar.note`, neither the key nor that line shows.
+Each note kept from that day's events Rail no longer has follows as
 `Vendor sync, 11:00 (not in Rail now):` and its first line, with ` …` as in Day. Last,
 when there is an event to choose (in Agenda, in any of its 30 days), the details say how to
 choose.
@@ -504,12 +509,14 @@ summary, when it is, its calendar and your answer now, then the keys:
   queued, `z` takes it back: `undoing…`, then `undone`, `too late to undo` when it was already on
   its way, or `undone in part: some were already sent` for a series answer one of whose changes
   had gone. After that `z` says `Too late to undo.` (`Nothing to undo.` once a `z` has been used),
-  and `rail calendar undo` still takes it back until it is sent. `z` takes back the newest
-  answer: pressed before the daemon has queued it, `z` waits for it, and takes nothing back when
+  and `rail calendar undo` still takes it back until it is sent. `z` takes back only the newest
+  of the calendar's writes named below, so a later change or note save takes the answer's place:
+  pressed before the daemon has queued the answer, `z` waits for it, and takes nothing back when
   it was not queued or another answer followed. Mail's `z` takes back only mail's actions (an
   answer given from mail's reader is one, see
   [Answering from the reader](#answering-from-the-reader)), and the calendar's `z` only its
-  answers, [new events](#adding-events), [changes and deletions](#changing-and-deleting-events).
+  answers, [new events](#adding-events),
+  [changes and deletions](#changing-and-deleting-events) and [note saves](#notes).
 - **Already given:** an answer the occurrence already has, without a note, sends nothing:
   `You already accepted.` (`answered tentative`, `declined`). A series answer is always queued.
 - **Refused:** an event you organize says
@@ -1228,7 +1235,10 @@ plain ones.
   terminal, say), Rail says `the note changed while you were writing` and asks
   `Save yours over it? [y/N]`; yes saves yours over the note as it is now. A note removed
   meanwhile asks `Save yours as a new note? [y/N]`. A no says
-  `nothing was saved; what you wrote opens the next time you edit this note`.
+  `nothing was saved; what you wrote opens the next time you edit this note`. Before it asks,
+  Rail moves the file to the name the next edit of the note opens, when that name changed
+  meanwhile; a move that fails says `could not move …: …` on stderr, and the file stays where it
+  was.
 - **A failed editor:** an editor that exits with an error asks `Save the note anyway? [y/N]`, and
   a file Rail cannot read back (`The note is not UTF-8 text.`, `A note is at most 64 KiB.`) asks
   `Edit again? [y/N]`.
@@ -1318,8 +1328,72 @@ a kept note or an event with a note (see [Moving around](#moving-around)). Day, 
 inspector's list show the day's note first, `✎` after the mark of an event that has a note, and
 the kept notes among the events, marked `(not in Rail now)`; Agenda lists a day that has only
 notes (see [Day and Agenda](#day-and-agenda)). The details show the chosen event's note under
-`Your note:`, or with nothing chosen the cursor's day's notes (see
+`Your note (a edits):`, or with nothing chosen the cursor's day's notes (see
 [The inspector](#the-inspector)).
+
+**Writing a note in the calendar screen.** `a` writes the note of what the details show: the
+chosen event's, or with nothing chosen the cursor's day's, so over the grid `Esc` then `a` writes
+the day's note of a chosen event's day; from the inspector, `Esc` first goes back to the grid, and
+a second `Esc` clears the choice. Rail reads the note afresh (`Reading the note…`), then opens
+your editor on the file `rail calendar note` uses; a text left there from an earlier session opens
+in place of the note, and the key bar says `opened the text from your last editor session` when
+the editor closes, unless another notice takes its place; a file Rail cannot read back (too large,
+not UTF-8) opens as it is, with no notice. A new event Rail has not sent yet
+says `This event is not sent yet, so it cannot have a note.` Choosing another event, moving to
+another day, hiding the screen, or a box open when the note arrives drops the read, and the editor
+does not open. An editor that cannot start says why, and the file stays.
+
+When the editor closes, Rail saves the note with no review (`Saving the note…`), and the key bar
+says what it did: `added a note for Wed 8 Oct`, `saved the note for Wed 8 Oct` or
+`removed the note for Wed 8 Oct` for a day, and `added a note to "Budget sync"`,
+`saved your note on "Budget sync"` or `removed your note on "Budget sync"` for an event, each
+followed by ` · z undoes`. A day in another year carries its year in notices and boxes:
+`added a note for Fri 2 Jan 2026`. As `rail calendar note` does, Rail first drops the spaces and
+blank lines at the end and turns Windows line ends into plain ones; then a new note left empty says
+`Nothing written, so no note was added.`, and a note left as it was
+`No changes, so nothing was saved.`
+
+- **Emptied:** a `Remove note` box shows the note's first line and
+  `Rail keeps no other copy; z undoes the removal right after.`; `y` or `Enter` removes the note,
+  and `n`, `q` or `Esc` says `Nothing was removed.`
+- **A failed editor:** an editor that exits with an error opens `Keep what you wrote?`, where yes
+  saves the text; a file Rail cannot read back opens `Edit again?` with the reason, where yes opens
+  the same text again. A no to either says `Nothing was saved.`, and the text is gone.
+- **Changed meanwhile:** a note that changed after Rail read it opens `The note changed`, where yes
+  saves yours over the note as it is now; a note removed meanwhile opens `The note was removed`,
+  where yes saves yours as a new note. A no says `Nothing was saved.` and keeps your text in its
+  file, which the next `a` opens: before it asks, Rail moves the file to the name the next edit of
+  the note opens, when that name changed meanwhile, and a move that fails logs
+  `could not move a note file` in `rail.log` and leaves the file where it was. These boxes take
+  the place of a box open when the save answers, such as the palette; a sign-in box stays on top,
+  and the note's box shows when the sign-in ends. An emptied note that changed meanwhile is not
+  removed: `The note changed while you were writing, so nothing was removed.`
+- **A failed save** keeps your text:
+  `Could not save the note: …. What you wrote opens the next time you edit this note.` When the
+  event left Rail while you wrote, a text goes to the event's note, which is now kept; an emptied
+  note asks again, in a `Remove note` box that says `The event is not in Rail now.` and
+  `Rail keeps no other copy, and a kept note cannot be brought back.` With another box open at that
+  moment, nothing asks:
+  `The event is not in Rail now, so nothing was removed. Edit its note again to remove it.` A first
+  note on an event Rail no longer has, or a kept note removed while you wrote, cannot take the
+  text, and the key bar names the file that holds it:
+  `The event is not in Rail now, so the note cannot be added. What you wrote is in …` or
+  `The note was removed while you were writing, so it cannot be saved. What you wrote is in …`.
+
+While a save is out, the keys of `calendar.note`, `calendar.new`, `calendar.edit`,
+`calendar.delete` and `calendar.answer` (`a`, `n`, `e`, `x`, `y`) say
+`Finish the note being saved first.` and do nothing else; `e` in `:errors` closes the list and
+says the same. Moving and `z` do not wait, and `q`
+quits: the daemon finishes the save, and the next `a` deletes the file Rail left when it holds the
+note as stored, else opens it.
+
+For 10 seconds after a save, `z` takes it back, as it takes back a calendar change: `undoing…`,
+then `undone`, and the note is as it was before the save, so an added note is removed and a
+removed one comes back. `too late to undo` says the note changed or went since, and
+`Could not undo: …` says why `z` failed. After the 10 seconds `z` says `Too late to undo.`
+(`Nothing to undo.` once a `z` has been used). A kept note's removal says
+`removed your note on "Weekly sync"` with no `z`, and `z` then says `Nothing to undo.` A later
+calendar change or note save takes `z` from an earlier one.
 
 ## Turning it off
 

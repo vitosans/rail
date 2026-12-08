@@ -87,7 +87,8 @@ All notable changes to Rail are recorded here. The format follows
   lists your notes of a span of days, kept notes included; `rail calendar agenda` shows a day's
   note under its heading and `note` on an event that has one, and `rail calendar show` prints
   the event's note under `Your note:`. In the calendar screen, days and events with notes are
-  marked, and the lists and the inspector show them. See [Calendar](docs/calendar.md#notes).
+  marked, and the lists and the inspector show them. `a` writes a note in your editor, and `z`
+  undoes a save. See [Calendar](docs/calendar.md#notes).
 
 ### Changed
 
@@ -141,6 +142,10 @@ All notable changes to Rail are recorded here. The format follows
   views, or `list.refresh` to one of the calendar's keys that mail leaves free (such as `x` or
   `t`), now stops Rail at startup with a clash error until you change the entry or move
   `calendar.switch` or that calendar action to another key.
+- `a` now writes a note in the calendar screen's grid and inspector: a `[keys]` entry that binds
+  `a` to another action of those views (such as `calendar.new`, or `list.refresh` under the
+  `mutt` preset) now stops Rail at startup with a clash error until you change the entry or move
+  `calendar.note` to another key.
 
 ## [0.11.0] - 2026-11-28
 

@@ -8,7 +8,9 @@ use rail_core::ops::OpError;
 use ratatui::style::Color;
 
 use super::fixtures::{Answers, BLUE, Setup, buffer, calendar, press, rows};
-use super::inspector_fixtures::{INNER_TOP, RULE, SIZES, Shot, beside, details, inspector};
+use super::inspector_fixtures::{
+    INNER_TOP, RULE, SIZES, Shot, TEXT_LEFT, beside, details, inspector,
+};
 use super::notes_tests::{noted, pass};
 use crate::tui::data::DaemonEvent;
 use crate::tui::theme::Theme;
@@ -24,9 +26,49 @@ async fn with_nothing_chosen_the_details_say_how_to_choose() {
     press(&mut screen, KeyCode::Tab).await;
     let focused = details(&inspector(&screen));
 
-    assert_eq!(grid, ["J or K chooses an event; Enter opens it."]);
+    assert_eq!(
+        grid,
+        [
+            "a writes a note for this day.",
+            "",
+            "J or K chooses an event; Enter opens it."
+        ]
+    );
     assert_eq!(style, muted);
-    assert_eq!(focused, ["J or K chooses an event."]);
+    assert_eq!(
+        focused,
+        [
+            "a writes a note for this day.",
+            "",
+            "J or K chooses an event."
+        ]
+    );
+}
+
+/// How to choose stays muted beside the grid, with the grid focused and with the inspector.
+#[tokio::test]
+async fn how_to_choose_is_muted_with_either_pane_focused() {
+    let (mut screen, _) = beside(Setup::october()).await;
+    let muted = Theme::default().muted.fg.unwrap_or(Color::Reset);
+    let at = RULE + 1 + 2;
+    let cell = (
+        u16::try_from(TEXT_LEFT).unwrap_or_default(),
+        u16::try_from(INNER_TOP + at).unwrap_or_default(),
+    );
+
+    let grid = (
+        inspector(&screen)[at].clone(),
+        buffer(&screen, 150, 40)[cell].fg,
+    );
+    press(&mut screen, KeyCode::Tab).await;
+    let focused = (
+        inspector(&screen)[at].clone(),
+        buffer(&screen, 150, 40)[cell].fg,
+    );
+
+    let open = "J or K chooses an event; Enter opens it.".to_string();
+    assert_eq!(grid, (open, muted));
+    assert_eq!(focused, ("J or K chooses an event.".to_string(), muted));
 }
 
 #[tokio::test]
@@ -92,7 +134,7 @@ async fn with_the_daemon_away_a_choice_shows_its_summary_lines_alone() {
 }
 
 #[tokio::test]
-async fn the_list_says_why_a_day_has_no_rows_and_the_details_stay_empty() {
+async fn the_list_says_why_a_day_has_no_rows_and_the_details_offer_the_note_key() {
     let (mut screen, _) = beside(Setup::october()).await;
     press(&mut screen, KeyCode::Char('l')).await;
     let empty = inspector(&screen);
@@ -100,12 +142,20 @@ async fn the_list_says_why_a_day_has_no_rows_and_the_details_stay_empty() {
         empty.get(..2),
         Some(&["SAT 11 OCT".into(), "No events. n adds one.".into()][..])
     );
-    assert!(details(&empty).is_empty(), "{empty:?}");
+    assert_eq!(
+        details(&empty),
+        ["a writes a note for this day."],
+        "{empty:?}"
+    );
     let cases = [
-        (Answers::Held, "Reading…"),
-        (Answers::Failed("the store is busy"), "Not read."),
+        (Answers::Held, "Reading…", &[][..]),
+        (
+            Answers::Failed("the store is busy"),
+            "Not read.",
+            &["a writes a note for this day."][..],
+        ),
     ];
-    for (answers, expected) in cases {
+    for (answers, expected, want) in cases {
         let (screen, _) = beside(Setup {
             answers,
             ..Setup::october()
@@ -113,7 +163,7 @@ async fn the_list_says_why_a_day_has_no_rows_and_the_details_stay_empty() {
         .await;
         let shown = inspector(&screen);
         assert_eq!(shown.get(1).map(String::as_str), Some(expected));
-        assert!(details(&shown).is_empty(), "{shown:?}");
+        assert_eq!(details(&shown), want, "{shown:?}");
     }
 }
 

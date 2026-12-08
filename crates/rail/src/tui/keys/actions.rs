@@ -228,6 +228,7 @@ actions! {
     CalendarEdit => "calendar.edit", [Calendar, Event], ["e"], "Edit the chosen event";
     CalendarDelete => "calendar.delete", [Calendar, Event], ["x"], "Delete the chosen event (asks first)";
     CalendarAnswer => "calendar.answer", [Calendar, Event, Reader], ["y"], "Answer the invitation";
+    CalendarNote => "calendar.note", [Calendar, Event], ["a"], "Write a note for the chosen event, or for the day";
     EventBack => "event.back", [Event], ["q", "esc"], "Back to the grid";
     EventDown => "event.down", [Event], ["j", "down"], "Next line";
     EventUp => "event.up", [Event], ["k", "up"], "Previous line";

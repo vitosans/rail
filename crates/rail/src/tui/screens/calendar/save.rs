@@ -82,7 +82,8 @@ impl CalendarScreen {
         };
         match result {
             Ok(written) => {
-                self.answers.last = Some(LastWrite::new(written.row, None, self.tick));
+                self.answers
+                    .set_write(LastWrite::new(written.row, None, self.tick));
                 let purpose = &reviewing.opened.purpose;
                 if let Some(old) = purpose.replaces() {
                     self.status.retried(old.row);

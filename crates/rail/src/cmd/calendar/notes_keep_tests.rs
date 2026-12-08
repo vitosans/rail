@@ -138,6 +138,46 @@ async fn a_yes_to_save_over_goes_to_the_note_the_answer_named_once_the_event_lef
     assert!(ran.files.is_empty(), "{:?}", ran.files);
 }
 
+/// The event's note was removed while it was written: a no keeps the text under the event's own
+/// key, where the event's next edit looks, not under the removed note's.
+#[tokio::test]
+async fn no_to_save_as_new_keeps_the_text_where_the_events_next_edit_looks() {
+    let removed = outcome(NoteSetOutcome::Stale { current: None });
+    let daemon = Scripted::default()
+        .then("calendar.event", shown(&retro(false)))
+        .then("calendar.note", note(Some("Plan")))
+        .then("calendar.note.set", removed);
+    let mut editor = rewrites("Plan\n", "Mine\n");
+
+    let ran = noted(&daemon, "n\n", &mut editor, When::Event(12), &[]).await;
+
+    assert_eq!(ran.ended, Err(KEPT.to_string()));
+    let file = ("event-12.txt".to_string(), "Mine\n".to_string());
+    assert_eq!(ran.files, [file]);
+}
+
+/// Another note took the event's place while it was written: a no keeps the text under that
+/// note's key, where the event's next edit looks first.
+#[tokio::test]
+async fn no_to_save_over_keeps_the_text_where_the_events_next_edit_looks() {
+    let current = Some(NoteBody {
+        note_id: Some(9),
+        ..kept_note("Theirs")
+    });
+    let changed = outcome(NoteSetOutcome::Stale { current });
+    let daemon = Scripted::default()
+        .then("calendar.event", shown(&retro(false)))
+        .then("calendar.note", note(Some("Plan")))
+        .then("calendar.note.set", changed);
+    let mut editor = rewrites("Plan\n", "Mine\n");
+
+    let ran = noted(&daemon, "n\n", &mut editor, When::Event(12), &[]).await;
+
+    assert_eq!(ran.ended, Err(KEPT.to_string()));
+    let file = ("note-9.txt".to_string(), "Mine\n".to_string());
+    assert_eq!(ran.files, [file]);
+}
+
 /// The kept note was removed while it was written: the file stays, and the words say where.
 #[tokio::test]
 async fn a_kept_note_removed_meanwhile_keeps_the_file_and_says_where_it_is() {
@@ -153,6 +193,56 @@ async fn a_kept_note_removed_meanwhile_keeps_the_file_and_says_where_it_is() {
     assert!(said, "{ended}");
     let file = ("note-7.txt".to_string(), "Plan B\n".to_string());
     assert_eq!(ran.files, [file]);
+}
+
+/// A text left in the event's file moves to the note's own file before the save goes again by
+/// the note's id, so a failure then leaves it where `rail calendar note k7` looks.
+#[tokio::test]
+async fn a_resend_by_the_notes_id_moves_the_text_to_the_notes_own_file() {
+    let busy = || OpError::internal("the store is busy");
+    let daemon = Scripted::default()
+        .then("calendar.event", shown(&retro(false)))
+        .then("calendar.note", note(Some("Plan")))
+        .fails(
+            "calendar.note.set",
+            OpError::not_found("no calendar event #12"),
+        )
+        .fails("calendar.note.set", busy());
+    let (left, mut editor) = ([("event-12", "Mine\n")], rewrites("Mine\n", "Mine\n"));
+
+    let ran = noted(&daemon, "", &mut editor, When::Event(12), &left).await;
+
+    assert_eq!(ran.ended, Err(error_text(&busy())));
+    let file = ("note-7.txt".to_string(), "Mine\n".to_string());
+    assert_eq!(ran.files, [file]);
+}
+
+/// A move the destination blocks, here a folder made while the editor ran, is said on standard
+/// error; the question is still asked, and a no keeps the text under its old name.
+#[tokio::test]
+async fn a_move_that_fails_is_said_and_the_text_stays_under_its_old_name() {
+    let removed = outcome(NoteSetOutcome::Stale { current: None });
+    let daemon = Scripted::default()
+        .then("calendar.event", shown(&retro(false)))
+        .then("calendar.note", note(Some("Plan")))
+        .then("calendar.note.set", removed);
+    let mut at = String::new();
+    let mut editor = |path: &Path| {
+        std::fs::create_dir(path.with_file_name("event-12.txt")).unwrap();
+        std::fs::write(path, "Mine\n").unwrap();
+        at = escaped(&path.to_string_lossy());
+        Ok(0)
+    };
+
+    let ran = noted(&daemon, "n\n", &mut editor, When::Event(12), &[]).await;
+
+    assert_eq!(ran.ended, Err(KEPT.to_string()));
+    let said = format!("could not move {at}: ");
+    assert!(ran.err.starts_with(&said), "{}", ran.err);
+    let asked = "the note was removed while you were writing";
+    assert!(ran.out.contains(asked), "{}", ran.out);
+    let folder = ("event-12.txt".to_string(), FOLDER.to_string());
+    assert_eq!(ran.files, [folder, ("note-7.txt".into(), "Mine\n".into())]);
 }
 
 /// Any other daemon error keeps the file, in the words the error gives.

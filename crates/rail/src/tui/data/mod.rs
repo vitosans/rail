@@ -43,7 +43,7 @@ pub use calendar_link::{CalendarEvent, CalendarLink, EventWriteAnswer, MailAnswe
 pub use calendar_link::{
     FakeCalendar, FakeCalendarCall, FakeRead,
     event_writes::{FakeEventWrite, FakeWriteCall},
-    notes::FakeNoteRead,
+    notes::{FakeNoteRead, FakeNoteSet},
 };
 pub use daemon_link::SaveCall;
 pub use daemon_link::{ApplyCall, DaemonLink};

@@ -94,7 +94,8 @@ async fn the_header_names_the_month_or_week_and_the_bar_gives_the_grid_keys() {
         Some("▍Calendar · October 2025")
     );
     assert!(
-        month[23].starts_with("C mail  Enter open  n new  w week  t today  g d go to  ? help"),
+        month[23]
+            .starts_with("C mail  Enter open  n new  a note  w week  t today  g d go to  ? help"),
         "{}",
         month[23]
     );
@@ -106,7 +107,8 @@ async fn the_header_names_the_month_or_week_and_the_bar_gives_the_grid_keys() {
         week[0]
     );
     assert!(
-        week[23].starts_with("C mail  Enter open  n new  m month  t today  g d go to  ? help"),
+        week[23]
+            .starts_with("C mail  Enter open  n new  a note  m month  t today  g d go to  ? help"),
         "{}",
         week[23]
     );

@@ -1,13 +1,15 @@
 //! The calendar screen's notes through its link: `calendar.notes`, a span's notes by their first
-//! lines, and `calendar.note`, one note whole; and the scripted daemon's side of them for tests.
-//! Their answers reach the screen as `CalendarEvent::Notes`.
+//! lines, `calendar.note`, one note whole, and `calendar.note.set`, a note written or removed;
+//! and the scripted daemon's side of them for tests. Their answers reach the screen as
+//! `CalendarEvent::Notes`.
 
 use std::fmt;
 
 use jiff::civil::Date;
-use rail_core::ops::op::{CalendarNote, CalendarNotes};
+use rail_core::ops::op::{CalendarNote, CalendarNoteSet, CalendarNotes};
 use rail_core::ops::{
-    CalendarNoteRequest, CalendarNotesRequest, NoteBody, NoteTarget, NotesReply, OpError,
+    CalendarNoteRequest, CalendarNotesRequest, NoteBase, NoteBody, NoteSetReply, NoteSetRequest,
+    NoteTarget, NotesReply, OpError,
 };
 
 use super::{CalendarEvent, CalendarLink, Link, job, send};
@@ -16,7 +18,7 @@ use crate::tui::app::Effect;
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
-pub use fake::{FakeNoteAnswers, FakeNoteRead};
+pub use fake::{FakeNoteAnswers, FakeNoteRead, FakeNoteSet};
 
 /// One notes read answered; `id` is the screen's number for it.
 pub enum NoteEvent {
@@ -31,6 +33,11 @@ pub enum NoteEvent {
         id: u64,
         result: Result<Option<NoteBody>, OpError>,
     },
+    /// `calendar.note.set`: what the write did.
+    NoteSet {
+        id: u64,
+        result: Result<NoteSetReply, OpError>,
+    },
 }
 
 /// Names and outcomes only: the notes' text stays out of the log.
@@ -39,6 +46,7 @@ impl fmt::Debug for NoteEvent {
         let (name, ok) = match self {
             Self::Notes { result, .. } => ("Notes", result.is_ok()),
             Self::Note { result, .. } => ("Note", result.is_ok()),
+            Self::NoteSet { result, .. } => ("NoteSet", result.is_ok()),
         };
         f.debug_struct(name).field("ok", &ok).finish()
     }
@@ -80,6 +88,23 @@ impl CalendarLink {
             }),
             #[cfg(test)]
             Link::Fake(fake) => job(move |sink| async move { fake.note(&sink, id, request) }),
+        }
+    }
+
+    /// Write `text` as the note `target` names, written from `base`, as request `id`; an empty
+    /// text removes the note.
+    pub fn note_set(&self, id: u64, target: NoteTarget, text: String, base: NoteBase) -> Effect {
+        let request = NoteSetRequest { target, text, base };
+        match self.link.clone() {
+            Link::Daemon(connector) => job(move |sink| async move {
+                let result = connector.call::<CalendarNoteSet>(&request).await;
+                send(
+                    &sink,
+                    CalendarEvent::Notes(NoteEvent::NoteSet { id, result }),
+                );
+            }),
+            #[cfg(test)]
+            Link::Fake(fake) => job(move |sink| async move { fake.note_set(&sink, id, request) }),
         }
     }
 }

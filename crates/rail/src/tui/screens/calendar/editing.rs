@@ -13,6 +13,7 @@ use rail_core::ops::{
 use super::CalendarScreen;
 use super::delete::{Doomed, Waiting};
 use super::edit::Next;
+use super::notes::EditorFor;
 use crate::tui::app::Effect;
 use crate::tui::event_file::changes::draft;
 use crate::tui::event_file::disk::EventFile;
@@ -22,7 +23,7 @@ use crate::tui::modals::{Command, Confirm, EventReview, Modal, ReviewKey};
 use crate::tui::screens::compose::file::plain_line_ends;
 use crate::tui::text::escape;
 
-const KEEP_TITLE: &str = "Keep what you wrote?";
+pub(super) const KEEP_TITLE: &str = "Keep what you wrote?";
 const KEEP_LINE: &str = "Yes reviews the text; no discards it.";
 const NOTHING_WRITTEN: &str = "Nothing written, so no event was added.";
 
@@ -184,10 +185,12 @@ pub(super) fn file_message(error: FileError) -> String {
 }
 
 impl CalendarScreen {
-    /// The one place the calendar opens the editor: on `opened`'s file, until it exits.
+    /// The one place the calendar opens the editor on an event's file: on `opened`'s, until it
+    /// exits, which comes back here.
     pub(super) fn run_editor(&mut self, opened: Box<Opened>) -> Vec<Effect> {
         let path = opened.file.path().to_path_buf();
         self.editing.stage = Stage::Editor(opened);
+        self.editor_for = Some(EditorFor::Event);
         let command = self.ctx.editor.clone();
         vec![Effect::RunEditor { command, path }]
     }

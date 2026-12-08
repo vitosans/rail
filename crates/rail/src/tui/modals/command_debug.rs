@@ -75,6 +75,7 @@ impl fmt::Debug for Command {
             Self::EditScope(scope) => derived!(f, EditScope(scope)),
             Self::DeleteEvent(scope) => derived!(f, DeleteEvent(scope)),
             Self::EditChange(row) => derived!(f, EditChange(row)),
+            Self::Note(answer) => derived!(f, Note(answer)),
             Self::RemoveNew => f.write_str("RemoveNew"),
             Self::ClearFilter => f.write_str("ClearFilter"),
             Self::Trash => f.write_str("Trash"),

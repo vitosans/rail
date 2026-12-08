@@ -1,15 +1,19 @@
 //! How the note flows end, over a scripted daemon: `--file` answered `Stale`, `--remove` with no
-//! answer at its question, what the editor flow says of a left file and of an editor's error, and
-//! the sent flag a signal reads once the last answer is in.
+//! answer at its question, what the editor flow says of a left file, of an editor's error and of
+//! a notes folder that is a plain file, and the sent flag a signal reads once the last answer is
+//! in.
 
+use std::cell::Cell;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rail_core::ops::{NoteSetOutcome, OpError};
 
 use super::{DAY, note, noted, outcome, rewrites, saved};
 use crate::cmd::account::error_text;
 use crate::cmd::calendar::notes::{file_flow, remove_flow};
+use crate::cmd::calendar::notes_editor::NoteSession;
+use crate::cmd::calendar::write_flow::Terminal;
 use crate::cmd::calendar::write_flow::tests::Scripted;
 
 /// A `Stale` answer to `--file` saved nothing, and no line says it did.
@@ -90,6 +94,45 @@ async fn another_daemon_error_lowers_the_sent_flag() {
         !daemon.sending.load(Ordering::SeqCst),
         "an error saved nothing"
     );
+}
+
+/// A notes folder that is a plain file has no note file to open: the flow says the file could not
+/// be written, and the editor never runs.
+#[tokio::test]
+async fn a_notes_folder_that_is_a_plain_file_says_so_and_opens_no_editor() {
+    let daemon = Scripted::default().then("calendar.note", note(Some("Plan")));
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join("notes");
+    std::fs::write(&notes, "not a folder").unwrap();
+    let opened = Cell::new(false);
+    let mut editor = |_: &Path| {
+        opened.set(true);
+        Ok(0)
+    };
+    let (removing, mut input, mut out, mut err) =
+        (AtomicBool::default(), "".as_bytes(), Vec::new(), Vec::new());
+    let mut session = NoteSession {
+        daemon: &daemon,
+        notes,
+        removing: &removing,
+        term: Terminal {
+            input: &mut input,
+            out: &mut out,
+            err: &mut err,
+            editor: &mut editor,
+            sent: &daemon.sending,
+        },
+    };
+
+    let ended = session.edit(DAY).await.map_err(|error| error.to_string());
+
+    let ended = ended.expect_err("the flow ends with the error");
+    assert!(
+        ended.starts_with("could not write the note file: "),
+        "{ended}"
+    );
+    assert!(!opened.get(), "the editor ran");
+    assert_eq!(daemon.asked(), ["calendar.note"]);
 }
 
 /// A saved answer means the note may have landed, so the flag stays up: a signal now says so.

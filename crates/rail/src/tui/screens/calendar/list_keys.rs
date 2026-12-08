@@ -98,7 +98,8 @@ impl CalendarScreen {
         !self.day_events().is_empty()
     }
 
-    /// Choose the row `to` takes Agenda to, the cursor's day following it.
+    /// Choose the row `to` takes Agenda to, the cursor's day following it; a new day drops the
+    /// note read, even on the same event.
     pub(super) fn agenda_move(&mut self, to: Move) {
         let rows = self.agenda_rows();
         let Some(cursor) = self.cursor() else {
@@ -109,6 +110,9 @@ impl CalendarScreen {
         let target = agenda_target(&rows, chosen, cursor, to).and_then(|at| rows.get(at));
         if let Some(&(day, id)) = target {
             self.nav.cursor = Some(day);
+            if day != cursor {
+                self.drop_note_read();
+            }
             self.set_choice(Some(id));
         }
     }

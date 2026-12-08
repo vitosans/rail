@@ -288,9 +288,10 @@ impl CalendarScreen {
         }
     }
 
-    /// `? help` last. While the inspector has focus the Event view's keys; else `C mail` first
-    /// (the way back cannot be guessed), and over the grid or a list `Enter open`, `n new`, the
-    /// other view (`w week` over Month, else `m month`), today and the go-to prompt.
+    /// `? help` last. While the inspector has focus the Event view's keys, `a note` after the
+    /// event pair; else `C mail` first (the way back cannot be guessed), and over the grid or a
+    /// list `Enter open`, `n new`, `a note`, the other view (`w week` over Month, else
+    /// `m month`), today and the go-to prompt.
     fn hints(&self, body: Body) -> Vec<Hint> {
         let keys = &self.ctx.keymap;
         let word = |key: String, word: &str| Hint {
@@ -304,6 +305,7 @@ impl CalendarScreen {
             let pair = format!("{}/{}", keys.label(next), keys.label(prev));
             vec![
                 word(pair, "event"),
+                hint(Action::CalendarNote, "note"),
                 hint(Action::CalendarJoin, "join"),
                 hint(Action::EventBack, "back"),
             ]
@@ -316,6 +318,7 @@ impl CalendarScreen {
                 hint(Action::CalendarSwitch, "mail"),
                 hint(Action::CalendarOpen, "open"),
                 hint(Action::CalendarNew, "new"),
+                hint(Action::CalendarNote, "note"),
                 other,
                 hint(Action::CalendarToday, "today"),
                 hint(Action::CalendarGoTo, "go to"),

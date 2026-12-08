@@ -23,7 +23,7 @@ use super::glyphs::GridGlyphs;
 use super::layout::{
     INSPECTOR_LIST_PERCENT, Joins, MIN_LIST_ROWS, box_style, grid_lines, join_box,
 };
-use super::note_rows::NotesIndex;
+use super::note_rows::{EventNote, NotesIndex};
 use crate::tui::keys::Action;
 use crate::tui::theme::Theme;
 use crate::tui::widgets::scroll_panel::line_count;
@@ -150,7 +150,10 @@ impl CalendarScreen {
                 edit: first(Action::CalendarEdit),
                 delete: first(Action::CalendarDelete),
             },
-            note: self.detail_note(),
+            note: (self.detail_note()).map(|note| EventNote {
+                note,
+                key: self.note_key(),
+            }),
         })
     }
 

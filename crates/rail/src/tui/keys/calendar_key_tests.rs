@@ -2,7 +2,7 @@
 //! Month and `w` for Week; `y` answers the chosen event in the grid and the inspector, and the
 //! invitation in mail's reader, where a `[keys]` entry giving it to another action clashes;
 //! `n` adds an event in the grid and the inspector, `e` edits the chosen one and `x` deletes
-//! it, while `Delete` stays free unless `[keys]` gives it.
+//! it, while `Delete` stays free unless `[keys]` gives it; `a` writes a note in both.
 
 use std::path::Path;
 
@@ -141,6 +141,48 @@ fn a_keys_entry_gives_delete_to_calendar_delete_in_the_grid_and_the_inspector() 
         assert_eq!(found, Some("calendar.delete"), "{view:?}");
         assert_eq!(resolved_id(&map, view, char_key('x')), None, "{view:?} x");
     }
+}
+
+/// `a` writes a note in the grid and the inspector in every preset: no preset gives it to
+/// another action there, as EMACS's `a` attaches in Compose and GMAIL's replies to all in the
+/// list.
+#[test]
+fn a_writes_a_note_in_the_grid_and_the_inspector_in_every_preset() {
+    for &preset in KeymapPreset::ALL {
+        let map = preset_map(preset);
+        for view in [View::Calendar, View::Event] {
+            assert_eq!(
+                resolved_id(&map, view, char_key('a')),
+                Some("calendar.note"),
+                "{} {view:?}",
+                preset.as_str()
+            );
+        }
+    }
+}
+
+/// `[keys]` giving `a` to another calendar action clashes with `calendar.note`, and so does
+/// `list.refresh` on `a` (it also works on the calendar screen) under a preset that leaves the
+/// reader's `a` free, as MUTT's does. docs/keys.md quotes the first message.
+#[test]
+fn a_for_another_calendar_action_or_list_refresh_clashes_with_calendar_note() {
+    let refused = |text: &str| {
+        let path = Path::new(PATH);
+        let config = rail_core::config::parse(text, path).expect("valid TOML");
+        let built = Keymap::from_config(&config.keys, config.general.keymap, text, path);
+        built.err().map(|error| error.to_string())
+    };
+    let new = refused("[keys]\n\"calendar.new\" = \"a\"\n");
+    let refresh = refused("[general]\nkeymap = \"mutt\"\n[keys]\n\"list.refresh\" = \"a\"\n");
+
+    let clash = |line: usize, action: &str| {
+        format!(
+            "{PATH}:{line}: [keys] \"{action}\" (a) and \"calendar.note\" (a) cannot share a key in \
+             the calendar view"
+        )
+    };
+    assert_eq!(new, Some(clash(2, "calendar.new")));
+    assert_eq!(refresh, Some(clash(4, "list.refresh")));
 }
 
 /// `n` adds an event in the grid and the inspector in every preset.

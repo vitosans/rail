@@ -213,10 +213,12 @@ impl CalendarScreen {
         self.set_choice(None);
     }
 
-    /// After a move: a details' subject other than `before`, the one before it, shows from the top.
+    /// After a move: a details' subject other than `before`, the one before it, shows from the top,
+    /// and a note read for `before` is dropped.
     pub(super) fn subject_moved(&mut self, before: Option<Subject>) {
         if self.note_subject() != before {
             self.choice.scroll = ScrollPanel::default();
+            self.drop_note_read();
         }
     }
 

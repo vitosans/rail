@@ -499,7 +499,9 @@ async fn x_on_a_new_event_not_in_doubt_lists_nothing() {
 async fn removing_the_new_event_spends_the_undo_that_held_it() {
     let mut flow = new_event_chosen().await;
     let tick = flow.screen.tick;
-    flow.screen.answers.last = Some(LastWrite::new(row(NEW_ROW), None, tick));
+    flow.screen
+        .answers
+        .set_write(LastWrite::new(row(NEW_ROW), None, tick));
 
     flow.press(KeyCode::Char('x')).await;
     flow.press(KeyCode::Char('y')).await;

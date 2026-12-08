@@ -3,6 +3,8 @@
 //! headings' styles, every calendar and event description whole in `?`, and sizes too small for
 //! the lists.
 
+use std::collections::BTreeSet;
+
 use crossterm::event::KeyCode;
 use ratatui::style::{Color, Modifier};
 
@@ -13,16 +15,16 @@ use super::inspector_fixtures::{
 };
 use super::notes_tests::noted;
 use crate::tui::keys::{Action, View};
+use crate::tui::text::width;
 use crate::tui::theme::Theme;
 
 /// Budget sync's first two lines of details, as `calendar.event` gives it.
 const BUDGET_SYNC: [&str; 2] = ["Budget sync", "Wed 8 Oct 2025, 08:00 to 08:45, repeats"];
-/// The hint bar over Week, Day and Agenda, 62 columns unboxed and 84 boxed.
-const MONTH_HINTS: &str = "C mail  Enter open  n new  m month  t today  g d go to  ? help";
-const BOXED_MONTH_HINTS: &str =
-    "│ C │ mail │ Enter │ open │ n │ new │ m │ month │ t │ today │ g d │ go to │ ? │ help ";
+/// The hint bar over Week, Day and Agenda, 70 columns unboxed and 95 boxed.
+const MONTH_HINTS: &str = "C mail  Enter open  n new  a note  m month  t today  g d go to  ? help";
+const BOXED_MONTH_HINTS: &str = "│ C │ mail │ Enter │ open │ n │ new │ a │ note │ m │ month │ t │ today │ g d │ go to │ ? │ help ";
 /// The hint bar over Month.
-const WEEK_HINTS: &str = "C mail  Enter open  n new  w week  t today  g d go to  ? help";
+const WEEK_HINTS: &str = "C mail  Enter open  n new  a note  w week  t today  g d go to  ? help";
 /// At 150×40 the list's text starts in column 1, and Wednesday's second row is row 5.
 const LIST_LEFT: u16 = 1;
 const SECOND_ROW: u16 = 5;
@@ -103,9 +105,14 @@ async fn in_agenda_from_a_day_without_events_the_details_say_how_to_choose() {
 
     let shown = inspector(&screen);
 
+    let first: Vec<&str> = shown.iter().take(3).map(String::as_str).collect();
     assert_eq!(
-        shown.first().map(String::as_str),
-        Some("J or K chooses an event; Enter opens it.")
+        first,
+        [
+            "a writes a note for this day.",
+            "",
+            "J or K chooses an event; Enter opens it."
+        ]
     );
 }
 
@@ -125,6 +132,72 @@ async fn the_hints_offer_week_over_month_and_month_over_week_day_and_agenda() {
         assert!(narrow.starts_with(MONTH_HINTS), "{keys}: {narrow}");
         assert!(wide.starts_with(BOXED_MONTH_HINTS), "{keys}: {wide}");
     }
+}
+
+/// The bar's keys in `row`, through `? help`.
+fn bar_keys(row: &str) -> &str {
+    let end = row.find("help").map_or(0, |at| at + "help".len());
+    &row[..end]
+}
+
+/// `a note` comes right after `n new` over each view, and after `J/K event` in the inspector:
+/// the bar is 69 columns unboxed and 94 boxed over Month, 70 and 95 over Week, Day and Agenda,
+/// and 43 and 59 in the Event view.
+#[tokio::test]
+async fn the_bar_puts_a_note_after_new_over_each_view_and_after_the_event_pair() {
+    let mut screen = Setup::october().shown().await;
+    let boxed_week = "│ C │ mail │ Enter │ open │ n │ new │ a │ note │ w │ week │ t │ today │ g d │ go to │ ? │ help";
+    let (narrow, wide) = hints(&screen);
+    assert_eq!(
+        (bar_keys(&narrow), bar_keys(&wide)),
+        (WEEK_HINTS, boxed_week)
+    );
+    assert_eq!((width(WEEK_HINTS), width(boxed_week)), (69, 94));
+    let boxed_month = BOXED_MONTH_HINTS.trim_end();
+    for keys in ["w", "d", "A"] {
+        typed(&mut screen, keys).await;
+        let (narrow, wide) = hints(&screen);
+        let shown = (bar_keys(&narrow), bar_keys(&wide));
+        assert_eq!(shown, (MONTH_HINTS, boxed_month), "{keys}");
+    }
+    assert_eq!((width(MONTH_HINTS), width(boxed_month)), (70, 95));
+    let mut opened = Setup::october().shown().await;
+    press(&mut opened, KeyCode::Enter).await;
+    let event = "J/K event  a note  g j join  q back  ? help";
+    let boxed_event = "│ J/K │ event │ a │ note │ g j │ join │ q │ back │ ? │ help";
+    let (narrow, wide) = hints(&opened);
+    assert_eq!((bar_keys(&narrow), bar_keys(&wide)), (event, boxed_event));
+    assert_eq!((width(event), width(boxed_event)), (43, 59));
+}
+
+/// As the bar narrows, its keys drop from the end: `a note` outlasts the other view, `t today`
+/// and `g d go to`, as the keys shown are always the first of the bar's order.
+#[tokio::test]
+async fn as_the_bar_narrows_a_note_outlasts_the_other_view_today_and_go_to() {
+    let screen = Setup::october().shown().await;
+    let order = [
+        "C mail",
+        "Enter open",
+        "n new",
+        "a note",
+        "w week",
+        "t today",
+        "g d go to",
+    ];
+    let mut counts = BTreeSet::new();
+    for cols in (40..=90).rev() {
+        let row = rows(&screen, cols, 24).swap_remove(23);
+        let shown: Vec<&str> = order
+            .into_iter()
+            .filter(|hint| row.contains(hint))
+            .collect();
+        assert_eq!(shown, order[..shown.len()], "{cols}: {row}");
+        counts.insert(shown.len());
+    }
+    assert!(
+        counts.contains(&4),
+        "no width keeps `a note` alone of the keys after `n new`"
+    );
 }
 
 /// Wednesday's Budget sync, chosen in Day and in Agenda, is the list's second row.

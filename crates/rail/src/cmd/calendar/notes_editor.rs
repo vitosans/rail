@@ -23,7 +23,8 @@ use crate::cmd::account::{error_text, escaped, report};
 use crate::cmd::confirm::ask_answered;
 use crate::cmd::pending::client;
 use crate::tui::editor;
-use crate::tui::note_file::{When, leftover, leftover_notice, note_keys, read_back, remove, write};
+use crate::tui::note_file::{When, leftover, leftover_notice, move_to, note_keys, read_back};
+use crate::tui::note_file::{remove, write};
 
 /// The question after the editor exits with a failure.
 const SAVE_ANYWAY: &str = "Save the note anyway? [y/N] ";
@@ -101,7 +102,7 @@ impl<D: Daemon> NoteSession<'_, D> {
             base,
             note_id: note.and_then(|note| note.note_id),
         };
-        self.save(&path, sent, &read.label).await
+        self.save(path, when, sent, &read.label).await
     }
 
     /// A leftover, with its notice, or else the note as read written new at the first key.
@@ -138,26 +139,55 @@ impl<D: Daemon> NoteSession<'_, D> {
         }
     }
 
-    /// `sent` until `next` says it is done.
-    async fn save(&mut self, path: &Path, mut sent: Sent, label: &Label) -> color_eyre::Result<()> {
+    /// `sent` until `next` says it is done. Before a question or a resend by the note's own id,
+    /// the file moves to where the next edit looks, so a no or a failure keeps the text there.
+    async fn save(
+        &mut self,
+        mut path: PathBuf,
+        when: When,
+        mut sent: Sent,
+        label: &Label,
+    ) -> color_eyre::Result<()> {
         loop {
             let answer = self.send(&sent).await;
-            match next(answer, &sent, path) {
-                Next::Saved => return self.done(path, &label.saved()),
-                Next::Removed => return self.done(path, &label.removed()),
+            match next(answer, &sent, &path) {
+                Next::Saved => return self.done(&path, &label.saved()),
+                Next::Removed => return self.done(&path, &label.removed()),
                 Next::Ask {
                     summary,
                     question,
                     base,
                     note_id,
-                } if self.ask(summary, question)? => (sent.base, sent.note_id) = (base, note_id),
-                Next::Ask { .. } => bail!(KEPT),
-                Next::Resend(target) => sent.target = target,
+                } => {
+                    path = self.refile(path, &note_keys(when, note_id)[0], &sent.text)?;
+                    if !self.ask(summary, question)? {
+                        bail!(KEPT);
+                    }
+                    (sent.base, sent.note_id) = (base, note_id);
+                }
+                Next::Resend(target) => {
+                    path = self.refile(path, &note_keys(when, sent.note_id)[0], &sent.text)?;
+                    sent.target = target;
+                }
                 Next::Kept(words) => bail!("{words}"),
                 Next::Dropped(words) => {
-                    self.delete(path)?;
+                    self.delete(&path)?;
                     bail!(words);
                 }
+            }
+        }
+    }
+
+    /// The file at `path`, holding `text`, moved to `key`; a move that fails is said on standard
+    /// error, and the file stays at `path`.
+    fn refile(&mut self, path: PathBuf, key: &str, text: &str) -> color_eyre::Result<PathBuf> {
+        match move_to(&self.notes, &path, key, text) {
+            Ok(moved) => Ok(moved),
+            Err(error) => {
+                let at = escaped(&path.display().to_string());
+                let why = escaped(&error.to_string());
+                writeln!(self.term.err, "could not move {at}: {why}")?;
+                Ok(path)
             }
         }
     }

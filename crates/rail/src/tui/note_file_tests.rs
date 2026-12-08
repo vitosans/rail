@@ -1,5 +1,6 @@
 //! The note file on disk: private, named by its key, written with one final newline and read
-//! back through `normalize` and the size rule; and what an earlier editor session left there.
+//! back through `normalize` and the size rule; what an earlier editor session left there; and a
+//! file moved to another key.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -8,8 +9,8 @@ use jiff::civil::date;
 use rail_core::ops::{MAX_NOTE_BYTES, NOTE_TOO_LARGE};
 
 use super::note_file::{
-    LEFTOVER_MARGIN, Leftover, When, leftover, leftover_notice, note_keys, path_of, read_back,
-    remove, write,
+    LEFTOVER_MARGIN, Leftover, When, leftover, leftover_notice, move_to, note_keys, path_of,
+    read_back, remove, write,
 };
 
 const DAY: &str = "day-2026-12-02";
@@ -194,6 +195,19 @@ fn a_file_that_cannot_be_read_back_is_unreadable_and_stays() {
     assert!(path.exists());
 }
 
+/// A notes directory that is a plain file can hold no note file, so nothing is left over and
+/// the write that follows says why.
+#[test]
+fn a_notes_directory_that_is_a_plain_file_holds_no_leftover() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("notes");
+    std::fs::write(&dir, "not a directory").unwrap();
+
+    let found = leftover(&dir, &keys(&[DAY, "event-812"]), None);
+
+    assert!(found.is_none());
+}
+
 #[test]
 fn the_note_key_is_looked_at_before_the_event_key() {
     let tmp = tempfile::tempdir().unwrap();
@@ -271,4 +285,42 @@ fn removing_deletes_the_file_and_one_already_gone_is_fine() {
 
     assert!(!path.exists());
     assert!(remove(&path).is_ok());
+}
+
+#[test]
+fn a_move_writes_the_text_at_the_new_key_and_then_removes_the_old_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = write(tmp.path(), "note-5", "Mine.").unwrap();
+
+    let moved = move_to(tmp.path(), &from, "event-812", "Mine.").unwrap();
+
+    assert_eq!(moved, path_of(tmp.path(), "event-812"));
+    assert_eq!(text(&moved), "Mine.\n");
+    assert_eq!(mode(&moved), 0o600);
+    assert!(!from.exists());
+}
+
+/// Moved to the key it already has, the file stays as it was, with nothing written.
+#[test]
+fn a_move_to_the_files_own_key_leaves_it_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = placed(tmp.path(), DAY, b"Mine.  \n\n");
+
+    let moved = move_to(tmp.path(), &from, DAY, "Mine.").unwrap();
+
+    assert_eq!(moved, from);
+    assert_eq!(text(&moved), "Mine.  \n\n");
+}
+
+#[test]
+fn a_move_that_cannot_write_leaves_the_old_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = write(tmp.path(), "note-5", "Mine.").unwrap();
+    let blocked = tmp.path().join("blocked");
+    std::fs::write(&blocked, "a plain file").unwrap();
+
+    let moved = move_to(&blocked, &from, "event-812", "Mine.");
+
+    assert!(moved.is_err());
+    assert_eq!(text(&from), "Mine.\n");
 }

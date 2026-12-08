@@ -25,8 +25,11 @@ mod list_keys;
 mod month;
 mod nav;
 mod new_event;
+mod note_answers;
 mod note_read;
 mod note_rows;
+mod note_undo;
+mod notes;
 mod palette;
 mod place;
 mod read;
@@ -52,6 +55,7 @@ use self::choice::{Choice, is_choice_key};
 use self::editing::Editing;
 use self::frame::Body;
 use self::nav::{Nav, is_grid_key};
+use self::notes::{EditorFor, NoteFlow};
 use self::read::Reads;
 use self::writes::Writes;
 use crate::tui::app::{Effect, Msg, SessionAsk, TaskResult};
@@ -117,6 +121,10 @@ pub struct CalendarScreen {
     answers: Answers,
     /// A new event on its way: in the editor, asked about, reviewed or being saved.
     editing: Editing,
+    /// A note on its way: read, then in the editor.
+    note_flow: NoteFlow,
+    /// The flow whose file the editor has open, which gets its exit.
+    editor_for: Option<EditorFor>,
 }
 
 impl CalendarScreen {
@@ -137,6 +145,8 @@ impl CalendarScreen {
             writes: Writes::default(),
             answers: Answers::default(),
             editing: Editing::default(),
+            note_flow: NoteFlow::default(),
+            editor_for: None,
         }
     }
 
@@ -225,6 +235,7 @@ impl CalendarScreen {
             // nobody sees.
             grid if is_grid_key(grid) && self.body() == Body::Events => self.navigate(grid),
             choice if is_choice_key(choice) && self.body() == Body::Events => self.choose(choice),
+            held if self.holds_for_save(held) => self.finish_save_first(),
             Action::CalendarJoin if self.body() == Body::Events => {
                 self.join();
                 Vec::new()
@@ -236,6 +247,7 @@ impl CalendarScreen {
             Action::CalendarNew if self.body() == Body::Events => self.new_event(),
             Action::CalendarEdit if self.body() == Body::Events => self.edit_event(),
             Action::CalendarDelete if self.body() == Body::Events => self.delete_event(),
+            Action::CalendarNote if self.body() == Body::Events => self.write_note(),
             _ => Vec::new(),
         }
     }
@@ -256,8 +268,7 @@ impl CalendarScreen {
         match outcome {
             ModalOutcome::Stay | ModalOutcome::Typed(_) | ModalOutcome::Preview(_) => Vec::new(),
             ModalOutcome::Close => {
-                self.modal = None;
-                self.event_modal_closed();
+                self.close_modal();
                 Vec::new()
             }
             ModalOutcome::Run(command) => {
@@ -285,12 +296,21 @@ impl CalendarScreen {
                     Command::EditScope(scope) => self.edit_scope(scope),
                     Command::DeleteEvent(scope) => self.delete_chosen(scope),
                     Command::RemoveNew => self.delete_chosen(WriteScope::One),
+                    Command::EditChange(_) if self.saving_note() => self.finish_save_first(),
                     Command::EditChange(row) => self.edit_change(row),
+                    Command::Note(answer) => self.note_answer(answer),
                     // Mail's questions and pickers: the calendar opens none of them.
                     _ => Vec::new(),
                 }
             }
         }
+    }
+
+    /// The box closes with no answer, and each flow takes its own question's no.
+    fn close_modal(&mut self) {
+        self.modal = None;
+        self.note_modal_closed();
+        self.event_modal_closed();
     }
 
     fn on_task(&mut self, result: TaskResult) -> Vec<Effect> {
@@ -301,7 +321,7 @@ impl CalendarScreen {
                 let text = format!("internal error: {}; see rail.log", escape(&message));
                 self.status.error(text, self.ctx.clock.now(), self.tick);
             }
-            TaskResult::EditorDone(result) => return self.editor_done(result),
+            TaskResult::EditorDone(result) => return self.editor_exited(result),
             // Mail's and the wizard's: the session gives them to their screens.
             TaskResult::Wizard(_) | TaskResult::Mail(_) => {}
         }
@@ -441,11 +461,25 @@ mod new_event_snapshot_tests;
 #[cfg(test)]
 mod new_event_tests;
 #[cfg(test)]
+mod note_box_tests;
+#[cfg(test)]
 mod note_details_tests;
+#[cfg(test)]
+mod note_edit_tests;
+#[cfg(test)]
+mod note_keys_tests;
 #[cfg(test)]
 mod note_order_tests;
 #[cfg(test)]
+mod note_outcome_tests;
+#[cfg(test)]
 mod note_reads_tests;
+#[cfg(test)]
+mod note_save_tests;
+#[cfg(test)]
+mod note_stale_tests;
+#[cfg(test)]
+mod note_undo_tests;
 #[cfg(test)]
 mod notes_tests;
 #[cfg(test)]

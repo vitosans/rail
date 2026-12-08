@@ -123,10 +123,13 @@ async fn n_after_an_empty_list_says_no_calendar_takes_events_and_asks_nothing() 
     assert_eq!(flow.files(), Vec::<PathBuf>::new());
 }
 
-/// `[keys] "calendar.new" = "a"`: the empty day says so, in the Day view and the inspector.
+/// `[keys] "calendar.new" = "a"` and `"calendar.note" = "N"`: the empty day says so, in the Day
+/// view and the inspector.
 #[tokio::test]
 async fn an_empty_day_names_the_key_calendar_new_has() {
-    let keymap = Arc::new(keymap_from("[keys]\n\"calendar.new\" = \"a\"\n"));
+    let keymap = Arc::new(keymap_from(
+        "[keys]\n\"calendar.new\" = \"a\"\n\"calendar.note\" = \"N\"\n",
+    ));
     let mut day = Setup::october().shown().await;
     day.set_keymap(keymap.clone());
     let (mut beside_grid, _) = beside(Setup::october()).await;

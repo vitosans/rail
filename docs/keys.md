@@ -141,6 +141,11 @@ The defaults count too:
   entry stops Rail from starting with
   `[keys] "list.refresh" (x) and "calendar.delete" (x) cannot share a key in the calendar view`
   until you change it or move the calendar action to another key.
+- `a` writes a note in the calendar's grid and inspector. An older entry that binds `a` to
+  another action there, such as `"calendar.new" = "a"`, stops Rail from starting with
+  `[keys] "calendar.new" (a) and "calendar.note" (a) cannot share a key in the calendar view`
+  until you change it or move `calendar.note` to another key. Under the `mutt` preset, which
+  leaves `a` free in the list, the sidebar and the reader, `"list.refresh" = "a"` does the same.
 
 ## Key presets
 
@@ -453,6 +458,7 @@ action's own description.
 | `calendar.edit` | calendar, event | `e` | Edit the chosen event. | Reads the event afresh, asks first whether to change one occurrence or the whole series of a repeating event, then opens the editor on its file. After the editor, a box shows what changes and whom it tells: `y` saves, `e` edits the text again, `Esc` asks before discarding. Only a failed change, or a new event still waiting, opens again with its saved text, and saving takes its place; on a change still waiting, saving queues a further one. For 10 seconds after the change is queued, `z` takes it back. See [Writing an event](calendar.md#writing-an-event). |
 | `calendar.delete` | calendar, event | `x` | Delete the chosen event (asks first). | Reads the event afresh, then a box says who is told it is cancelled: `y` deletes, `s` switches a repeating event between this occurrence and the whole series, `n` or `Esc` keeps it. On a new event Rail is still adding, it takes that event back instead. For 10 seconds after the deletion is queued, `z` takes it back. `delete` is free; `"calendar.delete" = "delete"` under `[keys]` moves it there. See [Writing an event](calendar.md#writing-an-event). |
 | `calendar.answer` | calendar, event, reader | `y` | Answer the invitation. | Opens a box: `a` accept, `t` tentative, `d` decline; `A`, `T` or `D` add a note to the organizer; `s` switches a repeating event between this occurrence and the whole series. For 10 seconds after the answer is queued, `z` takes it back; after that `z` says `Too late to undo.` (`Nothing to undo.` once a `z` has been used), and `rail calendar undo` still takes it back until it is sent. In mail's reader, it answers the invitation of the message at the cursor, or of the thread's newest message that has one, and `s` does nothing. See [Answering invitations](calendar.md#answering-invitations) and [Answering from the reader](calendar.md#answering-from-the-reader). |
+| `calendar.note` | calendar, event | `a` | Write a note for the chosen event, or for the day. | With nothing chosen it edits the cursor day's note; over the grid `Esc` first clears a choice. Saved when the editor closes; `z` undoes. |
 | `event.back` | event | `q` `esc` | Back to the grid. | `q` goes back here instead of quitting. `h` too in `vim`, `Ctrl-g` in `emacs`, `i` in `mutt`, `u` in `gmail`. |
 | `event.down` | event | `j` `down` | Next line. | `Ctrl-n` too in the `emacs` preset. |
 | `event.up` | event | `k` `up` | Previous line. | `Ctrl-p` too in the `emacs` preset. |

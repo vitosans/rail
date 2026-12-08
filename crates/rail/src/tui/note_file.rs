@@ -121,13 +121,21 @@ pub fn unreadable(error: &io::Error) -> String {
 
 /// The file at one of `keys`, in their order, that holds what `stored` (none counts as empty)
 /// does not, or that cannot be read back. A file equal to it holds nothing the store lacks, so
-/// it is deleted and the walk goes on; so is a link, which the editor must never open.
+/// it is deleted and the walk goes on; so is a link, which the editor must never open. A `dir`
+/// that is not a directory holds no file at all.
 pub fn leftover(dir: &Path, keys: &[String], stored: Option<&str>) -> Option<Leftover> {
     let stored = stored.unwrap_or("");
     for key in keys {
         let path = path_of(dir, key);
         match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
             Ok(found) if found.file_type().is_symlink() => {
                 discard(&path);
                 continue;
@@ -152,6 +160,22 @@ pub fn remove(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         removed => removed,
     }
+}
+
+/// Moves the note file at `from` to `key` in `dir`, holding `text`: the new file is written as
+/// `write` writes it, and `from` removed after, so the text is always in one of them. When `from`
+/// is already the file of `key`, nothing moves.
+///
+/// # Errors
+/// As `write`, with `from` left as it was; or the failure to remove `from`, with the text in
+/// both files.
+pub fn move_to(dir: &Path, from: &Path, key: &str, text: &str) -> io::Result<PathBuf> {
+    if path_of(dir, key) == from {
+        return Ok(from.to_path_buf());
+    }
+    let to = write(dir, key, text)?;
+    remove(from)?;
+    Ok(to)
 }
 
 /// `remove`, a failure logged by its kind alone: the file is then kept.

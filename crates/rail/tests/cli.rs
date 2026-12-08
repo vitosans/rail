@@ -712,6 +712,13 @@ mod calendar_invite;
 #[path = "cli/calendar_notes.rs"]
 mod calendar_notes;
 
+/// Writing notes in the calendar screen, in a pseudo-terminal like `pty` (Linux, debug), with
+/// `calendar_tui`'s mocked Google Calendar and an editor script.
+#[cfg(target_os = "linux")]
+#[cfg(debug_assertions)]
+#[path = "cli/calendar_notes_tui.rs"]
+mod calendar_notes_tui;
+
 /// `rail calendar list | agenda | show | notes` against a calendar the daemon synced from a mock.
 #[path = "cli/calendar_read.rs"]
 mod calendar_read;

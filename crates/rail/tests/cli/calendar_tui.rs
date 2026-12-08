@@ -33,13 +33,13 @@ const WORK_CALENDAR: &str = "team";
 /// A thread the mocked Gmail's inbox holds.
 pub(super) const THREAD: &str = "Budget for Q3";
 /// The event the inspector opens, and the part of it a month cell has room for.
-const EVENT: &str = "Planning day";
-const EVENT_IN_CELL: &str = "Planning";
+pub(super) const EVENT: &str = "Planning day";
+pub(super) const EVENT_IN_CELL: &str = "Planning";
 
 /// An all-day event with two attendees, from yesterday to tomorrow in UTC, the zone Rail runs
 /// in here: dated from the day the test runs, as the month title is, and still on the cursor's
 /// day if the test crosses midnight.
-fn around_today() -> Value {
+pub(super) fn around_today() -> Value {
     let today = Timestamp::now().to_zoned_datetime(TimeZone::UTC).date();
     let first = today.yesterday().unwrap();
     let after_last = today.checked_add(2.days()).unwrap();
@@ -217,7 +217,7 @@ fn note(dir: &tempfile::TempDir, server: &wiremock::MockServer, args: &[&str]) -
 
 /// The details hold the note flow's note: its header for 4 March and both its lines.
 fn note_in_details(rows: &[String]) -> bool {
-    shows(rows, "Your note for Wed 4 Mar:")
+    shows(rows, "Your note for Wed 4 Mar (a edits):")
         && shows(rows, NOTE_LINE)
         && shows(rows, "And the tape.")
 }

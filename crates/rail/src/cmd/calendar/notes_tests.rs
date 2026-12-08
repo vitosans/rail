@@ -427,6 +427,70 @@ fn the_calendar_page_explains_notes_and_that_turning_it_off_keeps_them() {
     );
 }
 
+/// The Notes section tells how the calendar screen writes a note: `a`, the notices, where a text
+/// Rail cannot save stays, the keys that wait for a save, and `z`; the key bar sentences name
+/// `a note`, and the README and the changelog say that `a` writes one.
+#[test]
+fn the_docs_tell_how_the_calendar_screen_writes_a_note() {
+    let page = docs_page("calendar.md");
+    let (notes, off) = (page.find("## Notes "), page.find("## Turning it off "));
+    let section = &page[notes.unwrap_or_default()..off.unwrap_or_default()];
+    let words = [
+        "**Writing a note in the calendar screen.**",
+        "`Esc` then `a`",
+        "`added a note to \"Budget sync\"`",
+        "followed by ` · z undoes`",
+        "Finish the note being saved first.",
+        "The event is not in Rail now, so nothing was removed. Edit its note again to remove it.",
+        "What you wrote is in …",
+        "`too late to undo`",
+        "`could not move …: …`",
+    ];
+    for words in words {
+        assert!(section.contains(words), "the Notes section lacks `{words}`");
+    }
+    let page_words = [
+        "`n new`, `a note`, `w week` or `m month`",
+        "`J/K event a note g j join q back ? help`",
+        "[note saves](#notes)",
+    ];
+    for words in page_words {
+        assert!(page.contains(words), "docs/calendar.md lacks `{words}`");
+    }
+    let (readme, changelog) = (docs_page("../README.md"), docs_page("../CHANGELOG.md"));
+    let writes = "`a` writes one in the calendar screen";
+    assert!(readme.contains(writes), "README.md lacks `{writes}`");
+    let entry = changelog
+        .split(" - **")
+        .find(|e| e.starts_with("Private calendar notes.**"));
+    let sentence = "`a` writes a note in your editor, and `z` undoes a save.";
+    let told = entry.is_some_and(|entry| entry.contains(sentence));
+    assert!(told, "the changelog's notes entry lacks `{sentence}`");
+}
+
+/// A `[keys]` entry that gives `a` to another action of the grid or the inspector stops Rail at
+/// startup now: the changelog's unreleased Upgrading says what to move, and the keys page quotes
+/// the error.
+#[test]
+fn the_upgrade_notes_tell_what_a_keys_entry_on_a_needs() {
+    let (changelog, keys) = (docs_page("../CHANGELOG.md"), docs_page("keys.md"));
+    let unreleased = changelog.split("## [").nth(1).unwrap_or_default();
+    let upgrading = unreleased.split("### Upgrading").nth(1).unwrap_or_default();
+    let clash = "`[keys] \"calendar.new\" (a) and \"calendar.note\" (a) cannot share a key in the \
+                 calendar view`";
+
+    let moved = "move `calendar.note` to another key";
+    assert!(
+        upgrading.contains(moved),
+        "the unreleased Upgrading lacks `{moved}`"
+    );
+    assert!(keys.contains(clash), "docs/keys.md lacks {clash}");
+    assert!(
+        keys.contains("`\"list.refresh\" = \"a\"`"),
+        "docs/keys.md lacks the mutt case"
+    );
+}
+
 #[test]
 fn the_commands_page_has_the_note_row_and_says_which_need_the_zone_and_what_disable_keeps() {
     let page = docs_page("commands.md");

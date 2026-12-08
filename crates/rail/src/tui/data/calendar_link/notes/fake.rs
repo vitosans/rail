@@ -1,8 +1,12 @@
-//! The scripted daemon's side of the notes reads, for tests.
+//! The scripted daemon's side of the notes reads and saves, for tests.
+
+use std::collections::VecDeque;
 
 use jiff::civil::Date;
+use rail_core::ops::notes::digest;
 use rail_core::ops::{
-    CalendarNoteRequest, CalendarNotesRequest, NoteBody, NoteTarget, NotesReply, OpError,
+    CalendarNoteRequest, CalendarNotesRequest, NoteBase, NoteBody, NoteSetOutcome, NoteSetReply,
+    NoteSetRequest, NoteTarget, NotesReply, OpError,
 };
 
 use super::super::{CalendarEvent, send};
@@ -22,13 +26,26 @@ pub enum FakeNoteRead {
     Note { id: u64, target: NoteTarget },
 }
 
-/// What the scripted daemon's notes reads answer once a test sets it.
+/// One `calendar.note.set` the scripted daemon was asked for, request `id`: its text's length,
+/// never the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeNoteSet {
+    pub id: u64,
+    pub target: NoteTarget,
+    pub text_len: usize,
+    pub base: NoteBase,
+}
+
+/// What the scripted daemon's notes reads and saves answer once a test sets it.
 #[derive(Default)]
 pub struct FakeNoteAnswers {
     notes: Option<NotesReply>,
     notes_failure: Option<OpError>,
     note: Option<NoteBody>,
     note_failure: Option<OpError>,
+    sets: Vec<FakeNoteSet>,
+    set_answers: VecDeque<Result<NoteSetReply, OpError>>,
+    sets_held: bool,
 }
 
 /// The scripted daemon's notes reads: each is recorded in `note_reads`, then left unanswered
@@ -63,6 +80,54 @@ impl super::super::FakeCalendar {
     pub fn missing_note(&self) {
         let error = OpError::not_found("no stored event has that id");
         self.note_answers.lock().unwrap().note_failure = Some(error);
+    }
+
+    /// The next `calendar.note.set` not held answers `answer`, after those queued before it.
+    /// With none queued a save answers `Saved` with its text's digest, and an empty text
+    /// `Removed`.
+    pub fn note_set_answer(&self, answer: Result<NoteSetReply, OpError>) {
+        self.note_answers
+            .lock()
+            .unwrap()
+            .set_answers
+            .push_back(answer);
+    }
+
+    /// Every later `calendar.note.set` is recorded and left unanswered; reads are not held.
+    pub fn hold_note_set(&self) {
+        self.note_answers.lock().unwrap().sets_held = true;
+    }
+
+    /// The `calendar.note.set` requests, oldest first.
+    pub fn note_sets(&self) -> Vec<FakeNoteSet> {
+        self.note_answers.lock().unwrap().sets.clone()
+    }
+
+    pub(super) fn note_set(&self, sink: &TaskSink, id: u64, request: NoteSetRequest) {
+        let NoteSetRequest { target, text, base } = request;
+        let text_len = text.len();
+        let mut answers = self.note_answers.lock().unwrap();
+        answers.sets.push(FakeNoteSet {
+            id,
+            target,
+            text_len,
+            base,
+        });
+        if answers.sets_held {
+            return;
+        }
+        let outcome = match text.as_str() {
+            "" => NoteSetOutcome::Removed,
+            saved => NoteSetOutcome::Saved {
+                digest: digest(saved),
+            },
+        };
+        let result = (answers.set_answers.pop_front()).unwrap_or(Ok(NoteSetReply { outcome }));
+        drop(answers);
+        send(
+            sink,
+            CalendarEvent::Notes(NoteEvent::NoteSet { id, result }),
+        );
     }
 
     pub(super) fn notes(

@@ -12,7 +12,7 @@ use rail_core::ops::{
 };
 
 use super::edit::{delete_waiting, takes_change_keys};
-use super::note_rows::{DetailNote, event_note_lines};
+use super::note_rows::{EventNote, event_note_lines};
 use super::place::days_of;
 use crate::tui::clock::Clock;
 use crate::tui::text::{escape, expand_tabs, fit};
@@ -82,7 +82,7 @@ pub(super) struct Source<'a> {
     /// The keys that edit and delete the organizer's event: `Organizer: you` names them.
     pub(super) change_keys: ChangeKeys,
     /// The event's note as its read stands; `None` when there is none to show.
-    pub(super) note: Option<DetailNote<'a>>,
+    pub(super) note: Option<EventNote<'a>>,
 }
 
 /// The first key of `calendar.edit` and `calendar.delete` as hints name it; `None` for none.
@@ -100,7 +100,7 @@ pub(super) fn detail_lines(source: &Source<'_>) -> Vec<DetailLine> {
         Read::NotAsked | Read::Pending | Read::Failed => source.event,
     };
     let mut lines = summary_lines(event, source);
-    lines.extend(source.note.into_iter().flat_map(event_note_lines));
+    lines.extend(source.note.iter().flat_map(event_note_lines));
     match source.read {
         Read::NotAsked => {}
         Read::Pending => lines.push(DetailLine::muted(READING)),
