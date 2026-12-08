@@ -24,6 +24,9 @@ pub mod event_review;
 mod event_tests;
 pub mod filter;
 pub mod help;
+pub mod note_choice;
+#[cfg(test)]
+mod note_choice_tests;
 pub mod palette;
 pub mod picker;
 pub mod prompt;
@@ -48,6 +51,7 @@ pub use event_boxes::{DeleteBox, ScopeBox};
 pub use event_review::{EventReview, ReviewKey};
 pub use filter::FilterLine;
 pub use help::Help;
+pub use note_choice::{DayRow, KeptRow, NoteChoice};
 pub use palette::{Palette, PaletteEntry, Target};
 #[cfg(test)]
 pub use picker::PICKER_WIDTH;
@@ -169,12 +173,13 @@ pub enum Command {
     RemoveNew,
     /// `e` on a `:errors` entry: open this failed change again.
     EditChange(rail_core::ops::RowToken),
-    /// A note box's yes.
+    /// A note box's yes, or the note chooser's row.
     Note(NoteAnswer),
 }
 
 /// Which note box was answered yes: Remove note, The note changed (save over it), The note was
-/// removed (save as a new note), Keep what you wrote? and Edit again? (open the same file).
+/// removed (save as a new note), Keep what you wrote? and Edit again? (open the same file); or
+/// the row of the note chooser that `Enter` chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteAnswer {
     Remove,
@@ -182,6 +187,7 @@ pub enum NoteAnswer {
     SaveAsNew,
     Keep,
     EditAgain,
+    Choose(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +218,8 @@ pub enum Modal {
     Scope(ScopeBox),
     /// The calendar's `x`.
     Delete(DeleteBox),
+    /// The calendar's `a` on a day with kept notes.
+    NoteChoice(NoteChoice),
 }
 
 impl Modal {
@@ -220,6 +228,7 @@ impl Modal {
             Self::Answer(answer) => answer.key(key),
             Self::Scope(scope) => scope.key(key),
             Self::Delete(delete) => delete.key(key),
+            Self::NoteChoice(choice) => choice.key(key),
             Self::Confirm(confirm) => confirm.key(key),
             Self::LinkNumber(prompt) => prompt.key(key),
             Self::Attachments(list) => list.key(key),
@@ -243,6 +252,7 @@ impl Modal {
             Self::Answer(_)
             | Self::Scope(_)
             | Self::Delete(_)
+            | Self::NoteChoice(_)
             | Self::Confirm(_)
             | Self::LinkNumber(_)
             | Self::Attachments(_)
@@ -268,6 +278,7 @@ impl Modal {
             Self::Answer(answer) => answer.render(frame, area, theme),
             Self::Scope(scope) => scope.render(frame, area, theme),
             Self::Delete(delete) => delete.render(frame, area, theme),
+            Self::NoteChoice(choice) => choice.render(frame, area, theme),
             Self::Confirm(confirm) => confirm.render(frame, area, theme),
             Self::LinkNumber(prompt) => prompt.render(frame, area, theme),
             Self::Attachments(list) => list.render(frame, area, theme),

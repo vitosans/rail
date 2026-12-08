@@ -178,14 +178,15 @@ async fn with_nothing_chosen_a_writes_the_cursor_days_note() {
 }
 
 #[tokio::test]
-async fn on_a_day_with_only_a_kept_note_a_still_writes_the_days_own_note() {
+async fn on_a_day_with_only_a_kept_note_the_choosers_first_row_writes_the_days_own_note() {
     let setup = Setup {
         notes: kept_on_friday(),
         ..Setup::october()
     };
     let mut flow = flow_with(setup).await;
 
-    let answer = held(&mut flow, KeyCode::Char('a')).await;
+    held(&mut flow, KeyCode::Char('a')).await;
+    let answer = held(&mut flow, KeyCode::Enter).await;
     let effects = deliver(&mut flow.screen, answer);
 
     let target = NoteTarget::Day { day: FRIDAY.into() };
@@ -514,6 +515,7 @@ async fn the_details_read_and_as_read_each_take_their_own_answer_in_either_order
         held(&mut flow, KeyCode::Char('h')).await;
         held(&mut flow, KeyCode::Char('h')).await;
         held(&mut flow, KeyCode::Char('a')).await;
+        held(&mut flow, KeyCode::Enter).await;
         let [details, fresh] = note_ids(&flow.fake)[..] else {
             panic!("two note reads: {:?}", note_ids(&flow.fake));
         };

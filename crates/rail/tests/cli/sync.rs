@@ -16,6 +16,11 @@ pub(super) const API: &str = "/gmail/v1/users/me";
 
 /// Tokens that stay fresh, so no test refreshes.
 pub(super) fn store_tokens(dir: &tempfile::TempDir) {
+    store_tokens_for(dir, "me@example.com");
+}
+
+/// Tokens for `address` that stay fresh, beside any stored for other addresses.
+pub(super) fn store_tokens_for(dir: &tempfile::TempDir, address: &str) {
     use rail_core::auth::{FileSecretStore, SecretStore, TokenSet};
     let tokens = TokenSet {
         access_token: "test-access".into(),
@@ -23,7 +28,7 @@ pub(super) fn store_tokens(dir: &tempfile::TempDir) {
         expires_at: 4_102_444_800,
     };
     FileSecretStore::new(dir.path().join("data").join("secrets.json"))
-        .set_tokens("me@example.com", &tokens)
+        .set_tokens(address, &tokens)
         .unwrap();
 }
 

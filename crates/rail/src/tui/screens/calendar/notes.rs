@@ -17,6 +17,7 @@ use rail_core::ops::{NoteBase, NoteBody, NoteTarget, OpError};
 
 use super::details::title;
 use super::frame::Body;
+use super::note_choice_flow::Offer;
 use super::note_read::Subject;
 use super::{CalendarScreen, DATE};
 use crate::tui::app::Effect;
@@ -60,6 +61,9 @@ impl fmt::Debug for Stage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Stage::Idle => f.write_str("Idle"),
+            Stage::Choosing(offers) => (f.debug_tuple("Choosing"))
+                .field(&offers.iter().map(|offer| offer.subject).collect::<Vec<_>>())
+                .finish(),
             Stage::Reading { id, subject, .. } => (f.debug_struct("Reading"))
                 .field("id", id)
                 .field("subject", subject)
@@ -84,10 +88,12 @@ impl fmt::Debug for Stage {
 pub(super) enum Stage {
     #[default]
     Idle,
+    /// The chooser asks which of a day's notes to write; it offered these rows.
+    Choosing(Vec<Offer>),
     /// Read number `id` is out for `subject`'s note, named `label` in notices and boxes.
     Reading {
         id: u64,
-        subject: Subject,
+        subject: When,
         label: String,
     },
     /// The editor has the note's file.
@@ -102,7 +108,7 @@ pub(super) enum Stage {
 /// as last read or answered (none for a first or removed note), the target a save writes, and
 /// the file.
 pub(super) struct Open {
-    pub(super) subject: Subject,
+    pub(super) subject: When,
     pub(super) label: String,
     pub(super) stored: Option<NoteBody>,
     pub(super) target: NoteTarget,
@@ -147,7 +153,7 @@ pub(super) struct Saving {
 impl NoteFlow {
     /// The subject read `id` was for and its label, when it is the read out; any other stage
     /// stays.
-    fn take_read(&mut self, id: u64) -> Option<(Subject, String)> {
+    fn take_read(&mut self, id: u64) -> Option<(When, String)> {
         match std::mem::take(&mut self.stage) {
             Stage::Reading {
                 id: out,
@@ -176,10 +182,22 @@ pub(super) fn when_of(subject: Subject) -> When {
     }
 }
 
+/// What `calendar.note` and a save name for `subject`'s note.
+pub(super) fn target_of(subject: When) -> NoteTarget {
+    match subject {
+        When::Day(day) => NoteTarget::Day {
+            day: day.to_string(),
+        },
+        When::Event(id) => NoteTarget::Event { id },
+        When::Note(id) => NoteTarget::Note { id },
+    }
+}
+
 impl CalendarScreen {
     /// `a`: the details' subject's note read afresh, after any read still out is dropped, its
-    /// label fixed now. A new event Rail has not sent yet cannot have a note; a chosen event not
-    /// shown, while a new range is read, does nothing, as for `e` and `x`.
+    /// label fixed now; with nothing chosen, a day with kept notes asks first which note. A new
+    /// event Rail has not sent yet cannot have a note; a chosen event not shown, while a new
+    /// range is read, does nothing, as for `e` and `x`.
     pub(super) fn write_note(&mut self) -> Vec<Effect> {
         self.drop_read();
         let Some(subject) = self.note_subject() else {
@@ -189,16 +207,22 @@ impl CalendarScreen {
             return self.refuse(NOT_SENT_YET);
         }
         let label = match subject {
+            Subject::Day(day) if self.has_kept(day) => return self.offer_notes(day),
             Subject::Day(day) => self.day_words(day),
             Subject::Event(_) => match self.chosen_event() {
                 Some(event) => title(&event.summary),
                 None => return Vec::new(),
             },
         };
+        self.read_note_afresh(when_of(subject), label)
+    }
+
+    /// `subject`'s note read afresh, named `label` in notices and boxes.
+    pub(super) fn read_note_afresh(&mut self, subject: When, label: String) -> Vec<Effect> {
         let id = self.notes.next_note_id();
         self.note_flow.stage = Stage::Reading { id, subject, label };
         self.status.notify(READING, self.tick);
-        vec![self.ctx.link.note(id, subject.target())]
+        vec![self.ctx.link.note(id, target_of(subject))]
     }
 
     /// A save is out.
@@ -262,17 +286,9 @@ impl CalendarScreen {
 
     /// The editor on `subject`'s note file, named `label`: a leftover with its notice, else
     /// `note` as read, or an empty file for a first note.
-    fn open_note(
-        &mut self,
-        subject: Subject,
-        label: String,
-        note: Option<NoteBody>,
-    ) -> Vec<Effect> {
+    fn open_note(&mut self, subject: When, label: String, note: Option<NoteBody>) -> Vec<Effect> {
         let dir = self.ctx.paths.notes_dir();
-        let keys = note_keys(
-            when_of(subject),
-            note.as_ref().and_then(|note| note.note_id),
-        );
+        let keys = note_keys(subject, note.as_ref().and_then(|note| note.note_id));
         let stored = note.as_ref().map(|note| note.text.as_str());
         let path = match leftover(&dir, &keys, stored) {
             Some(found) => {
@@ -295,7 +311,7 @@ impl CalendarScreen {
             subject,
             label,
             stored: note,
-            target: subject.target(),
+            target: target_of(subject),
             path,
         };
         self.run_note_editor(Box::new(open))

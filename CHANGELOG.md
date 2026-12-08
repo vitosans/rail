@@ -88,7 +88,8 @@ All notable changes to Rail are recorded here. The format follows
   note under its heading and `note` on an event that has one, and `rail calendar show` prints
   the event's note under `Your note:`. In the calendar screen, days and events with notes are
   marked, and the lists and the inspector show them. `a` writes a note in your editor, and `z`
-  undoes a save. See [Calendar](docs/calendar.md#notes).
+  undoes a save. A note whose event left the calendar stays, marked `(not in Rail now)`, and
+  opens through `a`. See [Calendar](docs/calendar.md#notes).
 
 ### Changed
 

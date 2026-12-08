@@ -468,6 +468,47 @@ fn the_docs_tell_how_the_calendar_screen_writes_a_note() {
     assert!(told, "the changelog's notes entry lacks `{sentence}`");
 }
 
+/// The Notes section tells how `a` opens a kept note: the chooser's title, rows and keys, the save
+/// by the note's own number, that `z` cannot undo a kept note's removal, that the box's first row
+/// writes the day's note on a day with only kept notes, and that `a` asks nothing before a new
+/// range's notes are read or after their read failed; the keys page says `a` asks first, and the
+/// changelog's notes entry ends with the kept note.
+#[test]
+fn the_docs_tell_how_the_calendar_screen_opens_a_kept_note() {
+    let page = docs_page("calendar.md");
+    let (notes, off) = (page.find("## Notes "), page.find("## Turning it off "));
+    let section = &page[notes.unwrap_or_default()..off.unwrap_or_default()];
+    let words = [
+        "**Kept notes in the calendar screen.**",
+        "`Notes on Wed 8 Oct`",
+        "`The note for this day (none yet)`",
+        "`11:00 Vendor sync (not in Rail now)`",
+        "`Enter` edits the chosen row's note",
+        "`Esc` or `q` closes the box and reads nothing",
+        "`saved your note on \"Vendor sync\"`",
+        "and `z` cannot undo its removal",
+        "the box's first row writes that note",
+        "before Rail has read their notes, `a` writes the day's own note without asking",
+        "so `a` writes the day's own note without asking until a read works",
+    ];
+    for words in words {
+        assert!(section.contains(words), "the Notes section lacks `{words}`");
+    }
+    let (keys, changelog) = (docs_page("keys.md"), docs_page("../CHANGELOG.md"));
+    let asks = "on a day with kept notes it asks first which note";
+    assert!(keys.contains(asks), "docs/keys.md lacks `{asks}`");
+    let entry = changelog
+        .split(" - **")
+        .find(|e| e.starts_with("Private calendar notes.**"));
+    let last = "`z` undoes a save. A note whose event left the calendar stays, marked \
+                `(not in Rail now)`, and opens through `a`. See [Calendar](docs/calendar.md#notes).";
+    let told = entry.is_some_and(|entry| entry.contains(last));
+    assert!(
+        told,
+        "the changelog's notes entry does not end with `{last}`"
+    );
+}
+
 /// A `[keys]` entry that gives `a` to another action of the grid or the inspector stops Rail at
 /// startup now: the changelog's unreleased Upgrading says what to move, and the keys page quotes
 /// the error.

@@ -26,6 +26,7 @@ mod month;
 mod nav;
 mod new_event;
 mod note_answers;
+mod note_choice_flow;
 mod note_read;
 mod note_rows;
 mod note_undo;
@@ -466,6 +467,8 @@ mod note_box_tests;
 mod note_details_tests;
 #[cfg(test)]
 mod note_edit_tests;
+#[cfg(test)]
+mod note_kept_tests;
 #[cfg(test)]
 mod note_keys_tests;
 #[cfg(test)]

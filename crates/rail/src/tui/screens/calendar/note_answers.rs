@@ -12,14 +12,13 @@ use rail_core::ops::{
 
 use super::CalendarScreen;
 use super::editing::KEEP_TITLE;
-use super::note_read::Subject;
-use super::notes::{NoteAsk, Open, Saving, Stage, when_of};
+use super::notes::{NoteAsk, Open, Saving, Stage};
 use crate::tui::app::Effect;
 use crate::tui::keys::Action;
 use crate::tui::modals::{Command, Confirm, Modal, NoteAnswer};
-use crate::tui::note_file::{self, note_keys};
+use crate::tui::note_file::{self, When, note_keys};
 use crate::tui::screens::mail::status::error_line;
-use crate::tui::text::escape;
+use crate::tui::text::{escape, fit};
 
 const NOTHING_WRITTEN: &str = "Nothing written, so no note was added.";
 const UNCHANGED: &str = "No changes, so nothing was saved.";
@@ -40,6 +39,12 @@ const REMOVE_TITLE: &str = "Remove note";
 /// The Remove box's lines when it asks again after the event left Rail, and for a kept note.
 const EVENT_GONE: &str = "The event is not in Rail now.";
 const KEPT_LINE: &str = "Rail keeps no other copy, and a kept note cannot be brought back.";
+/// The Remove box's first line holds at most this much of the label and of the note's first
+/// line, so its last line always shows: `Your note on "` and `": ` around the label keep it on
+/// the box's first row of 70 columns, and the first line, when it does not fit there, fills at
+/// most the second.
+const REMOVE_LABEL_COLS: usize = 50;
+const REMOVE_FIRST_COLS: usize = 70;
 const KEEP_LINE: &str = "Yes saves the note; no discards what you wrote.";
 const AGAIN_TITLE: &str = "Edit again?";
 const AGAIN_LINE: &str = "Yes opens the same text again; no discards it.";
@@ -97,10 +102,11 @@ impl CalendarScreen {
     /// (`retry`), then what removing means: for a kept note, that it cannot come back; for any
     /// other, that the undo key undoes it.
     fn remove_lines(&self, open: &Open, retry: bool) -> Vec<String> {
-        let first = escape(&note_line(stored_text(open)).0);
+        let first = fit(&note_line(stored_text(open)).0, REMOVE_FIRST_COLS);
+        let label = fit(&open.label, REMOVE_LABEL_COLS);
         let whose = match open.subject {
-            Subject::Event(_) => format!("Your note on \"{}\": {first}", open.label),
-            Subject::Day(_) => format!("The note for {}: {first}", open.label),
+            When::Event(_) | When::Note(_) => format!("Your note on \"{label}\": {first}"),
+            When::Day(_) => format!("The note for {label}: {first}"),
         };
         let why = retry.then(|| EVENT_GONE.to_string());
         let copy = if matches!(open.target, NoteTarget::Note { .. }) {
@@ -130,8 +136,11 @@ impl CalendarScreen {
         self.note_box(open, ask, title, lines);
     }
 
-    /// A note box answered yes, when it is the box the note waits on.
+    /// A note box answered yes, when it is the box the note waits on; the chooser's row is read.
     pub(super) fn note_answer(&mut self, answer: NoteAnswer) -> Vec<Effect> {
+        if let NoteAnswer::Choose(row) = answer {
+            return self.note_chosen(row);
+        }
         let (open, ask) = match std::mem::take(&mut self.note_flow.stage) {
             Stage::Asking(open, ask) if ask.answer() == answer => (open, ask),
             other => {
@@ -154,10 +163,12 @@ impl CalendarScreen {
     }
 
     /// A box closed with no answer: a note box's no. Remove, Keep and Edit-again give the text
-    /// up; the Changed and Removed boxes keep it in its file for the next `a`.
+    /// up; the Changed and Removed boxes keep it in its file for the next `a`; the chooser's
+    /// rows go, and nothing is read.
     pub(super) fn note_modal_closed(&mut self) {
         let (open, ask) = match std::mem::take(&mut self.note_flow.stage) {
             Stage::Asking(open, ask) => (open, ask),
+            Stage::Choosing(_) => return,
             other => {
                 self.note_flow.stage = other;
                 return;
@@ -313,7 +324,7 @@ impl CalendarScreen {
     fn refile(&self, open: &mut Open, text: &str) {
         let dir = self.ctx.paths.notes_dir();
         let note_id = open.stored.as_ref().and_then(|note| note.note_id);
-        let key = &note_keys(when_of(open.subject), note_id)[0];
+        let key = &note_keys(open.subject, note_id)[0];
         match note_file::move_to(&dir, &open.path, key, text) {
             Ok(path) => open.path = path,
             Err(error) => tracing::warn!(kind = ?error.kind(), "could not move a note file"),
@@ -338,7 +349,7 @@ fn read_base(open: &Open) -> NoteBase {
 /// What a save did, by its note's label: removed, added or saved.
 fn saved_words(saving: &Saving) -> String {
     let label = &saving.open.label;
-    let event = matches!(saving.open.subject, Subject::Event(_));
+    let event = !matches!(saving.open.subject, When::Day(_));
     match (saving.text.is_empty(), &saving.base, event) {
         (true, _, true) => format!("removed your note on \"{label}\""),
         (true, _, false) => format!("removed the note for {label}"),

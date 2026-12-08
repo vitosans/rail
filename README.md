@@ -108,7 +108,8 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   and never sent. `rail calendar notes` lists your notes, `agenda` shows a day's note and marks
   an event that has one, and `show` prints an event's note. `a` writes one in the calendar screen,
   which marks the days and events that have notes and shows the notes in its lists and the
-  inspector.
+  inspector. A note whose event left Rail stays, and on its day `a`, with nothing chosen, asks
+  which note to write.
 - **Tokens kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI
   agent.

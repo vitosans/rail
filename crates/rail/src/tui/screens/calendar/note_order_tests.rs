@@ -2,25 +2,28 @@
 //! notes among the events (an all-day one after the all-day group, a timed one by its start and
 //! after an event that starts with it, and the reply's order sorted); a day note's tab expanded;
 //! the kept row muted and untitled; the details' header colours and a kept note's time, and the
-//! kept note's summary escaped; the note mark's colour off the chosen row; and the empty line under
-//! a note-only day's rows.
+//! kept note's summary escaped; the note mark's colour off the chosen row; the empty line under
+//! a note-only day's rows; and the chooser's kept rows, in the list's order and with its times.
 
+use crossterm::event::KeyCode;
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
 use rail_core::config::TimeFormat;
-use rail_core::ops::{DayNoteLine, EventNoteLine, EventSummary, NoteWhen, NotesReply};
+use rail_core::ops::{DayNoteLine, EventNoteLine, EventSummary, NoteTarget, NoteWhen, NotesReply};
 use ratatui::style::Color;
 
 use super::CalendarScreen;
 use super::day_list::DayList;
 use super::day_list_tests::{draw, list, texts};
-use super::fixtures::{Setup, all_day, at, buffer, day_note, event_note, rows, timed};
+use super::fixtures::{Setup, all_day, at, buffer, day_note, event_note, note_body, rows, timed};
 use super::inspector_fixtures::{
     INNER_TOP, RULE, TEXT_LEFT, beside, budget_sync, details, inspector,
 };
-use super::note_details_tests::{BUDGET_NOTE, budget_body, typed};
+use super::new_event_tests::{Flow, flow_with};
+use super::note_details_tests::{BUDGET_NOTE, budget_body, note_targets, typed};
+use super::note_kept_tests::chooser_rows;
 use super::note_rows::DayNotes;
-use super::notes_tests::noted;
+use super::notes_tests::{noted, october_notes};
 use crate::tui::clock::Clock;
 use crate::tui::test_util::NOW;
 use crate::tui::text::width;
@@ -33,13 +36,14 @@ const ROWS: u16 = 12;
 const WIDE: u16 = 45;
 const WEDNESDAY: &str = "2025-10-08";
 const H24: TimeFormat = TimeFormat::H24;
+const NOT_IN_RAIL: &str = "(not in Rail now)";
 
 fn wednesday() -> Date {
     date(2025, 10, 8)
 }
 
 /// A note kept from `summary`, an event no longer in Rail, starting at `wall` (UTC) on Wednesday.
-fn kept_at(note_id: i64, wall: &str, summary: &str) -> EventNoteLine {
+pub(super) fn kept_at(note_id: i64, wall: &str, summary: &str) -> EventNoteLine {
     let starts_at = at("UTC", &format!("{WEDNESDAY}T{wall}"));
     let when = NoteWhen::Timed { starts_at };
     event_note(note_id, None, summary, when, "Bring the contract.")
@@ -94,6 +98,35 @@ fn kept_reply(events: Vec<EventNoteLine>) -> NotesReply {
         days: Vec::new(),
         events,
         truncated: false,
+    }
+}
+
+/// The kept rows of Day's list at 90×24, from after the mark to `(not in Rail now)`, with single
+/// spaces.
+fn listed_kept(screen: &CalendarScreen) -> Vec<String> {
+    let drawn = rows(screen, 90, 24);
+    let kept = drawn.iter().filter_map(|row| {
+        let (_, after) = row.split_once('✎')?;
+        let end = after.find(NOT_IN_RAIL)? + NOT_IN_RAIL.len();
+        Some(
+            after[..end]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    });
+    kept.collect()
+}
+
+/// `keys` pressed in turn.
+async fn pressed(flow: &mut Flow, keys: &str) {
+    for c in keys.chars() {
+        let code = if c == '\r' {
+            KeyCode::Enter
+        } else {
+            KeyCode::Char(c)
+        };
+        flow.press(code).await;
     }
 }
 
@@ -359,4 +392,75 @@ async fn a_kept_notes_summary_is_escaped_in_the_details() {
     let drawn = rows(&screen, 150, 40);
     let raw = drawn.iter().any(|row| row.contains(['\u{202e}', '\u{1b}']));
     assert!(!raw, "a raw control or format character is drawn");
+}
+
+/// Wednesday with its own note, Vendor sync's kept note at 11:00 and Offsite's all-day one after
+/// it in the reply: the chooser lists the kept notes as the day list does, all day first, and
+/// each row reads its own note.
+#[tokio::test]
+async fn the_choosers_kept_rows_follow_the_list_and_each_reads_its_own_note() {
+    let mut notes = october_notes();
+    notes.events.push(kept_all_day(4, "Offsite"));
+    let mut flow = flow_with(Setup {
+        notes,
+        ..Setup::october()
+    })
+    .await;
+    flow.editor_writes("Book the train.", 0);
+    pressed(&mut flow, "hhd").await;
+    let listed = listed_kept(&flow.screen);
+
+    flow.fake
+        .set_note(Some(note_body("Book the train.", Some(4), Some("Offsite"))));
+    pressed(&mut flow, "a").await;
+    let offered = chooser_rows(&flow);
+    pressed(&mut flow, "j\r").await;
+    let offsite = note_targets(&flow.fake).last().cloned();
+    flow.fake.set_note(Some(note_body(
+        "Book the train.",
+        Some(3),
+        Some("Vendor sync"),
+    )));
+    pressed(&mut flow, "ajj\r").await;
+
+    let kept = [
+        "all day Offsite (not in Rail now)",
+        "11:00 Vendor sync (not in Rail now)",
+    ];
+    assert_eq!(
+        offered.get(1..3),
+        Some(&kept.map(String::from)[..]),
+        "{offered:?}"
+    );
+    assert_eq!(listed, kept);
+    assert_eq!(offsite, Some(NoteTarget::Note { id: 4 }));
+    let vendor = NoteTarget::Note { id: 3 };
+    assert_eq!(note_targets(&flow.fake).last(), Some(&vendor));
+}
+
+/// With a 12h clock in Los Angeles, a note kept from a 16:00 UTC event says `9:00a` in the
+/// chooser, with no space before it, as the day list says it.
+#[tokio::test]
+async fn the_choosers_kept_row_has_the_lists_12h_time_without_padding() {
+    let zone = TimeZone::get("America/Los_Angeles").expect("zone");
+    let mut flow = flow_with(Setup {
+        clock: Clock::fixed_with(NOW, zone, TimeFormat::H12),
+        notes: kept_reply(vec![kept_at(3, "16:00", "Vendor sync")]),
+        ..Setup::october()
+    })
+    .await;
+    pressed(&mut flow, "hhd").await;
+    let listed = listed_kept(&flow.screen);
+
+    pressed(&mut flow, "a").await;
+
+    let offered = chooser_rows(&flow);
+    assert_eq!(
+        offered.get(1).map(String::as_str),
+        Some("9:00a Vendor sync (not in Rail now)")
+    );
+    let time = |row: &str| row.split(' ').next().map(str::to_string);
+    let listed_time = listed.first().and_then(|row| time(row));
+    assert_eq!(listed_time.as_deref(), Some("9:00a"), "{listed:?}");
+    assert_eq!(offered.get(1).and_then(|row| time(row)), listed_time);
 }

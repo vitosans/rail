@@ -1343,6 +1343,26 @@ says `This event is not sent yet, so it cannot have a note.` Choosing another ev
 another day, hiding the screen, or a box open when the note arrives drops the read, and the editor
 does not open. An editor that cannot start says why, and the file stays.
 
+**Kept notes in the calendar screen.** With nothing chosen, `a` on a day that has kept notes
+first asks which note to write, in a box titled `Notes on Wed 8 Oct`. Its first row is the day's
+own note: `The note for this day:` and its first line, with ` …` when more follows, or
+`The note for this day (none yet)` when it has none. When the last read of the notes failed and
+the earlier one had no note for the day, the row says only `The note for this day`, since Rail
+cannot tell whether one was added. One row follows for each kept note, in the order the day lists
+them, with its time or `all day`, its title and `(not in Rail now)`:
+`11:00 Vendor sync (not in Rail now)`; a long title is cut, and `(not in Rail now)` stays unless
+the window is too narrow to show any of the title.
+`j` or `Down` and `k` or `Up` move, `Enter` edits the chosen row's note, and `Esc` or `q` closes
+the box and reads nothing. Rail reads a kept note and saves it by its own number, as
+`rail calendar note k5` does, so the editor, the notices and the boxes below work for it:
+`saved your note on "Vendor sync"`. A kept note emptied in the editor opens the `Remove note` box
+with `Rail keeps no other copy, and a kept note cannot be brought back.`, and `z` cannot undo its
+removal. On a day with only kept notes the details still say `a writes a note for this day.`, and
+the box's first row writes that note. Right after a move to other dates, before Rail has read
+their notes, `a` writes the day's own note without asking. When the read of the newly shown dates
+fails, Rail holds no notes for them (`Notes not read.`), so `a` writes the day's own note without
+asking until a read works.
+
 When the editor closes, Rail saves the note with no review (`Saving the note…`), and the key bar
 says what it did: `added a note for Wed 8 Oct`, `saved the note for Wed 8 Oct` or
 `removed the note for Wed 8 Oct` for a day, and `added a note to "Budget sync"`,
