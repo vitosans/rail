@@ -795,7 +795,8 @@ mod calendar_write;
 mod daemon;
 
 /// HTML mail in the reader, in a pseudo-terminal like `pty` (Linux, debug), whose helpers it
-/// reuses: padding made of character references draws nothing.
+/// reuses: padding made of character references draws nothing, and text a browser hides in a
+/// formatting element it opens again stays hidden.
 #[cfg(target_os = "linux")]
 #[cfg(debug_assertions)]
 #[path = "cli/html_mail.rs"]

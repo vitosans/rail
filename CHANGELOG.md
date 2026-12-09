@@ -121,8 +121,9 @@ All notable changes to Rail are recorded here. The format follows
 - **HTML newsletter layouts.** The reader can place a picture beside its caption,
   display solid banner and button colors, and stack table cells when the pane narrows.
 - **Hidden text in HTML mail.** The rich reader omits text marked with the HTML `hidden`
-  attribute or inline `display: none`. If an unclosed hidden element suppresses the end of the
-  message, the reader shows `Hidden text omitted`. The plain view and search keep the text.
+  attribute or inline `display: none`. If hidden content extends to the end of the message (an
+  unclosed hidden element, a hidden `body` or `html`, or misnested tags), the reader shows
+  `Hidden text omitted`. The plain view and search keep the text.
 - **Microsoft 365 actions can recover from stale local copies.** When Outlook reports that a
   message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
   message keeps its cached body. A complete listing can clear a missing copy that was still

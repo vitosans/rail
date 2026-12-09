@@ -14,7 +14,15 @@ pub mod google_errors;
 pub mod graph;
 pub mod html;
 #[cfg(test)]
+mod html_doctype_tests;
+#[cfg(test)]
+mod html_foreign_tests;
+#[cfg(test)]
+mod html_formatting_tests;
+#[cfg(test)]
 mod html_image_tests;
+#[cfg(test)]
+mod html_scope_tests;
 #[cfg(test)]
 mod html_style_tests;
 #[cfg(test)]

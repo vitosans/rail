@@ -537,11 +537,17 @@ Rail renders HTML mail in rich mode by default.
 - Each link has a numbered marker such as `[1]`.
 - References to invisible characters that some mail repeats as padding (`&zwnj;`, `&shy;`
   and other format characters) take no room.
+- Content that browsers never draw, such as the fallback text of a frame or embed (`iframe`,
+  `noembed`, `noframes`), does not show. The content of `xmp`, `textarea` and anything after
+  `plaintext` shows as written, tags included, as a browser shows it.
 
 Rich mode omits text inside elements with the HTML `hidden` attribute or an inline
-`display: none` style. Text hidden only by `visibility: hidden`, `font-size: 0`, `mso-hide`
-or a CSS class stays visible. If a hidden element extends to the end of the message without a
-closing tag and text was omitted there, a muted line reads `Hidden text omitted`.
+`display: none` style, including text a browser keeps inside such an element when the mail's
+tags are misnested. Text hidden only by `visibility: hidden`, `font-size: 0`, `mso-hide`
+or a CSS class stays visible. If hidden content extends to the end of the message and text was
+omitted there, a muted line reads `Hidden text omitted`. This happens when a hidden element has
+no closing tag, when the `body` or `html` element is hidden, or when misnested tags leave hidden
+content open, as a browser reads them.
 
 Rail keeps the omitted text in the plain view and in search. To read the plain text, use
 `:rich-html` or set `rich_html = false` under `[general]`. For the sender's full browser
