@@ -749,7 +749,7 @@ pub(crate) fn public_status(
         error_count: state.errors,
         requests_started_today: state.requests_started,
         daily_request_limit: state.runtime.daily_request_limit,
-        next_retry_at: state.public_retry_at(),
+        next_retry_at: state.client_retry_at(),
         budget_reset_at: state.budget_reset_at,
     }
 }

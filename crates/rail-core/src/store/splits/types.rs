@@ -259,6 +259,8 @@ pub struct DispatchStatus {
     pub errors: u64,
     pub inflight: u64,
     pub next_wake_at: Option<i64>,
+    /// The clock reading this status was computed at.
+    pub computed_at: i64,
     pub utc_day: String,
     pub requests_started: u32,
     pub budget_reset_at: i64,
@@ -272,6 +274,12 @@ impl DispatchStatus {
         } else {
             self.next_wake_at
         }
+    }
+
+    /// The retry time shown to clients: only a time still ahead. Work that is already due,
+    /// for example waiting for a free request slot, has no retry time to show.
+    pub(crate) fn client_retry_at(&self) -> Option<i64> {
+        self.public_retry_at().filter(|at| *at > self.computed_at)
     }
 }
 

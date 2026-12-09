@@ -254,3 +254,24 @@ async fn split_service_auth_latch_survives_same_config_restart_with_two_pending_
     );
     fixture.shutdown().await;
 }
+
+#[tokio::test]
+async fn split_service_status_is_unchanged_across_ticks_while_both_slots_hold_due_work() {
+    let mut fixture = Fixture::new(6, 100);
+    fixture.enable().await;
+    let held = (fixture.call().await, fixture.call().await);
+    fixture.service.wake().await.unwrap();
+    let before = fixture.service.subscribe_status().borrow().clone();
+    fixture.clock.set(NOW + 1);
+    fixture.service.wake().await.unwrap();
+    let after = fixture.service.subscribe_status().borrow().clone();
+    assert_eq!(
+        before.next_retry_at, None,
+        "due work waiting for a slot has no retry time"
+    );
+    assert_eq!(after, before);
+    assert!(before.pause_reason.is_none());
+    assert_eq!(fixture.evaluator.started.load(Ordering::SeqCst), 2);
+    drop(held);
+    fixture.shutdown().await;
+}

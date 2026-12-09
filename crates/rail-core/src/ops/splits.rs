@@ -115,6 +115,8 @@ pub struct SplitServiceStatus {
     pub error_count: u64,
     pub requests_started_today: u32,
     pub daily_request_limit: u32,
+    /// The next retry time, set only while it is still ahead of the status reading.
+    /// None means nothing is scheduled or the work is due now.
     pub next_retry_at: Option<i64>,
     pub budget_reset_at: i64,
 }
@@ -692,6 +694,8 @@ pub struct SplitStatusNotice {
     pub state: SplitFeatureState,
     pub pending_count: u64,
     pub error_count: u64,
+    /// The next retry time, set only while it is still ahead of the status reading.
+    /// None means nothing is scheduled or the work is due now.
     pub next_retry_at: Option<i64>,
 }
 

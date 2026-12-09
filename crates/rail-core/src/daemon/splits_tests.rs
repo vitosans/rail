@@ -546,3 +546,52 @@ async fn reject_unverified_commit(
             .is_err()
     );
 }
+
+fn dispatch_state(
+    next_wake_at: Option<i64>,
+    computed_at: i64,
+) -> crate::store::splits::DispatchStatus {
+    crate::store::splits::DispatchStatus {
+        runtime: crate::store::splits::RuntimeState {
+            revision: crate::splits::ConfigRevision::from_bytes(b"retry-time"),
+            generation: Default::default(),
+            view_revision: Default::default(),
+            rules_revision: Default::default(),
+            enabled: true,
+            ready: true,
+            daily_request_limit: 100,
+        },
+        pause: None,
+        provider_retry_after: None,
+        recovery: None,
+        pending: 4,
+        errors: 0,
+        inflight: 2,
+        next_wake_at,
+        computed_at,
+        utc_day: "2023-11-14".into(),
+        requests_started: 2,
+        budget_reset_at: 1_700_006_400,
+    }
+}
+
+#[test]
+fn split_public_status_reports_only_a_retry_time_still_ahead() {
+    use super::splits_runtime::public_status;
+    let now = 1_700_000_000;
+    let due = public_status(&dispatch_state(Some(now), now), None);
+    assert_eq!(due.next_retry_at, None, "work due now has no retry time");
+    let next_tick = public_status(&dispatch_state(Some(now + 1), now + 1), None);
+    assert_eq!(next_tick, due, "due work reads the same on every tick");
+    let ahead = public_status(&dispatch_state(Some(now + 5), now), None);
+    assert_eq!(ahead.next_retry_at, Some(now + 5));
+    let limited = public_status(
+        &crate::store::splits::DispatchStatus {
+            provider_retry_after: Some(now + 9),
+            ..dispatch_state(Some(now + 9), now)
+        },
+        None,
+    );
+    assert_eq!(limited.pause_reason, Some(SplitPauseReason::RateLimited));
+    assert_eq!(limited.next_retry_at, Some(now + 9));
+}

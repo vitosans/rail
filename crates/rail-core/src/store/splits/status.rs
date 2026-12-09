@@ -124,6 +124,7 @@ pub fn dispatch_status(conn: &Connection, now: i64) -> StoreResult<DispatchStatu
             } else {
                 None
             },
+            computed_at: now,
             utc_day,
             requests_started,
             budget_reset_at,

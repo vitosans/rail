@@ -494,7 +494,7 @@ impl Actor {
         } else {
             None
         };
-        let next_retry_at = state.public_retry_at();
+        let next_retry_at = state.client_retry_at();
         self.status.send_replace(SplitServiceStatus {
             pause_reason,
             pending_count: state.pending,
