@@ -322,6 +322,17 @@ impl Store {
         Ok(Self::inactive(conn))
     }
 
+    /// Whether the existing database at `path` holds split storage, at any schema version.
+    /// For a reader that finds a store the daemon is still migrating.
+    pub(crate) fn split_storage_at(path: &Path) -> Result<bool, StoreError> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_URI;
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        migrations::has_split_storage(&conn)
+    }
+
     fn init(mut conn: Connection) -> Result<Self, StoreError> {
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;

@@ -125,9 +125,17 @@ pub(super) fn split_reader(db: &std::path::Path) -> Result<Option<Store>, OpErro
     }
     let store = match Store::open_reader(db) {
         Ok(store) => store,
-        // The ordinary writer commits each mail migration separately. None of
-        // the layouts before v12 can contain a split projection to deactivate.
-        Err(crate::store::StoreError::NotSetUp { found: 0..=11, .. }) => return Ok(None),
+        // The ordinary writer commits each mail migration separately, so a reader
+        // can meet any older version. Split storage is installed only at the latest
+        // version: an older store without it has no split projection to deactivate.
+        // One that an earlier build left with split storage waits for the daemon.
+        Err(error @ crate::store::StoreError::NotSetUp { found, expected }) if found < expected => {
+            return if Store::split_storage_at(db)? {
+                Err(error.into())
+            } else {
+                Ok(None)
+            };
+        }
         Err(error) => return Err(error.into()),
     };
     Ok(crate::store::migrations::has_split_storage(store.conn())?.then_some(store))
@@ -206,6 +214,35 @@ mod tests {
             .conn()
             .pragma_update(None, "user_version", 99)
             .unwrap();
+        assert!(enabled_projection(&db).is_err());
+    }
+
+    #[test]
+    fn store_one_version_behind_without_split_storage_has_nothing_to_deactivate() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("rail.db");
+        let behind = crate::store::migrations::LATEST_VERSION - 1;
+        let store = Store::open_at_version(&db, behind).unwrap();
+
+        assert!(split_reader(&db).unwrap().is_none());
+        assert!(!enabled_projection(&db).unwrap());
+        assert_eq!(store.schema_version().unwrap(), behind);
+    }
+
+    #[test]
+    fn store_behind_with_split_storage_waits_for_the_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("rail.db");
+        let behind = crate::store::migrations::LATEST_VERSION - 1;
+        let store = Store::open_at_version(&db, behind).unwrap();
+        let tx = store.conn().unchecked_transaction().unwrap();
+        crate::store::migrations::install_foundation_for_test(&tx).unwrap();
+        tx.commit().unwrap();
+
+        let error = split_reader(&db)
+            .err()
+            .expect("split storage must not be skipped");
+        assert_eq!(error.class, crate::error::ErrorClass::Transient);
         assert!(enabled_projection(&db).is_err());
     }
 
