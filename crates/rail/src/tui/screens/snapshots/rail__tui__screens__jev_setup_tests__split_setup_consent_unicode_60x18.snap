@@ -1,0 +1,22 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+1  DATA AND ACCOUNTS
+  Split inboxes send the content of your email to TypeSafe,
+  a third-party service, to be classified. It is off unless
+  you turn it on.
+  Select the accounts this approval covers.
+› [ ] reader@example.test
+  [ ] 用 戶 é@example.test
+  TypeSafe hosts Jev at api.typesafe.ai. The key check sends
+  your API key there. Classification sends mail for the
+  selected accounts directly to TypeSafe.
+  Jev receives up to 24 messages per conversation, including
+  your own sent replies. Each carries a timestamp,
+  sent/received direction, From, To and Cc addresses (up to
+  20 each for To and Cc), subject and snippet (up to 512
+  bytes each), and up to 2,048 bytes of plain text. This
+  includes other people's addresses.
+  Jev also receives your account address, model,
+Esc back | Tab/Enter | PgUp/PgDn

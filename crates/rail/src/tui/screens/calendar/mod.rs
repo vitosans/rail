@@ -187,7 +187,11 @@ impl CalendarScreen {
                 self.status.lost(error, self.ctx.clock.now(), self.tick);
                 false
             }
-            DaemonEvent::Refreshed(_) | DaemonEvent::Woke(_) => false,
+            DaemonEvent::Refreshed(_)
+            | DaemonEvent::Woke(_)
+            | DaemonEvent::SplitChanged(_)
+            | DaemonEvent::SplitStatus(_)
+            | DaemonEvent::SplitTraining(_) => false,
         };
         let writes_changed = self.writes_seen(matches!(event, DaemonEvent::Connected(_)));
         let mut effects = self.passes_seen(writes_changed);

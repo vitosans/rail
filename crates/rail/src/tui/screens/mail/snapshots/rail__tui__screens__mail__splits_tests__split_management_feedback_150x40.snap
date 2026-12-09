@@ -1,0 +1,253 @@
+---
+source: crates/rail/src/tui/screens/mail/splits_tests.rs
+expression: combined
+---
+empty
+
+
+                             ┌ Manage splits ───────────────────────────────────────────────────────────────────────────┐
+                             │2 conversations left to sort.                                                             │
+                             │Create a split to organize your inbox.                                                    │
+                             │   Name                     Status    Unsorted  Count                                     │
+                             │> New                                                                                     │
+                             │  Edit (unavailable)                                                                      │
+                             │  Enable (unavailable)                                                                    │
+                             │  Move up (unavailable)                                                                   │
+                             │  Move down (unavailable)                                                                 │
+                             │  Delete (unavailable)                                                                    │
+                             │  Close                                                                                   │
+                             │Tab: actions   Enter: choose   Esc: close                                                 │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             └──────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+paused
+
+
+                             ┌ Manage splits ───────────────────────────────────────────────────────────────────────────┐
+                             │Sorting paused. 100/100 daily requests used. Resets 15 Jan 08:00.                         │
+                             │2 conversations waiting for sorting                                                       │
+                             │   Name                     Status    Unsorted  Count                                     │
+                             │> Billing                    Enabled   Remove        1                                    │
+                             │  Needs reply                Enabled   Remove      ...                                    │
+                             │  New                                                                                     │
+                             │  Edit                                                                                    │
+                             │  Disable                                                                                 │
+                             │  Move up (unavailable)                                                                   │
+                             │  Move down                                                                               │
+                             │  Delete                                                                                  │
+                             │  Close                                                                                   │
+                             │Tab: actions   Enter: choose   Esc: close                                                 │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             └──────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+busy
+
+
+                             ┌ Manage splits ───────────────────────────────────────────────────────────────────────────┐
+                             │Saving or loading... Esc returns to mail.                                                 │
+                             │   Name                     Status    Unsorted  Count                                     │
+                             │> Billing                    Enabled   Remove        1                                    │
+                             │  Needs reply                Enabled   Remove      ...                                    │
+                             │  New                                                                                     │
+                             │  Edit                                                                                    │
+                             │  Disable                                                                                 │
+                             │  Move up (unavailable)                                                                   │
+                             │  Move down                                                                               │
+                             │  Delete                                                                                  │
+                             │  Close                                                                                   │
+                             │Tab: actions   Enter: choose   Esc: close                                                 │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             └──────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+error
+
+
+                             ┌ Manage splits ───────────────────────────────────────────────────────────────────────────┐
+                             │Could not save these choices. Your draft is kept. Try again.                              │
+                             │2 conversations left to sort.                                                             │
+                             │   Name                     Status    Unsorted  Count                                     │
+                             │> Billing                    Enabled   Remove        1                                    │
+                             │  Needs reply                Enabled   Remove      ...                                    │
+                             │  New                                                                                     │
+                             │  Edit                                                                                    │
+                             │  Disable                                                                                 │
+                             │  Move up (unavailable)                                                                   │
+                             │  Move down                                                                               │
+                             │  Delete                                                                                  │
+                             │  Close                                                                                   │
+                             │Tab: actions   Enter: choose   Esc: close                                                 │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             └──────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+delete
+
+
+                             ┌ Delete split ────────────────────────────────────────────────────────────────────────────┐
+                             │Delete Billing and its routing rules? Messages will stay in your mailboxes.               │
+                             │Deletion cannot be undone. You can cancel and Disable instead.                            │
+                             │> Cancel                                                                                  │
+                             │  Delete split                                                                            │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             └──────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+discard
+
+
+                             ┌ Discard changes? ────────────────────────────────────────────────────────────────────────┐
+                             │Your edited draft has not been saved.                                                     │
+                             │> Keep editing                                                                            │
+                             │  Discard changes                                                                         │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             │                                                                                          │
+                             └──────────────────────────────────────────────────────────────────────────────────────────┘

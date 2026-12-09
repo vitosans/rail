@@ -251,6 +251,10 @@ that does not by itself mean Rail is broken.
   at it. Create the new table under a new name and rename it last; renaming the old table away
   first rewrites the references to follow it. A rebuild drops the table's indexes and triggers,
   so the migration recreates them.
+  Test main migrations on databases with split storage absent and installed. An additive
+  migration leaves the optional schema in place. After rebuilding `messages`, also recreate
+  `split_invalidate_body` when the supported split schema is installed, and restore any
+  active split-count triggers on rebuilt tables before publishing counts again.
 - The interface is opinionated, and wherever a choice is cheap it is offered. Rail picks one way
   to draw things (24-hour times, the key hints in the bar, the reader's order of messages) and
   ships that as the default, with a `[general]` key and a palette command for the other way

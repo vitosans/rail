@@ -30,7 +30,7 @@ fn the_registry_serves_exactly_the_implemented_operations() {
 }
 
 /// Every operation the daemon serves, in the registry's order.
-const IMPLEMENTED: [&str; 52] = [
+const IMPLEMENTED: [&str; 75] = [
     names::ACCOUNT_ADD_BEGIN,
     names::ACCOUNT_LOGIN_BEGIN,
     names::ACCOUNT_REMOVE,
@@ -80,6 +80,29 @@ const IMPLEMENTED: [&str; 52] = [
     names::SECRETS_CONFIGURE,
     names::SNOOZE_CLEAR,
     names::SNOOZE_SET,
+    names::SPLIT_CLEANUP,
+    names::SPLIT_DELETE,
+    names::SPLIT_ENABLE,
+    names::SPLIT_LIST,
+    names::SPLIT_PUT,
+    names::SPLIT_REORDER,
+    names::SPLIT_RETRY,
+    names::SPLIT_ROUTE,
+    names::SPLIT_ROUTE_PREVIEW,
+    names::SPLIT_RULES_LIST,
+    names::SPLIT_RULES_RESET,
+    names::SPLIT_SETUP_BEGIN,
+    names::SPLIT_SETUP_CANCEL,
+    names::SPLIT_SETUP_COMMIT,
+    names::SPLIT_SETUP_VERIFY,
+    names::SPLIT_TEACH_APPLY,
+    names::SPLIT_TEACH_BULK_APPLY,
+    names::SPLIT_TEACH_BULK_READ,
+    names::SPLIT_TEACH_BULK_UNDO,
+    names::SPLIT_TEACH_FEEDBACK,
+    names::SPLIT_TEACH_READ,
+    names::SPLIT_TEACH_UNDO,
+    names::SPLIT_UNDO,
     names::STATUS,
     names::SYNC_NOW,
     names::SYNC_STATUS,

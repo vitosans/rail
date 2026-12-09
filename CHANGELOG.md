@@ -90,6 +90,10 @@ All notable changes to Rail are recorded here. The format follows
   marked, and the lists and the inspector show them. `a` writes a note in your editor, and `z`
   undoes a save. A note whose event left the calendar stays, marked `(not in Rail now)`, and
   opens through `a`. See [Calendar](docs/calendar.md#notes).
+- **Optional split inboxes.** Split inboxes send email content from accounts you select to
+  TypeSafe, a third-party service, for classification by Jev. You can file conversations
+  by hand, set rules and teach Rail from corrections on your computer. Split views leave
+  the provider's folders and labels alone. [Using split inboxes](docs/reading.md#split-inboxes)
 
 ### Changed
 
@@ -147,6 +151,9 @@ All notable changes to Rail are recorded here. The format follows
   `a` to another action of those views (such as `calendar.new`, or `list.refresh` under the
   `mutt` preset) now stops Rail at startup with a clash error until you change the entry or move
   `calendar.note` to another key.
+- Split inboxes are off after installation or upgrade. Until you opt in for an account,
+  Rail sends no mail or key check to TypeSafe for that account. An upgrade with split
+  inboxes off leaves the existing mail schema at version 16.
 
 ## [0.11.0] - 2026-11-28
 

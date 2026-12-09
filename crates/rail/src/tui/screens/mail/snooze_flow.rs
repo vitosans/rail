@@ -37,7 +37,7 @@ pub(super) struct Returning {
     pending: usize,
     returned: usize,
     selected: Vec<(i64, Picked)>,
-    /// Selection revision after the Return consumed its marks.
+    /// Selection version after the Return consumed its marks.
     selection_revision: u64,
     /// A call failed: its error stays on the bar while the others answer.
     failed: bool,

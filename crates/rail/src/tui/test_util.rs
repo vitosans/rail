@@ -499,6 +499,7 @@ pub fn mail_ctx(paths: &Paths, fake: Arc<FakeDaemon>) -> MailContext {
         store: StoreReader::new(paths.db_file()),
         link: DaemonLink::fake(fake),
         calendar: CalendarLink::fake(Arc::new(FakeCalendar::default())),
+        split_setup_recorded: false,
         opener: recording_opener().0,
         clock: Clock::fixed(NOW, jiff::tz::TimeZone::UTC),
         icons: Icons::Unicode,

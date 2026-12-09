@@ -6,13 +6,53 @@ use rail_core::config::{DimRead, FieldKeys, ThreadOrder, TimeFormat};
 use super::MailScreen;
 use crate::tui::data::ScopeChoice;
 use crate::tui::keys::Action;
-use crate::tui::modals::{PaletteEntry, Target};
+use crate::tui::modals::{Modal, Palette, PaletteEntry, Target};
 
 impl MailScreen {
     /// Every palette entry: each key action of the active view and the global ones with its
     /// key, `compose`, `drafts`, `errors`, `theme`, `accent`, `keymap`, `hints`, `time`,
     /// `thread-order`, `dim-read`, `field-keys`, each account, merged mailbox and label.
-    pub(crate) fn palette_entries(&self) -> Vec<PaletteEntry> {
+    pub(super) fn command_palette(&self) -> Palette {
+        let unavailable = self.unavailable_palette_targets();
+        let key = |a: Action| self.ctx.keymap.label(a);
+        let mut entries = self.palette_key_actions(&unavailable);
+        entries.extend(self.command_entries());
+        entries.extend(self.accounts.iter().enumerate().map(|(i, a)| PaletteEntry {
+            text: format!("Go to {}'s inbox", a.label),
+            search: format!(
+                "Go to {}'s inbox account {} {} {}",
+                a.label, a.label, a.name, a.address
+            ),
+            key: account_action(i + 1).map(key).unwrap_or_default(),
+            target: Target::Scope(ScopeChoice::Account(i)),
+        }));
+        entries.extend(mailbox_entries());
+        // Keep the built-in target at a stable index so an open palette can hide and
+        // restore it without moving the user's selection to a different command.
+        let named = self
+            .sidebar
+            .split_rows()
+            .filter_map(|row| match row.scope()? {
+                scope @ ScopeChoice::Split { .. } => Some((row.label.as_str(), scope)),
+                _ => None,
+            });
+        for (label, scope) in std::iter::once(("Unsorted", ScopeChoice::Unsorted)).chain(named) {
+            let name = format!("Split: {label}");
+            entries.push(PaletteEntry {
+                text: name.clone(),
+                search: name,
+                key: String::new(),
+                target: Target::Scope(scope),
+            });
+        }
+        entries.extend(self.saved_entries());
+        entries.extend(self.label_entries());
+        let mut palette = Palette::new(entries);
+        palette.set_unavailable(unavailable);
+        palette
+    }
+
+    fn palette_key_actions(&self, unavailable: &[Target]) -> Vec<PaletteEntry> {
         let key = |a: Action| self.ctx.keymap.label(a);
         let views = self.views();
         let mut entries: Vec<PaletteEntry> = Action::ALL
@@ -30,27 +70,67 @@ impl MailScreen {
                 )
             })
             .filter(|a| a.views().iter().any(|v| views.contains(v)))
+            .filter(|&&a| {
+                unavailable.contains(&Target::Action(a)) || self.split_action_available(a)
+            })
             .map(|&a| PaletteEntry {
-                text: a.description().to_string(),
-                search: format!("{} {}", a.description(), a.id()),
+                text: self.split_action_description(a).to_string(),
+                search: match a {
+                    Action::SplitCreate => format!("New split inbox Create split inbox {}", a.id()),
+                    Action::SplitExplain => format!("Teach me Why is this here? {}", a.id()),
+                    _ => format!("{} {}", self.split_action_description(a), a.id()),
+                },
                 key: key(a),
                 target: Target::Action(a),
             })
             .collect();
-        entries.extend(self.command_entries());
-        entries.extend(self.accounts.iter().enumerate().map(|(i, a)| PaletteEntry {
-            text: format!("Go to {}'s inbox", a.label),
-            search: format!(
-                "Go to {}'s inbox account {} {} {}",
-                a.label, a.label, a.name, a.address
-            ),
-            key: account_action(i + 1).map(key).unwrap_or_default(),
-            target: Target::Scope(ScopeChoice::Account(i)),
-        }));
-        entries.extend(mailbox_entries());
-        entries.extend(self.saved_entries());
-        entries.extend(self.label_entries());
+        if self.split_undo_available() {
+            let label = self.split_undo_label();
+            entries.push(PaletteEntry {
+                text: label.into(),
+                search: format!("{label} global.undo"),
+                key: key(Action::GlobalUndo),
+                target: Target::Action(Action::GlobalUndo),
+            });
+        }
         entries
+    }
+
+    fn unavailable_palette_targets(&self) -> Vec<Target> {
+        let mut unavailable: Vec<_> = self
+            .unavailable_split_capture_actions()
+            .into_iter()
+            .map(Target::Action)
+            .collect();
+        if !self.unsorted_visible() {
+            unavailable.push(Target::Scope(ScopeChoice::Unsorted));
+        }
+        if !self.split_action_available(Action::SplitNext) {
+            unavailable.extend([
+                Target::Action(Action::SplitNext),
+                Target::Action(Action::SplitPrevious),
+            ]);
+        }
+        unavailable
+    }
+
+    pub(super) fn refresh_palette_split_actions(&mut self) {
+        if !matches!(self.modal, Some(Modal::Palette(_))) {
+            return;
+        }
+        let unavailable = self.unavailable_palette_targets();
+        if let Some(Modal::Palette(palette)) = &mut self.modal {
+            palette.set_unavailable(unavailable);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn palette_entries(&self) -> Vec<PaletteEntry> {
+        self.command_palette()
+            .shown()
+            .into_iter()
+            .cloned()
+            .collect()
     }
 
     /// `Search: <name>` for each saved search, and the `Rename search:` / `Remove search:`

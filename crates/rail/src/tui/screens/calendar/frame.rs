@@ -285,6 +285,7 @@ impl CalendarScreen {
                 .map(|t| (t, self.status.notice_is_error())),
             dot: glyphs.account,
             right,
+            training: false,
         }
     }
 

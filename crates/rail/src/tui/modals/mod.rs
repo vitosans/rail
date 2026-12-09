@@ -32,6 +32,9 @@ pub mod picker;
 pub mod prompt;
 mod scroll;
 pub mod sign_in;
+mod split_cleanup;
+#[cfg(test)]
+mod split_cleanup_tests;
 #[cfg(test)]
 mod tests;
 
@@ -58,6 +61,7 @@ pub use picker::PICKER_WIDTH;
 pub use picker::{AccentAnswer, Picker, PickerItem, PickerKind, TrustChoice};
 pub use prompt::TextPrompt;
 pub use sign_in::{SignIn, SignInKey};
+pub use split_cleanup::SplitCleanup;
 
 use crate::tui::theme::Theme;
 
@@ -65,6 +69,11 @@ use crate::tui::theme::Theme;
 /// an answer's note as present or not, never its words.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Command {
+    CleanSplits {
+        expected_revision: rail_core::splits::ConfigRevision,
+        delete_key: bool,
+        delete_data: bool,
+    },
     OpenLink(Url),
     /// Show the address of link `number` (of `links`) for confirmation.
     ChooseLink {
@@ -202,6 +211,7 @@ pub enum ModalOutcome {
 }
 
 pub enum Modal {
+    SplitCleanup(SplitCleanup),
     Confirm(Confirm),
     LinkNumber(LinkPrompt),
     Attachments(AttachmentList),
@@ -229,6 +239,7 @@ impl Modal {
             Self::Scope(scope) => scope.key(key),
             Self::Delete(delete) => delete.key(key),
             Self::NoteChoice(choice) => choice.key(key),
+            Self::SplitCleanup(cleanup) => cleanup.key(key),
             Self::Confirm(confirm) => confirm.key(key),
             Self::LinkNumber(prompt) => prompt.key(key),
             Self::Attachments(list) => list.key(key),
@@ -253,6 +264,7 @@ impl Modal {
             | Self::Scope(_)
             | Self::Delete(_)
             | Self::NoteChoice(_)
+            | Self::SplitCleanup(_)
             | Self::Confirm(_)
             | Self::LinkNumber(_)
             | Self::Attachments(_)
@@ -279,6 +291,7 @@ impl Modal {
             Self::Scope(scope) => scope.render(frame, area, theme),
             Self::Delete(delete) => delete.render(frame, area, theme),
             Self::NoteChoice(choice) => choice.render(frame, area, theme),
+            Self::SplitCleanup(cleanup) => cleanup.render(frame, area, theme),
             Self::Confirm(confirm) => confirm.render(frame, area, theme),
             Self::LinkNumber(prompt) => prompt.render(frame, area, theme),
             Self::Attachments(list) => list.render(frame, area, theme),

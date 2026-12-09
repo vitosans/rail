@@ -178,7 +178,12 @@ impl MailScreen {
         let (statuses, pushed) = match event {
             DaemonEvent::Connected(statuses) => (statuses.as_slice(), false),
             DaemonEvent::Progress(status) => (slice::from_ref(status.as_ref()), true),
-            DaemonEvent::Lost(_) | DaemonEvent::Refreshed(_) | DaemonEvent::Woke(_) => return,
+            DaemonEvent::Lost(_)
+            | DaemonEvent::Refreshed(_)
+            | DaemonEvent::Woke(_)
+            | DaemonEvent::SplitChanged(_)
+            | DaemonEvent::SplitStatus(_)
+            | DaemonEvent::SplitTraining(_) => return,
         };
         for status in statuses {
             let Some(calendar) = &status.calendar else {

@@ -37,7 +37,7 @@ fn every_operation_name_is_unique_and_matches_its_marker() {
 }
 
 /// Each public operation's marker name, in the order `names::ALL` lists them.
-const MARKERS: [&str; 49] = [
+const MARKERS: [&str; 72] = [
     Status::NAME,
     AccountsList::NAME,
     PresetsList::NAME,
@@ -87,6 +87,29 @@ const MARKERS: [&str; 49] = [
     CalendarNote::NAME,
     CalendarNoteSet::NAME,
     ImageRemote::NAME,
+    SplitList::NAME,
+    SplitEnable::NAME,
+    SplitCleanup::NAME,
+    SplitPut::NAME,
+    SplitDelete::NAME,
+    SplitReorder::NAME,
+    SplitRoute::NAME,
+    SplitRoutePreview::NAME,
+    SplitRulesList::NAME,
+    SplitRulesReset::NAME,
+    SplitTeachRead::NAME,
+    SplitTeachApply::NAME,
+    SplitTeachFeedback::NAME,
+    SplitTeachUndo::NAME,
+    SplitTeachBulkRead::NAME,
+    SplitTeachBulkApply::NAME,
+    SplitTeachBulkUndo::NAME,
+    SplitUndo::NAME,
+    SplitRetry::NAME,
+    SplitSetupBegin::NAME,
+    SplitSetupVerify::NAME,
+    SplitSetupCommit::NAME,
+    SplitSetupCancel::NAME,
 ];
 
 #[test]
@@ -139,6 +162,9 @@ fn every_request_and_response_has_an_object_schema() {
         object_schemas::<CalendarNote>(),
         object_schemas::<CalendarNoteSet>(),
         object_schemas::<ImageRemote>(),
+        object_schemas::<SplitTeachBulkRead>(),
+        object_schemas::<SplitTeachBulkApply>(),
+        object_schemas::<SplitTeachBulkUndo>(),
     ];
     for (request, response) in all {
         assert_eq!(request["type"], "object", "{request}");

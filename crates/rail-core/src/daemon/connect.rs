@@ -37,7 +37,7 @@ use crate::paths::{Paths, canonical_dir, create_private_dir};
 /// `calendar.update` and `calendar.delete` are token-keyed, so a replay answers the row the
 /// first try made; `calendar.change` only reads; and `calendar.note.set` (equal text answers
 /// `Saved`) finds its own text stored after a save that landed.
-const RETRY_SAFE: [&str; 40] = [
+const RETRY_SAFE: [&str; 45] = [
     names::STATUS,
     names::ACCOUNTS_LIST,
     names::PRESETS_LIST,
@@ -79,6 +79,11 @@ const RETRY_SAFE: [&str; 40] = [
     // Reads that cache: fetching the same picture again changes nothing.
     names::ATTACHMENT_IMAGE,
     names::IMAGE_REMOTE,
+    names::SPLIT_LIST,
+    names::SPLIT_ROUTE_PREVIEW,
+    names::SPLIT_RULES_LIST,
+    names::SPLIT_TEACH_READ,
+    names::SPLIT_TEACH_BULK_READ,
 ];
 
 /// True when `operation` may be sent again on a fresh connection.
@@ -549,7 +554,6 @@ pub(crate) fn open_lock_file(dir: &Path, path: &Path) -> std::io::Result<File> {
 
 fn lock_file(dir: &Path, path: &Path) -> std::io::Result<File> {
     let file = open_lock_file(dir, path)?;
-    // By path: `file.lock()` would resolve to `std::fs::File::lock`, newer than our MSRV.
     fs4::FileExt::lock(&file)?;
     Ok(file)
 }

@@ -69,6 +69,18 @@ impl fmt::Debug for Command {
                 derived!(f, RenameSearch { index, old, name })
             }
             Self::RemoveSearch { index, name } => derived!(f, RemoveSearch { index, name }),
+            Self::CleanSplits {
+                expected_revision,
+                delete_key,
+                delete_data,
+            } => derived!(
+                f,
+                CleanSplits {
+                    expected_revision,
+                    delete_key,
+                    delete_data
+                }
+            ),
             Self::CalendarOff { account } => derived!(f, CalendarOff { account }),
             Self::CalendarGoTo { text } => derived!(f, CalendarGoTo { text }),
             Self::NewEventIn(index) => derived!(f, NewEventIn(index)),

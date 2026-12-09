@@ -48,6 +48,8 @@ pub struct Glyphs {
     pub search: &'static str,
     /// The sidebar's mailbox icons, each padded to two cells when drawn.
     pub icon_inbox: &'static str,
+    /// The branch for Unsorted and named split inboxes.
+    pub icon_split: &'static str,
     pub icon_starred: &'static str,
     /// The Snoozed mailbox: `◷`, or `^` in ASCII (`z` would read as the undo key).
     pub icon_snoozed: &'static str,
@@ -83,6 +85,7 @@ impl Glyphs {
                 separator: "│",
                 search: "│ 🔍 ",
                 icon_inbox: "✉",
+                icon_split: "├",
                 icon_starred: "★",
                 icon_snoozed: "◷",
                 icon_drafts: "✎",
@@ -110,6 +113,7 @@ impl Glyphs {
                 separator: "|",
                 search: "| ",
                 icon_inbox: "i",
+                icon_split: "Y",
                 icon_starred: "*",
                 icon_snoozed: "^",
                 icon_drafts: "d",
@@ -167,7 +171,7 @@ impl MailScreen {
         self.size.set((Self::list_rows(&parts, boxed), area.width));
         // An OSC 8 cell claims the cells after it, so the diff skips them; a modal drawn over
         // them could lose its border. While a modal is open the markers are plain `[n]`.
-        let hyperlinks = self.ctx.hyperlinks && self.modal.is_none();
+        let hyperlinks = self.ctx.hyperlinks && self.modal.is_none() && !self.split_overlay_open();
         let header_parts = self.header(layout::header_boxed(parts.header));
         let slot = header::render_header(frame, parts.header, theme, &header_parts);
         self.slot_rect.set(slot);
@@ -201,6 +205,32 @@ impl MailScreen {
             }
             Some(modal) => modal.render(frame, area, theme),
             None => {}
+        }
+        self.render_split_overlay(frame, area, theme);
+    }
+
+    fn render_split_overlay(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
+        if let Some(setup) = &self.split.setup {
+            setup.screen.render(frame, theme, self.ctx.icons);
+        } else if let Some(super::split_flow::Intent::TeachBulk { threads, .. }) =
+            &self.split.intent
+        {
+            super::splits::draw_opening_bulk(frame, area, theme, threads.len());
+        } else if let Some(opening) = &self.split.opening_teach {
+            let indexing = self.split.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.service_status.pause_reason
+                    == Some(rail_core::ops::splits::SplitPauseReason::ReconcilePending)
+            });
+            opening.render(frame, area, theme, indexing);
+        } else if let Some((_, manager)) = &self.split.manager {
+            manager.view_at(
+                frame,
+                area,
+                theme,
+                self.ctx.icons,
+                &self.ctx.clock,
+                self.teach_undo_state(),
+            );
         }
     }
 
@@ -265,6 +295,7 @@ impl MailScreen {
             // Named here rather than in `header.rs`: `scope_left` only joins what this
             // returns, and the `merged` arm below would give a saved search an empty title.
             ScopeChoice::Saved { name, .. } => format!("Search: {}", escape(name)),
+            ScopeChoice::Split { name, .. } => escape(name),
             merged => merged.unified_name().unwrap_or_default().to_string(),
         }
     }

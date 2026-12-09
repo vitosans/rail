@@ -71,6 +71,17 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
 
 - **Local first.** A unified inbox and per-account and per-label lists over a local store, kept
   current by a background daemon that can start at login.
+- **Split inboxes (unreleased).** Split inboxes send the content of your email to TypeSafe,
+  a third-party service, for classification by Jev. This is off unless you turn it on
+  for an account. A request can include up to 24 messages, including your own sent replies:
+  subjects, snippets, up to 2,048 bytes of plain text per message, and From, To and Cc
+  addresses, including other people's. It also includes your split questions and may
+  include an extra question about the mail. Rail excludes attachments, HTML, raw headers
+  and the Bcc field. Sender rules and **Teach me** training run on your computer.
+  Before you apply a sender or domain rule, Rail previews how many conversations
+  it affects.
+  [What leaves your device](docs/security.md#jev-split-inboxes) ·
+  [Using split inboxes](docs/reading.md#split-inboxes)
 - **A reader built for threads.** Opens on the newest message with the older ones as cards,
   folded quotes and numbered, clickable links. HTML newsletters can show a picture beside
   its caption and retain colored banners and buttons. Nested rows keep their own backgrounds
