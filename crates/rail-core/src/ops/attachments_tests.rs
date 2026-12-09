@@ -271,12 +271,12 @@ fn the_image_operation_is_registered_retry_safe_and_prints_nothing() {
     assert_eq!(super::image_extension("image/svg+xml"), None);
 }
 
-/// `image.remote` follows `attachment.image`, may be resent as it may, and prints nothing of
+/// `image.remote` follows the calendar operations, may be resent as it may, and prints nothing of
 /// the address.
 #[test]
 fn the_remote_image_operation_is_registered_retry_safe_and_prints_nothing() {
     assert_eq!(names::IMAGE_REMOTE, "image.remote");
-    assert_eq!(names::ALL[31], names::IMAGE_REMOTE);
+    assert_eq!(names::ALL[48], names::IMAGE_REMOTE);
     assert!(crate::daemon::retry_safe(names::IMAGE_REMOTE));
     let request = super::RemoteImageRequest {
         url: "https://track.example.com/open?to=sam".into(),

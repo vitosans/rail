@@ -38,7 +38,10 @@ fn split_s01_migration_preserves_existing_mail_and_reopens_once() {
             0,
         )
         .unwrap();
-    assert_eq!(current.schema_version().unwrap(), 12);
+    assert_eq!(
+        current.schema_version().unwrap(),
+        crate::store::migrations::LATEST_VERSION
+    );
     for table in [
         "split_runtime",
         "split_accounts",

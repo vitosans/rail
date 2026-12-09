@@ -448,9 +448,9 @@ fn the_note_operations_come_before_image_remote_and_are_retry_safe() {
         three,
         ["calendar.notes", "calendar.note", "calendar.note.set"]
     );
-    assert_eq!(names::ALL.len(), 49);
+    assert_eq!(names::ALL.len(), 72);
     assert_eq!(names::ALL[45..48], three);
-    assert_eq!(names::ALL.last(), Some(&names::IMAGE_REMOTE));
+    assert_eq!(names::ALL[48], names::IMAGE_REMOTE);
     assert_eq!(three.map(retry_safe), [true; 3]);
 }
 

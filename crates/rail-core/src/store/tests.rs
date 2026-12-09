@@ -39,7 +39,10 @@ fn a_default_mailbox_keeps_the_shipped_schema_and_has_no_split_objects() {
     let writer = Store::open(&path).unwrap();
     let reader = Store::open_reader(&path).unwrap();
     for store in [&writer, &reader] {
-        assert_eq!(store.schema_version().unwrap(), 12);
+        assert_eq!(
+            store.schema_version().unwrap(),
+            crate::store::migrations::LATEST_VERSION
+        );
         let objects: i64 = store
             .conn()
             .query_row(

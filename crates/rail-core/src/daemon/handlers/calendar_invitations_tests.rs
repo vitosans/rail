@@ -751,8 +751,8 @@ async fn the_reply_says_whether_any_account_it_covers_has_the_calendar_on() {
 
 #[test]
 fn the_list_comes_before_image_remote_and_is_retry_safe() {
-    assert_eq!(names::ALL.len(), 49);
-    assert_eq!(names::ALL.last(), Some(&names::IMAGE_REMOTE));
+    assert_eq!(names::ALL.len(), 72);
+    assert_eq!(names::ALL[48], names::IMAGE_REMOTE);
     assert!(names::ALL.contains(&names::CALENDAR_INVITATIONS));
     assert!(retry_safe(names::CALENDAR_INVITATIONS));
 }

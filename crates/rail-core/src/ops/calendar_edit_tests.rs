@@ -484,6 +484,6 @@ fn the_four_event_operations_come_before_image_remote_and_are_retry_safe() {
     );
     let at = four.map(|name| names::ALL.iter().position(|n| *n == name));
     assert_eq!(at, [Some(41), Some(42), Some(43), Some(44)]);
-    assert_eq!(names::ALL.last(), Some(&names::IMAGE_REMOTE));
+    assert_eq!(names::ALL[48], names::IMAGE_REMOTE);
     assert_eq!(four.map(crate::daemon::retry_safe), [true; 4]);
 }

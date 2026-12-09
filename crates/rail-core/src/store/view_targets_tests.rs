@@ -102,7 +102,11 @@ fn target_ids(store: &Store, query: &ListQuery, limit: usize) -> Vec<i64> {
 #[test]
 fn ordinary_mail_and_stale_scopes_read_a_store_without_splits() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open_at_version(&dir.path().join("mail.sqlite"), 12).unwrap();
+    let store = Store::open_at_version(
+        &dir.path().join("mail.sqlite"),
+        crate::store::migrations::LATEST_VERSION,
+    )
+    .unwrap();
     store
         .conn()
         .execute_batch(

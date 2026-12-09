@@ -653,8 +653,8 @@ fn the_three_writes_come_before_image_remote_and_are_retry_safe() {
         names::CALENDAR_UNDO,
         names::CALENDAR_RETRY,
     ];
-    assert_eq!(names::ALL.len(), 49);
-    assert_eq!(names::ALL.last(), Some(&names::IMAGE_REMOTE));
+    assert_eq!(names::ALL.len(), 72);
+    assert_eq!(names::ALL[48], names::IMAGE_REMOTE);
     assert_eq!(names::ALL[36..39], three);
     for name in three {
         assert!(retry_safe(name), "{name}");
