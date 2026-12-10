@@ -43,10 +43,11 @@ pub(crate) mod mock;
 
 pub use error::ProviderError;
 pub use types::{
-    AttachmentMeta, Body, Carried, Change, ChangeSet, DraftIds, Envelope, EnvelopePage, FolderKind,
-    INBOX_LABEL, IdPage, MAX_PAGE_TOKEN_BYTES, Mailbox, Outgoing, OutgoingAttachment, OutgoingMail,
-    PageToken, Profile, Relabel, RemoteFolder, RemoteId, STARRED_LABEL, SavedDraft, SentReceipt,
-    SyncCursor, TargetMessage, ThreadTarget, UNREAD_LABEL, Window,
+    AttachmentMeta, Body, Carried, Change, ChangeSet, Confirmation, DraftIds, Envelope,
+    EnvelopePage, FolderKind, INBOX_LABEL, IdPage, MAX_PAGE_TOKEN_BYTES, Mailbox, Outgoing,
+    OutgoingAttachment, OutgoingMail, PageToken, Profile, Relabel, RemoteFolder, RemoteId,
+    STARRED_LABEL, SavedDraft, SentReceipt, SyncCursor, TargetMessage, ThreadTarget, UNREAD_LABEL,
+    Window,
 };
 
 /// One account's mailbox, read through its provider's API. Every method speaks Rail types;
@@ -90,7 +91,7 @@ pub trait Provider: Send + Sync {
     }
     /// A further delta to confirm a completed inventory before sweeping unseen local mail.
     /// The engine follows it only when there are candidates, keeping the inventory's start.
-    fn confirm_sweep(&self, _at: &SyncCursor) -> Result<Option<SyncCursor>, ProviderError> {
+    fn confirm_sweep(&self, _at: &SyncCursor) -> Result<Option<Confirmation>, ProviderError> {
         Ok(None)
     }
     /// What changed since `cursor`. `ProviderError::CursorExpired` means a full resync.

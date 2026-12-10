@@ -83,9 +83,9 @@ use std::time::Duration;
 use super::calendar::CalendarProvider;
 use super::http::ApiClient;
 use super::{
-    Body, Change, ChangeSet, EnvelopePage, FolderKind, IdPage, OutgoingMail, PageToken, Profile,
-    ProviderError, RemoteFolder, RemoteId, SavedDraft, SentReceipt, SyncCursor, ThreadTarget,
-    Window,
+    Body, Change, ChangeSet, Confirmation, EnvelopePage, FolderKind, IdPage, OutgoingMail,
+    PageToken, Profile, ProviderError, RemoteFolder, RemoteId, SavedDraft, SentReceipt, SyncCursor,
+    ThreadTarget, Window,
 };
 use crate::config::SyncSettings;
 use folders::FolderInventory;
@@ -259,7 +259,7 @@ impl super::Provider for GraphProvider {
         cursor::GraphCursor::decode(cursor).is_ok_and(|c| c.walked_all())
     }
 
-    fn confirm_sweep(&self, cursor: &SyncCursor) -> Result<Option<SyncCursor>, ProviderError> {
+    fn confirm_sweep(&self, cursor: &SyncCursor) -> Result<Option<Confirmation>, ProviderError> {
         cursor::GraphCursor::decode(cursor)?.confirmation()
     }
 

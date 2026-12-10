@@ -17,6 +17,16 @@ pub const STARRED_LABEL: &str = "STARRED";
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncCursor(pub String);
 
+/// A further delta that confirms a completed inventory before its sweep, and when to read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Confirmation {
+    /// Read it in this pass.
+    Now(SyncCursor),
+    /// Store it and read it in the next pass: the mailbox changed during the last
+    /// confirmation, so the next round waits for the next pass instead of following at once.
+    NextPass(SyncCursor),
+}
+
 /// The next page of a listing (Gmail's `nextPageToken`). A backfill stores it with the page it
 /// follows, so a later pass goes on with the same listing; it is only ever valid for the query
 /// it was issued for.

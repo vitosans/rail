@@ -253,6 +253,55 @@ async fn a_move_between_two_initial_folder_reads_keeps_the_existing_message_and_
 }
 
 #[tokio::test]
+async fn new_mail_during_the_confirmation_defers_the_sweep_to_a_quiet_round_in_the_next_pass() {
+    let cached = Cached::start(0).await;
+    cached
+        .refused("ErrorAccessDenied", vec![removed("m1")])
+        .await;
+    let g = &cached.graph;
+    inventory(g, "fresh", vec![mail("m2", INBOX)], vec![]).await;
+    // A large mailbox's inventory takes hours: new mail reaches the inbox before it ends.
+    links(g, "fresh", "settled", vec![mail("m3", INBOX)], vec![]).await;
+    cached.engine(60).pass().await.unwrap();
+    assert_eq!(
+        stored(&cached.h),
+        ["m1", "m2", "m3"],
+        "the changing round did not sweep"
+    );
+    assert_eq!(cached.store().failed_rows(1).unwrap().len(), 1);
+    links(g, "settled", "quiet", vec![], vec![]).await;
+    cached.engine(120).pass().await.unwrap();
+    cached.assert_links("quiet");
+    assert_eq!(stored(&cached.h), ["m2", "m3"], "the quiet round swept m1");
+    assert!(cached.store().failed_rows(1).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_flag_only_update_during_the_confirmation_is_looked_up_before_the_quiet_round_sweeps() {
+    let cached = Cached::with_mail(0, &["m1", "m2"], &["m3"]).await;
+    cached
+        .refused("ErrorAccessDenied", vec![removed("m1")])
+        .await;
+    let g = &cached.graph;
+    // m3 moves from Archive into Inbox between the two folder reads: neither lists it.
+    inventory(g, "fresh", vec![mail("m2", INBOX)], vec![]).await;
+    // Graph may send an update as the id and the changed properties only.
+    let read = json!({"id": "m3", "isRead": true});
+    links(g, "fresh", "settled", vec![read], vec![]).await;
+    g.batch
+        .answer("GET", "/me/messages/m3", 200, mail("m3", INBOX));
+    cached.engine(60).pass().await.unwrap();
+    assert_eq!(stored(&cached.h), ["m1", "m2", "m3"]);
+    links(g, "settled", "quiet", vec![], vec![]).await;
+    cached.engine(120).pass().await.unwrap();
+    assert_eq!(
+        stored(&cached.h),
+        ["m2", "m3"],
+        "the quiet round swept m1 and kept the looked-up m3"
+    );
+}
+
+#[tokio::test]
 async fn a_message_listed_again_in_its_own_folder_keeps_its_body_and_target() {
     let cached = Cached::start(0).await;
     cached.refused("AccessDenied", vec![removed("m1")]).await;

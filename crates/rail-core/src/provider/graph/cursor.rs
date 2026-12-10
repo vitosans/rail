@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use super::folders::{MAX_FOLDERS, WELL_KNOWN};
 use super::{MAX_GRAPH_ID_BYTES, graph_id};
-use crate::provider::{Envelope, FolderKind, ProviderError, RemoteFolder, RemoteId, SyncCursor};
+use crate::provider::{
+    Confirmation, Envelope, FolderKind, ProviderError, RemoteFolder, RemoteId, SyncCursor,
+};
 
 /// The longest next or delta link Rail stores for one folder; a longer one starts that folder
 /// over.
@@ -27,22 +29,40 @@ pub const MAX_CURSOR_BYTES: usize =
 const VERSION: u32 = 2;
 /// Microsoft Graph returns at most this many entries from a filtered folder delta.
 const FILTERED_FOLDER_LIMIT: usize = 5_000;
+/// The confirmation rounds of one load that may see a change. One more ends the load
+/// without a sweep.
+const MAX_UNSETTLED: u8 = 10;
 
 /// Only a complete initial inventory can establish that previously cached mail is absent.
 /// A listing remembers counts for filtered folders mid-page, including across a restart.
+/// A quiet round from the fresh links confirms it. A round that sees a change makes the
+/// inventory unsettled: the next pass asks for another round, at most `MAX_UNSETTLED` times.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Inventory {
     #[default]
     Incremental,
     Listing(BTreeMap<RemoteId, usize>),
+    /// The first confirmation round, quiet so far.
     Confirming,
+    /// A later confirmation round, quiet so far: how many rounds before it saw a change.
+    Reconfirming(u8),
+    /// This confirmation round saw a change: how many rounds have, this one included.
+    Unsettled(u8),
     Incomplete,
 }
 
 impl Inventory {
     fn is_incremental(&self) -> bool {
         matches!(self, Self::Incremental)
+    }
+
+    /// A confirmation round is under way, quiet or not.
+    fn confirming(&self) -> bool {
+        matches!(
+            self,
+            Self::Confirming | Self::Reconfirming(_) | Self::Unsettled(_)
+        )
     }
 }
 
@@ -157,6 +177,11 @@ impl GraphCursor {
         self.inventory.is_incremental()
     }
 
+    /// A confirmation round is under way, quiet or not.
+    pub(super) fn confirming(&self) -> bool {
+        self.inventory.confirming()
+    }
+
     pub(super) fn includes(&self, envelope: &Envelope) -> bool {
         envelope
             .folders
@@ -179,8 +204,15 @@ impl GraphCursor {
 
     /// A filtered listing at Graph's cap cannot prove that an unlisted item is gone.
     pub(super) fn count_page(&mut self, id: &str, entries: usize, has_next: bool) {
-        if self.inventory == Inventory::Confirming && entries > 0 {
-            self.inventory = Inventory::Incomplete;
+        let changed_before = match self.inventory {
+            Inventory::Confirming => Some(0),
+            Inventory::Reconfirming(changed) => Some(changed),
+            _ => None,
+        };
+        if entries > 0
+            && let Some(changed) = changed_before
+        {
+            self.inventory = Inventory::Unsettled(changed.saturating_add(1));
         }
         if self.after.is_none() {
             return;
@@ -196,14 +228,31 @@ impl GraphCursor {
     }
 
     /// Folder snapshots have different timestamps. A quiet round from their new delta
-    /// links covers moves that could have happened between two initial folder reads.
-    pub(super) fn confirmation(mut self) -> Result<Option<SyncCursor>, ProviderError> {
-        if !matches!(self.inventory, Inventory::Listing(_)) || self.more() || !self.walked_all() {
+    /// links covers moves that could have happened between two initial folder reads. A round
+    /// that saw a change is followed by another in the next pass, from the links it ended on.
+    pub(super) fn confirmation(mut self) -> Result<Option<Confirmation>, ProviderError> {
+        if self.more() || !self.folders_walked() {
             return Ok(None);
         }
-        self.inventory = Inventory::Confirming;
+        let (inventory, now) = match self.inventory {
+            Inventory::Listing(_) => (Inventory::Confirming, true),
+            Inventory::Unsettled(changed) if changed < MAX_UNSETTLED => {
+                (Inventory::Reconfirming(changed), false)
+            }
+            Inventory::Incremental
+            | Inventory::Confirming
+            | Inventory::Reconfirming(_)
+            | Inventory::Unsettled(_)
+            | Inventory::Incomplete => return Ok(None),
+        };
+        self.inventory = inventory;
         self.begin_round();
-        self.encode().map(Some)
+        let cursor = self.encode()?;
+        Ok(Some(if now {
+            Confirmation::Now(cursor)
+        } else {
+            Confirmation::NextPass(cursor)
+        }))
     }
 
     /// Follow the folder list: a new folder joins unstarted; a folder that is gone means a
@@ -217,7 +266,7 @@ impl GraphCursor {
             tracing::info!("a Microsoft 365 folder is gone; resyncing");
             return Err(ProviderError::CursorExpired);
         }
-        if self.inventory == Inventory::Confirming && folders.len() != self.folders.len() {
+        if self.inventory.confirming() && folders.len() != self.folders.len() {
             self.withhold_sweep();
         }
         for folder in folders {
@@ -252,7 +301,7 @@ impl GraphCursor {
         next: Option<String>,
         delta: Option<String>,
     ) -> Result<Step, ProviderError> {
-        if self.inventory == Inventory::Confirming && next.is_none() && delta.is_none() {
+        if self.inventory.confirming() && next.is_none() && delta.is_none() {
             self.withhold_sweep();
         }
         let folder = self
@@ -267,7 +316,7 @@ impl GraphCursor {
                 "a Microsoft 365 delta link is over its cap; the folder starts over"
             );
             *folder = Folder::unstarted();
-            if self.inventory == Inventory::Confirming {
+            if self.inventory.confirming() {
                 self.withhold_sweep();
             }
             return Ok(Step::StartedOver);
@@ -307,11 +356,19 @@ impl GraphCursor {
 
     /// False when a folder is caught up with no link: set aside or given up on before it caught
     /// up, or answered a page with neither link mid-walk or before it had one, so not walked in
-    /// this round. A load that ends
+    /// this round. False too while the inventory is incomplete or unsettled. A load that ends
     /// on such a cursor must not sweep.
     pub(crate) fn walked_all(&self) -> bool {
+        self.folders_walked()
+            && !matches!(
+                self.inventory,
+                Inventory::Incomplete | Inventory::Unsettled(_)
+            )
+    }
+
+    /// Every folder of the round has a link: none was set aside, given up on or cut short.
+    fn folders_walked(&self) -> bool {
         !self.folders.is_empty()
-            && self.inventory != Inventory::Incomplete
             && !self
                 .folders
                 .values()
@@ -597,5 +654,109 @@ mod tests {
         }
         let err = cursor.encode().unwrap_err();
         assert!(format!("{err}").contains(&format!("{} folders", MAX_FOLDERS + 1)));
+    }
+
+    /// A cursor whose listing of `folders` ended on delta links, at its first confirmation.
+    fn confirming(folders: &[RemoteFolder]) -> GraphCursor {
+        let mut cursor = GraphCursor::start(folders, None);
+        for f in folders {
+            let link = format!("{}-0", f.remote_id);
+            cursor.advance(&f.remote_id, None, Some(link)).unwrap();
+        }
+        let Some(Confirmation::Now(first)) = cursor.confirmation().unwrap() else {
+            panic!("a completed listing is confirmed in the same pass");
+        };
+        GraphCursor::decode(&first).unwrap()
+    }
+
+    #[test]
+    fn a_changing_confirmation_is_asked_again_in_the_next_pass_until_its_limit() {
+        let mut cursor = confirming(&[folder("f-1", "One", FolderKind::User)]);
+        for round in 1..=MAX_UNSETTLED {
+            cursor.count_page("f-1", 1, false);
+            cursor
+                .advance("f-1", None, Some(format!("f-1-{round}")))
+                .unwrap();
+            assert!(!cursor.walked_all(), "round {round} saw a change");
+            let again = cursor.clone().confirmation().unwrap();
+            if round == MAX_UNSETTLED {
+                assert_eq!(again, None, "the load ends without a sweep");
+                break;
+            }
+            let Some(Confirmation::NextPass(again)) = again else {
+                panic!("round {round}: another round waits for the next pass");
+            };
+            cursor = GraphCursor::decode(&again).unwrap();
+            assert!(cursor.more(), "every folder is due again");
+            assert_eq!(cursor.folders["f-1"].link, Some(format!("f-1-{round}")));
+        }
+        cursor.resume();
+        assert!(cursor.is_incremental());
+    }
+
+    #[test]
+    fn a_quiet_round_after_a_changing_one_confirms_the_inventory() {
+        let mut cursor = confirming(&[folder("f-1", "One", FolderKind::User)]);
+        cursor.count_page("f-1", 1, false);
+        cursor.advance("f-1", None, Some("f-1-1".into())).unwrap();
+        let Some(Confirmation::NextPass(again)) = cursor.confirmation().unwrap() else {
+            panic!("the changing round is asked again");
+        };
+        let mut cursor = GraphCursor::decode(&again).unwrap();
+        cursor.count_page("f-1", 0, false);
+        cursor.advance("f-1", None, Some("f-1-2".into())).unwrap();
+        assert!(cursor.walked_all(), "the quiet round confirms");
+        assert_eq!(cursor.confirmation().unwrap(), None, "no further round");
+    }
+
+    #[test]
+    fn a_gap_in_a_changing_confirmation_still_ends_the_load_without_a_sweep() {
+        let folders = [
+            folder("a", "A", FolderKind::User),
+            folder("b", "B", FolderKind::User),
+        ];
+        let changed = || {
+            let mut cursor = confirming(&folders);
+            cursor.count_page("a", 1, false);
+            cursor.advance("a", None, Some("a-1".into())).unwrap();
+            cursor
+        };
+        let mut grown = changed();
+        let mut more = folders.to_vec();
+        more.push(folder("c", "C", FolderKind::User));
+        grown.follow(&more).unwrap();
+        grown.advance("b", None, Some("b-1".into())).unwrap();
+        grown.advance("c", None, Some("c-1".into())).unwrap();
+        assert_eq!(grown.confirmation().unwrap(), None, "a folder joined");
+
+        let mut cut = changed();
+        cut.advance("b", None, None).unwrap();
+        assert_eq!(cut.confirmation().unwrap(), None, "neither link");
+
+        let mut restarted = changed();
+        let long = "l".repeat(MAX_LINK_BYTES + 1);
+        restarted.advance("b", None, Some(long)).unwrap();
+        restarted.advance("b", None, Some("b-1".into())).unwrap();
+        assert!(!restarted.walked_all());
+        assert_eq!(
+            restarted.confirmation().unwrap(),
+            None,
+            "a link over the cap"
+        );
+    }
+
+    #[test]
+    fn a_confirmation_stored_by_the_previous_version_goes_on_after_a_change() {
+        let stored =
+            r#"{"v":2,"folders":{"f":{"link":"d0","state":"due"}},"inventory":"confirming"}"#;
+        let mut cursor = GraphCursor::decode(&SyncCursor(stored.into())).unwrap();
+        cursor.count_page("f", 1, false);
+        cursor.advance("f", None, Some("d1".into())).unwrap();
+        assert!(!cursor.walked_all());
+        let again = cursor.confirmation().unwrap();
+        assert!(
+            matches!(again, Some(Confirmation::NextPass(_))),
+            "{again:?}"
+        );
     }
 }
