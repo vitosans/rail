@@ -78,6 +78,9 @@ CREATE TABLE split_predictions (
     question_hash TEXT NOT NULL,
     probability REAL NOT NULL CHECK (probability BETWEEN 0 AND 1),
     computed_at INTEGER NOT NULL,
+    -- The version of the hosted question template that produced this probability.
+    question_template_version INTEGER NOT NULL DEFAULT 1
+    CHECK (typeof(question_template_version) = 'integer' AND question_template_version BETWEEN 1 AND 4294967295),
     PRIMARY KEY (thread_id, split_id)
 );
 CREATE INDEX split_predictions_by_split ON split_predictions(split_id);

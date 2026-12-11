@@ -84,6 +84,46 @@ fn membership_accepts_routing_sources_without_a_vendor_or_training_storage() {
 }
 
 #[test]
+fn predictions_record_the_question_template_that_produced_them() {
+    let mut conn = Store::open_in_memory().unwrap().into_connection();
+    let tx = conn.transaction().unwrap();
+    install_split_schema(&tx).unwrap();
+    mail_and_consent(&tx);
+    tx.execute_batch("INSERT INTO split_definitions
+        (id,name,question,filter,definition_hash,question_hash,position,enabled,hide_empty,remove_from_unsorted)
+        VALUES('foo','Foo','','','d','q',0,1,0,0)").unwrap();
+    tx.execute(
+        "INSERT INTO split_predictions
+        (thread_id,split_id,input_hash,question_hash,probability,computed_at)
+        VALUES(11,'foo','i','q',0.5,1)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        scalar(
+            &tx,
+            "SELECT question_template_version FROM split_predictions"
+        ),
+        1
+    );
+    for version in ["2", "4294967295"] {
+        tx.execute_batch(&format!(
+            "UPDATE split_predictions SET question_template_version={version}"
+        ))
+        .unwrap();
+    }
+    for version in ["0", "'one'", "1.5", "4294967296", "NULL"] {
+        assert!(
+            tx.execute_batch(&format!(
+                "UPDATE split_predictions SET question_template_version={version}"
+            ))
+            .is_err(),
+            "{version}"
+        );
+    }
+}
+
+#[test]
 fn malformed_markers_and_future_versions_report_different_errors() {
     let mut conn = Store::open_in_memory().unwrap().into_connection();
     conn.execute("CREATE TABLE rail_split_schema(version)", [])
