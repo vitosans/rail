@@ -4,6 +4,12 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::StoreError;
 
+mod split_schema;
+pub use split_schema::{install_split_schema, splits_installed, uninstall_split_schema};
+
+#[cfg(test)]
+mod split_schema_tests;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("migrations/0001_init.sql")),
     (2, include_str!("migrations/0002_sync.sql")),
@@ -105,6 +111,8 @@ fn apply_each(
             );
         }
         tx.execute_batch(sql)?;
+        // Rebuilding `messages` drops the split body trigger with the old table.
+        split_schema::restore_body_trigger(&tx)?;
         refuse_new_breaks(&tx, *version, &before)?;
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
