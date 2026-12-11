@@ -195,8 +195,7 @@ pub fn append_account(
     Ok(out)
 }
 
-/// Return `text` without the `[[accounts]]` table named `name`. Other accounts, other tables
-/// and comments stay. Validates the result.
+/// Remove the named account and its split selection, preserving other settings and comments.
 pub fn remove_account(text: &str, path: &Path, name: &str) -> Result<String, ConfigError> {
     let mut doc = document(text, path)?;
     let accounts = doc
@@ -207,7 +206,15 @@ pub fn remove_account(text: &str, path: &Path, name: &str) -> Result<String, Con
         .iter()
         .position(|t| t.get("name").and_then(Item::as_str) == Some(name))
         .ok_or_else(|| no_such_account(path, name))?;
+    let address = accounts
+        .get(index)
+        .and_then(|table| table.get("address"))
+        .and_then(Item::as_str)
+        .map(str::to_owned);
     accounts.remove(index);
+    if let Some(address) = address {
+        super::splits::remove_account(&mut doc, &address);
+    }
     let out = doc.to_string();
     parse(&out, path)?;
     Ok(out)
