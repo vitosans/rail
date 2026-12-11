@@ -14,9 +14,10 @@ pub(in crate::store) enum SplitLayout {
     Product,
 }
 
-// A replacement cached by an older writer may have a different MIME source.
+// A replacement cached by an older writer may have a different MIME source. `IF NOT EXISTS`
+// lets the same statement put back a trigger that a rebuild of `messages` dropped.
 pub(super) const INVALIDATE_BODY: &str = "
-    CREATE TRIGGER split_invalidate_body
+    CREATE TRIGGER IF NOT EXISTS split_invalidate_body
     BEFORE UPDATE OF body_text, body_html, body_fetched_at ON messages
     WHEN EXISTS (SELECT 1 FROM split_verified_bodies WHERE message_id=OLD.id)
     BEGIN
@@ -97,13 +98,36 @@ fn check_mail_version(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Put back the body trigger after a mail migration: rebuilding `messages` drops every
+/// trigger on the old table. A store without split storage gets none. A damaged or newer
+/// split schema is left as it is; activation and removal report it.
+pub(super) fn restore_body_trigger(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    match split_layout(tx) {
+        Ok(Some(_)) => Ok(tx.execute_batch(INVALIDATE_BODY)?),
+        Ok(None) => Ok(()),
+        Err(
+            error @ (StoreError::DamagedSplitSchema { .. } | StoreError::SplitSchemaTooNew { .. }),
+        ) => {
+            tracing::warn!(%error, "left the split schema as it is after a mail migration");
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Install split storage in the caller's activation transaction. Roll back the
 /// transaction on error. The mail schema version is independent of this layout.
 pub fn install_split_schema(tx: &Transaction<'_>) -> Result<(), StoreError> {
     check_mail_version(tx)?;
     match split_layout(tx)? {
-        Some(SplitLayout::Product) => super::foundation::validate_product(tx),
+        Some(SplitLayout::Product) => {
+            // An older build's mail migration may have dropped the trigger; the layout
+            // check expects it.
+            tx.execute_batch(INVALIDATE_BODY)?;
+            super::foundation::validate_product(tx)
+        }
         Some(SplitLayout::Foundation) => {
+            tx.execute_batch(INVALIDATE_BODY)?;
             super::foundation::validate(tx)?;
             tx.execute_batch(ADOPT_FOUNDATION)?;
             tx.execute_batch(TEACH_ME)?;
@@ -127,6 +151,8 @@ pub fn uninstall_split_schema(tx: &Transaction<'_>) -> Result<(), StoreError> {
     match split_layout(tx)? {
         Some(layout) => {
             if layout == SplitLayout::Foundation {
+                // The foundation check expects the trigger; removal then drops it again.
+                tx.execute_batch(INVALIDATE_BODY)?;
                 super::foundation::validate_foundation_cleanup(tx)?;
             }
             super::remove_splits::uninstall_split_schema(tx, layout)

@@ -297,3 +297,114 @@ fn later_mail_migration_preserves_consent_cascades_and_provenance_invalidation()
     assert_eq!(scalar(&conn, "SELECT count(*) FROM split_accounts"), 0);
     assert_eq!(scalar(&conn, "SELECT count(*) FROM split_thread_state"), 0);
 }
+
+fn run_mail_migration(conn: &mut Connection, sql: &str) {
+    // The runner turns foreign keys off around a migration, so a rebuild cannot cascade.
+    conn.pragma_update(None, "foreign_keys", false).unwrap();
+    let next = LATEST_VERSION + 1;
+    let migrated = apply_migration(conn, next, sql, next);
+    conn.pragma_update(None, "foreign_keys", true).unwrap();
+    migrated.unwrap();
+}
+
+/// A stand-in for a later mail migration that rebuilds `table` the SQLite way. The drop takes
+/// every trigger on the old table with it.
+fn rebuild(conn: &Connection, table: &str) -> String {
+    let create: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type='table' AND name=?1",
+            [table],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let create_new = create.replacen(
+        &format!("CREATE TABLE {table}"),
+        &format!("CREATE TABLE {table}_new"),
+        1,
+    );
+    format!(
+        "{create_new};
+         INSERT INTO {table}_new SELECT * FROM {table};
+         DROP TABLE {table};
+         ALTER TABLE {table}_new RENAME TO {table};"
+    )
+}
+
+fn installed_with_mail(conn: &mut Connection) {
+    let tx = conn.transaction().unwrap();
+    install_split_schema(&tx).unwrap();
+    mail_and_consent(&tx);
+    tx.commit().unwrap();
+}
+
+fn body_trigger_count(conn: &Connection) -> i64 {
+    scalar(
+        conn,
+        "SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name='split_invalidate_body'",
+    )
+}
+
+#[test]
+fn a_mail_migration_that_rebuilds_messages_keeps_body_invalidation() {
+    let mut conn = Store::open_in_memory().unwrap().into_connection();
+    installed_with_mail(&mut conn);
+    let migration = rebuild(&conn, "messages");
+    run_mail_migration(&mut conn, &migration);
+    assert_eq!(body_trigger_count(&conn), 1);
+    assert_eq!(
+        scalar(&conn, "SELECT count(*) FROM split_verified_bodies"),
+        1
+    );
+    conn.execute("UPDATE messages SET body_text='refetched'", [])
+        .unwrap();
+    assert_eq!(
+        scalar(&conn, "SELECT count(*) FROM split_verified_bodies"),
+        0
+    );
+}
+
+#[test]
+fn a_mail_migration_without_split_storage_adds_no_split_trigger() {
+    let mut conn = Store::open_in_memory().unwrap().into_connection();
+    let migration = rebuild(&conn, "messages");
+    run_mail_migration(&mut conn, &migration);
+    assert_eq!(body_trigger_count(&conn), 0);
+    assert_eq!(super::split_table_count(&conn), 0);
+}
+
+#[test]
+fn removal_and_reactivation_work_after_the_body_trigger_was_lost() {
+    let mut conn = Store::open_in_memory().unwrap().into_connection();
+    installed_with_mail(&mut conn);
+    conn.execute_batch("DROP TRIGGER split_invalidate_body")
+        .unwrap();
+    let tx = conn.transaction().unwrap();
+    install_split_schema(&tx).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(body_trigger_count(&conn), 1);
+    conn.execute_batch("DROP TRIGGER split_invalidate_body")
+        .unwrap();
+    let tx = conn.transaction().unwrap();
+    uninstall_split_schema(&tx).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(super::split_table_count(&conn), 0);
+    assert_eq!(scalar(&conn, "SELECT id FROM messages"), 33);
+}
+
+#[test]
+fn a_damaged_or_newer_split_schema_does_not_block_a_mail_migration() {
+    for marker in [
+        "INSERT INTO rail_split_schema VALUES (1),(2)",
+        "INSERT INTO rail_split_schema VALUES (3)",
+    ] {
+        let mut conn = Store::open_in_memory().unwrap().into_connection();
+        conn.execute_batch(&format!(
+            "CREATE TABLE rail_split_schema(version); {marker};"
+        ))
+        .unwrap();
+        let migration = rebuild(&conn, "messages");
+        run_mail_migration(&mut conn, &migration);
+        assert_eq!(scalar(&conn, "PRAGMA user_version"), LATEST_VERSION + 1);
+        assert_eq!(body_trigger_count(&conn), 0);
+    }
+}

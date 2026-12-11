@@ -196,3 +196,24 @@ fn partially_extended_foundation_is_rejected_without_touching_user_data() {
         tx.rollback().unwrap();
     }
 }
+
+#[test]
+fn a_foundation_that_lost_its_body_trigger_can_still_be_adopted_or_removed() {
+    let mut conn = Store::open_in_memory().unwrap().into_connection();
+    install_v1(&conn);
+    conn.execute_batch("DROP TRIGGER split_invalidate_body")
+        .unwrap();
+    let tx = conn.transaction().unwrap();
+    uninstall_split_schema(&tx).unwrap();
+    tx.rollback().unwrap();
+    let tx = conn.transaction().unwrap();
+    install_split_schema(&tx).unwrap();
+    tx.commit().unwrap();
+    assert!(splits_installed(&conn).unwrap());
+    conn.execute("UPDATE messages SET body_text='refetched'", [])
+        .unwrap();
+    assert_eq!(
+        scalar(&conn, "SELECT count(*) FROM split_verified_bodies"),
+        0
+    );
+}

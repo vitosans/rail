@@ -136,6 +136,8 @@ fn apply_each(
             );
         }
         tx.execute_batch(sql)?;
+        // Rebuilding `messages` drops the split body trigger with the old table.
+        split_schema::restore_body_trigger(&tx)?;
         refuse_new_breaks(&tx, *version, &before)?;
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
