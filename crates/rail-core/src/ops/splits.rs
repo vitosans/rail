@@ -365,7 +365,9 @@ pub struct SplitTeachProposal {
     pub action: SplitTeachAction,
     pub source: SplitTeachProposalSource,
     pub token: ConfigRevision,
-    pub model_version: i64,
+    /// Version of the on-device learner that made this proposal for the account and split.
+    /// It names no hosted model: the hosted classifier has no version setting.
+    pub learner_version: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

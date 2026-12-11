@@ -94,6 +94,21 @@ fn split_teach_wire_binds_one_decision_to_the_observed_rebuild() {
 }
 
 #[test]
+fn split_teach_proposal_names_the_on_device_learner_version() {
+    let sample = json!({
+        "action": "include", "source": "learned",
+        "token": revision(), "learner_version": 4,
+    });
+    let proposal: SplitTeachProposal = serde_json::from_value(sample.clone()).unwrap();
+    assert_eq!(serde_json::to_value(proposal).unwrap(), sample);
+    let mut hosted = sample;
+    let fields = hosted.as_object_mut().unwrap();
+    fields.remove("learner_version");
+    fields.insert("model_version".into(), json!(4));
+    assert!(serde_json::from_value::<SplitTeachProposal>(hosted).is_err());
+}
+
+#[test]
 fn split_list_omitted_accounts_differ_from_an_empty_view() {
     let all: SplitListRequest = serde_json::from_value(json!({})).unwrap();
     let empty: SplitListRequest = serde_json::from_value(json!({"accounts":[]})).unwrap();
