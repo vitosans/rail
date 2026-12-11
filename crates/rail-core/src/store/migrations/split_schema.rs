@@ -157,18 +157,15 @@ fn owns_table(name: &str) -> bool {
     TABLES.iter().any(|table| name.eq_ignore_ascii_case(table))
 }
 
-// DROP TABLE would silently delete external rows via ON DELETE CASCADE and
-// discard attached indexes or triggers. Only remove the objects Rail installed.
+// DROP TABLE would silently delete external rows via ON DELETE CASCADE, discard
+// attached indexes or triggers, and leave views or other triggers that name a split
+// table broken. Only remove the objects Rail installed.
 fn check_dependents(conn: &Connection) -> Result<(), StoreError> {
-    const ATTACHED: &[&str] = &[
-        "split_mail_evidence_input_changed",
-        "split_predictions_by_split",
-        "split_memberships_by_view",
-        "split_memberships_safe_removers",
-        "split_rules_by_thread",
-        "split_rules_by_split",
-        "split_jobs_due",
-    ];
+    check_foreign_keys(conn)?;
+    check_schema_objects(conn)
+}
+
+fn check_foreign_keys(conn: &Connection) -> Result<(), StoreError> {
     let mut query = conn.prepare(
         "SELECT s.name,f.[table] FROM main.sqlite_schema AS s,
                 pragma_foreign_key_list(s.name, 'main') AS f WHERE s.type='table'",
@@ -181,21 +178,48 @@ fn check_dependents(conn: &Connection) -> Result<(), StoreError> {
             return Err(StoreError::SplitSchemaInUse);
         }
     }
+    Ok(())
+}
+
+// An index or trigger on a split table, or a view or trigger whose SQL names one, that Rail
+// did not install.
+fn check_schema_objects(conn: &Connection) -> Result<(), StoreError> {
+    const INSTALLED: &[&str] = &[
+        BODY_TRIGGER,
+        "split_mail_evidence_input_changed",
+        "split_predictions_by_split",
+        "split_memberships_by_view",
+        "split_memberships_safe_removers",
+        "split_rules_by_thread",
+        "split_rules_by_split",
+        "split_jobs_due",
+    ];
     let mut query = conn.prepare(
-        "SELECT name,tbl_name FROM main.sqlite_schema
-         WHERE type IN ('index','trigger') AND sql IS NOT NULL",
+        "SELECT type,name,tbl_name,sql FROM main.sqlite_schema
+         WHERE type IN ('index','trigger','view') AND sql IS NOT NULL",
     )?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
-        let object: String = row.get(0)?;
-        let table: String = row.get(1)?;
-        if owns_table(&table)
-            && !ATTACHED
-                .iter()
-                .any(|known| object.eq_ignore_ascii_case(known))
+        let kind: String = row.get(0)?;
+        let object: String = row.get(1)?;
+        let table: String = row.get(2)?;
+        let sql: String = row.get(3)?;
+        if INSTALLED
+            .iter()
+            .any(|known| object.eq_ignore_ascii_case(known))
         {
+            continue;
+        }
+        if owns_table(&table) || (kind != "index" && names_split_table(&sql)) {
             return Err(StoreError::SplitSchemaInUse);
         }
     }
     Ok(())
+}
+
+// Quoting marks and qualifiers are not identifier characters, so `"split_jobs"`,
+// `[split_jobs]` and `main.split_jobs` all yield the bare name.
+fn names_split_table(sql: &str) -> bool {
+    sql.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(owns_table)
 }

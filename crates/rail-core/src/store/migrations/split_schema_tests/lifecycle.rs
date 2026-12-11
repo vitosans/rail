@@ -378,3 +378,39 @@ fn removal_and_reactivation_work_after_the_body_trigger_was_lost() {
     assert_eq!(super::split_table_count(&conn), 0);
     assert_eq!(scalar(&conn, "SELECT id FROM messages"), 33);
 }
+
+#[test]
+fn removal_refuses_views_and_mail_triggers_that_name_split_tables() {
+    let mut conn = Store::open_in_memory().unwrap().into_connection();
+    let tx = conn.transaction().unwrap();
+    install_split_schema(&tx).unwrap();
+    for (create, drop) in [
+        (
+            "CREATE VIEW other AS SELECT account_id FROM split_accounts",
+            "DROP VIEW other",
+        ),
+        (
+            "CREATE VIEW other AS SELECT id FROM messages
+             WHERE id IN (SELECT message_id FROM \"Split_Verified_Bodies\")",
+            "DROP VIEW other",
+        ),
+        (
+            "CREATE TRIGGER other AFTER INSERT ON messages BEGIN DELETE FROM split_jobs; END",
+            "DROP TRIGGER other",
+        ),
+    ] {
+        tx.execute_batch(create).unwrap();
+        assert!(
+            matches!(
+                uninstall_split_schema(&tx),
+                Err(StoreError::SplitSchemaInUse)
+            ),
+            "{create}"
+        );
+        tx.execute_batch(drop).unwrap();
+    }
+    tx.execute_batch("CREATE VIEW other AS SELECT id AS split_id FROM messages")
+        .unwrap();
+    uninstall_split_schema(&tx).unwrap();
+    assert_eq!(scalar(&tx, "SELECT count(*) FROM other"), 0);
+}
