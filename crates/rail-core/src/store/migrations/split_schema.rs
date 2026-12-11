@@ -5,9 +5,12 @@ use super::{LATEST_VERSION, StoreError};
 const SCHEMA: &str = include_str!("splits/0001_initial.sql");
 const VERSION: i64 = 1;
 
-// A replacement cached by an older writer may have a different MIME source.
+// A replacement cached by an older writer may have a different MIME source. It is the one
+// split object on a mail table, so a mail migration that rebuilds `messages` drops it, and
+// `restore_body_trigger` creates it again.
+const BODY_TRIGGER: &str = "split_invalidate_body";
 const INVALIDATE_BODY: &str = "
-    CREATE TRIGGER split_invalidate_body
+    CREATE TRIGGER IF NOT EXISTS split_invalidate_body
     BEFORE UPDATE OF body_text, body_html, body_fetched_at ON messages
     WHEN EXISTS (SELECT 1 FROM split_verified_bodies WHERE message_id=OLD.id)
     BEGIN
@@ -93,7 +96,7 @@ fn check_mail_version(conn: &Connection) -> Result<(), StoreError> {
 fn check_absent(conn: &Connection) -> Result<(), StoreError> {
     let mut existing =
         conn.prepare("SELECT 1 FROM main.sqlite_schema WHERE name=?1 COLLATE NOCASE")?;
-    for name in TABLES.iter().copied().chain(["split_invalidate_body"]) {
+    for name in TABLES.iter().copied().chain([BODY_TRIGGER]) {
         if existing.exists([name])? {
             return Err(StoreError::DamagedSplitSchema {
                 reason: "split objects exist without a version marker",
@@ -104,26 +107,46 @@ fn check_absent(conn: &Connection) -> Result<(), StoreError> {
 }
 
 /// Install split storage in the caller's activation transaction. Roll back the
-/// transaction on error. The mail schema version is independent of this layout.
+/// transaction on error. The mail schema version is independent of this layout. On
+/// installed storage it only puts back a lost body trigger.
 pub fn install_split_schema(tx: &Transaction<'_>) -> Result<(), StoreError> {
     check_mail_version(tx)?;
     if !splits_installed(tx)? {
         check_absent(tx)?;
         tx.execute_batch(SCHEMA)?;
-        tx.execute_batch(INVALIDATE_BODY)?;
     }
+    tx.execute_batch(INVALIDATE_BODY)?;
     Ok(())
 }
 
+/// Create the body trigger again in a mail migration's transaction when split storage is
+/// installed, because rebuilding `messages` drops it with the old table. A damaged or newer
+/// split schema is left as it is: it must not stop mail from opening, and split activation
+/// and removal report it.
+pub(super) fn restore_body_trigger(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    match splits_installed(tx) {
+        Ok(true) => Ok(tx.execute_batch(INVALIDATE_BODY)?),
+        Ok(false) => Ok(()),
+        Err(
+            error @ (StoreError::DamagedSplitSchema { .. } | StoreError::SplitSchemaTooNew { .. }),
+        ) => {
+            tracing::warn!(%error, "left the split body trigger as it is after a mail migration");
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Remove split storage and its trigger on ordinary messages in the caller's
-/// cleanup transaction. Roll back the transaction on error.
+/// cleanup transaction. Roll back the transaction on error. A body trigger that a mail
+/// migration already dropped does not stop the removal.
 pub fn uninstall_split_schema(tx: &Transaction<'_>) -> Result<(), StoreError> {
     check_mail_version(tx)?;
     if !splits_installed(tx)? {
         return check_absent(tx);
     }
     check_dependents(tx)?;
-    tx.execute_batch("DROP TRIGGER main.split_invalidate_body")?;
+    tx.execute_batch("DROP TRIGGER IF EXISTS main.split_invalidate_body")?;
     for name in TABLES {
         tx.execute_batch(&format!("DROP TABLE main.{name}"))?;
     }

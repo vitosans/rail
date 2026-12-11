@@ -317,3 +317,64 @@ fn later_mail_migration_preserves_consent_cascades_and_provenance_invalidation()
     assert_eq!(scalar(&conn, "SELECT count(*) FROM split_accounts"), 0);
     assert_eq!(scalar(&conn, "SELECT count(*) FROM split_thread_state"), 0);
 }
+
+fn installed_with_mail(conn: &mut Connection) {
+    let tx = conn.transaction().unwrap();
+    install_split_schema(&tx).unwrap();
+    mail_and_consent(&tx);
+    tx.commit().unwrap();
+}
+
+fn body_trigger_count(conn: &Connection) -> i64 {
+    scalar(
+        conn,
+        "SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name='split_invalidate_body'",
+    )
+}
+
+#[test]
+fn a_mail_migration_that_rebuilds_messages_keeps_body_invalidation() {
+    let mut conn = Store::open_in_memory().unwrap().into_connection();
+    installed_with_mail(&mut conn);
+    let migration = rebuild(&conn, "messages");
+    run_mail_migration(&mut conn, &migration);
+    assert_eq!(body_trigger_count(&conn), 1);
+    assert_eq!(
+        scalar(&conn, "SELECT count(*) FROM split_verified_bodies"),
+        1
+    );
+    conn.execute("UPDATE messages SET body_text='refetched'", [])
+        .unwrap();
+    assert_eq!(
+        scalar(&conn, "SELECT count(*) FROM split_verified_bodies"),
+        0
+    );
+}
+
+#[test]
+fn a_mail_migration_without_split_storage_adds_no_split_trigger() {
+    let mut conn = Store::open_in_memory().unwrap().into_connection();
+    let migration = rebuild(&conn, "messages");
+    run_mail_migration(&mut conn, &migration);
+    assert_eq!(body_trigger_count(&conn), 0);
+    assert_eq!(super::split_table_count(&conn), 0);
+}
+
+#[test]
+fn removal_and_reactivation_work_after_the_body_trigger_was_lost() {
+    let mut conn = Store::open_in_memory().unwrap().into_connection();
+    installed_with_mail(&mut conn);
+    conn.execute_batch("DROP TRIGGER split_invalidate_body")
+        .unwrap();
+    let tx = conn.transaction().unwrap();
+    install_split_schema(&tx).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(body_trigger_count(&conn), 1);
+    conn.execute_batch("DROP TRIGGER split_invalidate_body")
+        .unwrap();
+    let tx = conn.transaction().unwrap();
+    uninstall_split_schema(&tx).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(super::split_table_count(&conn), 0);
+    assert_eq!(scalar(&conn, "SELECT id FROM messages"), 33);
+}
