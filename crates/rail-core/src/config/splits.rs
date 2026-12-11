@@ -17,7 +17,12 @@ pub const MAX_SPLITS: usize = 20;
 /// Explicitly disables the local daily cap. An omitted setting keeps the finite default.
 pub const UNLIMITED_DAILY_REQUESTS: u32 = 0;
 
-/// The absent TOML section has these defaults without any write on load.
+/// The `[split_inboxes]` section of `config.toml`. The absent TOML section has these
+/// defaults without any write on load.
+///
+/// This is configuration only and never grants consent. `enabled` and `accounts` say what
+/// the user selected. An account sends mail content only after the daemon records consent for
+/// it, from the disclosure step that the daemon drives itself in a setup session.
 #[derive(Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SplitInboxes {
@@ -247,6 +252,9 @@ impl fmt::Debug for SetupSettings {
 
 #[derive(Debug, Clone)]
 pub enum SplitEdit {
+    /// Turns the feature on or off in `config.toml`. `SetEnabled(true)` never grants
+    /// consent: the daemon records consent only from its own disclosure step in a setup
+    /// session.
     SetEnabled(bool),
     Cleanup {
         delete_key: bool,

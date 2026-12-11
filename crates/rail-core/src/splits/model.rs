@@ -228,6 +228,11 @@ pub enum SplitScope {
     Domain,
 }
 
+/// The decision of an active rule. RPCs carry only these two values.
+///
+/// The store keeps a cleared rule as a row whose decision is `'cleared'`, with a new
+/// revision. Undo needs that row: it restores a rule only while the row still has the
+/// revision that the undone action wrote. No RPC carries a cleared rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleDecision {
@@ -436,7 +441,9 @@ pub struct SplitSnapshot {
     pub enabled: bool,
     /// Every currently configured account, including unconsented accounts.
     pub active_accounts: Vec<SplitAccount>,
-    /// Resolved subset of `active_accounts` allowed to send semantic input.
+    /// Resolved subset of `active_accounts` allowed to send semantic input. It comes only
+    /// from the daemon's consent table, never from a client request, a setup commit,
+    /// `SplitEdit::SetEnabled` or `[split_inboxes]` in `config.toml`.
     pub consented_accounts: Vec<i64>,
     pub daily_request_limit: u32,
     pub setup: Option<SplitSetupRecord>,

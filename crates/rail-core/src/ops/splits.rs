@@ -623,6 +623,11 @@ pub struct SplitSetupVerifyResponse {
     pub auth_status: SplitAuthStatus,
 }
 
+/// Saves the nonsecret settings chosen in a setup session.
+///
+/// A commit never grants consent, also with `enable: true` and a list of `accounts`. The
+/// daemon records consent only from the disclosure step that it drives itself in the setup
+/// session. An account without consent recorded by the daemon sends no mail content.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SplitSetupCommitRequest {
