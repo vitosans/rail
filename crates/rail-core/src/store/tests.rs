@@ -33,6 +33,27 @@ fn fresh_file_store_is_migrated_and_wal() {
 }
 
 #[test]
+fn bundled_sqlite_allocates_without_a_process_wide_statistics_lock() {
+    let store = Store::open_in_memory().unwrap();
+
+    let without_statistics: bool = store
+        .conn()
+        .query_row(
+            "SELECT sqlite_compileoption_used('DEFAULT_MEMSTATUS=0')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+
+    assert!(
+        without_statistics,
+        "SQLite must be built with SQLITE_DEFAULT_MEMSTATUS=0 (.cargo/config.toml sets \
+         LIBSQLITE3_FLAGS); with memory statistics every SQLite allocation takes one \
+         process-wide mutex"
+    );
+}
+
+#[test]
 fn a_default_mailbox_keeps_the_shipped_schema_and_has_no_split_objects() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rail.db");

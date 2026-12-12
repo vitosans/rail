@@ -88,6 +88,7 @@ crates/rail/             Binary: clap CLI, logging, and the account, daemon, doc
     tui/modals/prompt.rs  The one-line name prompt behind `S` and `r`: it runs the same check the daemon runs and refuses in place, so a bad name never leaves it
     tui/theme            The default look, the vendored scheme table and the mapping from a scheme (scripts/update-schemes.sh regenerates schemes.txt; never edit it by hand)
   tests/                 End-to-end tests against the built binary, in a pseudo-terminal, and over MCP
+.cargo/config.toml       Builds the bundled SQLite without memory statistics, which otherwise put one process-wide lock on every SQLite allocation
 assets/brand/            Logos and the app icon
 deny.toml                Licence and advisory policy for `cargo deny`
 flake.nix                The Nix package, development shell and formatter; the toolchain comes from `rust-toolchain.toml`
