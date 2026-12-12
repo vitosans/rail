@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::html::{MAX_TAG_BYTES, html_render, html_text};
+use super::html::{MAX_TAG_BYTES, html_render, html_styled, html_text};
 use crate::provider::gmail::SLOWDOWN;
 
 const SMALL: usize = 256 * 1024;
@@ -162,6 +162,70 @@ fn paragraphs_and_breaks_become_lines() {
         html_text(html),
         "One\n\nTwo\nThree\n\nFour\n\na\n\nb\n\nc d"
     );
+}
+
+/// Bodies with hidden content (text, a line break, only a picture; before, between and after
+/// visible text and pictures), each beside the same body with the hidden content deleted.
+const HIDDEN_CASES: &[(&str, &str)] = &[
+    ("<p>A</p><div style='display:none'>pre</div>B", "<p>A</p>B"),
+    ("A<br><span hidden><br></span>B", "A<br>B"),
+    (
+        "<p>A</p><div style='display:none'>pre</div><img src='cid:x' alt='pic'>B",
+        "<p>A</p><img src='cid:x' alt='pic'>B",
+    ),
+    (
+        "<p>A</p><div style='display:none'>pre</div><p>B</p>",
+        "<p>A</p><p>B</p>",
+    ),
+    ("<div style='display:none'>pre</div><p>A</p>", "<p>A</p>"),
+    (
+        "<p>A</p><div style='display:none'><img src='cid:h'></div><p>B</p>",
+        "<p>A</p><p>B</p>",
+    ),
+    (
+        "<p>A</p><div style='display:none'><img src='cid:h'></div><img src='cid:x' alt='pic'><p>B</p>",
+        "<p>A</p><img src='cid:x' alt='pic'><p>B</p>",
+    ),
+    (
+        "<p>A</p><p><span hidden>x</span></p><p>B</p>",
+        "<p>A</p><p></p><p>B</p>",
+    ),
+    (
+        "<p>A</p><span hidden>x</span><br><span hidden>y</span>",
+        "<p>A</p><br>",
+    ),
+    ("<p>A</p><span hidden>x</span><br>B", "<p>A</p><br>B"),
+    (
+        "A<div style='display:none'>x</div><p></p><p>B",
+        "A<p></p><p>B",
+    ),
+    (
+        "before<span hidden>preview<br>continued</span>after",
+        "beforeafter",
+    ),
+];
+
+/// Hidden content changes no stored text, and its line breaks take none of the visible text's:
+/// the runs left once the hidden ones are dropped read as the body without the hidden content.
+#[test]
+fn hidden_content_leaves_the_visible_runs_of_the_body_without_it() {
+    let read = |html: &str| {
+        let rich = html_styled(html);
+        let joined: String = rich.runs.iter().map(|r| r.text.as_str()).collect();
+        let visible: String = (rich.runs.iter().filter(|r| !r.style.hidden))
+            .map(|r| r.text.as_str())
+            .collect();
+        (joined, visible)
+    };
+    for &(with, without) in HIDDEN_CASES {
+        let (joined, visible) = read(with);
+        assert_eq!(joined, html_text(with), "stored text of {with}");
+        assert_eq!(visible, html_text(without), "visible text of {with}");
+    }
+    // The break revealed is a break of its own: the hidden text before it stays hidden.
+    let rich = html_styled("A<div style='display:none'>x</div><p></p><p>B");
+    let x = rich.runs.iter().filter(|r| r.text.contains('x'));
+    assert!(x.clone().count() == 1 && x.into_iter().all(|r| r.style.hidden));
 }
 
 #[test]

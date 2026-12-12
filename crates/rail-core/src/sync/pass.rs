@@ -11,7 +11,7 @@ use super::{
 };
 use crate::config::DAY_SECS;
 use crate::ops::SyncPhase;
-use crate::provider::{Body, ProviderError, RemoteId, SyncCursor};
+use crate::provider::{Body, Confirmation, ProviderError, RemoteId, SyncCursor};
 use crate::store::SyncStateRow;
 
 /// Answers one delta step reads at most (each holds at most 5,000 added ids): 500,000 changes
@@ -126,8 +126,11 @@ impl Engine {
             if let (Some(started_at), false) = (load, more)
                 && let Some(confirm) = self.end_load(&mut batch, started_at, window, &next).await?
             {
-                next = confirm;
-                more = true;
+                // A confirmation for the next pass is stored as the cursor; the load stays open.
+                (next, more) = match confirm {
+                    Confirmation::Now(cursor) => (cursor, true),
+                    Confirmation::NextPass(cursor) => (cursor, false),
+                };
             }
             batch.state.cursor = Some(Some(next.0.clone()));
             self.write(batch).await?;
@@ -147,15 +150,15 @@ impl Engine {
         Ok(())
     }
 
-    /// Keep the load open while a provider confirms unseen mail, then sweep only an
-    /// inventory the provider considers complete.
+    /// Keep the load open while a provider confirms unseen mail, in this pass or the next,
+    /// then sweep only an inventory the provider considers complete.
     async fn end_load(
         &self,
         batch: &mut Batch,
         started_at: i64,
         window: Option<i64>,
         at: &SyncCursor,
-    ) -> Result<Option<SyncCursor>, SyncError> {
+    ) -> Result<Option<Confirmation>, SyncError> {
         let sweep = Sweep {
             started_at,
             window_start_ms: window,
@@ -275,6 +278,7 @@ impl Engine {
                     let marker = Body {
                         text: UNREADABLE_BODY.to_string(),
                         attachments_unknown: true,
+                        invitation_unknown: true,
                         ..Body::default()
                     };
                     bodies.push((id, marker));

@@ -71,8 +71,10 @@ impl Connection {
             .await;
         }
         tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
         self.server.client_disconnected();
         drop(frames);
+        super::handlers::splits_setup::cleanup(&self.ctx).await;
         // The writer ends once its queue is empty and flushed; a client that never reads
         // cannot hold it past the bound.
         if let Some(mut writer) = guard.0.take()

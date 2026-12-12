@@ -19,6 +19,7 @@ pub(crate) fn sample_account() -> AccountConfig {
         ai_send: None,
         history_days: None,
         body_cache_days: None,
+        calendar: false,
     }
 }
 
@@ -96,8 +97,8 @@ pub(crate) fn tokens() -> TokenSet {
 }
 
 /// A daemon context over `paths` whose opener records every URL instead of starting a browser.
-/// Its token and Gmail URLs are unreachable and its providers offline, so nothing reaches
-/// Google.
+/// Its token, Gmail, Graph and Google Calendar URLs are unreachable and its providers offline,
+/// so nothing reaches Google or Microsoft.
 pub(crate) fn daemon_context(
     paths: &crate::paths::Paths,
 ) -> (
@@ -159,6 +160,7 @@ fn offline_context(
         .with_token_url(Some("http://127.0.0.1:9/token".into()))
         .with_gmail_url(Some("http://127.0.0.1:9/gmail/v1/users/me/".into()))
         .with_graph_url(Some("http://127.0.0.1:9/v1.0/".into()))
+        .with_gcal_url(Some("http://127.0.0.1:9/calendar/v3/".into()))
         .with_provider_factory(offline_factory())
 }
 
@@ -245,7 +247,9 @@ case "$1 $2" in
       [ -e "$f" ] || continue
       id=$(basename "$f" .json)
       title=$(sed 's/.*"title":"\([^"]*\)".*/\1/' "$f")
-      printf '%s{"id":"%s","title":"%s"}' "$sep" "$id" "$title"; sep=','
+      tags=$(sed -n 's/.*"tags":\(\[[^]]*\]\).*/\1/p' "$f")
+      [ -n "$tags" ] || tags='[]'
+      printf '%s{"id":"%s","title":"%s","tags":%s}' "$sep" "$id" "$title" "$tags"; sep=','
     done
     printf ']\n' ;;
   "item create")
@@ -439,6 +443,30 @@ impl std::io::Write for Capture {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+/// How long `invitation_facts`' meeting lasts.
+pub(crate) const MEETING_SECS: i64 = 1_800;
+
+/// A request for `uid-1@example.com` from `sam@example.com` that lists `me@example.com`,
+/// called `summary`, from `starts_at` (Unix seconds) for half an hour.
+pub(crate) fn invitation_facts(
+    summary: &str,
+    starts_at: i64,
+) -> crate::calendar::invitation::InvitationFacts {
+    use crate::calendar::invitation::{InvitationFacts, InviteMethod, InviteStart};
+    let at = |secs| jiff::Timestamp::from_second(secs).unwrap();
+    InvitationFacts {
+        ical_uid: Some("uid-1@example.com".into()),
+        organizer: Some("sam@example.com".into()),
+        attendees: vec!["me@example.com".into()],
+        summary: Some(summary.into()),
+        starts: Some(InviteStart::Instant {
+            start: at(starts_at),
+            end: at(starts_at + MEETING_SECS),
+        }),
+        ..InvitationFacts::new(InviteMethod::Request)
     }
 }
 

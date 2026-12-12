@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/access_tests.rs
+expression: "snapshot(width, height, |f| signing.view(f, &Theme::default()))"
+---
+|Calendar · October 2025                                            * Synced 12:39 | 12:40
+ MON        | TUE        | WED        | THU        | FRI        | SAT        | SUN
+ 29 Sep     | 30         |  1 Oct     |  2         |  3         |  4         |  5
+            |            |            |            |            |            |
+            |            |            |            |            |            |
+            |            |            |            |            |            |
+------------+------------+------------+------------+------------+------------+------------
+  6         |  7         |  8         |  9         |>10 today   | 11         | 12
+            |┌ Turn the calendar on ────────────────────────────────────────┐|
+            |│Sign in as h@example.com in the browser that opened.          │|
+            |│                                                              │|
+------------+│If none opened, open this address:                            │+------------
+ 13         |│https://accounts.example.com/o/oauth2/auth?client_id=rail&scop│| 19
+            |│e=calendar                                                    │|
+            |│                                                              │|
+------------+│c copy address · Esc cancel                                   │+------------
+ 20         |└──────────────────────────────────────────────────────────────┘| 26
+            |            |            |            |            |            |
+            |            |            |            |            |            |
+------------+------------+------------+------------+------------+------------+------------
+ 27         | 28         | 29         | 30         | 31         |  1 Nov     |  2
+            |            |            |            |            |            |
+            |            |            |            |            |            |
+C mail  Enter open  n new  a note  w week  t today  g d go to  ? help            * work ok

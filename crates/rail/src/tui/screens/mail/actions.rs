@@ -14,12 +14,14 @@ use rail_core::store::view::ThreadDetail;
 
 use super::selection::{Picked, Selection};
 use super::{Focus, MailScreen, error_line};
-use crate::tui::app::Effect;
+use crate::tui::app::{Effect, SessionAsk};
 use crate::tui::data::{ApplyCall, MailEvent};
 use crate::tui::keys::Action;
 use crate::tui::modals::Command;
 
 mod answers;
+mod calendar_answers;
+mod split_undo;
 
 /// Ticks the undo notice stays: `UNDO_GRACE` (10 s) at one tick per 250 ms.
 pub const UNDO_TICKS: usize = 40;
@@ -47,7 +49,7 @@ pub(super) struct LastAction {
     some_undone: bool,
     /// The targets that came from the selection, put back if a call fails.
     selected: Vec<(i64, Picked)>,
-    /// Selection revision after dispatch consumed its marks.
+    /// Selection version just after this action consumed its marks.
     selection_revision: u64,
     /// Some call failed: its error stays on the bar while the others answer.
     failed: bool,
@@ -57,6 +59,8 @@ pub(super) struct LastAction {
     undo_failed: bool,
     /// What the record is: undoing a send reopens its review.
     kind: Record,
+    /// A split commit shares this record's order and pending-Undo intent.
+    split: Option<split_undo::SplitUndo>,
     /// What a snooze's answered calls snoozed, and left out (no mail in the inbox).
     snoozed: usize,
     left_out: usize,
@@ -66,12 +70,15 @@ pub(super) struct LastAction {
     refusal: Option<OpError>,
 }
 
-/// What an undo record took: thread actions, a `draft.send` or a `draft.push`.
+/// What an undo record took: thread actions, a `draft.send`, a `draft.push` or an invitation's
+/// answer, which the calendar link takes back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Record {
     Threads,
     Sent,
     Pushed,
+    Calendar,
+    Split,
 }
 
 /// Counts and flags only: the record's thread ids and rows are not named.
@@ -120,6 +127,7 @@ impl LastAction {
             undid: false,
             undo_failed: false,
             kind: Record::Threads,
+            split: None,
             snoozed: 0,
             left_out: 0,
             refused: Vec::new(),
@@ -170,19 +178,21 @@ pub(crate) fn verbs(action: &MailAction) -> (&'static str, &'static str) {
     }
 }
 
-/// Restore the marks belonging to this failed call while its selection is still current.
+/// A failed call returns only the marks it owned, while the user's selection is still current.
 pub(super) fn put_back_threads(
     selected: &[(i64, Picked)],
     revision: u64,
     selection: &mut Selection,
     threads: &[i64],
 ) {
-    let threads: HashSet<i64> = threads.iter().copied().collect();
-    let back = selected
-        .iter()
-        .filter(|(id, _)| threads.contains(id))
-        .copied();
-    selection.restore(revision, back);
+    if revision == selection.revision() {
+        let threads: HashSet<i64> = threads.iter().copied().collect();
+        let back = selected
+            .iter()
+            .filter(|(id, _)| threads.contains(id))
+            .cloned();
+        selection.restore(revision, back);
+    }
 }
 
 impl MailScreen {
@@ -191,6 +201,8 @@ impl MailScreen {
         let thread_view = matches!(self.focus, Focus::List | Focus::Reader);
         Some(match action {
             Action::GlobalUndo => self.undo(),
+            Action::CalendarSwitch => vec![Effect::Session(SessionAsk::Switch)],
+            Action::CalendarAnswer if self.focus == Focus::Reader => self.answer_invitation(),
             Action::ListSelect if self.focus == Focus::List => self.toggle_selected(),
             Action::ListClearSelection if self.focus == Focus::List => {
                 self.clear_selection_or_range()
@@ -240,6 +252,7 @@ impl MailScreen {
                         account_id: d.account_id,
                         starred: d.messages.iter().any(|m| m.is_starred),
                         unread: d.messages.iter().any(|m| !m.is_read),
+                        split_ref: d.split_ref.clone(),
                     };
                     vec![(d.thread_id, picked)]
                 })
@@ -421,7 +434,7 @@ impl MailScreen {
         effects
     }
 
-    /// Only list marks sent to configured accounts are consumed.
+    /// Save only submitted marks so a failed account or chunk can restore its rows.
     pub(super) fn take_mail_selection(&mut self, targets: &[(i64, Picked)]) -> Vec<(i64, Picked)> {
         if !self.begin_list_action() {
             return Vec::new();
@@ -430,12 +443,24 @@ impl MailScreen {
         targets
             .iter()
             .filter(|(_, picked)| self.account_ids.contains(&Some(picked.account_id)))
-            .filter_map(|(id, picked)| selection.take(*id, picked.account_id))
+            .filter_map(|(id, p)| selection.take(*id, p.account_id, p.split_ref.as_ref()))
             .collect()
     }
 
     /// `z`: take back the newest action. Calls still unanswered are undone as they answer.
     fn undo(&mut self) -> Vec<Effect> {
+        if self
+            .actions
+            .last
+            .as_ref()
+            .is_some_and(|last| last.kind == Record::Split)
+        {
+            return self.undo_split_action();
+        }
+        self.undo_mail_action()
+    }
+
+    fn undo_mail_action(&mut self) -> Vec<Effect> {
         let tick = self.tick;
         let Some(last) = self.actions.last.as_mut() else {
             self.status.notify("Nothing to undo.", tick);
@@ -469,6 +494,9 @@ impl MailScreen {
             }
             return Vec::new();
         }
+        if last.kind == Record::Calendar {
+            return self.undo_calendar(rows);
+        }
         let batches = super::bulk::undo_batches(&rows);
         last.undos += batches.len();
         let seq = last.seq;
@@ -495,6 +523,7 @@ impl MailScreen {
             account_id: detail.account_id,
             starred: false,
             unread: true,
+            split_ref: detail.split_ref.clone(),
         };
         self.send_action(
             MailAction::Read { on: true },
@@ -505,6 +534,11 @@ impl MailScreen {
 
     pub(super) fn action_command(&mut self, command: Command) -> Vec<Effect> {
         match command {
+            Command::CleanSplits {
+                expected_revision,
+                delete_key,
+                delete_data,
+            } => self.clean_splits(expected_revision, delete_key, delete_data),
             Command::Trash => {
                 let Some((action, targets)) = self.actions.confirming.take() else {
                     return Vec::new();
@@ -530,6 +564,7 @@ impl MailScreen {
         match event {
             MailEvent::Applied { call, result } => self.applied(&call, result),
             MailEvent::Undone { seq, result } => self.undo_answered(seq, result),
+            MailEvent::Calendar(answer) => self.calendar_answered(answer),
             MailEvent::Retried { result, .. } => {
                 match result {
                     Ok(answer) if answer.retried => {

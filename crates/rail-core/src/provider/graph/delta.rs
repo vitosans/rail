@@ -3,7 +3,9 @@
 //! folders is a removal in one and an add in the other, in this call or another: an add wins
 //! over a removal of the same id, and a removal left unpaired is checked (`envelopes_of`)
 //! before it is reported deleted, so a message Graph still has, in a folder Rail syncs, is
-//! upserted where it is now. Bodies never come through the delta. A folder whose link stays over
+//! upserted where it is now. In a confirmation round, a flag-only update of a message the call
+//! did not add is checked the same way, so a sweep never relies on a message it has not read.
+//! Bodies never come through the delta. A folder whose link stays over
 //! the cap is given up on after three start-overs in a row (`stuck`); a folder of a skipped
 //! subtree is set aside for the call (`GraphCursor::set_aside`).
 
@@ -32,11 +34,14 @@ pub const PAGE_SIZE: &str = "odata.maxpagesize=100";
 #[derive(Default)]
 struct Net {
     added: BTreeMap<RemoteId, Envelope>,
-    /// Removed ids no add has paired, with the folder that removed them.
+    /// Ids to check before they count as gone, with the folder they came from: removals no add
+    /// has paired and, in a confirmation round, flag-only updates of messages no page added.
     removed: BTreeMap<RemoteId, RemoteId>,
     relabels: Vec<Relabel>,
     skipped: Vec<RemoteId>,
     incomplete: bool,
+    /// A confirmation round: a flag-only update is checked, not counted as a gap.
+    confirming: bool,
 }
 
 impl Net {
@@ -51,7 +56,9 @@ impl Net {
                     self.added.insert(id, *envelope);
                 }
                 Item::Partial(relabel) => {
-                    self.incomplete |= !self.added.contains_key(&relabel.remote_id);
+                    if !self.added.contains_key(&relabel.remote_id) {
+                        self.check_update(&relabel.remote_id, folder);
+                    }
                     self.relabel(relabel);
                 }
                 Item::Unreadable(id) => {
@@ -59,6 +66,18 @@ impl Net {
                     self.skipped.extend(id);
                 }
             }
+        }
+    }
+
+    /// A flag-only update of a message no page added. An inventory cannot vouch for it unless
+    /// a confirmation round checks it.
+    fn check_update(&mut self, id: &str, folder: &str) {
+        if self.confirming {
+            self.removed
+                .entry(id.to_owned())
+                .or_insert_with(|| folder.to_owned());
+        } else {
+            self.incomplete = true;
         }
     }
 
@@ -115,7 +134,10 @@ impl GraphProvider {
         }
         cursor.follow(&folders)?;
         cursor.begin_round();
-        let mut net = Net::default();
+        let mut net = Net {
+            confirming: cursor.confirming(),
+            ..Net::default()
+        };
         let mut pages = 0;
         'folders: for id in cursor.order(&folders) {
             if inventory.skipped.contains(&id) {

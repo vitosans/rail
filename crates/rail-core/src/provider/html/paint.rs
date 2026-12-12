@@ -6,10 +6,19 @@ type Rgb = [u8; 3];
 
 /// The element's background, text color and hidden state, before inheritance.
 pub(super) fn properties(attributes: &[u8]) -> (Option<Rgb>, Option<Rgb>, bool) {
+    let (background, foreground, display_none) = styled_properties(attributes);
+    let hidden = display_none || lookup_attribute(attributes, b"hidden", true).is_some();
+    (background, foreground, hidden)
+}
+
+/// The element's background, text color and whether its style hides it, before inheritance:
+/// what an SVG or `MathML` element declares, as a `hidden` attribute hides HTML elements only.
+pub(super) fn styled_properties(attributes: &[u8]) -> (Option<Rgb>, Option<Rgb>, bool) {
+    // Legacy `bgcolor`/`color` attributes also take `rrggbb` without `#`, as browsers do.
     let attribute_color = |name| {
         attribute(attributes, name)
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .and_then(solid)
+            .and_then(|value| solid(value).or_else(|| hex6(value.trim())))
     };
     let mut background = (attribute_color(b"bgcolor"), false);
     let mut foreground = (attribute_color(b"color"), false);
@@ -35,8 +44,7 @@ pub(super) fn properties(attributes: &[u8]) -> (Option<Rgb>, Option<Rgb>, bool) 
             rest = rest.get(end + 1..).unwrap_or_default();
         }
     }
-    let hidden = display.0 == Some(true) || lookup_attribute(attributes, b"hidden", true).is_some();
-    (background.0, foreground.0, hidden)
+    (background.0, foreground.0, display.0 == Some(true))
 }
 
 fn set_property<T>(property: &mut (Option<T>, bool), value: &str, parse: fn(&str) -> Option<T>) {
@@ -145,11 +153,7 @@ fn solid(value: &str) -> Option<Rgb> {
                 u8::from_str_radix(&hex[1..2], 16).ok()? * 17,
                 u8::from_str_radix(&hex[2..], 16).ok()? * 17,
             ]),
-            6 => Some([
-                u8::from_str_radix(&hex[..2], 16).ok()?,
-                u8::from_str_radix(&hex[2..4], 16).ok()?,
-                u8::from_str_radix(&hex[4..], 16).ok()?,
-            ]),
+            6 => hex6(hex),
             _ => None,
         };
     }
@@ -171,6 +175,18 @@ fn solid(value: &str) -> Option<Rgb> {
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(value))
         .map(|(_, rgb)| *rgb)
+}
+
+/// Six hex digits as `rrggbb`.
+fn hex6(hex: &str) -> Option<Rgb> {
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some([
+        u8::from_str_radix(&hex[..2], 16).ok()?,
+        u8::from_str_radix(&hex[2..4], 16).ok()?,
+        u8::from_str_radix(&hex[4..], 16).ok()?,
+    ])
 }
 
 /// Basic CSS color keywords and the common gray spelling.
@@ -216,6 +232,22 @@ mod tests {
             "#é",
         ] {
             assert_eq!(solid(invalid), None);
+        }
+    }
+
+    #[test]
+    fn legacy_color_attributes_take_six_hex_digits_without_a_hash() {
+        assert_eq!(
+            properties(br#" bgcolor="003366" color=" FFFFFF " >"#),
+            (Some([0x00, 0x33, 0x66]), Some([255; 3]), false)
+        );
+        // Without `#`, a browser reads three digits as one per channel, not as `#rgb`.
+        assert_ne!(properties(b" bgcolor=fff >").0, Some([255; 3]));
+        for attrs in [
+            b" bgcolor=12345g color=1234567 >".as_slice(),
+            br#" style="background:003366; color:ffffff" >"#,
+        ] {
+            assert_eq!(properties(attrs), (None, None, false));
         }
     }
 

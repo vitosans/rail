@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/view_tests.rs
+expression: "draw(&screen, width, height)"
+---
+|Calendar                                                            – no sync yet | 12:40
+Waiting for the first calendar sync…
+  ┌ Recent errors ─────────────────────────────────────────────────────────────────────┐
+  │12:40  Not sent: your answer to "Budget sync". Google Calendar refused the request  │
+  │(Enter retries)                                                                     │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  └────────────────────────────────────────────────────────────────────────────────────┘
+
+Not sent: your answer to "Budget sync". Google Calendar refused the…  * work - no sync yet

@@ -94,9 +94,21 @@ pub struct HelloResponse {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DaemonInfoRequest {}
 
+/// The most recent local fit whose model the daemon published during this run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SplitTrainingStatus {
+    pub backend: String,
+    pub device_name: Option<String>,
+    pub fallback_reason: Option<String>,
+    pub signed_examples: usize,
+}
+
 /// What the daemon is doing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DaemonInfo {
+    /// Account addresses with a current daemon-verified grant for hosted sorting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosted_accounts: Vec<String>,
     pub pid: u32,
     pub version: String,
     /// When the daemon's Rail was built, in unix seconds; `None` from a daemon older than the
@@ -111,6 +123,8 @@ pub struct DaemonInfo {
     pub clients: usize,
     /// Logins and consents waiting on a browser or saving.
     pub pending: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_split_training: Option<SplitTrainingStatus>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

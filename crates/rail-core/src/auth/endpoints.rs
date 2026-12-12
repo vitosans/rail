@@ -6,6 +6,16 @@ use crate::config::AccountKind;
 /// Gmail API scope for reading and modifying mail.
 pub const GMAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify";
 
+/// Google Calendar scopes a calendar account adds: events, and the calendar list, which
+/// `calendar.events` alone cannot read.
+pub const GOOGLE_CALENDAR_SCOPES: [&str; 2] = [
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+];
+
+/// The Microsoft Graph scope a calendar account adds.
+pub const GRAPH_CALENDAR_SCOPE: &str = "https://graph.microsoft.com/Calendars.ReadWrite";
+
 /// Microsoft Graph delegated scopes Rail asks for.
 pub const GRAPH_SCOPES: [&str; 4] = [
     "https://graph.microsoft.com/Mail.ReadWrite",
@@ -63,6 +73,14 @@ pub fn endpoints_for(kind: AccountKind, tenant: Option<&str>) -> OAuthEndpoints 
     }
 }
 
+/// The scopes calendar access adds to a login of `kind`, after the mail ones.
+pub fn calendar_scopes(kind: AccountKind) -> &'static [&'static str] {
+    match kind {
+        AccountKind::Gmail => &GOOGLE_CALENDAR_SCOPES,
+        AccountKind::M365 => &[GRAPH_CALENDAR_SCOPE],
+    }
+}
+
 /// Whether `tenant` names one organisation (a tenant id or domain), as admin consent needs.
 pub(crate) fn is_concrete_tenant(tenant: &str) -> bool {
     !tenant.is_empty()
@@ -101,6 +119,8 @@ pub fn admin_consent_url(client_id: &str, tenant: &str, redirect_uri: &str, stat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::endpoints_for_login;
+    use crate::config::AccountConfig;
 
     #[test]
     fn gmail_requests_offline_access_and_consent() {
@@ -131,6 +151,69 @@ mod tests {
             e.token_url,
             "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token"
         );
+    }
+
+    /// `account` with calendar access turned on.
+    fn with_calendar(account: &AccountConfig) -> AccountConfig {
+        AccountConfig {
+            calendar: true,
+            ..account.clone()
+        }
+    }
+
+    /// A Gmail login with calendar access asks for the two calendar scopes after the mail one;
+    /// without it, exactly the mail one. The URLs, auth type and extra parameters stay.
+    #[test]
+    fn calendar_access_adds_two_scopes_on_google_and_nothing_else() {
+        let gmail = crate::test_support::sample_account();
+        let off = endpoints_for_login(&gmail, None);
+        assert_eq!(off.scopes, ["https://www.googleapis.com/auth/gmail.modify"]);
+        let on = endpoints_for_login(&with_calendar(&gmail), None);
+        assert_eq!(
+            on.scopes,
+            [
+                "https://www.googleapis.com/auth/gmail.modify",
+                "https://www.googleapis.com/auth/calendar.events",
+                "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            ]
+        );
+        assert_eq!(on.auth_url, off.auth_url);
+        assert_eq!(on.token_url, off.token_url);
+        assert!(matches!(on.auth_type, AuthType::BasicAuth));
+        assert_eq!(on.extra_auth_params, off.extra_auth_params);
+    }
+
+    /// A Microsoft 365 login with calendar access adds one Graph scope after the mail ones;
+    /// the tenant in both URLs, the auth type and the extra parameters stay.
+    #[test]
+    fn calendar_access_adds_one_scope_on_graph_and_keeps_the_tenant() {
+        let m365 = AccountConfig {
+            kind: AccountKind::M365,
+            tenant: Some("contoso.onmicrosoft.com".into()),
+            ..crate::test_support::sample_account()
+        };
+        let mail = [
+            "https://graph.microsoft.com/Mail.ReadWrite",
+            "https://graph.microsoft.com/Mail.Send",
+            "https://graph.microsoft.com/User.Read",
+            "offline_access",
+        ];
+        let off = endpoints_for_login(&m365, None);
+        assert_eq!(off.scopes, mail);
+        let on = endpoints_for_login(&with_calendar(&m365), None);
+        let mut mail_and_calendar = mail.to_vec();
+        mail_and_calendar.push("https://graph.microsoft.com/Calendars.ReadWrite");
+        assert_eq!(on.scopes, mail_and_calendar);
+        assert_eq!(
+            on.auth_url,
+            "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/authorize"
+        );
+        assert_eq!(
+            on.token_url,
+            "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token"
+        );
+        assert!(matches!(on.auth_type, AuthType::RequestBody));
+        assert_eq!(on.extra_auth_params, off.extra_auth_params);
     }
 
     #[test]

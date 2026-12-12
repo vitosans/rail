@@ -12,6 +12,7 @@ use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
+use super::invite::{CalendarPart, calendar_part};
 use super::metadata::{cut, one_line_capped};
 use super::wire::{AttachmentBody, Header, Message, Part};
 use super::{COST_ATTACHMENT, COST_GET, GmailProvider, checked_id, safe_id};
@@ -64,6 +65,8 @@ pub(crate) struct Chosen {
 pub(crate) struct Walked {
     pub chosen: Option<Chosen>,
     pub attachments: Vec<AttachmentMeta>,
+    /// The part a meeting invitation is read from.
+    pub calendar: Option<CalendarPart>,
 }
 
 fn unreadable() -> ProviderError {
@@ -98,10 +101,14 @@ impl GmailProvider {
         let payload = message.payload.ok_or_else(unreadable)?;
         let vouched = vouched(&payload.headers);
         let walked = walk(&payload);
+        // Before the body part: a message whose only part is the invitation is read too.
+        let (invitation, invitation_unknown) = self.invitation(id, walked.calendar).await;
         let Some(chosen) = walked.chosen else {
             return Ok(Body {
                 attachments: walked.attachments,
                 vouched_domains: vouched,
+                invitation,
+                invitation_unknown,
                 ..Body::default()
             });
         };
@@ -118,6 +125,8 @@ impl GmailProvider {
         .await
         .map_err(|_| unreadable())??;
         body.vouched_domains = vouched;
+        body.invitation = invitation;
+        body.invitation_unknown = invitation_unknown;
         Ok(body)
     }
 
@@ -148,7 +157,7 @@ fn vouched(headers: &[Header]) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The part the body is made from, and every attachment.
+/// The part the body is made from, every attachment, and the invitation's part.
 pub(crate) fn walk(payload: &Part) -> Walked {
     let mut attachments = Vec::new();
     collect_attachments(payload, &mut attachments, 0);
@@ -161,6 +170,7 @@ pub(crate) fn walk(payload: &Part) -> Walked {
     Walked {
         chosen,
         attachments,
+        calendar: calendar_part(payload),
     }
 }
 
@@ -168,7 +178,7 @@ pub(crate) fn walk(payload: &Part) -> Walked {
 /// readable) alternative of a `multipart/alternative`; the first readable part of any other
 /// multipart. Attachments and forwarded messages are never the body.
 fn choose(part: &Part, depth: usize) -> Option<(&Part, Kind)> {
-    if depth > MAX_PART_DEPTH || !part.filename.is_empty() {
+    if depth > MAX_PART_DEPTH || !part.filename.is_empty() || !inline_disposition(part) {
         return None;
     }
     let mime = part.mime_type.to_ascii_lowercase();
@@ -186,6 +196,25 @@ fn choose(part: &Part, depth: usize) -> Option<(&Part, Kind)> {
         m if m.starts_with("multipart/") => part.parts.iter().find_map(|p| choose(p, depth + 1)),
         _ => None,
     }
+}
+
+/// RFC 2183 allows an attachment without a filename. A disposition the reader
+/// does not recognize is handled as an attachment, including on a multipart.
+fn inline_disposition(part: &Part) -> bool {
+    part.headers
+        .iter()
+        .filter(|h| h.name.eq_ignore_ascii_case("content-disposition"))
+        .all(|h| {
+            let field = format!("{}\n", h.value);
+            mail_parser::parsers::MessageStream::new(field.as_bytes())
+                .parse_content_type()
+                .as_content_type()
+                .is_some_and(|disposition| {
+                    disposition.is_inline()
+                        && disposition.subtype().is_none()
+                        && !disposition.has_attribute("filename")
+                })
+        })
 }
 
 /// Every part with a file name, outside forwarded messages, at most `MAX_ATTACHMENTS`.
@@ -227,7 +256,7 @@ fn part_id_ok(id: &str) -> bool {
 
 /// The `charset` parameter of the part's `Content-Type`, read as a parameter (`; charset=x`),
 /// not found as a substring.
-fn charset(part: &Part) -> Option<String> {
+pub(super) fn charset(part: &Part) -> Option<String> {
     let header = part
         .headers
         .iter()
@@ -254,7 +283,7 @@ fn charset(part: &Part) -> Option<String> {
 
 /// Gmail's base64 (URL-safe, or standard when it holds `+` or `/`), decoding only the prefix
 /// that holds `MAX_BODY_BYTES`: the rest would be cut anyway.
-fn decode_base64(data: &str) -> Result<Vec<u8>, ProviderError> {
+pub(super) fn decode_base64(data: &str) -> Result<Vec<u8>, ProviderError> {
     let prefix = data
         .get(..data.len().min(MAX_BASE64_CHARS))
         .ok_or_else(unreadable)?;
@@ -301,14 +330,25 @@ pub(crate) fn render(
         attachments_unknown: false,
         links: rendered.links,
         vouched_domains: Vec::new(),
+        invitation: None,
+        invitation_unknown: false,
     })
 }
 
-fn to_text(bytes: &[u8], charset: Option<&str>) -> String {
-    let label = charset.unwrap_or("utf-8").to_ascii_lowercase();
-    if matches!(label.as_str(), "utf-8" | "utf8" | "us-ascii" | "ascii") {
+/// Whether `to_text` reads `charset` (none: UTF-8) as UTF-8: the UTF-8 and ASCII labels.
+pub(super) fn reads_as_utf8(charset: Option<&str>) -> bool {
+    charset.is_none_or(|label| {
+        ["utf-8", "utf8", "us-ascii", "ascii"]
+            .iter()
+            .any(|known| label.eq_ignore_ascii_case(known))
+    })
+}
+
+pub(super) fn to_text(bytes: &[u8], charset: Option<&str>) -> String {
+    let Some(label) = charset.filter(|_| !reads_as_utf8(charset)) else {
         return String::from_utf8_lossy(bytes).into_owned();
-    }
+    };
+    let label = label.to_ascii_lowercase();
     match mail_parser::decoders::charsets::map::charset_decoder(label.as_bytes()) {
         Some(decode) => decode(bytes),
         None => String::from_utf8_lossy(bytes).into_owned(),

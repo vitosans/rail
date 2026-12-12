@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/writes_edit_tests.rs
+expression: shown
+---
+▍Calendar · October 2025                                            ● Synced 12:39 │ 12:40
+ MON        │ TUE        │ WED        │ THU        │ FRI        │ SAT        │ SUN
+ 2┌ Recent errors ─────────────────────────────────────────────────────────────────────┐
+  │12:40  Not sent: the new event "Standup". An earlier try added this event, and it   │
+  │was deleted or moved in Google Calendar since. (Enter checks again)                 │
+  │12:40  Not sent: the new event "Standup". Google Calendar did not answer. Rail could│
+──│not tell whether Google Calendar added it. (Enter checks and sends again)           │──
+  │12:40  Not sent: your changes to "Retro". Google Calendar refused the request (Enter│
+  │retries, e edits)                                                                   │
+  │12:40  Not sent: the new event "Standup". Google Calendar refused the request (Enter│
+  │retries, e edits)                                                                   │
+──│                                                                                    │──
+ 1│                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+──│                                                                                    │──
+ 2│                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+──│                                                                                    │──
+ 2│                                                                                    │
+  └────────────────────────────────────────────────────────────────────────────────────┘
+            │            │            │            │            │            │
+Not sent: the new event "Standup". An earlier try added this event, an…  ● work ✓ 4 failed

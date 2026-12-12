@@ -28,9 +28,16 @@ use crate::paths::{Paths, canonical_dir, create_private_dir};
 /// same draft again), `draft.push` (the token finds the row; a second push folds into it),
 /// `draft.import` (a second import answers the draft the first made), `snooze.set` (the token
 /// finds the archive a first try made; a snooze already held only takes the time again),
-/// `snooze.clear` (a thread back already is left alone), `action.undo`, `action.retry` and
-/// `draft.discard`.
-const RETRY_SAFE: [&str; 24] = [
+/// `snooze.clear` (a thread back already is left alone), `calendar.disable` (a second run
+/// finishes what a first left), `action.undo`, `action.retry` and `draft.discard`. The
+/// calendar reads (`calendar.list`, `calendar.events`, `calendar.event`, `calendar.writes`,
+/// `calendar.notes`, `calendar.note`) only read; `calendar.undo` and `calendar.retry` act only
+/// when the row's token matches, so a second run changes nothing more; `calendar.respond` finds
+/// the rows a first try queued by their tokens and answers them again. `calendar.create`,
+/// `calendar.update` and `calendar.delete` are token-keyed, so a replay answers the row the
+/// first try made; `calendar.change` only reads; and `calendar.note.set` (equal text answers
+/// `Saved`) finds its own text stored after a save that landed.
+const RETRY_SAFE: [&str; 45] = [
     names::STATUS,
     names::ACCOUNTS_LIST,
     names::PRESETS_LIST,
@@ -53,9 +60,30 @@ const RETRY_SAFE: [&str; 24] = [
     names::DRAFT_IMPORT,
     names::SNOOZE_SET,
     names::SNOOZE_CLEAR,
+    names::CALENDAR_DISABLE,
+    names::CALENDAR_LIST,
+    names::CALENDAR_EVENTS,
+    names::CALENDAR_EVENT,
+    names::CALENDAR_WRITES,
+    names::CALENDAR_UNDO,
+    names::CALENDAR_RETRY,
+    names::CALENDAR_RESPOND,
+    names::CALENDAR_INVITATIONS,
+    names::CALENDAR_CREATE,
+    names::CALENDAR_UPDATE,
+    names::CALENDAR_DELETE,
+    names::CALENDAR_CHANGE,
+    names::CALENDAR_NOTES,
+    names::CALENDAR_NOTE,
+    names::CALENDAR_NOTE_SET,
     // Reads that cache: fetching the same picture again changes nothing.
     names::ATTACHMENT_IMAGE,
     names::IMAGE_REMOTE,
+    names::SPLIT_LIST,
+    names::SPLIT_ROUTE_PREVIEW,
+    names::SPLIT_RULES_LIST,
+    names::SPLIT_TEACH_READ,
+    names::SPLIT_TEACH_BULK_READ,
 ];
 
 /// True when `operation` may be sent again on a fresh connection.
@@ -526,7 +554,6 @@ pub(crate) fn open_lock_file(dir: &Path, path: &Path) -> std::io::Result<File> {
 
 fn lock_file(dir: &Path, path: &Path) -> std::io::Result<File> {
     let file = open_lock_file(dir, path)?;
-    // By path: `file.lock()` would resolve to `std::fs::File::lock`, newer than our MSRV.
     fs4::FileExt::lock(&file)?;
     Ok(file)
 }

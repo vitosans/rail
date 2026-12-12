@@ -65,6 +65,7 @@ fn live_provider() -> Option<Arc<dyn Provider>> {
         token_url: None,
         gmail_url: None,
         graph_url: None,
+        gcal_url: None,
         observer: Arc::new(|wait| eprintln!("retrying in {wait:?}")),
     })))
 }
@@ -241,6 +242,7 @@ async fn check_history(gmail: &dyn Provider, current: &SyncCursor) {
         Ok(_) => "a change set",
         Err(ProviderError::CursorExpired) => "CursorExpired",
         Err(ProviderError::NotFound) => "NotFound",
+        Err(ProviderError::Conflict) => "Conflict",
         Err(ProviderError::NeedsAuth { .. }) => "NeedsAuth",
         Err(ProviderError::Transient { .. }) => "a transient error",
         Err(ProviderError::Permanent { .. }) => "a permanent error",

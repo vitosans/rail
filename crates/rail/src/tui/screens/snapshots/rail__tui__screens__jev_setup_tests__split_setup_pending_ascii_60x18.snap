@@ -1,0 +1,22 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+SETUP SAVED
+  Settings saved. Rail is preparing your split inboxes. You
+  can read mail now.
+> [Start reading]
+
+
+
+
+
+
+
+
+
+
+
+
+
+Esc back | Tab/Enter | PgUp/PgDn

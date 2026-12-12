@@ -1,6 +1,7 @@
 //! The one-line name prompt: `S` saves the filter in force under a name, `r` renames a saved
-//! search. `Enter` runs `check` and refuses in place, so a clashing or malformed name never
-//! reaches the daemon; `Esc` cancels.
+//! search, the calendar's `g d` asks for a day, and its answer box asks for a note. `Enter`
+//! runs `check` and refuses in place, so a clashing or malformed name never reaches the
+//! daemon; `Esc` cancels. A screen that turns the terminal's paste on hands it to `paste`.
 
 use std::fmt;
 
@@ -25,7 +26,7 @@ pub type Make = Box<dyn Fn(String) -> Command + Send>;
 
 /// The prompt box's width, its border included.
 pub const PROMPT_WIDTH: u16 = 56;
-/// The hint under the line, replaced by a refusal.
+/// The hint under the line, replaced by a refusal, unless the prompt is given its own.
 const HINT: &str = "Enter save · Esc cancel";
 
 /// A one-line text prompt that validates before it closes.
@@ -39,6 +40,8 @@ pub struct TextPrompt {
     make: Make,
     /// The last refusal, shown in place of the hint row.
     refusal: Option<String>,
+    /// The hint row: `HINT`, or what `with_hint` gave.
+    hint: &'static str,
 }
 
 impl fmt::Debug for TextPrompt {
@@ -68,7 +71,14 @@ impl TextPrompt {
             check,
             make,
             refusal: None,
+            hint: HINT,
         }
+    }
+
+    /// The prompt with `hint` under its line, for a prompt whose `Enter` does not save.
+    pub fn with_hint(mut self, hint: &'static str) -> Self {
+        self.hint = hint;
+        self
     }
 
     /// Show `reason` in place of the hint row and keep the box open.
@@ -114,6 +124,21 @@ impl TextPrompt {
         }
     }
 
+    /// The terminal's paste, at the cursor, as one line: each run of line breaks becomes one
+    /// space, so pasted lines do not run together, and nothing runs `check`. Kept to
+    /// `MAX_FILTER_CHARS`, as typing is.
+    pub fn paste(&mut self, text: &str) {
+        let before = self.input.clone();
+        if !self.input.paste(&one_line(text)) {
+            return;
+        }
+        if self.input.value().chars().count() > MAX_FILTER_CHARS {
+            self.input = before;
+            return;
+        }
+        self.refusal = None;
+    }
+
     /// The box, the line with its cursor, and the hint or the refusal. A refusal is wrapped
     /// and the box grows by its rows, as a confirmation's body does: the longest refusal is
     /// 79 cells against a 54-cell row, so one row would end it in an ellipsis.
@@ -121,7 +146,7 @@ impl TextPrompt {
         let cols = usize::from(area.width.min(PROMPT_WIDTH).saturating_sub(2)).max(1);
         let (hint, style) = match &self.refusal {
             Some(reason) => (wrap(&escape(reason), cols), theme.error),
-            None => (vec![HINT.to_string()], theme.muted),
+            None => (vec![self.hint.to_string()], theme.muted),
         };
         let height = u16::try_from(hint.len() + 4).unwrap_or(u16::MAX);
         let inner = boxed(frame, area, PROMPT_WIDTH, height, &self.title, theme);
@@ -142,6 +167,22 @@ impl TextPrompt {
             .saturating_add(u16::try_from(column).unwrap_or(u16::MAX));
         frame.set_cursor_position(Position::new(x, inner.y));
     }
+}
+
+/// `text` with each run of carriage returns and line feeds made one space.
+fn one_line(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    let mut after_break = false;
+    for c in text.chars() {
+        let is_break = matches!(c, '\r' | '\n');
+        if !is_break {
+            line.push(c);
+        } else if !after_break {
+            line.push(' ');
+        }
+        after_break = is_break;
+    }
+    line
 }
 
 #[cfg(test)]
@@ -240,6 +281,54 @@ mod tests {
         }
         prompt.key(key(KeyCode::Backspace));
         assert_eq!(prompt.refusal(), None, "an edit clears it");
+    }
+
+    /// A prompt over `start` that takes any line.
+    fn accepting(start: &str) -> TextPrompt {
+        TextPrompt::new(
+            "Note to the organizer",
+            "Note: ",
+            start,
+            Box::new(|_: &str| Ok(())),
+            Box::new(|name| Command::SaveSearch { name }),
+        )
+    }
+
+    /// What `Enter` gives.
+    fn entered(prompt: &mut TextPrompt) -> ModalOutcome {
+        prompt.key(key(KeyCode::Enter))
+    }
+
+    #[test]
+    fn a_paste_goes_in_at_the_cursor_with_each_run_of_line_breaks_one_space() {
+        let mut prompt = accepting("a");
+        prompt.paste("b\r\n\nc\nd");
+        let name = "ab c d".to_string();
+        assert_eq!(
+            entered(&mut prompt),
+            ModalOutcome::Run(Command::SaveSearch { name })
+        );
+    }
+
+    #[test]
+    fn a_paste_past_the_limit_leaves_the_line_as_it_was() {
+        let start = "n".repeat(MAX_FILTER_CHARS - 1);
+        let mut prompt = accepting(&start);
+        prompt.paste("xy");
+        let name = start;
+        assert_eq!(
+            entered(&mut prompt),
+            ModalOutcome::Run(Command::SaveSearch { name })
+        );
+    }
+
+    #[test]
+    fn a_paste_clears_a_refusal_as_an_edit_does() {
+        let mut prompt = prompt("bad name");
+        assert_eq!(entered(&mut prompt), ModalOutcome::Stay);
+        assert!(prompt.refusal().is_some());
+        prompt.paste("x");
+        assert_eq!(prompt.refusal(), None);
     }
 
     /// AC-26 (slot 10): nothing panics at sizes smaller than the box.

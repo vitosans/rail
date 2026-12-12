@@ -3,7 +3,7 @@
 //! names them.
 
 /// Where a key is read. A view's own bindings come first; `Global` ones work in every mail
-/// view whose own bindings do not take the key.
+/// and calendar view whose own bindings do not take the key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum View {
     Global,
@@ -12,16 +12,21 @@ pub enum View {
     Reader,
     Compose,
     Wizard,
+    Calendar,
+    /// The calendar's inspector, while it has focus.
+    Event,
 }
 
 impl View {
-    pub const ALL: [View; 6] = [
+    pub const ALL: [View; 8] = [
         View::Global,
         View::List,
         View::Sidebar,
         View::Reader,
         View::Compose,
         View::Wizard,
+        View::Calendar,
+        View::Event,
     ];
 
     /// The name in messages: "the list view".
@@ -33,6 +38,8 @@ impl View {
             Self::Reader => "reader",
             Self::Compose => "compose",
             Self::Wizard => "wizard",
+            Self::Calendar => "calendar",
+            Self::Event => "event",
         }
     }
 
@@ -45,6 +52,8 @@ impl View {
             Self::Reader => "Reader",
             Self::Compose => "Composer",
             Self::Wizard => "Setup wizard",
+            Self::Calendar => "Calendar",
+            Self::Event => "Event",
         }
     }
 }
@@ -97,6 +106,19 @@ actions! {
     GlobalPalette => "global.palette", [Global], [":", "f2"], "Open the command palette";
     GlobalHelp => "global.help", [Global], ["?"], "Show the keys for this view";
     GlobalUndo => "global.undo", [Global], ["z"], "Undo the last action";
+    SplitToggle => "split_toggle", [Global], [], "Enable split inboxes (off by default, email content to TypeSafe)";
+    SplitSetup => "split_setup", [Global], [], "Jev setup settings";
+    SplitManage => "split_manage", [Global], [], "Manage split inboxes";
+    SplitCleanup => "split_cleanup", [Global], [], "Delete saved split data or Jev key";
+    SplitCreate => "split_create", [Global], [], "New split inbox";
+    SplitEdit => "split_edit", [Global], [], "Edit this split inbox";
+    SplitNext => "split_next", [Global], [], "Next split inbox";
+    SplitPrevious => "split_previous", [Global], [], "Previous split inbox";
+    SplitMove => "split_move", [Global], [], "Move to split";
+    SplitRemove => "split_remove", [Global], [], "Remove from this split";
+    SplitExplain => "split_explain", [Global], [], "Teach me";
+    SplitReset => "split_reset", [Global], [], "Reset conversation split choices";
+    SplitRetry => "split_retry", [Global], [], "Retry split evaluation";
     ListOpen => "list.open", [List], ["enter"], "Open the thread";
     ListFilter => "list.filter", [List], ["/"], "Filter the list as you type";
     ListSaveSearch => "list.save_search", [List], ["S"], "Save the filter as a search";
@@ -111,7 +133,7 @@ actions! {
     ListAccount8 => "list.account_8", [List, Sidebar], ["8"], "Go to account 8's inbox";
     ListAccount9 => "list.account_9", [List, Sidebar], ["9"], "Go to account 9's inbox";
     ListUnified => "list.unified", [List, Sidebar], ["0"], "Go to the unified inbox";
-    ListRefresh => "list.refresh", [List, Sidebar, Reader], ["ctrl-r"], "Sync now; reconnect to the daemon";
+    ListRefresh => "list.refresh", [List, Sidebar, Reader, Calendar, Event], ["ctrl-r"], "Sync now; reconnect to the daemon";
     ListDown => "list.down", [List], ["j", "down"], "Next thread";
     ListUp => "list.up", [List], ["k", "up"], "Previous thread";
     ListPageDown => "list.page_down", [List], ["pagedown", "ctrl-d"], "One page down";
@@ -194,6 +216,39 @@ actions! {
     WizardToggle => "wizard.toggle", [Wizard], ["space"], "Tick or untick the checkbox";
     WizardRetry => "wizard.retry", [Wizard], ["r"], "Retry after an error";
     WizardCopyUrl => "wizard.copy_url", [Wizard], ["c"], "Copy the URL shown";
+    CalendarSwitch => "calendar.switch", [List, Sidebar, Reader, Calendar, Event], ["C"], "Switch between mail and calendar";
+    CalendarLeft => "calendar.left", [Calendar], ["h", "left"], "Previous day; in Agenda, the previous day listed";
+    CalendarRight => "calendar.right", [Calendar], ["l", "right"], "Next day; in Agenda, the next day listed";
+    CalendarUp => "calendar.up", [Calendar], ["k", "up"], "Same day last week; previous event in Day and Agenda";
+    CalendarDown => "calendar.down", [Calendar], ["j", "down"], "Same day next week; next event in Day and Agenda";
+    CalendarPrevPeriod => "calendar.prev_period", [Calendar], ["pageup", "ctrl-u"], "Previous month, week or day; 30 days back in Agenda";
+    CalendarNextPeriod => "calendar.next_period", [Calendar], ["pagedown", "ctrl-d"], "Next month, week or day; 30 days on in Agenda";
+    CalendarFirst => "calendar.first", [Calendar], ["home", "g g"], "First day of month or week; first event in Day, Agenda";
+    CalendarLast => "calendar.last", [Calendar], ["end", "G"], "Last day of month or week; last event in Day, Agenda";
+    CalendarToday => "calendar.today", [Calendar], ["t"], "Go to today";
+    CalendarGoTo => "calendar.go_to", [Calendar], ["g d"], "Go to a date";
+    CalendarMonth => "calendar.month", [Calendar], ["m"], "Show the month";
+    CalendarWeek => "calendar.week", [Calendar], ["w"], "Show the week";
+    CalendarDay => "calendar.day", [Calendar], ["d"], "Show the day";
+    CalendarAgenda => "calendar.agenda", [Calendar], ["A"], "Show the agenda: 30 days from the cursor's day";
+    CalendarNextEvent => "calendar.next_event", [Calendar, Event], ["J"], "Choose the next event of the day";
+    CalendarPrevEvent => "calendar.prev_event", [Calendar, Event], ["K"], "Choose the previous event of the day";
+    CalendarOpen => "calendar.open", [Calendar], ["enter"], "Choose an event if none is chosen; focus the inspector";
+    CalendarFocus => "calendar.focus", [Calendar, Event], ["tab"], "Move between the grid and the inspector";
+    CalendarUnchoose => "calendar.unchoose", [Calendar], ["esc"], "Clear the chosen event";
+    CalendarJoin => "calendar.join", [Calendar, Event], ["g j"], "Open the chosen event's join link";
+    CalendarNew => "calendar.new", [Calendar, Event], ["n"], "Add an event on the cursor's date";
+    CalendarEdit => "calendar.edit", [Calendar, Event], ["e"], "Edit the chosen event";
+    CalendarDelete => "calendar.delete", [Calendar, Event], ["x"], "Delete the chosen event (asks first)";
+    CalendarAnswer => "calendar.answer", [Calendar, Event, Reader], ["y"], "Answer the invitation";
+    CalendarNote => "calendar.note", [Calendar, Event], ["a"], "Write a note for the chosen event, or for the day";
+    EventBack => "event.back", [Event], ["q", "esc"], "Back to the grid";
+    EventDown => "event.down", [Event], ["j", "down"], "Next line";
+    EventUp => "event.up", [Event], ["k", "up"], "Previous line";
+    EventPageDown => "event.page_down", [Event], ["pagedown", "space", "ctrl-d"], "One page down";
+    EventPageUp => "event.page_up", [Event], ["pageup", "ctrl-u"], "One page up";
+    EventTop => "event.top", [Event], ["home", "g g"], "First line";
+    EventBottom => "event.bottom", [Event], ["end", "G"], "Last line";
 }
 
 impl Action {

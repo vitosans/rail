@@ -116,6 +116,11 @@ impl Caller {
         self.frames.upgrade().is_some()
     }
 
+    /// Every request on a socket shares this identity, including after disconnect.
+    pub(crate) fn same_connection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.watching, &other.watching)
+    }
+
     /// Send a notification. A connection that has gone, or a frame that cannot be encoded, is
     /// logged (method only, never the content) and the operation carries on.
     pub(crate) fn notify(&self, method: &str, params: &impl Serialize) {

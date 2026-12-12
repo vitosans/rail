@@ -83,6 +83,8 @@ pub enum PickerKind {
     Keymap,
     /// Whose remote pictures `I` always loads (`id`: a `TrustChoice`'s).
     Trust,
+    /// The calendar a new event is added to (`id`: its position).
+    Calendar,
 }
 
 /// What the `I` chooser trusts. Its ids are the picker rows' `id`s.
@@ -355,6 +357,7 @@ impl Picker {
             PickerKind::Draft => usize::try_from(item.id).ok().map(Command::DraftRow),
             PickerKind::Keymap => usize::try_from(item.id).ok().map(Command::Keymap),
             PickerKind::Trust => TrustChoice::from_id(item.id).map(Command::Trust),
+            PickerKind::Calendar => usize::try_from(item.id).ok().map(Command::NewEventIn),
             PickerKind::Snooze if item.id == RETURN_NOW => Some(Command::SnoozeReturn),
             PickerKind::Snooze => Some(Command::Snooze {
                 until: item.id,
@@ -487,6 +490,11 @@ impl Picker {
                 "Always load remote pictures from",
                 "Enter trusts · Esc cancels · ↑↓ move",
                 "Nothing matches.",
+            ),
+            PickerKind::Calendar => (
+                "Add to",
+                "Enter adds to it · Esc cancels · ↑↓ move",
+                "No calendar matches.",
             ),
             PickerKind::Snooze => (
                 "Snooze until",

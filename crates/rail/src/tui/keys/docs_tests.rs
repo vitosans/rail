@@ -33,7 +33,16 @@ fn expected(action: Action) -> Row {
             .iter()
             .map(|k| k.to_string())
             .collect(),
-        description: format!("{}.", action.description()),
+        description: documented_description(action.description()),
+    }
+}
+
+/// Docs use sentences, while action descriptions may omit terminal punctuation.
+fn documented_description(description: &str) -> String {
+    if matches!(description.chars().last(), Some('.' | '?' | '!')) {
+        description.to_string()
+    } else {
+        format!("{description}.")
     }
 }
 
@@ -97,6 +106,18 @@ fn documented() -> Vec<Row> {
         .filter(|line| line.trim_start().starts_with("| `"))
         .map(parse_row)
         .collect()
+}
+
+#[test]
+fn descriptions_preserve_sentence_punctuation_or_add_a_period() {
+    for (description, expected) in [
+        ("Why is this here?", "Why is this here?"),
+        ("Watch out!", "Watch out!"),
+        ("Open the reader.", "Open the reader."),
+        ("Open the reader", "Open the reader."),
+    ] {
+        assert_eq!(documented_description(description), expected);
+    }
 }
 
 #[test]

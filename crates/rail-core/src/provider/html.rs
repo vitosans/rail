@@ -11,11 +11,16 @@
 //!   text, so its marker always follows everything inside it, blocks included. The
 //!   `<a>` tag is read once more, within its byte cap, to find `href`;
 //! - tags are read only for their first few name bytes (block tags make line breaks, cells a
-//!   space); attributes are skipped, quotes honoured only to find the tag's end, and a tag
+//!   space), but for the reader's layout, which tracks an element by its whole name;
+//!   attributes are skipped, quotes honoured only to find the tag's end, and a tag
 //!   longer than `MAX_TAG_BYTES` ends there;
 //! - comments are dropped, and so is the content of `script`, `style`, `head`, `title`,
-//!   `template` and `noscript`; `head` ends, as in a browser, at the first text or start tag
-//!   that cannot stand in it, so a missing `</head>` never hides the body;
+//!   `template`, `noscript`, `iframe`, `noembed` and `noframes`; `head` ends, as in a browser,
+//!   at the first text or start tag that cannot stand in it, so a missing `</head>` never hides
+//!   the body;
+//! - as in a browser, the content of `xmp` and `textarea` is text up to their own end tag, and
+//!   the rest of the mail after `<plaintext>` is text (`raw`): a tag in it opens and closes
+//!   nothing;
 //! - character references are decoded (`reference`): numeric ones and a table of names;
 //!   anything else stays as written. A reference to a format character (`&zwnj;`, `&shy;`, a
 //!   direction mark) writes nothing, since stored text keeps none, so padding made of hundreds
@@ -28,20 +33,34 @@
 //! (`b`, `strong`, `h1`-`h6`), emphasised (`i`, `em`), quoted (`blockquote`) and linked (a
 //! numbered link's text and marker). Emphasis uses saturating counts of open tags. Only the
 //! styled scan tracks presentation cells, hidden elements and solid colors in a capped stack.
-//! Line breaks retain visibility and the enclosing cell's solid paint. Beside the runs it
-//! lists the `<img>` tags it met (`image`), each standing before the run that follows it.
+//! As in a browser, `html` and `body` open once: a later start tag of either only adds the
+//! attributes its element lacks, and when that hides the element, all of the mail is hidden,
+//! the text and pictures before that tag too.
+//! Line breaks carry their visibility, and a visible one in a painted cell that cell's solid
+//! paint: a break is visible where the body without its hidden content has one, so the visible
+//! runs alone read as that body. Beside the runs it lists the `<img>` tags it met (`image`),
+//! each standing before the run that follows it; the text does not change. It also tells
+//! whether a hidden element left open to the end of the mail hid text there.
 
+mod attribute;
+mod doctype;
+mod head;
 mod image;
 mod layout;
 mod paint;
+mod raw;
 mod reference;
 mod styled;
 
 pub use image::{Image, MAX_ALT_CHARS, MAX_IMAGES};
+#[cfg(test)]
+pub(crate) use layout::{MAX_DEPTH, MAX_LEADING, MAX_PLAIN};
 pub use styled::{Run, Style, Styled, html_styled};
 
 use crate::config::is_format_char;
 use crate::provider::links::{Numbering, Rendered};
+use attribute::{attribute, attribute_pairs, lookup_attribute, self_closing};
+use raw::RAW_TEXT;
 use reference::{decode_reference, decode_value, encode_invisible};
 
 /// Bytes one tag (or `<!...>` declaration) may span before Rail treats it as closed.
@@ -81,7 +100,8 @@ const CELL: &[&[u8]] = &[b"td", b"th"];
 const STRONG: &[&[u8]] = &[b"b", b"strong", b"h1", b"h2", b"h3", b"h4", b"h5", b"h6"];
 const EMPHASIS: &[&[u8]] = &[b"i", b"em"];
 const QUOTE: &[&[u8]] = &[b"blockquote"];
-/// Elements whose content is dropped up to their own end tag.
+/// Elements whose content is dropped up to their own end tag: a browser reads it as text and
+/// draws none of it.
 const HIDDEN: &[&[u8]] = &[
     b"script",
     b"style",
@@ -89,20 +109,10 @@ const HIDDEN: &[&[u8]] = &[
     b"title",
     b"template",
     b"noscript",
+    b"iframe",
+    b"noembed",
+    b"noframes",
 ];
-/// Hidden elements that can stand inside `head` and hold text that looks like tags.
-const HIDDEN_IN_HEAD: &[&[u8]] = &[b"script", b"style", b"title", b"template", b"noscript"];
-/// Empty elements that can stand inside `head` without ending it.
-const IN_HEAD: &[&[u8]] = &[b"meta", b"link", b"base"];
-
-/// What one piece of markup inside `head` does.
-enum HeadStep {
-    /// `head` goes on from here.
-    Inside(usize),
-    /// `head` has ended; normal text resumes here.
-    Leave(usize),
-}
-
 /// What one scan wrote: the text, its links, and, for a styled scan, where each run starts and
 /// where each image stood in the text.
 struct Scanned {
@@ -111,6 +121,8 @@ struct Scanned {
     starts: Vec<(usize, Style)>,
     images: Vec<(usize, Image)>,
     hidden_text_at_eof: bool,
+    enclosing: Vec<Option<(u32, u8)>>,
+    holder_paint: Vec<Option<[u8; 3]>>,
 }
 
 /// `html` as plain text with link markers, and the addresses they stand for.
@@ -129,10 +141,12 @@ fn scan(html: &str, styled: bool) -> Scanned {
         out: Vec::with_capacity(html.len().min(1 << 20)),
         space: false,
         newlines: 0,
+        shown: MAX_NEWLINES,
+        visible_end: 0,
         links: Numbering::default(),
         open: None,
         counts: Counts::default(),
-        layout: layout::Layout::default(),
+        layout: layout::Layout::new(styled && doctype::quirks(html.as_bytes())),
         starts: styled.then(Vec::new),
         split: false,
         images: Vec::new(),
@@ -146,7 +160,12 @@ fn scan(html: &str, styled: bool) -> Scanned {
     let len = scanner.out.len();
     let mut starts = scanner.starts.unwrap_or_default();
     starts.retain(|&(start, _)| start < len);
-    scanner
+    hide_after(&mut starts, scanner.visible_end, len);
+    if scanner.layout.hides_all() {
+        hide_after(&mut starts, 0, len);
+        scanner.images.clear();
+    }
+    let enclosing = scanner
         .layout
         .collapse_wrappers(&mut starts, &mut scanner.images);
     Scanned {
@@ -155,6 +174,8 @@ fn scan(html: &str, styled: bool) -> Scanned {
         starts,
         images: scanner.images,
         hidden_text_at_eof,
+        enclosing,
+        holder_paint: scanner.layout.holder_paints(),
     }
 }
 
@@ -173,12 +194,14 @@ fn ends_name(b: u8) -> bool {
     is_space(b) || b == b'/' || b == b'>'
 }
 
-/// The first `NAME_BYTES` bytes of a tag name, lower-cased; `None` when it is longer.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The first `NAME_BYTES` bytes of a tag name, lower-cased; `None` when it is longer. The
+/// whole name starts at `start` in the mail.
+#[derive(Clone, Copy)]
 struct Name {
     bytes: [u8; NAME_BYTES],
     len: usize,
     long: bool,
+    start: usize,
 }
 
 impl Name {
@@ -226,6 +249,10 @@ struct Scanner<'a> {
     space: bool,
     /// Line breaks at the end of `out`.
     newlines: usize,
+    /// Visible line breaks since the last visible text; `MAX_NEWLINES` before any.
+    shown: usize,
+    /// Where the last visible text ends in `out`.
+    visible_end: usize,
     /// The message's links so far.
     links: Numbering,
     /// The number of the `<a>` still open, whose marker goes after its text.
@@ -246,13 +273,28 @@ impl Scanner<'_> {
         while at < self.bytes.len() {
             at = match self.bytes[at] {
                 b'<' => self.markup(at),
-                b'&' => self.reference(at),
+                b'&' => {
+                    self.reconstruct();
+                    self.reference(at)
+                }
                 b if is_space(b) => {
+                    self.reconstruct();
                     self.space = true;
                     at + 1
                 }
-                _ => self.text(at),
+                _ => {
+                    self.reconstruct();
+                    self.text(at)
+                }
             };
+        }
+    }
+
+    /// Before text, open again, as browsers do, the formatting elements a block closed: the
+    /// layout of a styled scan only.
+    fn reconstruct(&mut self) {
+        if self.starts.is_some() {
+            self.layout.reconstruct(self.out.len());
         }
     }
 
@@ -267,9 +309,20 @@ impl Scanner<'_> {
     }
 
     fn visible(&mut self, start: usize, end: usize) {
-        self.begin(self.style());
-        self.out.extend_from_slice(&self.bytes[start..end]);
+        let bytes = self.bytes;
+        self.write(self.style(), &bytes[start..end]);
+    }
+
+    /// `bytes` of text in `style`, after the pending space. Visible text starts a new count
+    /// of visible line breaks.
+    fn write(&mut self, style: Style, bytes: &[u8]) {
+        self.begin(style);
+        self.out.extend_from_slice(bytes);
         self.newlines = 0;
+        if !style.hidden {
+            self.shown = 0;
+            self.visible_end = self.out.len();
+        }
     }
 
     /// The style of text written now.
@@ -331,19 +384,39 @@ impl Scanner<'_> {
             self.space = true;
             return;
         }
-        self.begin(self.style());
         let mut buf = [0u8; 4];
-        self.out
-            .extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
-        self.newlines = 0;
+        self.write(self.style(), c.encode_utf8(&mut buf).as_bytes());
     }
 
+    /// A line break, stored while fewer than `MAX_NEWLINES` end the text. It is visible
+    /// outside hidden content, after visible text, while fewer than `MAX_NEWLINES` visible
+    /// ones follow that text: breaks in hidden content take none of the visible text's. A
+    /// visible one in a painted cell carries that cell's paint (`Layout::line_break`). A
+    /// visible one the stored cap drops takes the place of a hidden one (`reveal`).
     fn newline(&mut self) {
         self.space = false;
+        let shown = !self.layout.style().hidden && self.shown < MAX_NEWLINES;
+        self.shown += usize::from(shown);
         if !self.out.is_empty() && self.newlines < MAX_NEWLINES {
-            self.mark(self.layout.line_break());
+            let style = if shown {
+                self.layout.line_break()
+            } else {
+                Style {
+                    hidden: true,
+                    ..Style::PLAIN
+                }
+            };
+            self.mark(style);
             self.out.push(b'\n');
             self.newlines += 1;
+        } else if shown && let Some(starts) = &mut self.starts {
+            let len = self.out.len();
+            reveal(
+                starts,
+                &mut self.images,
+                len.saturating_sub(self.newlines),
+                len,
+            );
         }
     }
 
@@ -361,12 +434,11 @@ impl Scanner<'_> {
     /// The marker of the open `<a>`, if it has one.
     fn close_link(&mut self) {
         if let Some(number) = self.open.take() {
-            self.begin(Style {
+            let style = Style {
                 link: true,
                 ..self.style()
-            });
-            self.out.extend_from_slice(format!("[{number}]").as_bytes());
-            self.newlines = 0;
+            };
+            self.write(style, format!("[{number}]").as_bytes());
         }
     }
 
@@ -382,12 +454,13 @@ impl Scanner<'_> {
         let closing = rest.get(1) == Some(&b'/');
         let name_at = at + 1 + usize::from(closing);
         if !self.bytes.get(name_at).is_some_and(u8::is_ascii_alphabetic) {
-            self.visible(at, at + 1);
-            return at + 1;
+            return self.lone_angle(at);
         }
         let (name, after_name) = self.name(name_at, at);
         let end = self.tag_end(after_name, at);
         if !closing && name.get() == Some(b"img".as_slice()) {
+            // An `img` holds nothing, but it breaks out of SVG and MathML before it stands.
+            self.layout_tag(&name, false, after_name, end);
             self.image(after_name, end);
             return end;
         }
@@ -415,18 +488,31 @@ impl Scanner<'_> {
         match name.get() {
             Some(b"head") if !closing => self.skip_head(end),
             Some(hidden) if !closing && HIDDEN.contains(&hidden) => self.skip_hidden(end, hidden),
+            Some(raw) if !closing && RAW_TEXT.contains(&raw) => self.raw_text(raw, end),
             _ => end,
         }
     }
 
-    fn layout_tag(&mut self, name: &Name, closing: bool, from: usize, end: usize) {
-        if self.starts.is_some() {
-            self.layout.tag(
-                name,
-                closing,
-                &self.bytes[from.min(end)..end],
-                self.out.len(),
-            );
+    /// A `<` at `at` that starts no tag: text, as in browsers.
+    fn lone_angle(&mut self, at: usize) -> usize {
+        self.reconstruct();
+        self.visible(at, at + 1);
+        at + 1
+    }
+
+    /// The tag named `name`, whose name ends at `after_name` and the tag at `end`, to the
+    /// layout of a styled scan, by its whole lower-cased name, where the text so far ends.
+    fn layout_tag(&mut self, name: &Name, closing: bool, after_name: usize, end: usize) {
+        if self.starts.is_none() {
+            return;
+        }
+        let attrs = &self.bytes[after_name.min(end)..end];
+        let offset = self.out.len();
+        if let Some(tag) = name.get() {
+            self.layout.tag(tag, closing, attrs, offset);
+        } else {
+            let tag = self.bytes[name.start..after_name].to_ascii_lowercase();
+            self.layout.tag(&tag, closing, attrs, offset);
         }
     }
 
@@ -436,6 +522,7 @@ impl Scanner<'_> {
             bytes: [0; NAME_BYTES],
             len: 0,
             long: false,
+            start: at,
         };
         let limit = self.bytes.len().min(start + MAX_TAG_BYTES);
         let mut end = at;
@@ -474,68 +561,7 @@ impl Scanner<'_> {
 
     /// Just past the end tag of hidden element `name` whose content starts at `at`.
     fn skip_hidden(&self, at: usize, name: &[u8]) -> usize {
-        let mut at = at;
-        while let Some(offset) = self.bytes[at..].iter().position(|&b| b == b'<') {
-            let open = at + offset;
-            if self.is_end_tag(open, name) {
-                return self.tag_end(open + 2 + name.len(), open);
-            }
-            at = open + 1;
-        }
-        self.bytes.len()
-    }
-
-    /// Where normal text resumes after a `head` whose content starts at `at`. As in a
-    /// browser, `head` ends at its end tag, at the first text that is not white space, and at
-    /// any start tag that cannot stand in it (`body`, `p`, ...); the elements that can are
-    /// skipped whole. Every step moves forward, so this stays linear.
-    fn skip_head(&self, mut at: usize) -> usize {
-        while at < self.bytes.len() {
-            let b = self.bytes[at];
-            if is_space(b) {
-                at += 1;
-                continue;
-            }
-            if b != b'<' {
-                return at;
-            }
-            match self.head_markup(at) {
-                HeadStep::Inside(next) => at = next,
-                HeadStep::Leave(resume) => return resume,
-            }
-        }
-        at
-    }
-
-    /// One piece of markup at `open` inside `head`.
-    fn head_markup(&self, open: usize) -> HeadStep {
-        let rest = &self.bytes[open..];
-        if rest.starts_with(b"<!--") {
-            return HeadStep::Inside(
-                find(self.bytes, open + 2, b"-->").map_or(self.bytes.len(), |e| e + 3),
-            );
-        }
-        if rest.starts_with(b"<!") || rest.starts_with(b"<?") {
-            return HeadStep::Inside(self.tag_end(open + 2, open));
-        }
-        if self.is_end_tag(open, b"head") {
-            return HeadStep::Leave(self.tag_end(open + 2 + b"head".len(), open));
-        }
-        if rest.get(1) == Some(&b'/') {
-            return HeadStep::Inside(self.tag_end(open + 2, open));
-        }
-        if !rest.get(1).is_some_and(u8::is_ascii_alphabetic) {
-            return HeadStep::Leave(open);
-        }
-        let (name, after_name) = self.name(open + 1, open);
-        let end = self.tag_end(after_name, open);
-        match name.get() {
-            Some(inner) if HIDDEN_IN_HEAD.contains(&inner) => {
-                HeadStep::Inside(self.skip_hidden(end, inner))
-            }
-            Some(other) if IN_HEAD.contains(&other) => HeadStep::Inside(end),
-            _ => HeadStep::Leave(open),
-        }
+        self.raw_end(at, name).1
     }
 
     /// Whether `</name` followed by the end of a name starts at `at`.
@@ -569,76 +595,55 @@ impl Scanner<'_> {
     }
 }
 
-/// The value of attribute `wanted` (lower case) among `attributes` (from the end of the tag
-/// name to the end of the tag), as written. Quotes of other attributes are honoured, so
-/// `title="href=x"` is not an `href`.
-fn attribute<'a>(attributes: &'a [u8], wanted: &[u8]) -> Option<&'a [u8]> {
-    lookup_attribute(attributes, wanted, false)
-}
-
-fn lookup_attribute<'a>(
-    attributes: &'a [u8],
-    wanted: &[u8],
-    accept_bare: bool,
-) -> Option<&'a [u8]> {
-    let mut at = 0;
-    while at < attributes.len() {
-        while attributes
-            .get(at)
-            .is_some_and(|&b| is_space(b) || b == b'/')
-        {
-            at += 1;
-        }
-        let start = at;
-        while attributes
-            .get(at)
-            .is_some_and(|&b| !is_space(b) && !matches!(b, b'=' | b'>' | b'/'))
-        {
-            at += 1;
-        }
-        let name = &attributes[start..at];
-        while attributes.get(at).is_some_and(|&b| is_space(b)) {
-            at += 1;
-        }
-        if attributes.get(at) != Some(&b'=') {
-            if accept_bare && name.eq_ignore_ascii_case(wanted) {
-                return Some(&[]);
-            }
-            at += usize::from(name.is_empty());
-            continue;
-        }
-        at += 1;
-        while attributes.get(at).is_some_and(|&b| is_space(b)) {
-            at += 1;
-        }
-        let (value, next) = attribute_value(attributes, at);
-        if name.eq_ignore_ascii_case(wanted) {
-            return Some(value);
-        }
-        at = next;
+/// A visible line break the cap on stored breaks dropped (`Scanner::newline`). The breaks
+/// stored since the last text, `tail..len`, are restyled: the visible ones first, this one
+/// after them, the hidden ones last, each a run of its own; a picture among them moves to
+/// stand after as many visible ones as it did. Pictures and breaks keep their order in the
+/// visible text, and the text does not change.
+fn reveal(
+    starts: &mut Vec<(usize, Style)>,
+    images: &mut [(usize, Image)],
+    tail: usize,
+    len: usize,
+) {
+    let mut shown = [false; MAX_NEWLINES];
+    for (at, visible) in (tail..len).zip(&mut shown) {
+        let run = starts.partition_point(|&(start, _)| start <= at);
+        *visible = (run.checked_sub(1).and_then(|run| starts.get(run)))
+            .is_some_and(|&(_, style)| !style.hidden);
     }
-    None
+    let shown_before = |at: usize| shown.iter().take(at - tail).filter(|&&s| s).count();
+    for (at, _) in images.iter_mut().rev().take_while(|(at, _)| *at >= tail) {
+        *at = tail + shown_before(*at);
+    }
+    let count = shown.iter().filter(|&&s| s).count() + 1;
+    starts.truncate(starts.partition_point(|&(start, _)| start < tail));
+    for at in tail..len {
+        let hidden = at - tail >= count;
+        starts.push((
+            at,
+            Style {
+                hidden,
+                ..Style::PLAIN
+            },
+        ));
+    }
 }
 
-/// The value starting at `at` (quoted or bare) and where scanning goes on.
-fn attribute_value(attributes: &[u8], at: usize) -> (&[u8], usize) {
-    match attributes.get(at) {
-        Some(&quote @ (b'"' | b'\'')) => {
-            let start = at + 1;
-            let end = attributes[start..]
-                .iter()
-                .position(|&b| b == quote)
-                .map_or(attributes.len(), |p| start + p);
-            (&attributes[start..end], end + 1)
-        }
-        _ => {
-            let start = at.min(attributes.len());
-            let end = attributes[start..]
-                .iter()
-                .position(|&b| is_space(b) || b == b'>')
-                .map_or(attributes.len(), |p| start + p);
-            (&attributes[start..end], end)
-        }
+/// Hides everything after the last visible text, `from..len` of the text: the body without
+/// its hidden content ends at that text, as the stored text drops trailing line breaks.
+fn hide_after(starts: &mut Vec<(usize, Style)>, from: usize, len: usize) {
+    if from >= len {
+        return;
+    }
+    let at = starts.partition_point(|&(start, _)| start < from);
+    if starts.get(at).is_none_or(|&(start, _)| start > from)
+        && let Some(&(_, style)) = at.checked_sub(1).and_then(|run| starts.get(run))
+    {
+        starts.insert(at, (from, style));
+    }
+    for (_, style) in &mut starts[at..] {
+        style.hidden = true;
     }
 }
 

@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/list_snapshot_tests.rs
+expression: "shot.drawn(width, height).await"
+---
+▍Calendar · 10 Oct to 8 Nov 2025 · no events                        ● Synced 12:39 │ 12:00
+▸FRI 10 OCT, TODAY
+No events in these 30 days.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+C mail  Enter open  n new  a note  m month  t today  g d go to  ? help            ● work ✓

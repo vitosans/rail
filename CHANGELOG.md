@@ -6,6 +6,95 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Turning an account's calendar on and off.** `rail calendar enable <account>` logs in to the
+  account again with the calendar permissions added (Google `calendar.events` and
+  `calendar.calendarlist.readonly`, Microsoft `Calendars.ReadWrite`), reads its calendar list
+  once, and sets the new `calendar = true` key for the account. If any step fails, nothing
+  changes. `rail calendar disable <account>` turns it off and deletes the account's stored
+  calendars and events. Every account starts with the calendar off and asks for mail permissions
+  only. Google projects need the Google Calendar API turned on, and some Microsoft organisations
+  need an administrator to approve the new permission: see [Calendar](docs/calendar.md).
+- **Calendar sync.** While the daemon runs, an account with its calendar on reads its calendars
+  and their events from 31 days back to 183 days ahead (whole UTC days), beside its mail, every
+  `poll_interval` but never more often than every 5 minutes. A calendar that cannot be read
+  keeps what was stored for it. `rail sync` wakes it too, and `rail doctor` shows a `calendar`
+  line under the account's `sync` line that fails the check when the calendar needs a login or
+  its sync failed for good. See [Calendar](docs/calendar.md#syncing).
+- **Reading the calendar from the command line.** `rail calendar list` prints each calendar and
+  when it last synced, `rail calendar agenda [--from <date>] [--days <n>]` the coming days' events
+  in the system's time zone, and `rail calendar show <id>` one event with its attendees and
+  description. They read what sync stored and never ask Google or Microsoft. See
+  [Calendar](docs/calendar.md#reading-your-calendar).
+- **The calendar screen.** `C` switches between the mail screen and a new calendar screen,
+  which shows each account's calendar sync in its header and key bar, and whose palette turns an
+  account's calendar on (signing in from a box that `Esc` cancels) or off (asking first). See
+  [Calendar](docs/calendar.md#the-calendar-screen).
+- **Month and week views.** The calendar screen shows the events of a month, or with `w` a week,
+  each after a mark that gives your answer, in its calendar's colour or its account's. A date
+  cursor moves by day and week (`h` `j` `k` `l`) and by month or week (`PageUp`, `PageDown`);
+  `t` goes to today and `g d` to a day you type, such as `mar 8` or `next fri`. See
+  [Calendar](docs/calendar.md#moving-around).
+- **The calendar's inspector.** Beside the grid on a wide terminal, or opened over it with
+  `Enter`, the inspector lists the cursor's day and shows the event `J` and `K` choose: when,
+  where, the organizer, your answer, the join link, the attendees with their answers, and the
+  description. `g j` joins the meeting after asking, as a link in mail does, and opens only
+  `https://` links. See [Calendar](docs/calendar.md#the-inspector).
+- **Day and agenda views.** `d` lists the cursor's day, all-day events first, then the timed ones
+  with `free` rows for the time between them; `A` lists the events of 30 days under a heading per
+  day. In both, `j` and `k` choose the next or previous event, across days in the agenda, and the
+  inspector shows its details. See [Calendar](docs/calendar.md#day-and-agenda).
+- **Calendar changes wait in a queue.** A change to the calendar is stored and sent by the
+  daemon, one at a time per account; one made on the calendar screen waits 10 seconds first.
+  A change Google or Microsoft cannot take right away is tried again, and one still unsent after
+  7 days fails rather than arriving late. A failure shows in the calendar screen's key bar and in
+  its `:errors`, where `Enter` sends it again. `rail calendar queue` lists the waiting changes,
+  `rail calendar undo <row>` takes changes back and `rail calendar retry <row>` sends a failed one
+  again; `rail calendar disable` and `rail doctor` count them. See
+  [Calendar](docs/calendar.md#changes-waiting-to-be-sent).
+- **Answer invitations from the calendar.** `y` on the chosen event opens a box: `a` accepts,
+  `t` answers tentative and `d` declines, and `A`, `T` or `D` ask for a note to the organizer
+  first. On a repeating event `s` switches between this occurrence and the whole series. The
+  answer joins the queue and the inspector marks it `(queued)` until it is sent. For 10 seconds
+  after the answer is queued, `z` takes it back; after that `z` says `Too late to undo.`
+  (`Nothing to undo.` once a `z` has been used), and `rail calendar undo` still takes it back
+  until it is sent. `rail calendar rsvp <id> <accept|tentative|decline> [--series]
+  [--note <text>]` answers from the command line. An event on a Google calendar shared with you
+  is not answered for its owner. See [Calendar](docs/calendar.md#answering-invitations).
+- **Answer meeting invitations from mail.** A message with a meeting invitation opens in the
+  reader with what it is, when, the organizer and your answer, the meeting on your calendar when
+  that reads otherwise, and a warning when the receiving server did not verify the organizer's
+  address or when Rail may not be able to answer. `y` there opens the answer box for the
+  invitation of the message at the cursor, or of the thread's newest message that has one,
+  which also says where the answer may go: in Google,
+  the organizer's address Rail emails it to when Google Calendar does not have the meeting. The
+  answer waits 10 seconds, and `z` takes it back. With the account's calendar off, `y` says how to
+  turn it on. `rail calendar invitations` lists the invitations in mail and
+  `rail calendar rsvp m<id>` answers one. See [Calendar](docs/calendar.md#invitations-in-mail).
+- **Add, edit and delete events.** `n` opens your editor on a new event for the cursor's day,
+  asking first which calendar when several take new events, then a review box shows what saving
+  does and whom it emails, and once `y` queues the event, `z` takes it back for 10 seconds. `e`
+  edits the chosen event (one occurrence or the whole series), `x` deletes it after saying who is
+  told, and `e` in `:errors` opens a failed change again. `rail calendar new` (`--file -` for
+  scripts), `edit`, `edit --change` and `delete` work from the command line, sent at once, and
+  `list` now prints the `#` number `new --calendar` takes. See
+  [Calendar](docs/calendar.md#writing-an-event).
+- **Private calendar notes.** `rail calendar note <when>` writes a note for a day (`today`,
+  `2026-12-02`) or an event (`812`) in your editor, `--file` sets it from a file or standard
+  input, and `--remove` always asks first. Notes stay in Rail and are never sent to Google or
+  Microsoft; a note whose event Rail no longer has is kept, as `k5`. `rail calendar notes`
+  lists your notes of a span of days, kept notes included; `rail calendar agenda` shows a day's
+  note under its heading and `note` on an event that has one, and `rail calendar show` prints
+  the event's note under `Your note:`. In the calendar screen, days and events with notes are
+  marked, and the lists and the inspector show them. `a` writes a note in your editor, and `z`
+  undoes a save. A note whose event left the calendar stays, marked `(not in Rail now)`, and
+  opens through `a`. See [Calendar](docs/calendar.md#notes).
+- **Optional split inboxes.** Split inboxes send email content from accounts you select to
+  TypeSafe, a third-party service, for classification by Jev. You can file conversations
+  by hand, set rules and teach Rail from corrections on your computer. Split views leave
+  the provider's folders and labels alone. [Using split inboxes](docs/reading.md#split-inboxes)
+
 ### Changed
 
 - **`Ctrl-d` and `Ctrl-u` page in the reader and the composer.** They already paged the list and
@@ -32,8 +121,9 @@ All notable changes to Rail are recorded here. The format follows
 - **HTML newsletter layouts.** The reader can place a picture beside its caption,
   display solid banner and button colors, and stack table cells when the pane narrows.
 - **Hidden text in HTML mail.** The rich reader omits text marked with the HTML `hidden`
-  attribute or inline `display: none`. If an unclosed hidden element suppresses the end of the
-  message, the reader shows `Hidden text omitted`. The plain view and search keep the text.
+  attribute or inline `display: none`. If hidden content extends to the end of the message (an
+  unclosed hidden element, a hidden `body` or `html`, or misnested tags), the reader shows
+  `Hidden text omitted`. The plain view and search keep the text.
 - **Microsoft 365 actions can recover from stale local copies.** When Outlook reports that a
   message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
   message keeps its cached body. A complete listing can clear a missing copy that was still
@@ -46,6 +136,25 @@ All notable changes to Rail are recorded here. The format follows
   An older build that can open the profile but only understands the previous bookmark format
   rereads the synced folders after a downgrade. If that build saves an older bookmark,
   returning to this version triggers another folder read for all-history accounts.
+- An older Rail cannot read a `config.toml` in which an account has the new `calendar` key. Before
+  going back to an older version, run `rail calendar disable` for each such account, or delete
+  its `calendar` line.
+- `y` now answers an invitation in mail's reader: a `[keys]` entry that binds `y` to a
+  `reader.*` action, or to a `list.*` action that also works in the reader (such as
+  `list.archive` or `list.reply`), now stops Rail at startup with a clash error until you bind
+  that action, or `calendar.answer`, to another key.
+- `C` now switches to the calendar from the list, the sidebar and the reader, and `list.refresh`
+  now works on the calendar screen too. A `[keys]` entry that binds `C` to an action of those
+  views, or `list.refresh` to one of the calendar's keys that mail leaves free (such as `x` or
+  `t`), now stops Rail at startup with a clash error until you change the entry or move
+  `calendar.switch` or that calendar action to another key.
+- `a` now writes a note in the calendar screen's grid and inspector: a `[keys]` entry that binds
+  `a` to another action of those views (such as `calendar.new`, or `list.refresh` under the
+  `mutt` preset) now stops Rail at startup with a clash error until you change the entry or move
+  `calendar.note` to another key.
+- Split inboxes are off after installation or upgrade. Until you opt in for an account,
+  Rail sends no mail or key check to TypeSafe for that account. An upgrade with split
+  inboxes off leaves the existing mail schema at version 16.
 
 ## [0.11.0] - 2026-11-28
 

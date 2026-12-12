@@ -48,8 +48,9 @@ impl SyncPhase {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SyncErrorInfo {
-    /// `transient`, `permanent`, `not_found`, `cursor_expired`, `needs_auth`, `store` or
-    /// `start` (the engine could not start).
+    /// `transient`, `permanent`, `not_found`, `conflict`, `cursor_expired`,
+    /// `page_token_rejected`, `needs_auth`, `store`, `start` (the engine could not start),
+    /// `engine` (the engine ended on its own) or `calendar` (the calendar task did).
     pub code: String,
     /// Whether retrying can help; absent from a status that only remembers the code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,6 +92,42 @@ pub struct AccountSyncStatus {
     /// The account's outbox: actions waiting for Gmail and actions it refused.
     #[serde(default)]
     pub outbox: super::actions::OutboxDepth,
+    /// The account's calendar sync; `None` when its calendar is off, and then left out, so an
+    /// account without a calendar reads as it did before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<CalendarSyncStatus>,
+}
+
+/// One account's calendar sync, apart from mail's: a calendar failure never marks mail failed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CalendarSyncStatus {
+    /// The calendars the store holds for the account.
+    pub calendars: u64,
+    /// The events the store holds across them.
+    pub events: u64,
+    pub passes_completed: u64,
+    pub pass_running: bool,
+    /// Unix seconds.
+    pub last_success_at: Option<i64>,
+    /// The last pass's first error; a good pass clears it.
+    pub last_error: Option<SyncErrorInfo>,
+    /// Unix seconds.
+    pub next_attempt_at: Option<i64>,
+    /// Paused until the account is logged in again.
+    pub needs_auth: bool,
+    /// The account's queued calendar changes; zeros in a status written before they were
+    /// counted.
+    #[serde(default)]
+    pub writes: CalendarQueueDepth,
+}
+
+/// An account's calendar outbox: changes waiting to be sent, being sent now, and refused.
+/// Changes sent and waiting for a re-read to show them count nowhere.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CalendarQueueDepth {
+    pub queued: u64,
+    pub sending: u64,
+    pub failed: u64,
 }
 
 impl AccountSyncStatus {
@@ -114,6 +151,7 @@ impl AccountSyncStatus {
             pass_running: false,
             last_pass_failed: false,
             outbox: super::actions::OutboxDepth::default(),
+            calendar: None,
         }
     }
 }

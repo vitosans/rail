@@ -13,7 +13,8 @@ use crate::accounts::{
     prepare_and_probe, probe_secrets,
 };
 use crate::auth::{
-    AuthSession, TokenSet, begin_admin_consent, begin_auth_code, open_secret_store, unix_now,
+    AuthSession, ItemIdCache, TokenSet, begin_admin_consent, begin_auth_code, open_secret_store,
+    unix_now,
 };
 use crate::config::{AccountConfig, AccountKind};
 use crate::daemon::context::DaemonContext;
@@ -24,6 +25,7 @@ use crate::ops::{
     AccountAddRequest, BeginResponse, BrowserEnv, ConsentBeginRequest, ErrorCode,
     LoginBeginRequest, OpError, PendingId, PendingKind, PendingOutcome, PendingState, names,
 };
+use crate::paths::Paths;
 
 /// How long a begun login may wait for its redirect before it fails.
 pub(crate) const LOGIN_LIFETIME: Duration = Duration::from_secs(900);
@@ -69,19 +71,7 @@ pub(super) async fn login_begin(
         request.account.clone(),
     );
     let (account, login) = ctx
-        .blocking(move || {
-            let (config, account) = account_for_login(&paths, &who)?;
-            probe_secrets(
-                open_secret_store(&config, &paths, &ids).as_ref(),
-                &account.address,
-            )?;
-            let secret = login_secret(&account, &config, &paths)?;
-            let login = AccountConfig {
-                client_secret: secret.map(|s| s.expose().to_string()),
-                ..account.clone()
-            };
-            Ok((account, login))
-        })
+        .blocking(move || login_accounts(&paths, &ids, &who))
         .await?;
     let endpoints = endpoints_for_login(&account, ctx.token_url());
     let session = begin_auth_code(&login, &endpoints).await?;
@@ -140,9 +130,30 @@ pub(super) async fn consent_begin(
     ))
 }
 
+/// The account `who` names and the copy of it a login signs in with (its client secret read,
+/// from 1Password if it is a reference), once the secret store answers. Blocking: an unknown
+/// account fails here, before any browser opens.
+pub(super) fn login_accounts(
+    paths: &Paths,
+    ids: &ItemIdCache,
+    who: &str,
+) -> Result<(AccountConfig, AccountConfig), OpError> {
+    let (config, account) = account_for_login(paths, who)?;
+    probe_secrets(
+        open_secret_store(&config, paths, ids).as_ref(),
+        &account.address,
+    )?;
+    let secret = login_secret(&account, &config, paths)?;
+    let login = AccountConfig {
+        client_secret: secret.map(|s| s.expose().to_string()),
+        ..account.clone()
+    };
+    Ok((account, login))
+}
+
 /// Try the browser if asked, and say what was begun. A failed opener is logged; the URL is
 /// returned either way.
-fn begun(
+pub(super) fn begun(
     ctx: &DaemonContext,
     browser: &BrowserEnv,
     id: PendingId,
@@ -165,11 +176,11 @@ fn begun(
 /// Reserve a place for a new login before anything is bound: refused while `MAX_PENDING` are
 /// waiting or being begun, and once the daemon is shutting down. The place is held until
 /// `pending.begin` turns it into the entry, or given back if the begin fails first.
-fn ensure_room(ctx: &DaemonContext) -> Result<Slot<'_>, OpError> {
+pub(super) fn ensure_room(ctx: &DaemonContext) -> Result<Slot<'_>, OpError> {
     ctx.pending.try_reserve().map_err(refusal)
 }
 
-fn refusal(refused: Refused) -> OpError {
+pub(super) fn refusal(refused: Refused) -> OpError {
     let message = match refused {
         Refused::Full => "too many logins are in progress; finish or cancel one first",
         Refused::Stopping => "the daemon is shutting down",
@@ -195,7 +206,7 @@ impl Drop for Settle {
 
 /// Run `task` detached and record its outcome; `None` means it was cancelled. The caller is
 /// told with a `pending.finished` notification if it is still connected.
-fn spawn_pending(
+pub(super) fn spawn_pending(
     ctx: &Arc<DaemonContext>,
     caller: Caller,
     id: PendingId,
@@ -224,14 +235,27 @@ fn spawn_pending(
 }
 
 /// The redirect, code exchange and mailbox verification, unless cancelled (`None`) or timed out.
+/// Only turning the calendar on checks the granted scopes (`wait_for_grant`): a login that
+/// comes back without a calendar scope still signs the mail in.
 async fn wait_for_tokens(
     ctx: &DaemonContext,
     session: AuthSession,
     account: &AccountConfig,
     cancel: tokio::sync::oneshot::Receiver<()>,
 ) -> Option<Result<TokenSet, OpError>> {
+    let waited = wait_for_grant(ctx, session, account, cancel).await?;
+    Some(waited.map(|(tokens, _granted)| tokens))
+}
+
+/// `wait_for_tokens`, with the scopes the provider says it granted (`None`: it did not say).
+pub(super) async fn wait_for_grant(
+    ctx: &DaemonContext,
+    session: AuthSession,
+    account: &AccountConfig,
+    cancel: tokio::sync::oneshot::Receiver<()>,
+) -> Option<Result<(TokenSet, Option<Vec<String>>), OpError>> {
     let verified = async {
-        let tokens = session
+        let (tokens, granted) = session
             .finish(&ctx.http, unix_now)
             .await
             .map_err(OpError::from)?;
@@ -240,7 +264,7 @@ async fn wait_for_tokens(
             AccountKind::M365 => ctx.graph_url(),
         };
         crate::accounts::identity::verify_mailbox(&ctx.http, account, &tokens, api_root).await?;
-        Ok(tokens)
+        Ok((tokens, granted))
     };
     tokio::select! {
         result = tokio::time::timeout(LOGIN_LIFETIME, verified) => {
@@ -315,11 +339,11 @@ async fn finish_login(
     })
 }
 
-fn done(outcome: PendingOutcome) -> PendingState {
+pub(super) fn done(outcome: PendingOutcome) -> PendingState {
     PendingState::Done { outcome }
 }
 
-fn failed(error: OpError) -> PendingState {
+pub(super) fn failed(error: OpError) -> PendingState {
     PendingState::Failed { error }
 }
 

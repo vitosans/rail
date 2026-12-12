@@ -49,7 +49,8 @@ impl SyncManager {
     }
 
     /// Notice engines whose task ended on its own (a panic): their status says so, and they
-    /// are started again like a failed start, after the same backoff.
+    /// are started again like a failed start, after the same backoff. A calendar task that
+    /// ended is started again alone (`check_calendars`).
     pub async fn check_engines(&self) {
         let mut engines = self.engines.lock().await;
         let ended: Vec<String> = engines
@@ -70,6 +71,7 @@ impl SyncManager {
                 .update(&address, |s| stopped_by(s, "engine", &error));
             engines.record_failure(&address, key, error);
         }
+        self.check_calendars(&mut engines);
     }
 
     /// Notice a writer that died (it panicked, or its thread ended): every engine's writes

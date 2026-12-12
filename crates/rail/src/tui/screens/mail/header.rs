@@ -32,7 +32,7 @@ pub use crate::tui::text::thousands;
 
 /// What the middle of the header shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Slot {
+pub(in crate::tui::screens) enum Slot {
     /// The Drafts pane: no filter.
     None,
     /// `/ Search`, muted.
@@ -42,7 +42,7 @@ pub(super) enum Slot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Header {
+pub(in crate::tui::screens) struct Header {
     pub left: String,
     /// The selected threads, drawn after `left` in the text style.
     pub selected: Option<u64>,
@@ -177,7 +177,7 @@ fn slot_spans(
 /// Draw `header` in `area`: one row, or with three rows a box around it (in `theme.border`)
 /// and the row inside with a cell of padding on each side. The slot's rect when it is drawn,
 /// for the filter line.
-pub(super) fn render_header(
+pub(in crate::tui::screens) fn render_header(
     frame: &mut Frame,
     area: Rect,
     theme: &Theme,

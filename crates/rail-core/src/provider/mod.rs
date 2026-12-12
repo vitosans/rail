@@ -4,12 +4,25 @@
 pub mod auth_results;
 #[cfg(test)]
 mod auth_results_tests;
+pub mod calendar;
+#[cfg(test)]
+mod calendar_tests;
 pub mod error;
+pub mod gcal;
 pub mod gmail;
+pub mod google_errors;
 pub mod graph;
 pub mod html;
 #[cfg(test)]
+mod html_doctype_tests;
+#[cfg(test)]
+mod html_foreign_tests;
+#[cfg(test)]
+mod html_formatting_tests;
+#[cfg(test)]
 mod html_image_tests;
+#[cfg(test)]
+mod html_scope_tests;
 #[cfg(test)]
 mod html_style_tests;
 #[cfg(test)]
@@ -19,6 +32,9 @@ pub(crate) mod limits;
 pub mod links;
 #[cfg(test)]
 mod links_tests;
+pub(crate) mod recurrence;
+#[cfg(test)]
+mod recurrence_tests;
 pub mod tokens;
 pub mod types;
 
@@ -27,10 +43,11 @@ pub(crate) mod mock;
 
 pub use error::ProviderError;
 pub use types::{
-    AttachmentMeta, Body, Carried, Change, ChangeSet, DraftIds, Envelope, EnvelopePage, FolderKind,
-    INBOX_LABEL, IdPage, MAX_PAGE_TOKEN_BYTES, Mailbox, Outgoing, OutgoingAttachment, OutgoingMail,
-    PageToken, Profile, Relabel, RemoteFolder, RemoteId, STARRED_LABEL, SavedDraft, SentReceipt,
-    SyncCursor, TargetMessage, ThreadTarget, UNREAD_LABEL, Window,
+    AttachmentMeta, Body, Carried, Change, ChangeSet, Confirmation, DraftIds, Envelope,
+    EnvelopePage, FolderKind, INBOX_LABEL, IdPage, MAX_PAGE_TOKEN_BYTES, Mailbox, Outgoing,
+    OutgoingAttachment, OutgoingMail, PageToken, Profile, Relabel, RemoteFolder, RemoteId,
+    STARRED_LABEL, SavedDraft, SentReceipt, SyncCursor, TargetMessage, ThreadTarget, UNREAD_LABEL,
+    Window,
 };
 
 /// One account's mailbox, read through its provider's API. Every method speaks Rail types;
@@ -74,7 +91,7 @@ pub trait Provider: Send + Sync {
     }
     /// A further delta to confirm a completed inventory before sweeping unseen local mail.
     /// The engine follows it only when there are candidates, keeping the inventory's start.
-    fn confirm_sweep(&self, _at: &SyncCursor) -> Result<Option<SyncCursor>, ProviderError> {
+    fn confirm_sweep(&self, _at: &SyncCursor) -> Result<Option<Confirmation>, ProviderError> {
         Ok(None)
     }
     /// What changed since `cursor`. `ProviderError::CursorExpired` means a full resync.
@@ -119,4 +136,8 @@ pub trait Provider: Send + Sync {
     /// The provider draft whose message is `message_id`, looked for in at most
     /// `gmail::MAX_DRAFT_LIST_PAGES` pages of the draft listing.
     async fn draft_find(&self, message_id: &str) -> Result<Option<RemoteId>, ProviderError>;
+    /// The account's calendars, on the same tokens: `None` unless the account's calendar is on.
+    fn calendar(&self) -> Option<std::sync::Arc<dyn calendar::CalendarProvider>> {
+        None
+    }
 }

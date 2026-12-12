@@ -53,6 +53,7 @@ crates/rail-core/        Library: paths, config, store, auth, onboarding, operat
     provider/graph/      Microsoft 365 over Graph: folders, the combined delta cursor, $batch, search, bodies, mark read, and writing through Outlook drafts
     provider/graph/drafts.rs, upload.rs, send.rs  Outlook drafts, attachment upload sessions, and sending a draft once
     provider/graph/reconcile.rs  Matching an Outlook draft's file attachments to Rail's: keep, delete, upload
+    provider/graph/windows_zones.rs  The Windows zone name of each IANA zone, for Microsoft 365's all-day and repeating events (scripts/update-windows-zones.sh regenerates windows_zones.txt from pinned Unicode CLDR and tz database releases; never edit it by hand). A test fails when the machine's tz database lists a zone the table lacks, which a newer tz release can cause on CI's runners; the fix is to run the script with newer pins
     provider/http_upload.rs  One upload-session chunk: a `PUT` with no `Authorization`, its address never logged
     provider/gmail/write.rs  Gmail's writing entry point: an `OutgoingMail` built with the MIME builder, then sent or saved
     provider/gmail/mime.rs, send.rs  The MIME builder (RFC 5322 bytes), and Gmail's raw send and "sent already" lookup
@@ -87,10 +88,11 @@ crates/rail/             Binary: clap CLI, logging, and the account, daemon, doc
     tui/modals/prompt.rs  The one-line name prompt behind `S` and `r`: it runs the same check the daemon runs and refuses in place, so a bad name never leaves it
     tui/theme            The default look, the vendored scheme table and the mapping from a scheme (scripts/update-schemes.sh regenerates schemes.txt; never edit it by hand)
   tests/                 End-to-end tests against the built binary, in a pseudo-terminal, and over MCP
+.cargo/config.toml       Builds the bundled SQLite without memory statistics, which otherwise put one process-wide lock on every SQLite allocation
 assets/brand/            Logos and the app icon
 deny.toml                Licence and advisory policy for `cargo deny`
 flake.nix                The Nix package, development shell and formatter; the toolchain comes from `rust-toolchain.toml`
-scripts/                 update-schemes.sh: regenerates the vendored colour-scheme table from a pinned commit of iTerm2-Color-Schemes
+scripts/                 update-schemes.sh: regenerates the vendored colour-scheme table from a pinned commit of iTerm2-Color-Schemes; update-windows-zones.sh: regenerates the vendored Windows zone table from pinned releases of Unicode CLDR and the tz database
 ```
 
 ## Development loop
@@ -190,8 +192,8 @@ Screens are checked with [insta](https://insta.rs) snapshots of a `TestBackend` 
 
 Debug builds honour a few `RAIL_TEST_*` environment variables so the binary tests can stand in for
 the browser (`RAIL_TEST_OPENER`), the token endpoint (`RAIL_TEST_TOKEN_URL`), the Gmail API root
-(`RAIL_TEST_GMAIL_URL`), shorten the daemon's idle timeout (`RAIL_TEST_IDLE_SECS`,
-`RAIL_TEST_IDLE_WITH_ACCOUNTS`) and `rail sync`'s stall watch (`RAIL_TEST_SYNC_STALL_SECS`), make
+(`RAIL_TEST_GMAIL_URL`) and the Google Calendar API root (`RAIL_TEST_GCAL_URL`), shorten the
+daemon's idle timeout (`RAIL_TEST_IDLE_SECS`, `RAIL_TEST_IDLE_WITH_ACCOUNTS`) and `rail sync`'s stall watch (`RAIL_TEST_SYNC_STALL_SECS`), make
 the mail screen panic on its first key (`RAIL_TEST_MAIL_PANIC`, for the terminal-restore test),
 skip asking the terminal how it draws pictures (`RAIL_TEST_NO_IMAGE_QUERY`, which a
 pseudo-terminal never answers),
@@ -250,6 +252,10 @@ that does not by itself mean Rail is broken.
   at it. Create the new table under a new name and rename it last; renaming the old table away
   first rewrites the references to follow it. A rebuild drops the table's indexes and triggers,
   so the migration recreates them.
+  Test main migrations on databases with split storage absent and installed. An additive
+  migration leaves the optional schema in place. After rebuilding `messages`, also recreate
+  `split_invalidate_body` when the supported split schema is installed, and restore any
+  active split-count triggers on rebuilt tables before publishing counts again.
 - The interface is opinionated, and wherever a choice is cheap it is offered. Rail picks one way
   to draw things (24-hour times, the key hints in the bar, the reader's order of messages) and
   ships that as the default, with a `[general]` key and a palette command for the other way

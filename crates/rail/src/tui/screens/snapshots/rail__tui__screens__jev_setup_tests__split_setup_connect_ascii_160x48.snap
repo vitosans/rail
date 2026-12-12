@@ -1,0 +1,45 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+
+
+
+
+
+
+
+                                 ┌ Set up split inboxes ──────────────────────────────────────────────────────────────────────┐
+                                 │2  CONNECT JEV                                                                              │
+                                 │  Key storage: Private file                                                                 │
+                                 │  API KEY                                                                                   │
+                                 │> *****************************                                                             │
+                                 │  Verify connection checks authentication only. No email or model evaluation is sent.       │
+                                 │  [Verify connection]                                                                       │
+                                 │  [Back]                                                                                    │
+                                 │  [Cancel]                                                                                  │
+                                 │  [Continue] (unavailable)                                                                  │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │                                                                                            │
+                                 │Tab focus  Enter choose  PgUp/PgDn scroll  Esc back/cancel                                  │
+                                 └────────────────────────────────────────────────────────────────────────────────────────────┘

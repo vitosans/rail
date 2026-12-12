@@ -78,6 +78,13 @@ pub struct Styled {
     pub images: Vec<Image>,
     /// An unclosed hidden element suppressed nonblank text through the end of the body.
     pub hidden_text_at_eof: bool,
+    /// For layout row `n`, entry `n - 1`: the cell of a wider row that this wider row sits
+    /// in, single-cell wrappers between them skipped. Empty when no table nests in another.
+    pub enclosing: Vec<Option<(u32, u8)>>,
+    /// For layout row `n`, entry `n - 1`: the paint of the cell directly holding the row (its
+    /// `Style::cell_background`), a single-cell wrapper's own where `enclosing` skips it.
+    /// Empty when no row sits in a painted cell.
+    pub holder_paint: Vec<Option<[u8; 3]>>,
 }
 
 /// Its length and style only: the text is mail, which must never reach a log.
@@ -98,6 +105,8 @@ impl fmt::Debug for Styled {
             .field("links", &self.links.len())
             .field("images", &self.images)
             .field("hidden_text_at_eof", &self.hidden_text_at_eof)
+            .field("enclosing", &self.enclosing.len())
+            .field("holder_paint", &self.holder_paint.len())
             .finish()
     }
 }
@@ -111,6 +120,8 @@ pub fn html_styled(html: &str) -> Styled {
         starts,
         images,
         hidden_text_at_eof,
+        enclosing,
+        holder_paint,
     } = scan(html, true);
     let mut runs: Vec<Run> = Vec::with_capacity(starts.len());
     let mut images = images.into_iter().peekable();
@@ -136,5 +147,7 @@ pub fn html_styled(html: &str) -> Styled {
         links,
         images: placed,
         hidden_text_at_eof,
+        enclosing,
+        holder_paint,
     }
 }

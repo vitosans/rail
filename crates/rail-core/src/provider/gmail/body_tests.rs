@@ -51,6 +51,34 @@ async fn multipart_alternative_prefers_the_html_rendered_without_scripts() {
 }
 
 #[tokio::test]
+async fn unnamed_attachment_parts_and_their_children_are_never_the_body() {
+    let gmail = Gmail::start().await;
+    let disposition = json!({"name":"cOnTeNt-DiSpOsItIoN","value":" ATTACHMENT ; size=19"});
+    let attached_text = part_json("text/plain", "text/plain", b"attachment contents");
+    let mut inline_text = part_json("text/plain", "text/plain", b"Inline message");
+    inline_text["headers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"Content-Disposition","value":"iNlInE; size=14"}));
+    let payload = json!({
+        "mimeType": "multipart/mixed",
+        "parts": [
+            {"mimeType":"multipart/alternative","headers":[disposition],
+             "parts":[attached_text]},
+            {"mimeType":"text/plain","headers":[disposition],
+             "body":{"attachmentId":"unnamed-payload","size":19}},
+            {"mimeType":"text/plain","headers":[{"name":"Content-Disposition",
+              "value":"inline; filename=\"report.txt\""}],
+             "body":{"attachmentId":"inline-file","size":19}},
+            inline_text
+        ]
+    });
+    let body = body_of(&gmail, payload).await.unwrap();
+    assert_eq!(body.text, "Inline message");
+    assert_eq!(gmail.server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn remote_images_and_links_are_never_fetched() {
     let gmail = Gmail::start().await;
     let html = format!(

@@ -119,6 +119,107 @@ fn a_line_break_inside_hidden_inline_content_does_not_split_the_visible_line() {
     assert!(rows[0].draws_source(1));
 }
 
+fn row_texts(rows: &[ReaderLine]) -> Vec<&str> {
+    rows.iter().map(ReaderLine::text).collect()
+}
+
+/// A hidden block, with text or only a picture, takes no room: the paragraphs around it keep
+/// the one blank line they have without it.
+#[test]
+fn a_hidden_block_between_paragraphs_keeps_their_blank_line() {
+    let text = from_html("<p>A</p><div style='display:none'>pre</div><p>B</p>");
+    let picture = from_html("<p>A</p><div style='display:none'><img src='cid:x'></div><p>B</p>");
+    assert_eq!(joined(&text), "A\n\npre\n\nB");
+    assert_eq!(joined(&picture), "A\n\nB");
+    let with_text = built(&text, &HashSet::new(), 80);
+    let with_picture = built(&picture, &HashSet::new(), 80);
+    assert_eq!(
+        (row_texts(&with_text), row_texts(&with_picture)),
+        (vec!["A", "", "B"], vec!["A", "", "B"])
+    );
+    assert!(with_text[1].draws_source(1));
+    assert!(with_text[2].draws_source(4));
+    let without = built(&from_html("<p>A</p><p>B</p>"), &HashSet::new(), 80);
+    let sources = |rows: &[ReaderLine]| rows.iter().map(ReaderLine::source).collect::<Vec<_>>();
+    assert_eq!(sources(&with_picture), sources(&without));
+}
+
+/// Hidden text inside a paragraph adds no second gap, and hidden text at the end of the body
+/// leaves no blank row under the last line.
+#[test]
+fn hidden_text_adds_no_second_gap_and_no_trailing_blank_row() {
+    let between = from_html("<p>A</p><p><span hidden>x</span></p><p>B</p>");
+    let trailing = from_html("<p>A</p><span hidden>x</span><br><span hidden>y</span>");
+    assert_eq!(
+        row_texts(&built(&between, &HashSet::new(), 80)),
+        ["A", "", "B"]
+    );
+    assert_eq!(row_texts(&built(&trailing, &HashSet::new(), 80)), ["A"]);
+}
+
+/// Bodies with a hidden block (text, a line break, only a picture; at the top, between
+/// paragraphs, at the end), each with the same body without the block and the rows both draw.
+const HIDDEN_BLOCKS: &[(&str, &str, &[&str])] = &[
+    (
+        "<p>A</p><div style='display:none'>x</div>B",
+        "<p>A</p>B",
+        &["A", "B"],
+    ),
+    ("A<br><span hidden><br></span>B", "A<br>B", &["A", "B"]),
+    (
+        "<p>A</p><div style='display:none'>pre</div><p>B</p>",
+        "<p>A</p><p>B</p>",
+        &["A", "", "B"],
+    ),
+    (
+        "<div style='display:none'>pre</div><p>A</p>",
+        "<p>A</p>",
+        &["A"],
+    ),
+    (
+        "<p>A</p><div style='display:none'><img src='cid:x'></div><p>B</p>",
+        "<p>A</p><p>B</p>",
+        &["A", "", "B"],
+    ),
+    (
+        "<p>A</p><p><span hidden>x</span></p><p>B</p>",
+        "<p>A</p><p></p><p>B</p>",
+        &["A", "", "B"],
+    ),
+    (
+        "<p>A</p><span hidden>x</span><br><span hidden>y</span>",
+        "<p>A</p><br>",
+        &["A"],
+    ),
+    (
+        "<p>A</p><span hidden>x</span><br>B",
+        "<p>A</p><br>B",
+        &["A", "", "B"],
+    ),
+];
+
+/// A hidden block takes no room: wherever it stands and whatever it holds (text, a line
+/// break, only a picture), the rows drawn with it are the rows of the same body without it.
+#[test]
+fn a_hidden_block_draws_the_rows_of_the_body_without_it() {
+    let rows = |html: &str| -> Vec<String> {
+        let drawn = built(&from_html(html), &HashSet::new(), 80);
+        drawn.iter().map(|row| row.text().to_string()).collect()
+    };
+    let drawn: Vec<_> = HIDDEN_BLOCKS
+        .iter()
+        .map(|&(with, without, _)| (with, rows(with), rows(without)))
+        .collect();
+    let expected: Vec<_> = HIDDEN_BLOCKS
+        .iter()
+        .map(|&(with, _, rows)| {
+            let rows: Vec<String> = rows.iter().map(ToString::to_string).collect();
+            (with, rows.clone(), rows)
+        })
+        .collect();
+    assert_eq!(drawn, expected);
+}
+
 #[test]
 fn wrapping_a_long_link_in_a_cell_keeps_its_marker_actionable() {
     let html = "<table><tr><td>Left</td><td><a href='https://example.org'>abcdefghijklmno</a></td></tr></table>";
@@ -179,6 +280,7 @@ fn outside_text_is_escaped() {
         cut: false,
         pictures: Vec::new(),
         hidden_text_at_eof: false,
+        enclosing: Vec::new(),
     };
     let out = built(&body, &HashSet::new(), 80);
     assert_eq!(

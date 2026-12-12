@@ -276,6 +276,35 @@ async fn sidebar_thread_and_html_queries_report_back() {
 }
 
 #[tokio::test]
+async fn opening_a_thread_during_a_background_read_still_loads_the_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let mail: Vec<_> = inbox_threads("w", 1).into_iter().map(|e| (0, e)).collect();
+    seed_store(&paths, &[("work", "w@example.com")], &mail);
+    let reader = StoreReader::new(paths.db_file());
+    let background = reader.clone();
+    let (entered, busy) = tokio::sync::oneshot::channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    let work = tokio::spawn(async move {
+        background
+            .read(move |_| {
+                entered.send(()).unwrap();
+                gate.recv().unwrap();
+                Ok(())
+            })
+            .await
+    });
+    busy.await.unwrap();
+    let opened = events(reader.thread(1, 1), 1, Duration::from_secs(2)).await;
+    release.send(()).unwrap();
+    work.await.unwrap().unwrap();
+    assert!(matches!(
+        opened.as_slice(),
+        [MailEvent::Thread { result: Ok(Some(detail)), .. }] if !detail.messages.is_empty()
+    ));
+}
+
+#[tokio::test]
 async fn a_list_read_overtaken_by_a_newer_one_skips_its_query() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::all_in(tmp.path());

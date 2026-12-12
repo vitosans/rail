@@ -4,6 +4,16 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::StoreError;
 
+mod foundation;
+mod remove_splits;
+mod split_schema;
+pub(crate) use remove_splits::count_triggers;
+pub(super) use split_schema::{SplitLayout, split_layout};
+pub use split_schema::{install_split_schema, splits_installed, uninstall_split_schema};
+
+#[cfg(test)]
+mod split_schema_tests;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("migrations/0001_init.sql")),
     (2, include_str!("migrations/0002_sync.sql")),
@@ -17,9 +27,30 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (10, include_str!("migrations/0010_snoozes.sql")),
     (11, include_str!("migrations/0011_content_id.sql")),
     (12, include_str!("migrations/0012_vouched_domains.sql")),
+    (13, include_str!("migrations/0013_calendar.sql")),
+    (14, include_str!("migrations/0014_calendar_outbox.sql")),
+    (15, include_str!("migrations/0015_calendar_meetings.sql")),
+    (16, include_str!("migrations/0016_calendar_notes.sql")),
 ];
 
-pub const LATEST_VERSION: i64 = 12;
+pub const LATEST_VERSION: i64 = 16;
+
+/// Either supported layout may contain grants the daemon needs to withdraw.
+pub(crate) fn has_split_storage(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(split_layout(conn)?.is_some())
+}
+
+/// Require the supported storage-only foundation before deleting its grants.
+pub(super) fn validate_foundation_cleanup(conn: &Connection) -> Result<(), StoreError> {
+    foundation::validate_foundation_cleanup(conn)
+}
+
+#[cfg(test)]
+pub(crate) fn install_foundation_for_test(
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<(), StoreError> {
+    split_schema::install_objects(tx, SplitLayout::Foundation)
+}
 
 /// Apply every migration newer than the database's `user_version`, each in its own transaction.
 pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
@@ -105,11 +136,25 @@ fn apply_each(
             );
         }
         tx.execute_batch(sql)?;
+        // Rebuilding `messages` drops the split body trigger with the old table.
+        split_schema::restore_body_trigger(&tx)?;
         refuse_new_breaks(&tx, *version, &before)?;
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
     }
     Ok(())
+}
+
+/// One migration, run as `apply_each` runs each: the split schema tests use it to apply a
+/// later mail migration over an installed split schema.
+#[cfg(test)]
+fn apply_migration(
+    conn: &mut Connection,
+    version: i64,
+    sql: &str,
+    supported: i64,
+) -> Result<(), StoreError> {
+    apply_each(conn, &[(version, sql)], version, supported)
 }
 
 /// One row `pragma_foreign_key_check` reports: the child table, its rowid (NULL for a

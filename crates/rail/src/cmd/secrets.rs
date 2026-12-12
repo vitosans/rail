@@ -46,7 +46,7 @@ pub(crate) fn request(args: &SecretsSetArgs) -> SecretsConfigureRequest {
 /// Ask the daemon what the change would do, show it, ask, and only on a yes make the change
 /// the person read. A setting already in place changes nothing and needs no question.
 pub async fn set(paths: &Paths, args: &SecretsSetArgs) -> color_eyre::Result<()> {
-    confirm::require_terminal(&WORDS)?;
+    confirm::require_terminal(WORDS.not_a_terminal)?;
     let client = daemon_link::connector(paths)
         .client()
         .await

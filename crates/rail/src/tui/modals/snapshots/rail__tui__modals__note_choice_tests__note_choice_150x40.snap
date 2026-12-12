@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/modals/note_choice_tests.rs
+expression: text
+---
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                               ┌ Notes on Wed 8 Oct ──────────────────────────────────┐
+                                               │The note for this day: Call the plumber. …            │
+                                               │all day Offsite (not in Rail now)                     │
+                                               │11:00 Vendor sync (not in Rail now)                   │
+                                               │                                                      │
+                                               │Enter edit   j/k move   Esc cancel                    │
+                                               └──────────────────────────────────────────────────────┘

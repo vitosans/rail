@@ -89,7 +89,8 @@ fn styled(
             let style = if cursor {
                 theme.selected
             } else if depth == ColorDepth::TrueColor && !line.fills.is_empty() {
-                let background = line.fills.iter().find_map(|&(x, cols, color)| {
+                // The last fill wins, as in `paint_fills`: a nested cell lies over its column.
+                let background = line.fills.iter().rev().find_map(|&(x, cols, color)| {
                     (usize::from(x)..usize::from(x) + usize::from(cols))
                         .contains(&column)
                         .then_some(color)
@@ -485,6 +486,44 @@ mod tests {
             assert_ne!(Some(frame.buffer[(right, 0)].fg), theme.muted.fg);
             let selected = terminal.draw(|frame| render(frame, true)).unwrap();
             assert!((0..cols).all(|x| Some(selected.buffer[(x, 0)].bg) == theme.selected.bg));
+        }
+    }
+
+    /// A nested cell's paint lies over its painted outer column, under text as under padding.
+    #[test]
+    fn a_nested_cells_paint_shows_under_its_placeholder_inside_a_painted_column() {
+        use crate::tui::screens::reader::{pictures_tests::reader_with_pictures, rich::from_html};
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut reader = reader_with_pictures(1);
+        let html = concat!(
+            r##"<table><tr><td bgcolor="#232023">Intro<table><tr><td>Alpha</td>"##,
+            r##"<td bgcolor="#6272a4"><img src="cid:p0@x" alt="Map"></td></tr></table></td>"##,
+            "<td>Side</td></tr></table>"
+        );
+        reader.rich_read(4, Some(from_html(html)));
+        let theme = dracula();
+        for (cols, rows) in [(90, 24), (150, 40)] {
+            let lines = reader.lines(cols);
+            let row = lines
+                .iter()
+                .position(|line| line.text().contains("[image: Map]"))
+                .unwrap();
+            let x = lines[row].text().find("[image: Map]").unwrap() as u16;
+            drop(lines);
+            reader.scroll = row;
+            reader.cursor = row;
+            let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+            let frame = terminal
+                .draw(|frame| {
+                    let area = frame.area();
+                    frame.buffer_mut().set_style(area, theme.text);
+                    reader.render(frame, area, &theme, false, false, ColorDepth::TrueColor);
+                })
+                .unwrap();
+            assert_eq!(frame.buffer[(0, 0)].bg, rgb([35, 32, 35]), "outer column");
+            assert_eq!(frame.buffer[(x - 1, 0)].bg, rgb([35, 32, 35]), "gutter");
+            assert_eq!(frame.buffer[(x, 0)].bg, rgb([98, 114, 164]), "placeholder");
         }
     }
 

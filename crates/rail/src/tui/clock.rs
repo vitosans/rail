@@ -71,7 +71,7 @@ impl Clock {
     }
 
     /// The time of day: `14:05` in 24h, `2:05 pm` in 12h.
-    fn hhmm(&self, when: &ZonedDateTime) -> String {
+    pub fn hhmm(&self, when: &ZonedDateTime) -> String {
         match self.format {
             TimeFormat::H24 => when.strftime("%H:%M").to_string(),
             TimeFormat::H12 => when.strftime("%-I:%M %P").to_string(),
@@ -166,6 +166,31 @@ impl Clock {
             "%d %b"
         };
         format!("{} {}", when.strftime(day), self.hhmm(&when))
+    }
+
+    /// A time in a calendar cell: `09:00` in 24h, `9:00a` right-aligned to six columns in 12h;
+    /// `?` out of range. Mail's `2:05 pm` costs 7 columns, which would leave a 14-column cell 4
+    /// for the summary.
+    pub fn compact_time(&self, secs: i64) -> String {
+        let Some(when) = self.zoned(secs) else {
+            return "?".to_string();
+        };
+        match self.format {
+            TimeFormat::H24 => when.strftime("%H:%M").to_string(),
+            TimeFormat::H12 => {
+                let half = when.strftime("%P").to_string();
+                let time = when.strftime("%-I:%M").to_string();
+                format!("{time:>5}{}", &half[..1])
+            }
+        }
+    }
+
+    /// The columns `compact_time` takes.
+    pub fn compact_cols(&self) -> usize {
+        match self.format {
+            TimeFormat::H24 => 5,
+            TimeFormat::H12 => 6,
+        }
     }
 
     /// The columns `ahead` needs at most: `17 Oct 08:00`, or `17 Oct 10:30 am` in 12h.
@@ -377,6 +402,20 @@ mod tests {
             assert_eq!(clock.ahead(secs), h12, "{secs}");
         }
         assert_eq!(clock.ahead_cols(), 15, "`24 Oct 10:30 am` is the widest");
+    }
+
+    #[test]
+    fn a_compact_time_takes_five_columns_in_24h_and_six_in_12h() {
+        let mut clock = Clock::fixed(NOW, TimeZone::UTC);
+        let (midnight, hour) = (NOW - 45_600, 3_600);
+        assert_eq!(clock.compact_time(midnight + 9 * hour), "09:00");
+        assert_eq!(clock.compact_cols(), 5);
+        clock.set_format(TimeFormat::H12);
+        assert_eq!(clock.compact_time(midnight + 9 * hour), " 9:00a");
+        assert_eq!(clock.compact_time(midnight + 12 * hour + 1_800), "12:30p");
+        assert_eq!(clock.compact_time(midnight), "12:00a");
+        assert_eq!(clock.compact_cols(), 6);
+        assert_eq!(clock.compact_time(i64::MAX), "?");
     }
 
     #[test]

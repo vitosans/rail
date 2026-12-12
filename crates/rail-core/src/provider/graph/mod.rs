@@ -9,18 +9,27 @@ mod actions;
 mod attachment;
 mod batch;
 mod body;
+mod calendar;
+mod calendar_body;
+mod calendar_edit;
+mod calendar_invite;
+mod calendar_map;
+mod calendar_wire;
+mod calendar_write;
 mod cursor;
 mod dates;
 mod delta;
 mod drafts;
 pub mod errors;
 mod folders;
+mod meeting;
 mod message;
 mod reconcile;
 mod search;
 mod send;
 mod stuck;
 mod upload;
+pub(crate) mod windows_zones;
 mod wire;
 
 #[cfg(test)]
@@ -29,6 +38,18 @@ mod actions_tests;
 mod batch_tests;
 #[cfg(test)]
 mod body_tests;
+#[cfg(test)]
+mod calendar_body_tests;
+#[cfg(test)]
+mod calendar_edit_tests;
+#[cfg(test)]
+mod calendar_event_tests;
+#[cfg(test)]
+mod calendar_invite_tests;
+#[cfg(test)]
+mod calendar_tests;
+#[cfg(test)]
+mod calendar_write_tests;
 #[cfg(test)]
 mod delta_tests;
 #[cfg(test)]
@@ -39,6 +60,8 @@ mod errors_tests;
 pub(crate) mod fixtures;
 #[cfg(test)]
 mod folders_tests;
+#[cfg(test)]
+mod meeting_tests;
 #[cfg(test)]
 mod message_tests;
 #[cfg(test)]
@@ -51,15 +74,18 @@ mod send_tests;
 mod unsnooze_tests;
 #[cfg(test)]
 mod upload_tests;
+#[cfg(test)]
+mod windows_zones_tests;
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use super::calendar::CalendarProvider;
 use super::http::ApiClient;
 use super::{
-    Body, Change, ChangeSet, EnvelopePage, FolderKind, IdPage, OutgoingMail, PageToken, Profile,
-    ProviderError, RemoteFolder, RemoteId, SavedDraft, SentReceipt, SyncCursor, ThreadTarget,
-    Window,
+    Body, Change, ChangeSet, Confirmation, EnvelopePage, FolderKind, IdPage, OutgoingMail,
+    PageToken, Profile, ProviderError, RemoteFolder, RemoteId, SavedDraft, SentReceipt, SyncCursor,
+    ThreadTarget, Window,
 };
 use crate::config::SyncSettings;
 use folders::FolderInventory;
@@ -68,6 +94,7 @@ pub use actions::MOVE_TARGET_GONE;
 pub use attachment::REFERENCE_ATTACHMENT;
 pub use batch::{MAX_BATCH, MAX_ITEM_RETRY_AFTER};
 pub use body::{BODY_FIELDS, HTML_BODY};
+pub use calendar::{GRAPH_CALENDAR_CONSENT, GraphCalendar};
 pub use cursor::{MAX_CURSOR_BYTES, MAX_LINK_BYTES};
 pub use delta::{GRAPH_PAGES_PER_CALL, PAGE_SIZE};
 pub use folders::{MAX_FOLDER_DEPTH, MAX_FOLDERS, SKIPPED_ROOTS, WELL_KNOWN};
@@ -99,6 +126,8 @@ pub struct GraphProvider {
     /// The domain of the account's own address: the only one Exchange's stamp of internal
     /// mail vouches for (`body`). `None` vouches for none.
     own_domain: Option<String>,
+    /// The account's Outlook calendar, when its calendar is on.
+    calendar: Option<Arc<dyn CalendarProvider>>,
 }
 
 impl GraphProvider {
@@ -109,7 +138,15 @@ impl GraphProvider {
             folders: Mutex::new(None),
             stuck: Mutex::new(stuck::Stuck::default()),
             own_domain: None,
+            calendar: None,
         }
+    }
+
+    /// The account's calendar client, on the same tokens (`None`: the calendar is off).
+    #[must_use]
+    pub fn with_calendar(mut self, calendar: Option<Arc<dyn CalendarProvider>>) -> Self {
+        self.calendar = calendar;
+        self
     }
 
     /// The account's own address, whose domain internal mail may be vouched for.
@@ -222,7 +259,7 @@ impl super::Provider for GraphProvider {
         cursor::GraphCursor::decode(cursor).is_ok_and(|c| c.walked_all())
     }
 
-    fn confirm_sweep(&self, cursor: &SyncCursor) -> Result<Option<SyncCursor>, ProviderError> {
+    fn confirm_sweep(&self, cursor: &SyncCursor) -> Result<Option<Confirmation>, ProviderError> {
         cursor::GraphCursor::decode(cursor)?.confirmation()
     }
 
@@ -278,5 +315,9 @@ impl super::Provider for GraphProvider {
 
     async fn draft_find(&self, message_id: &str) -> Result<Option<RemoteId>, ProviderError> {
         self.find_draft(message_id).await
+    }
+
+    fn calendar(&self) -> Option<Arc<dyn CalendarProvider>> {
+        self.calendar.clone()
     }
 }

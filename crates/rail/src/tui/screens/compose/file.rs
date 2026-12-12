@@ -156,17 +156,25 @@ fn split(text: &str) -> (&str, &str) {
     (text, "")
 }
 
-/// Headers up to the first empty line (names case-insensitive, continuation lines joined with
-/// a space), then the body with plain line ends. An unknown header or a line without `Name:` is
-/// an error naming its line.
-pub fn parse(text: &str) -> Result<(Headers, String), ParseError> {
+/// One header of a file's header block: the line it starts on (from 1), its name as written,
+/// and its value with continuation lines joined by a space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderField {
+    pub line: usize,
+    pub name: String,
+    pub value: String,
+}
+
+/// The headers up to the first empty line (continuation lines joined with a space), then the
+/// body with plain line ends. A line without `Name:` is an error naming its line.
+pub fn header_fields(text: &str) -> Result<(Vec<HeaderField>, String), ParseError> {
     let text = plain_line_ends(text);
     let (head, body) = split(&text);
-    let mut fields: Vec<(usize, String, String)> = Vec::new();
+    let mut fields: Vec<HeaderField> = Vec::new();
     for (index, line) in head.lines().enumerate() {
         let number = index + 1;
         if line.starts_with([' ', '\t']) {
-            let Some((_, _, value)) = fields.last_mut() else {
+            let Some(HeaderField { value, .. }) = fields.last_mut() else {
                 return Err(ParseError {
                     line: number,
                     message: "a continuation line with no header before it".into(),
@@ -182,10 +190,22 @@ pub fn parse(text: &str) -> Result<(Headers, String), ParseError> {
                 message: "expected \"Name: value\"".into(),
             });
         };
-        fields.push((number, name.trim().to_string(), value.trim().to_string()));
+        fields.push(HeaderField {
+            line: number,
+            name: name.trim().to_string(),
+            value: value.trim().to_string(),
+        });
     }
+    Ok((fields, body.to_string()))
+}
+
+/// Headers up to the first empty line (names case-insensitive, continuation lines joined with
+/// a space), then the body with plain line ends. An unknown header or a line without `Name:` is
+/// an error naming its line.
+pub fn parse(text: &str) -> Result<(Headers, String), ParseError> {
+    let (fields, body) = header_fields(text)?;
     let mut headers = Headers::default();
-    for (line, name, value) in fields {
+    for HeaderField { line, name, value } in fields {
         match HEADERS.iter().find(|h| h.eq_ignore_ascii_case(&name)) {
             Some(&"To") => headers.to.extend(split_addresses(&value)),
             Some(&"Cc") => headers.cc.extend(split_addresses(&value)),
@@ -199,5 +219,5 @@ pub fn parse(text: &str) -> Result<(Headers, String), ParseError> {
             }
         }
     }
-    Ok((headers, body.to_string()))
+    Ok((headers, body))
 }

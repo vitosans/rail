@@ -4,13 +4,14 @@
 use std::collections::{HashSet, VecDeque};
 
 use rail_core::error::ErrorClass;
-use rail_core::ops::{AccountSyncStatus, ErrorCode, OpError, SyncPhase};
+use rail_core::ops::{AccountSyncStatus, ErrorCode, OpError, OutboxId, RowToken, SyncPhase};
 
 use super::AccountEntry;
 use super::header::thousands;
 use super::view::Glyphs;
 use crate::tui::clock::Clock;
 use crate::tui::keys::{Action, Keymap};
+use crate::tui::modals::{Check, ErrorRow};
 use crate::tui::text::{escape, outside};
 
 /// Ticks (250 ms each) a notice stays: five seconds.
@@ -35,6 +36,10 @@ pub struct ErrorEntry {
     pub text: String,
     /// The failed outbox row `Enter` in `:errors` sends again.
     pub retry: Option<rail_core::ops::RowToken>,
+    /// The failed create or update `e` in `:errors` opens again.
+    pub edit: Option<RowToken>,
+    /// A new event Rail could not confirm: `Enter` looks for it first.
+    pub checks: Option<Check>,
 }
 
 /// The header's one phrase for every account, and whether it is a problem.
@@ -45,13 +50,13 @@ pub struct Summary {
 }
 
 /// How bad an account's state is: the worst one names the summary.
-const RANK_SYNCED: u8 = 0;
-const RANK_BUSY: u8 = 1;
+pub(in crate::tui::screens) const RANK_SYNCED: u8 = 0;
+pub(in crate::tui::screens) const RANK_BUSY: u8 = 1;
 const RANK_RETRYING: u8 = 2;
 const RANK_STOPPED: u8 = 3;
-const RANK_BROKEN: u8 = 4;
+pub(in crate::tui::screens) const RANK_BROKEN: u8 = 4;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 enum NoticeKind {
     Message,
     Selection,
@@ -62,6 +67,8 @@ enum NoticeKind {
 pub struct StatusBar {
     statuses: Vec<AccountSyncStatus>,
     pub daemon: DaemonState,
+    /// First active tick, preserved across duplicate snapshots.
+    training_since: Option<usize>,
     /// The notice, its expiry tick, and what produced it.
     notice: Option<(String, usize, NoticeKind)>,
     errors: VecDeque<ErrorEntry>,
@@ -74,6 +81,7 @@ impl Default for StatusBar {
         Self {
             statuses: Vec::new(),
             daemon: DaemonState::Connecting,
+            training_since: None,
             notice: None,
             errors: VecDeque::new(),
             hinted: HashSet::new(),
@@ -112,11 +120,27 @@ impl StatusBar {
 
     pub fn connecting(&mut self) {
         self.daemon = DaemonState::Connecting;
+        self.training_since = None;
+    }
+
+    pub(super) fn training_changed(&mut self, active: bool, tick: usize) {
+        if active {
+            self.training_since.get_or_insert(tick);
+        } else {
+            self.training_since = None;
+        }
+    }
+
+    /// Skip the flicker for fits that finish within two ordinary screen ticks.
+    pub(super) fn show_training(&self, tick: usize) -> bool {
+        self.training_since
+            .is_some_and(|since| tick.saturating_sub(since) >= 2)
     }
 
     /// The daemon went away (or could not be reached).
     pub fn lost(&mut self, error: &OpError, now: i64, tick: usize) {
         self.daemon = DaemonState::Unreachable;
+        self.training_since = None;
         self.error(error_line(error), now, tick);
     }
 
@@ -157,6 +181,8 @@ impl StatusBar {
             at: now,
             text,
             retry: None,
+            edit: None,
+            checks: None,
         });
         if self.errors.len() > MAX_ERRORS {
             self.errors.pop_front();
@@ -189,6 +215,35 @@ impl StatusBar {
         }
     }
 
+    /// `error_with_retry`, and `e` in `:errors` opens the failed change `row` again.
+    pub fn error_with_edit(&mut self, text: String, now: i64, tick: usize, row: RowToken) {
+        self.error_with_retry(text, now, tick, row.clone());
+        if let Some(last) = self.errors.back_mut() {
+            last.edit = Some(row);
+        }
+    }
+
+    /// `error_with_retry` for a new event Rail could not confirm, whose retry does `check` first.
+    pub fn error_with_check(
+        &mut self,
+        text: String,
+        now: i64,
+        tick: usize,
+        row: RowToken,
+        check: Check,
+    ) {
+        self.error_with_retry(text, now, tick, row);
+        if let Some(last) = self.errors.back_mut() {
+            last.checks = Some(check);
+        }
+    }
+
+    /// What the retry of `row` checks first, by the newest entry offering it.
+    pub fn check_of(&self, row: OutboxId) -> Option<Check> {
+        let offering = |e: &&ErrorEntry| e.retry.as_ref().is_some_and(|t| t.row == row);
+        self.errors.iter().rev().find(offering)?.checks
+    }
+
     /// Some `:errors` line still offers to retry `row`.
     pub fn offers_retry(&self, row: rail_core::ops::OutboxId) -> bool {
         self.errors
@@ -196,7 +251,7 @@ impl StatusBar {
             .any(|e| e.retry.as_ref().is_some_and(|t| t.row == row))
     }
 
-    /// A retried row's `:errors` lines no longer offer a retry.
+    /// A retried row's `:errors` lines no longer offer a retry, an edit or a check.
     pub fn retried(&mut self, row: rail_core::ops::OutboxId) {
         for entry in self
             .errors
@@ -204,6 +259,8 @@ impl StatusBar {
             .filter(|e| e.retry.as_ref().is_some_and(|t| t.row == row))
         {
             entry.retry = None;
+            entry.edit = None;
+            entry.checks = None;
         }
     }
 
@@ -234,7 +291,21 @@ impl StatusBar {
         self.errors.iter()
     }
 
-    pub(super) fn status_of(&self, account: &AccountEntry) -> Option<&AccountSyncStatus> {
+    /// The `:errors` list's rows, newest first, each with its time and any retry.
+    pub fn error_rows(&self, clock: &Clock) -> Vec<ErrorRow> {
+        let rows = self.errors.iter().rev().map(|e| ErrorRow {
+            text: format!("{}  {}", clock.short(e.at), e.text),
+            retry: e.retry.clone(),
+            edit: e.edit.clone(),
+            checks: e.checks,
+        });
+        rows.collect()
+    }
+
+    pub(in crate::tui::screens) fn status_of(
+        &self,
+        account: &AccountEntry,
+    ) -> Option<&AccountSyncStatus> {
         self.statuses
             .iter()
             .find(|s| s.address.eq_ignore_ascii_case(&account.address))
@@ -290,7 +361,7 @@ impl StatusBar {
     }
 
     /// The daemon's state when it is not plainly connected.
-    fn daemon_text(&self, keymap: &Keymap) -> Option<String> {
+    pub(in crate::tui::screens) fn daemon_text(&self, keymap: &Keymap) -> Option<String> {
         let refresh = keymap.label(Action::ListRefresh);
         match self.daemon {
             DaemonState::Connected => None,
@@ -314,10 +385,10 @@ impl StatusBar {
     }
 }
 
-const NO_SYNC_YET: &str = "– no sync yet";
+pub(in crate::tui::screens) const NO_SYNC_YET: &str = "– no sync yet";
 
 /// The first account at the worst rank gives the phrase.
-fn worst_summary(ranked: &[(u8, String)], worst: u8) -> Summary {
+pub(in crate::tui::screens) fn worst_summary(ranked: &[(u8, String)], worst: u8) -> Summary {
     let text = ranked
         .iter()
         .find(|(r, _)| *r == worst)
@@ -448,6 +519,20 @@ mod tests {
         assert!(bar.notice_is_error());
     }
 
+    #[test]
+    fn quick_fits_stay_quiet_and_reconnect_retires_old_training() {
+        let mut bar = StatusBar::default();
+        bar.training_changed(true, 4);
+        assert!(!bar.show_training(5));
+        bar.training_changed(false, 5);
+        assert!(!bar.show_training(8));
+        bar.training_changed(true, 10);
+        bar.training_changed(true, 12);
+        assert!(bar.show_training(12));
+        bar.connecting();
+        assert!(!bar.show_training(13));
+    }
+
     fn summary_of(bar: &StatusBar) -> Summary {
         bar.summary(
             &work_and_home(),
@@ -569,6 +654,53 @@ mod tests {
         let s = summary_of(&bar(vec![synced, never]));
         assert_eq!(s.text, "– no sync yet", "one account that never synced");
         assert!(!s.error);
+    }
+
+    fn row(row: i64) -> RowToken {
+        let client_token = format!("t{row}");
+        RowToken { row, client_token }
+    }
+
+    /// Each entry as its retry's and its edit's rows, and its check.
+    fn kept(bar: &StatusBar) -> Vec<(Option<i64>, Option<i64>, Option<Check>)> {
+        let id = |token: &Option<RowToken>| token.as_ref().map(|t| t.row);
+        let entries = bar.errors().map(|e| (id(&e.retry), id(&e.edit), e.checks));
+        entries.collect()
+    }
+
+    #[test]
+    fn an_entry_to_edit_or_check_keeps_its_retry_until_retried_clears_all_three() {
+        let mut bar = StatusBar::default();
+        bar.error_with_edit("edit".into(), NOW, 0, row(1));
+        bar.error_with_check("gone".into(), NOW, 0, row(2), Check::Again);
+        bar.error_with_check("doubt".into(), NOW, 0, row(2), Check::SendsAgain);
+        bar.error_with_edit("other".into(), NOW, 0, row(3));
+        bar.error_with_retry("retry".into(), NOW, 0, row(4));
+        let edit = |id: i64| (Some(id), Some(id), None);
+        let check = |check| (Some(2), None, Some(check));
+        let retry = (Some(4), None, None);
+        let mut all = vec![edit(1), check(Check::Again)];
+        all.extend([check(Check::SendsAgain), edit(3), retry]);
+        assert_eq!(kept(&bar), all);
+        assert_eq!(bar.check_of(2), Some(Check::SendsAgain), "the newest");
+        assert_eq!((bar.check_of(1), bar.check_of(4)), (None, None));
+        bar.retried(1);
+        bar.retried(2);
+        let cleared = (None, None, None);
+        assert_eq!(kept(&bar), [cleared, cleared, cleared, edit(3), retry]);
+        assert_eq!(bar.check_of(2), None);
+    }
+
+    #[test]
+    fn the_rows_copy_each_entrys_edit_and_check_newest_first() {
+        let mut bar = StatusBar::default();
+        bar.error_with_edit("edit".into(), NOW, 0, row(1));
+        bar.error_with_check("gone".into(), NOW, 0, row(2), Check::Again);
+        bar.error("plain".into(), NOW, 0);
+        let rows = bar.error_rows(&Clock::fixed(NOW, TimeZone::UTC));
+        let copied: Vec<_> = rows.into_iter().map(|r| (r.edit, r.checks)).collect();
+        let edit = (Some(row(1)), None);
+        assert_eq!(copied, [(None, None), (None, Some(Check::Again)), edit]);
     }
 
     #[test]

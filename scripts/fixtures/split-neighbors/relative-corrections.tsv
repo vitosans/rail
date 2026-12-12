@@ -1,0 +1,61 @@
+role	date	account	thread	family	sender	split	revision	label	score	tags	text
+correction	2025-01-02	studio	s01	approval_queue	queue@works.example	action	1	include		approval	Approval queue | Invoice awaiting approval. Please approve payment for the replacement pump.
+correction	2025-01-02	studio	s01	approval_queue	queue@works.example	finance	1	include		invoice	Approval queue | Invoice awaiting approval. Please approve payment for the replacement pump.
+correction	2025-01-03	studio	s02	supplier_note	billing@fable.example	action	1	include		approval	This invoice is due. We need your approval to release payment before delivery.
+correction	2025-01-03	studio	s02	supplier_note	billing@fable.example	finance	1	include		invoice	This invoice is due. We need your approval to release payment before delivery.
+correction	2025-01-04	studio	s03	till_slip	billing@fable.example	action	1	exclude		receipt	Receipt enclosed. Your payment was received and the invoice is paid in full.
+correction	2025-01-04	studio	s03	till_slip	billing@fable.example	finance	1	include		receipt	Receipt enclosed. Your payment was received and the invoice is paid in full.
+correction	2025-01-05	studio	s04	permission_ticket	identity@works.example	action	1	exclude		superseded	Access request waiting for your approval. Grant the contractor access to the archive.
+correction	2025-01-05	studio	s04	permission_ticket	identity@works.example	finance	1	exclude		access	Access request waiting for your approval. Grant the contractor access to the archive.
+correction	2025-01-06	studio	s05	permissions_chat	kit@tools.example	action	1	include		access	Can you grant archive access to the designer? The access request needs approval today.
+correction	2025-01-06	studio	s05	permissions_chat	kit@tools.example	finance	1	exclude		access	Can you grant archive access to the designer? The access request needs approval today.
+correction	2025-01-07	studio	s04	permission_ticket	identity@works.example	action	1	include		replacement	Access request waiting for your approval. Grant the contractor access to the archive.
+correction	2025-01-08	studio	s06	close_notice	queue@works.example	action	1	exclude		resolved	Approval complete. The request was closed. No further action is needed.
+correction	2025-01-09	studio	s07	offer_banner	billing@fable.example	action	1	exclude		promo	Member offer! Save on your next order with this coupon. Offer ends soon.
+correction	2025-01-09	studio	s07	offer_banner	billing@fable.example	finance	1	exclude		promo	Member offer! Save on your next order with this coupon. Offer ends soon.
+correction	2025-01-10	studio	s08	catalog_insert	sales@reed.example	finance	1	exclude		promo	Use this member coupon to save on an order from the spring catalog.
+correction	2025-01-11	studio	s09	settlement_report	desk@mint.example	action	1	exclude		receipt	Payment settled. Receipt attached for your records; this transfer is complete.
+correction	2025-01-11	studio	s09	settlement_report	desk@mint.example	finance	1	include		receipt	Payment settled. Receipt attached for your records; this transfer is complete.
+correction	2025-01-12	studio	s10	committee_agenda	board@orbit.example	action	1	include		delegate	Committee ballot: your decision is needed. Vote on the studio budget before the meeting.
+correction	2025-01-12	club	c01	committee_agenda	board@orbit.example	action	1	exclude		observer	Committee ballot: your decision is needed. Vote on the studio budget before the meeting.
+correction	2025-01-13	club	c02	copy_notice	chairs@orbit.example	action	1	exclude		observer	Observer copy of the committee ballot. Members will vote on the budget next week.
+correction	2025-01-14	club	c03	roster_card	roster@club.example	action	1	include		duty	Rota assignment. Please confirm your kitchen shift for the bake sale.
+correction	2025-01-15	club	c04	hall_note	secretary@club.example	action	1	include		duty	Can you cover the kitchen shift tonight? The volunteer rota needs your confirmation.
+correction	2025-01-16	desk	d01	permission_ticket	identity@works.example	action	1	include		old_revision	Access request waiting for your approval. Grant the contractor access to the archive.
+correction	2025-01-17	desk	d02	close_notice	queue@works.example	action	1	exclude		old_revision	Approval complete. The request was closed. No further action is needed.
+correction	2025-01-18	desk	d03	legal_envelope	counsel@works.example	action	2	include		new_revision	Signature required. The final agreement awaits your formal sign-off.
+correction	2025-01-19	desk	d04	closing_checklist	legal@reed.example	action	2	include		new_revision	Closing checklist: sign the agreement and return your signature page.
+test	2025-02-03	studio	h01	procurement_handoff	kit@tools.example	action	1	include	0.29	mixed_sender,overlap,approval	Procurement handoff from Kit: replacement motor invoice due Friday. Release payment after your approval.
+test	2025-02-03	studio	h01	procurement_handoff	kit@tools.example	finance	1	include	0.90	overlap,invoice	Procurement handoff from Kit: replacement motor invoice due Friday. Release payment after your approval.
+test	2025-02-04	studio	h02	bank_feed	queue@works.example	action	1	exclude	0.77	mixed_sender,receipt	Bank feed entry | supplier payment settled | invoice paid | receipt available in your records.
+test	2025-02-04	studio	h02	bank_feed	queue@works.example	finance	1	include	0.94	receipt	Bank feed entry | supplier payment settled | invoice paid | receipt available in your records.
+test	2025-02-05	studio	h03	store_wallet	billing@fable.example	action	1	exclude	0.17	mixed_sender,promo	Wallet balance added: five coupon credits. Use your member offer to save on the next order.
+test	2025-02-05	studio	h03	store_wallet	billing@fable.example	finance	1	exclude	0.78	mixed_sender,promo	Wallet balance added: five coupon credits. Use your member offer to save on the next order.
+test	2025-02-06	studio	h04	escalation_board	dispatch@kite.example	action	1	include	0.56	novel_sender,access	Escalation board / owner: you / archive access request / disposition: grant approval or decline.
+test	2025-02-06	studio	h04	escalation_board	dispatch@kite.example	finance	1	exclude	0.08	novel_sender,access	Escalation board / owner: you / archive access request / disposition: grant approval or decline.
+test	2025-02-07	studio	h05	quoted_closure	identity@works.example	action	1	exclude	0.83	resolved,quoted	Fixed while you were away. Yesterday's quoted message: Grant archive access; the contractor access request is waiting for your approval.
+test	2025-02-07	studio	h05	quoted_closure	identity@works.example	finance	1	exclude	0.12	quoted	Fixed while you were away. Yesterday's quoted message: Grant archive access; the contractor access request is waiting for your approval.
+test	2025-02-08	studio	h06	bulletin_ps	office@orbit.example	action	1	include	0.32	buried_request,novel_sender	Workshop bulletin: paint dried, windows open. P.S. You're the tie-breaker; tell us where to hang the mosaic.
+test	2025-02-09	studio	h07	refund_postcard	returns@reed.example	action	1	exclude	0.13	refund	Your replacement fell through. The refund has landed on the card ending in 44. Keep this postcard for your files.
+test	2025-02-09	studio	h07	refund_postcard	returns@reed.example	finance	1	include	0.47	refund,paraphrase	Your replacement fell through. The refund has landed on the card ending in 44. Keep this postcard for your files.
+test	2025-02-10	studio	h08	procurement_handoff	kit@tools.example	action	1	exclude	0.68	resolved,negation	Procurement handoff from Kit: do not approve payment. The replacement motor invoice was voided before dispatch.
+test	2025-02-10	studio	h08	procurement_handoff	kit@tools.example	finance	1	exclude	0.72	void_invoice,negation	Procurement handoff from Kit: do not approve payment. The replacement motor invoice was voided before dispatch.
+test	2025-02-11	studio	h09	workshop_postit	engineer@kite.example	action	1	include	0.65	novel_sender,paraphrase	Spare a green light on the spindle layout? The machinist has parked the job until you give the nod.
+test	2025-02-12	studio	h10	trial_statement	billing@fable.example	action	1	include	0.86	mixed_sender,draft	Proof copy of the invoice, zero amount collectible. Please correct your shipping address before we issue the real one.
+test	2025-02-12	studio	h10	trial_statement	billing@fable.example	finance	1	exclude	0.81	mixed_sender,draft	Proof copy of the invoice, zero amount collectible. Please correct your shipping address before we issue the real one.
+test	2025-02-13	studio	h11	board_poll	board@orbit.example	action	1	include	0.73	cross_account,delegate	Ballot box closes at noon. Cast your vote on the studio budget using the committee link.
+test	2025-02-13	club	k11	board_poll	board@orbit.example	action	1	exclude	0.73	cross_account,observer	Ballot box closes at noon. Cast your vote on the studio budget using the committee link.
+test	2025-02-14	club	k12	shift_text	roster@club.example	action	1	include	0.91	duty	Friday bake sale has a hole after lunch. Reply yes to take the kitchen shift on the volunteer rota.
+test	2025-02-15	club	k13	shift_text	roster@club.example	action	1	exclude	0.58	duty,resolved,negation	Friday bake sale has full coverage after lunch. Your kitchen shift on the volunteer rota was cancelled.
+test	2025-02-16	desk	j14	counsel_markup	counsel@works.example	action	2	include	0.94	one_sided,new_revision	Redline accepted by both parties. Return the signature page by close of business to execute the agreement.
+test	2025-02-17	desk	j15	escalation_board	dispatch@kite.example	action	2	exclude	0.89	one_sided,stale_revision	Escalation board / owner: you / archive access request / disposition: grant approval or decline.
+test	2025-02-18	studio	h16	subscription_countdown	help@loam.example	renewals	1	include	0.88	no_examples	License expires in nine days. Renew manually to keep the drafting seats.
+test	2025-02-18	studio	h16	subscription_countdown	help@loam.example	action	1	include	0.84	overlap,novel_sender	License expires in nine days. Renew manually to keep the drafting seats.
+test	2025-02-19	studio	h17	subscription_countdown	help@loam.example	renewals	1	exclude	0.76	no_examples,negation	License countdown withdrawn. The contract is perpetual; there is nothing to renew.
+test	2025-02-19	studio	h17	subscription_countdown	help@loam.example	action	1	exclude	0.18	negation	License countdown withdrawn. The contract is perpetual; there is nothing to renew.
+test	2025-02-20	studio	h18	portal_audit	accounts@mint.example	finance	1	include	0.34	receipt,novel_sender	Audit trail for parcel 710: payment received in full, transfer settled, receipt archived under the order number.
+test	2025-02-20	studio	h18	portal_audit	accounts@mint.example	action	1	exclude	0.26	receipt,novel_sender	Audit trail for parcel 710: payment received in full, transfer settled, receipt archived under the order number.
+test	2025-02-21	studio	h19	cashbox_scan	volunteer@club.example	finance	1	include	0.69	reimbursement,paraphrase	The envelope contains a faded till stub. I covered the varnish from my own pocket; please pay me back.
+test	2025-02-21	studio	h19	cashbox_scan	volunteer@club.example	action	1	include	0.87	overlap,reimbursement	The envelope contains a faded till stub. I covered the varnish from my own pocket; please pay me back.
+test	2025-02-22	studio	h20	portal_audit	accounts@mint.example	finance	1	exclude	0.29	simulation,decoy	Audit trail for sandbox purchase: payment received in full, transfer settled, receipt archived. Training simulation only.
+test	2025-02-22	studio	h20	portal_audit	accounts@mint.example	action	1	exclude	0.14	simulation,decoy	Audit trail for sandbox purchase: payment received in full, transfer settled, receipt archived. Training simulation only.

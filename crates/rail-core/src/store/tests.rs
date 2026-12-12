@@ -33,6 +33,51 @@ fn fresh_file_store_is_migrated_and_wal() {
 }
 
 #[test]
+fn bundled_sqlite_allocates_without_a_process_wide_statistics_lock() {
+    let store = Store::open_in_memory().unwrap();
+
+    let without_statistics: bool = store
+        .conn()
+        .query_row(
+            "SELECT sqlite_compileoption_used('DEFAULT_MEMSTATUS=0')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+
+    assert!(
+        without_statistics,
+        "SQLite must be built with SQLITE_DEFAULT_MEMSTATUS=0 (.cargo/config.toml sets \
+         LIBSQLITE3_FLAGS); with memory statistics every SQLite allocation takes one \
+         process-wide mutex"
+    );
+}
+
+#[test]
+fn a_default_mailbox_keeps_the_shipped_schema_and_has_no_split_objects() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rail.db");
+    let writer = Store::open(&path).unwrap();
+    let reader = Store::open_reader(&path).unwrap();
+    for store in [&writer, &reader] {
+        assert_eq!(
+            store.schema_version().unwrap(),
+            crate::store::migrations::LATEST_VERSION
+        );
+        let objects: i64 = store
+            .conn()
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'split_*'
+             OR name GLOB 'rail_split_*' OR name GLOB 'rail_count_*'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(objects, 0);
+    }
+}
+
+#[test]
 fn reopen_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rail.db");
@@ -352,7 +397,7 @@ fn a_version_2_database_upgrades_to_3_and_keeps_its_backfill_state() {
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
     assert_eq!(version, migrations::LATEST_VERSION);
-    let store = Store { conn };
+    let store = Store::attached(conn);
     let state = store.sync_state(1).unwrap();
     assert_eq!(state.backfill_before, Some(1_700_000_000_000));
     assert_eq!(state.backfill_cursor.as_deref(), Some("42"));

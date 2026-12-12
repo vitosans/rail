@@ -68,6 +68,10 @@ macro_rules! holds {
     };
 }
 
+/// Point lookup used by bounded per-thread count maintenance.
+pub(super) const HELD_POINT: &str = concat!("EXISTS(SELECT 1 FROM threads ht JOIN snoozes s ON s.account_id=ht.account_id AND s.thread_remote=ht.remote_id
+ LEFT JOIN outbox o ON o.id=s.archive_row WHERE ht.id=t.id AND ",holds!(),")");
+
 /// The threads `t` a snooze holds (`holds!`): the Snoozed mailbox, its count and the reader's
 /// line. Read from the snooze side, which is small, as the view's other folder-side conditions
 /// are.

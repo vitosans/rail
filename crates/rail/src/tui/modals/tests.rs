@@ -328,7 +328,8 @@ fn help_hints_at_hidden_rows_and_keeps_the_legend_in_its_title() {
     );
     assert!(rows[21].contains("↓ more"), "{}", rows[21]);
     assert!(!rows.iter().any(|r| r.contains("↑ more")));
-    for _ in 0..40 {
+    // The action inventory grows as unbound palette commands are added.
+    for _ in 0..crate::tui::keys::Action::ALL.len() {
         help.key(key(KeyCode::Char('j')));
     }
     let rows = draw(&help);
@@ -456,10 +457,14 @@ fn errors_with_a_retry_move_a_highlight_and_enter_retries_it() {
         ErrorRow {
             text: "Could not archive: gone".into(),
             retry: Some(token()),
+            edit: None,
+            checks: None,
         },
         ErrorRow {
             text: "The store could not be read".into(),
             retry: None,
+            edit: None,
+            checks: None,
         },
     ];
     let mut list = ErrorList::with_retries(rows, Icons::Ascii);

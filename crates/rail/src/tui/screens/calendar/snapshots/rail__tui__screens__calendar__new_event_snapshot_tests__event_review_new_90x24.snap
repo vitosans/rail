@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/new_event_snapshot_tests.rs
+expression: shown
+---
+▍Calendar · October 2025                                            ● Synced 12:39 │ 12:40
+ MON        │ TUE        │ WED        │ THU        │ FRI        │ SAT        │ SUN
+ 29 Sep     │ 30         │  1 Oct     │  2         │  3         │  4         │  5
+            │            │●Offsite    │●Offsite    │            │            │
+            │            │            │●Standup    │            │            │
+         ┌ New event ───────────────────────────────────────────────────────────┐
+─────────│Calendar: work calendar (work)                                        │─────────
+  6      │Title: Budget sync                                                    │
+●Design r│Start: 2025-10-08 08:30                                               │
+●Standup │End: 2025-10-08 09:00                                                 │
+         │Where: Room 4                                                         │
+─────────│Guests: sam@example.com, Dana Reyes <dana@example.com>                │─────────
+ 13      │Meeting: Google Meet                                                  │
+         │Repeat: weekly, until 2025-12-31                                      │
+         │Description: 1 line                                                   │
+─────────│                                                                      │─────────
+ 20      │Saving emails an invitation to 2 guests.                              │
+         │                                                                      │
+         │y save   e edit   Esc discard                                         │
+─────────└──────────────────────────────────────────────────────────────────────┘─────────
+ 27         │ 28         │ 29         │ 30         │ 31         │  1 Nov     │  2
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+C mail  Enter open  n new  a note  w week  t today  g d go to  ? help             ● work ✓

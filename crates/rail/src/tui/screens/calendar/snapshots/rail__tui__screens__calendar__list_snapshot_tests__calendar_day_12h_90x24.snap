@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/list_snapshot_tests.rs
+expression: "shot.drawn(width, height).await"
+---
+▍Calendar · Today, Friday 10 October 2025                     ● Synced 12:39 pm │ 12:40 pm
+     7:00a-9:00a  free
+ ●   9:00a-9:15a  Standup
+     9:15a-12:00p free
+ ●  12:00p-1:00p  Lunch
+     1:00p-2:00p  free
+ ●   2:00p-3:00p  Retro
+     3:00p-4:00p  free
+ ●   4:00p-5:00p  Drinks
+     5:00p-6:00p  free
+
+
+
+
+
+
+
+
+
+
+
+
+
+C mail  Enter open  n new  a note  m month  t today  g d go to  ? help            ● work ✓

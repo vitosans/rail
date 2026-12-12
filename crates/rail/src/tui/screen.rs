@@ -1,4 +1,5 @@
-//! The `Screen` trait every full-screen view implements: the wizard now, the mail views later.
+//! The `Screen` trait every full-screen view implements: the wizard, the mail and calendar
+//! screens, and the session that holds those two.
 
 use crossterm::event::KeyEvent;
 use ratatui::Frame;

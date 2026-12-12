@@ -10,6 +10,10 @@ use rusqlite::types::Value;
 
 use super::sync_read::fts_query;
 
+#[path = "filter_exact.rs"]
+mod exact;
+pub use exact::ExactMatch;
+
 /// Filter text Rail reads; the rest is left out.
 pub const MAX_FILTER_CHARS: usize = 1024;
 /// Terms Rail reads; the rest are left out.
@@ -82,6 +86,10 @@ impl fmt::Display for Day {
 /// A parsed filter. Values are the user's text: never shown without escaping.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
+    /// A literal criterion copied from a message by the split editor.
+    pub exact: Option<ExactMatch>,
+    /// A reserved literal criterion could not be decoded. It must match no mail.
+    pub invalid_exact: bool,
     pub words: Vec<String>,
     pub from: Vec<String>,
     /// `from:<addr>`: senders whose address is exactly this, stored without the brackets.
@@ -100,7 +108,27 @@ pub struct Filter {
     pub truncated: bool,
 }
 
-/// `text` as a filter.
+/// A rule-only split can match literal headers or provider labels captured from a message.
+pub fn parse_local(text: &str) -> Filter {
+    let mut filter = Filter::default();
+    if let Some(json) = text
+        .trim()
+        .strip_prefix("exact:")
+        .filter(|s| s.starts_with('{'))
+    {
+        filter.truncated = text.len() > MAX_FILTER_CHARS;
+        if !filter.truncated {
+            filter.exact = serde_json::from_str::<ExactMatch>(json)
+                .ok()
+                .filter(ExactMatch::valid);
+        }
+        filter.invalid_exact = filter.exact.is_none();
+        return filter;
+    }
+    parse(text)
+}
+
+/// Parse a saved-search filter, also used by existing semantic split definitions.
 pub fn parse(text: &str) -> Filter {
     let mut filter = Filter::default();
     let kept: String = text.chars().take(MAX_FILTER_CHARS).collect();
@@ -187,12 +215,17 @@ impl Filter {
     /// `account:`. A filter of words the full-text query drops (`* ( )`) has none, and a
     /// saved search made of it must list nothing rather than every thread (#110).
     pub fn has_condition(&self) -> bool {
-        self.account.is_some() || self.message_sql(0).is_some()
+        !self.invalid_exact && (self.account.is_some() || self.message_sql(0).is_some())
     }
 
     /// The operators as Rail read them, for the status line (so a typo shows as a word).
     pub fn describe(&self) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
+        if let Some(exact) = &self.exact {
+            parts.push(exact.description());
+        } else if self.invalid_exact {
+            parts.push("Invalid exact match".to_owned());
+        }
         parts.extend(self.from.iter().map(|v| format!("from:{v}")));
         parts.extend(self.from_exact.iter().map(|v| format!("from:<{v}>")));
         parts.extend(self.to.iter().map(|v| format!("to:{v}")));
@@ -221,25 +254,41 @@ impl Filter {
     /// The message-level conditions as one `EXISTS` over the thread `t`'s messages `m`, with
     /// its parameters in order; `None` when there are none.
     pub(crate) fn message_sql(&self, utc_offset: i32) -> Option<(String, Vec<Value>)> {
+        self.message_sql_with_words(
+            utc_offset,
+            "m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)",
+        )
+    }
+
+    /// The caller already has a bounded set of message IDs from a single conversation.
+    pub(crate) fn selected_message_sql(&self, utc_offset: i32) -> Option<(String, Vec<Value>)> {
+        self.message_sql_with_words(
+            utc_offset,
+            "EXISTS(SELECT 1 FROM messages_fts WHERE rowid=m.id AND messages_fts MATCH ?)",
+        )
+    }
+
+    fn message_sql_with_words(
+        &self,
+        utc_offset: i32,
+        word_predicate: &str,
+    ) -> Option<(String, Vec<Value>)> {
         let mut conds: Vec<String> = Vec::new();
         let mut params: Vec<Value> = Vec::new();
+        if self.invalid_exact {
+            return Some(("0".to_owned(), Vec::new()));
+        }
+        if let Some(exact) = &self.exact {
+            let (clause, values) = exact.message_condition();
+            conds.push("m.account_id = t.account_id".to_owned());
+            conds.push(clause);
+            params.extend(values);
+        }
         if let Some(query) = fts_query(&self.words.join(" ")) {
-            conds
-                .push("m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)".into());
+            conds.push(word_predicate.into());
             params.push(Value::Text(query));
         }
-        for value in &self.from {
-            conds.push(mailbox_like(&["m.from_json"]));
-            params.extend(std::iter::repeat_n(Value::Text(pattern(value)), 2));
-        }
-        for value in &self.from_exact {
-            conds.push(mailbox_is("m.from_json"));
-            params.push(Value::Text(value.clone()));
-        }
-        for value in &self.to {
-            conds.push(mailbox_like(&["m.to_json", "m.cc_json", "m.bcc_json"]));
-            params.extend(std::iter::repeat_n(Value::Text(pattern(value)), 6));
-        }
+        self.address_conds(&mut conds, &mut params);
         for value in &self.subject {
             conds.push(like("m.subject"));
             params.push(Value::Text(pattern(value)));
@@ -258,6 +307,21 @@ impl Filter {
                 params,
             )
         })
+    }
+
+    fn address_conds(&self, conds: &mut Vec<String>, params: &mut Vec<Value>) {
+        for value in &self.from {
+            conds.push(mailbox_like(&["m.from_json"]));
+            params.extend(std::iter::repeat_n(Value::Text(pattern(value)), 2));
+        }
+        for value in &self.from_exact {
+            conds.push(mailbox_is("m.from_json"));
+            params.push(Value::Text(value.clone()));
+        }
+        for value in &self.to {
+            conds.push(mailbox_like(&["m.to_json", "m.cc_json", "m.bcc_json"]));
+            params.extend(std::iter::repeat_n(Value::Text(pattern(value)), 6));
+        }
     }
 
     fn flag_conds(&self, conds: &mut Vec<String>) {

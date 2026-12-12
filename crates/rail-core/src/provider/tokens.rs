@@ -41,6 +41,31 @@ impl AccessTokens for OAuthTokens {
     }
 }
 
+/// One access token a login has just granted and Rail has not stored yet (the calendar
+/// enable probe's). It cannot be refreshed: a refusal needs a new login. No `Debug`, so the
+/// token never reaches a log.
+pub struct GrantedToken {
+    access: String,
+}
+
+impl GrantedToken {
+    #[must_use]
+    pub fn new(access: String) -> Self {
+        Self { access }
+    }
+}
+
+#[async_trait::async_trait]
+impl AccessTokens for GrantedToken {
+    async fn token(&self) -> Result<String, ProviderError> {
+        Ok(self.access.clone())
+    }
+
+    async fn refresh(&self) -> Result<String, ProviderError> {
+        Err(ProviderError::NeedsAuth { detail: None })
+    }
+}
+
 /// One refresh in flight, shared by every request it answers.
 type Flight = Shared<BoxFuture<'static, Result<String, ProviderError>>>;
 

@@ -3,6 +3,7 @@
 //! reader, the hint bar, and the modals over them. Keys go through the keymap; every read and
 //! daemon call is a job whose answer comes back as a `MailEvent`.
 
+mod accounts;
 mod actions;
 mod actions_pick;
 mod attachments;
@@ -16,14 +17,15 @@ mod drafts_flow;
 mod drafts_pane;
 mod events;
 mod field_keys_toggle;
-mod header;
+pub(in crate::tui::screens) mod header;
 #[cfg(test)]
 mod header_tests;
-mod hints;
+pub(in crate::tui::screens) mod hints;
 mod hints_toggle;
 mod images_toggle;
+mod invitation;
 mod keymap_switch;
-mod layout;
+pub(in crate::tui::screens) mod layout;
 mod list;
 mod list_view;
 mod m365;
@@ -33,8 +35,10 @@ mod palette;
 mod reading;
 mod rich_html_toggle;
 mod saved;
+mod screen;
 mod search_counts_toggle;
 mod selection;
+mod shared;
 mod sidebar;
 #[cfg(test)]
 mod sidebar_tests;
@@ -45,7 +49,14 @@ mod sidebar_view;
 mod snooze_flow;
 #[cfg(test)]
 mod snooze_tests;
-mod status;
+mod split_flow;
+mod split_public_actions;
+mod split_setup_flow;
+mod split_sidebar;
+pub(crate) mod splits;
+#[cfg(test)]
+mod splits_tests;
+pub(in crate::tui::screens) mod status;
 #[cfg(test)]
 mod tests;
 mod themes;
@@ -62,17 +73,16 @@ use std::sync::Arc;
 use crossterm::event::KeyEvent;
 use rail_core::config::CompiledLinkAction;
 use rail_core::config::SavedSearch;
-use rail_core::config::{AccountKind, Config, DimRead, FieldKeys, Icons, ThreadOrder};
+use rail_core::config::{DimRead, FieldKeys, Icons, ThreadOrder};
 use rail_core::ops::OpError;
 use rail_core::paths::Paths;
 use rail_core::store::filter::{Filter, parse};
 use rail_core::store::view::PageAt;
-use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
-use unicode_segmentation::UnicodeSegmentation;
 
-#[cfg(test)]
+pub use accounts::AccountEntry;
+/// The calendar's undo notice stays as long as mail's.
 pub(crate) use actions::UNDO_TICKS;
 #[cfg(test)]
 use keymap_switch::KEEP_KEYS_TICKS;
@@ -85,14 +95,13 @@ pub(crate) use themes::{Saved, write_general};
 pub use view::Glyphs;
 pub(crate) use view::visible_offset;
 
-use crate::tui::app::{Effect, Msg, TaskResult};
+use crate::tui::app::Effect;
 use crate::tui::clock::Clock;
-use crate::tui::data::{DaemonLink, ListRequest, MailEvent, ScopeChoice, StoreReader};
+use crate::tui::data::{CalendarLink, DaemonLink, ListRequest, ScopeChoice, StoreReader};
 use crate::tui::effects::Opener;
 use crate::tui::keys::{Action, Chord, Keymap, Resolved, View};
-use crate::tui::modals::{FilterLine, Help, Modal, Palette};
-use crate::tui::open::{OpenFiles, OpenedAttachments, older_than, sweep_dir};
-use crate::tui::screen::Screen;
+use crate::tui::modals::{FilterLine, Help, Modal};
+use crate::tui::open::{OpenFiles, OpenedAttachments};
 use crate::tui::screens::compose::Composer;
 use crate::tui::screens::reader::Reader;
 use crate::tui::theme::Theme;
@@ -112,6 +121,8 @@ pub struct MailContext {
     pub keymap_preset: rail_core::config::KeymapPreset,
     pub store: StoreReader,
     pub link: DaemonLink,
+    /// Answers an invitation from the reader, and takes the answer back.
+    pub calendar: CalendarLink,
     /// Starts the browser (`o`, `gx`).
     pub opener: Opener,
     pub clock: Clock,
@@ -165,51 +176,8 @@ pub struct MailContext {
     pub saved_searches: Vec<SavedSearch>,
     /// `general.saved_search_counts`: the unread count beside each saved search.
     pub saved_search_counts: bool,
-}
-
-/// One configured account, in `config.toml`'s order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccountEntry {
-    pub name: String,
-    /// What the screen calls the account: `label` from config when set and not blank, else
-    /// `name`. Outside text (the user's config): escaped when drawn.
-    pub label: String,
-    pub address: String,
-    pub kind: AccountKind,
-    /// `None` takes the theme's colour by position.
-    pub color: Option<Color>,
-}
-
-impl AccountEntry {
-    /// The sidebar badge's letter: the label's first character, upper-cased, escaped and cut to
-    /// one cell.
-    pub fn badge(&self) -> String {
-        let first = self.label.graphemes(true).next().unwrap_or_default();
-        crate::tui::text::fit(&first.to_uppercase(), 1)
-    }
-
-    /// The configured accounts; `color` read as a ratatui colour name or `#rrggbb`, else `None`
-    /// (the theme's colour by position).
-    pub fn from_config(config: &Config) -> Vec<AccountEntry> {
-        config
-            .accounts
-            .iter()
-            .map(|account| AccountEntry {
-                name: account.name.clone(),
-                label: account
-                    .label
-                    .clone()
-                    .filter(|l| !l.trim().is_empty())
-                    .unwrap_or_else(|| account.name.clone()),
-                address: account.address.to_ascii_lowercase(),
-                kind: account.kind,
-                color: account
-                    .color
-                    .as_deref()
-                    .and_then(|c| c.parse::<Color>().ok()),
-            })
-            .collect()
-    }
+    /// Nonsecret startup availability; the daemon remains setup authority.
+    pub split_setup_recorded: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,6 +233,7 @@ pub struct MailScreen {
     /// The open thread, drawn in the pane or full screen.
     reader: Option<Reader>,
     modal: Option<Modal>,
+    split: split_flow::SplitState,
     pub(crate) actions: actions::ActionState,
     /// What the three bulk-select keys keep between presses.
     pub(crate) bulk: bulk::BulkState,
@@ -302,6 +271,8 @@ pub struct MailScreen {
     requery_token: u64,
     /// A re-query timer is armed.
     requery_pending: bool,
+    /// A debounced change requires mail rows and sidebar counts as well as split status.
+    mail_requery_due: bool,
     /// The running refresh's sequence number: one refresh at a time, ended by its `RefreshEnded`.
     refreshing: Option<u64>,
     /// The store changed while a refresh ran: run once more when it ends.
@@ -309,6 +280,7 @@ pub struct MailScreen {
     chord: Chord,
     /// A `:keymap` switch being tried, until "Keep these keys?" is answered or runs out.
     keymap_trial: Option<keymap_switch::KeymapTrial>,
+    invitations: invitation::Invitations,
     tick: usize,
     panic_on_key: bool,
 }
@@ -352,6 +324,7 @@ impl MailScreen {
             navigating: None,
             reader: None,
             modal: None,
+            split: split_flow::SplitState::default(),
             actions: actions::ActionState::default(),
             bulk: bulk::BulkState::default(),
             themes,
@@ -373,10 +346,12 @@ impl MailScreen {
             latest_sidebar: 0,
             requery_token: 0,
             requery_pending: false,
+            mail_requery_due: false,
             refreshing: None,
             dirty_again: false,
             chord: Chord::default(),
             keymap_trial: None,
+            invitations: invitation::Invitations::default(),
             tick: 0,
             panic_on_key: false,
         }
@@ -486,7 +461,10 @@ impl MailScreen {
     /// scope is re-keyed by name first, so every way of opening one — a sidebar row, a
     /// palette entry, FR-17's re-find — lands on the search it named or on All inboxes.
     fn set_scope(&mut self, scope: ScopeChoice) -> Vec<Effect> {
-        let scope = self.resolve_saved_scope(scope);
+        let scope = match scope {
+            ScopeChoice::Unsorted => self.split_inbox_fallback(),
+            other => self.resolve_saved_scope(other),
+        };
         self.sidebar.point_at(&scope);
         self.scope = scope;
         self.list.cancel_loading();
@@ -511,6 +489,33 @@ impl MailScreen {
         if self.panic_on_key {
             panic!("rail test panic in the mail screen");
         }
+        if matches!(
+            self.split.intent,
+            Some(split_flow::Intent::TeachBulk { .. })
+        ) {
+            if key.code == crossterm::event::KeyCode::Esc
+                && key.kind != crossterm::event::KeyEventKind::Release
+            {
+                self.split.intent = None;
+                self.status
+                    .dismiss("Loading split choices for the selected conversations… Esc cancels.");
+            }
+            return Vec::new();
+        }
+        if self.split.opening_teach.is_some() {
+            if key.code == crossterm::event::KeyCode::Esc
+                && key.kind != crossterm::event::KeyEventKind::Release
+            {
+                self.cancel_opening_teach();
+            }
+            return Vec::new();
+        }
+        if self.split.setup.is_some() {
+            return self.split_setup_key(key);
+        }
+        if self.split.manager.is_some() {
+            return self.split_manager_key(key);
+        }
         if let Some(modal) = self.modal.as_mut() {
             modal.use_field_keys(self.ctx.field_keys);
             let outcome = modal.key(key);
@@ -527,6 +532,15 @@ impl MailScreen {
     }
 
     pub(crate) fn act(&mut self, action: Action) -> Vec<Effect> {
+        let effects = self.dispatch_action(action);
+        self.yield_split_capture_to_ui();
+        effects
+    }
+
+    fn dispatch_action(&mut self, action: Action) -> Vec<Effect> {
+        if let Some(effects) = self.split_action(action) {
+            return effects;
+        }
         if !matches!(action, Action::ListExtendDown | Action::ListExtendUp) {
             // Any other key ends a Shift range; what it selected stays selected.
             self.bulk.extending = None;
@@ -538,7 +552,7 @@ impl MailScreen {
             // The shell quits on its own key; this is `q` read after a chord's first key.
             Action::GlobalQuit => return vec![Effect::Quit],
             Action::GlobalPalette => {
-                self.modal = Some(Modal::Palette(Palette::new(self.palette_entries())));
+                self.modal = Some(Modal::Palette(self.command_palette()));
                 return Vec::new();
             }
             Action::GlobalHelp => {
@@ -621,6 +635,8 @@ impl MailScreen {
             Action::ListUp => self.list.move_by(-1, height),
             Action::ListPageDown => self.page(true, top, height),
             Action::ListPageUp => self.page(false, top, height),
+            Action::ListTop if self.navigating.is_some() => Some(PageAt::First),
+            Action::ListBottom if self.navigating.is_some() => Some(PageAt::Last),
             Action::ListTop => self.list.top(height),
             Action::ListBottom => self.list.bottom(height),
             _ => None,
@@ -707,89 +723,5 @@ impl MailScreen {
         self.filter = parse(&self.filter_text);
         self.list.cancel_loading();
         vec![self.read_list(PageAt::First, Place::Top)]
-    }
-}
-
-impl Screen for MailScreen {
-    fn start(&mut self) -> Vec<Effect> {
-        match self.open_files.sweep(std::time::SystemTime::now()) {
-            Ok(0) => {}
-            Ok(removed) => tracing::info!(removed, "removed message files a previous session left"),
-            Err(error) => {
-                tracing::warn!(error = %error, "could not clean the opened-messages directory");
-            }
-        }
-        let cutoff = older_than(std::time::SystemTime::now(), COMPOSE_STALE_AFTER);
-        match sweep_dir(&self.ctx.paths.compose_dir(), cutoff, Some("eml")) {
-            Ok(0) => {}
-            Ok(removed) => tracing::info!(removed, "removed compose files a previous session left"),
-            Err(error) => {
-                tracing::warn!(kind = ?error.kind(), "could not clean the compose directory");
-            }
-        }
-        if self.ctx.depth == ColorDepth::Ansi && self.themes.current.scheme.is_some() {
-            self.status.notify(themes::NEEDS_TRUECOLOR, self.tick);
-        }
-        self.load_last_snooze();
-        vec![self.ctx.link.watch(), self.initial_inbox()]
-    }
-
-    fn update(&mut self, msg: Msg) -> Vec<Effect> {
-        let focus = self.focus;
-        let mut effects = match msg {
-            Msg::Key(key) => self.on_key(key),
-            Msg::Tick => {
-                self.tick = self.tick.wrapping_add(1);
-                self.status.tick(self.tick);
-                self.opened_attachments.expire(self.tick);
-                self.keymap_trial_tick()
-            }
-            Msg::Resize(..) | Msg::Paste(_) => Vec::new(),
-            Msg::Task(TaskResult::Mail(event)) => self.mail_event(event),
-            Msg::Task(TaskResult::EditorDone(result)) => {
-                self.mail_event(MailEvent::EditorDone(result))
-            }
-            Msg::Task(TaskResult::JobPanicked(message)) => self.job_panicked(&message),
-            Msg::Task(_) => Vec::new(),
-        };
-        effects.extend(self.encode_visible_pictures());
-        if self.focus != focus {
-            // A chord's first key belongs to the view it was typed in.
-            self.chord.clear();
-        }
-        effects
-    }
-
-    fn view(&self, frame: &mut Frame, theme: &Theme) {
-        self.render(frame, theme);
-    }
-
-    fn classic_placements(&self) -> Vec<crate::tui::classic_kitty::Placement> {
-        self.reader
-            .as_ref()
-            .filter(|_| self.compose.is_none() && self.modal.is_none())
-            .map(Reader::classic_placements)
-            .unwrap_or_default()
-    }
-
-    fn captures_text(&self) -> bool {
-        match &self.modal {
-            Some(modal) => modal.captures_text(),
-            None => self.compose.as_ref().is_some_and(Composer::captures_text),
-        }
-    }
-
-    /// The active view's own keys and a waiting chord are the screen's; the global quit key
-    /// is the shell's unless the view binds it (`q` closes the reader).
-    fn claims_key(&self, key: KeyEvent) -> bool {
-        if self.modal.is_some() || self.chord.is_pending() || self.captures_text() {
-            return true;
-        }
-        let mut chord = self.chord;
-        let [view, _] = self.views();
-        !matches!(
-            self.ctx.keymap.resolve(&[view], &mut chord, key),
-            Resolved::Unbound
-        )
     }
 }

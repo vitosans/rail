@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/answer_tests.rs
+expression: "shot.drawn(width, height).await"
+---
+▍Calendar · October 2025                                            ● Synced 12:39 │ 12:40
+ MON        │ TUE        │ WED        │ THU        │ FRI        │ SAT        │ SUN
+ 29 Sep     │ 30         │  1 Oct     │  2         │  3         │  4         │  5
+            │            │●Offsite    │●Offsite    │            │            │
+            │            │            │●Standup    │            │            │
+            │            │            │            │            │            │
+────────────┼────┌ Answer ──────────────────────────────────────────────┐────┼────────────
+  6         │  7 │Budget sync                                           │    │ 12
+●Design rev…│◐Boo│Wed 8 Oct 2025, 08:00 to 08:45, repeats               │    │
+●Standup    │●Sta│Calendar: work calendar (work)                        │    │
+            │    │Your answer: needs reply                              │    │
+────────────┼────│                                                      │────┼────────────
+ 13         │ 14 │a accept   t tentative   d decline                    │    │ 19
+            │    │A, T or D: the same, with a note                      │    │
+            │    │s answer for: this occurrence                         │    │
+────────────┼────│                                                      │────┼────────────
+ 20         │ 21 │Esc cancel                                            │    │ 26
+            │    └──────────────────────────────────────────────────────┘    │
+            │            │            │            │            │            │
+────────────┼────────────┼────────────┼────────────┼────────────┼────────────┼────────────
+ 27         │ 28         │ 29         │ 30         │ 31         │  1 Nov     │  2
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+C mail  Enter open  n new  a note  w week  t today  g d go to  ? help             ● work ✓

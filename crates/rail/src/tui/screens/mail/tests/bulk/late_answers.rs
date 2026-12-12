@@ -11,12 +11,20 @@ fn press_held(f: &mut Fixture, action: Action) {
 }
 
 /// What `Store::matching_targets` answers for every thread on screen now, newest first.
-fn answer_for_screen(f: &Fixture) -> Vec<(ThreadKey, i64, bool, bool)> {
+fn answer_for_screen(f: &Fixture) -> Vec<crate::tui::data::MatchedThread> {
     f.screen
         .list
         .rows()
         .iter()
-        .map(|row| (row.key, Picked::of(row).account_id, false, true))
+        .map(|row| {
+            (
+                row.key,
+                Picked::of(row).account_id,
+                false,
+                true,
+                row.split_ref.clone(),
+            )
+        })
         .collect()
 }
 
@@ -91,7 +99,7 @@ fn dana() -> Mailbox {
 }
 
 #[tokio::test]
-async fn submitting_a_bulk_action_retires_outstanding_selection_reads_and_range() {
+async fn a_bulk_action_retires_pending_selection_reads_and_the_range_anchor() {
     let mut f = fixture(3).await;
     press(&mut f, KeyCode::Char(' ')).await;
     press(&mut f, KeyCode::Char(' ')).await;
@@ -121,7 +129,10 @@ async fn submitting_a_bulk_action_retires_outstanding_selection_reads_and_range(
         },
     )
     .await;
-    assert!(f.screen.actions.selection.is_empty());
+    assert!(
+        f.screen.actions.selection.is_empty(),
+        "the finished action cannot reselect mail"
+    );
     assert!(!f.screen.bulk.range_on());
     assert_eq!(f.screen.slot_text(), filter);
 }

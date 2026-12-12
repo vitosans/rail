@@ -1,0 +1,8 @@
+# Rail builds SQLite from source (rusqlite's `bundled` feature). By default that build
+# keeps memory statistics, so every SQLite allocation takes one process-wide mutex.
+# Rail never reads those statistics, and SQLite lists this option among its
+# recommended compile-time options: https://www.sqlite.org/compile.html
+# The store test `bundled_sqlite_allocates_without_a_process_wide_statistics_lock`
+# fails if a build leaves the statistics on.
+[env]
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"

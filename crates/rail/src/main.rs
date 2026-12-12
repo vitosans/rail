@@ -9,7 +9,7 @@ mod tui;
 use std::process::ExitCode;
 
 use clap::Parser;
-use cli::{AccountCommand, Cli, Command, DaemonCommand, SecretsCommand};
+use cli::{AccountCommand, CalendarCommand, Cli, Command, DaemonCommand, SecretsCommand};
 use rail_core::paths::Paths;
 
 #[tokio::main]
@@ -41,6 +41,9 @@ async fn run(cli: Cli) -> color_eyre::Result<ExitCode> {
         None => cmd::setup::first_run(&paths).await,
         Some(Command::Setup) => cmd::setup::wizard(&paths, None).await,
         Some(Command::Account { command }) => account(&paths, command).await,
+        Some(Command::Calendar { command }) => {
+            calendar(&paths, command).await.map(|()| ExitCode::SUCCESS)
+        }
         Some(Command::Secrets {
             command: SecretsCommand::Set(args),
         }) => cmd::secrets::set(&paths, &args)
@@ -61,6 +64,52 @@ async fn run(cli: Cli) -> color_eyre::Result<ExitCode> {
             DaemonCommand::Install => cmd::service::install(&paths).await,
             DaemonCommand::Uninstall => cmd::service::uninstall(&paths).await,
         },
+    }
+}
+
+async fn calendar(paths: &Paths, command: CalendarCommand) -> color_eyre::Result<()> {
+    match command {
+        CalendarCommand::Enable { account } => cmd::calendar::access::enable(paths, &account).await,
+        CalendarCommand::Disable { account } => {
+            cmd::calendar::access::disable(paths, &account).await
+        }
+        CalendarCommand::List { account } => cmd::calendar::read::list(paths, account).await,
+        CalendarCommand::Agenda {
+            from,
+            days,
+            account,
+        } => cmd::calendar::read::agenda(paths, from, days, account).await,
+        CalendarCommand::Show { id } => cmd::calendar::read::show(paths, id).await,
+        CalendarCommand::New { calendar, file } => {
+            cmd::calendar::write::new(paths, calendar, file).await
+        }
+        CalendarCommand::Edit { id, series, change } => {
+            cmd::calendar::write::edit(paths, id, series, change).await
+        }
+        CalendarCommand::Delete { id, series } => {
+            cmd::calendar::delete::delete(paths, id, series).await
+        }
+        CalendarCommand::Queue { account } => cmd::calendar::queue::queue(paths, account).await,
+        CalendarCommand::Undo { rows } => cmd::calendar::queue::undo(paths, &rows).await,
+        CalendarCommand::Retry { row } => cmd::calendar::queue::retry(paths, &row).await,
+        CalendarCommand::Invitations { account } => {
+            cmd::calendar::invitations::invitations(paths, account).await
+        }
+        CalendarCommand::Rsvp {
+            id,
+            answer,
+            series,
+            note,
+        } => cmd::calendar::rsvp::rsvp(paths, id, answer.into(), series, note).await,
+        CalendarCommand::Note {
+            when,
+            file,
+            remove,
+            print,
+        } => cmd::calendar::notes::note(paths, &when, file, remove, print).await,
+        CalendarCommand::Notes { from, days } => {
+            cmd::calendar::notes_list::notes(paths, from, days).await
+        }
     }
 }
 

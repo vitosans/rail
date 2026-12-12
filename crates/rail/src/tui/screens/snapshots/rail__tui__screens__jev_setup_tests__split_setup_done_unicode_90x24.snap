@@ -1,0 +1,27 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+
+ ┌ Set up split inboxes ────────────────────────────────────────────────────────────────┐
+ │SETUP SAVED                                                                           │
+ │  Split inboxes are ready                                                             │
+ │  [Create a split]                                                                    │
+ │› [Start reading]                                                                     │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │                                                                                      │
+ │Tab focus  Enter choose  PgUp/PgDn scroll  Esc back/cancel                            │
+ └──────────────────────────────────────────────────────────────────────────────────────┘

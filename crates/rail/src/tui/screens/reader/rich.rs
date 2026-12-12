@@ -9,6 +9,8 @@
 
 mod table;
 #[cfg(test)]
+mod table_nested_tests;
+#[cfg(test)]
 mod table_tests;
 
 use std::collections::HashSet;
@@ -22,6 +24,10 @@ use super::lines::{LineKind, ReaderLine, Tone, status, tag};
 use super::pictures::{self, Inline, Picture, Pictures, Source};
 use crate::tui::text::{QUOTE_FOLD_MIN, escape, fit, fold_label, wrap_markers};
 
+/// For one table row: the cell of a wider row it is nested in, with the paint of the cell
+/// directly holding it.
+pub type Enclosing = Option<((u32, u8), Option<[u8; 3]>)>;
+
 /// A message's HTML part as styled runs, cut to `MAX_SHOWN_BODY_CHARS` as the plain text is.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RichBody {
@@ -32,6 +38,9 @@ pub struct RichBody {
     pub pictures: Vec<Inline>,
     /// An unclosed hidden element suppressed text through the end of the HTML part.
     pub(super) hidden_text_at_eof: bool,
+    /// For each table row, the column of a wider row it is nested in (`Styled::enclosing`),
+    /// with the paint of the cell directly holding it (`Styled::holder_paint`).
+    pub enclosing: Vec<Enclosing>,
 }
 
 /// Sizes only: the runs are mail text, which must never reach a log.
@@ -42,6 +51,7 @@ impl fmt::Debug for RichBody {
             .field("cut", &self.cut)
             .field("pictures", &self.pictures.len())
             .field("hidden_text_at_eof", &self.hidden_text_at_eof)
+            .field("enclosing", &self.enclosing.len())
             .finish()
     }
 }
@@ -67,11 +77,16 @@ pub fn from_html(html: &str) -> RichBody {
     runs.retain(|r| !r.text.is_empty());
     let mut pictures = pictures::inline(styled.images);
     pictures.retain(|p| p.at <= runs.len());
+    let holder = |row: usize| styled.holder_paint.get(row).copied().flatten();
+    let enclosing = (styled.enclosing.iter().enumerate())
+        .map(|(row, cell)| cell.map(|cell| (cell, holder(row))))
+        .collect();
     RichBody {
         runs,
         cut,
         pictures,
         hidden_text_at_eof: styled.hidden_text_at_eof,
+        enclosing,
     }
 }
 
@@ -149,6 +164,7 @@ pub(super) fn lines(
         shown,
         unfolded,
         placing,
+        enclosing: &body.enclosing,
     };
     table::render(out, &layout, blocks(&body.runs, shown), width);
     if body.hidden_text_at_eof {
@@ -161,6 +177,7 @@ struct Layout<'a> {
     shown: &'a [Inline],
     unfolded: &'a HashSet<(usize, usize)>,
     placing: Option<&'a Placing<'a>>,
+    enclosing: &'a [Enclosing],
 }
 
 impl Layout<'_> {
@@ -299,66 +316,98 @@ fn end_quote(out: &mut Vec<Block>, quoted: &mut Vec<Line>) {
 }
 
 /// The runs as lines, with each picture where it stood: a picture inside a line ends it.
+/// Hidden text takes no room. The scanner leaves visible only the line breaks the body has
+/// without its hidden content (`html_styled`), so the visible runs alone make the lines.
 fn split(runs: &[Run], pictures: &[Inline]) -> Vec<Item> {
-    let mut items = Vec::new();
-    let mut current = Segments::new();
-    let (mut first, mut source) = (0, 0);
+    let mut lines = Splitting::default();
     let mut pending = pictures.iter().enumerate().peekable();
-    let mut hidden = false;
-    let mut place = |items: &mut Vec<Item>, current: &mut Segments, range, before: usize| {
-        while let Some((index, _)) = pending.next_if(|(_, p)| p.at <= before) {
-            if !current.is_empty() {
-                items.push(Item::Line((std::mem::take(current), range)));
-            }
-            items.push(Item::Picture(index));
-        }
-    };
     for (k, run) in runs.iter().enumerate() {
-        place(&mut items, &mut current, (first, source + 1), k);
+        while let Some((index, picture)) = pending.next_if(|(_, p)| p.at <= k) {
+            lines.picture(index, picture.cell);
+        }
         for (n, piece) in run.text.split('\n').enumerate() {
             if n > 0 {
-                if run.style.hidden {
-                    hidden = true;
-                } else if !hidden || !current.is_empty() {
-                    finish_text_line(&mut items, &mut current, (first, source + 1), run.style);
-                    hidden = false;
-                }
-                source += 1;
-                if current.is_empty() {
-                    first = source;
-                }
+                lines.line_break(run.style);
             }
-            if piece.is_empty() {
-                continue;
-            }
-            hidden = run.style.hidden;
-            if !hidden {
-                if current.is_empty() {
-                    first = source;
-                }
-                current.push((piece.to_string(), run.style));
+            if !piece.is_empty() {
+                lines.text(piece, run.style);
             }
         }
     }
-    place(&mut items, &mut current, (first, source + 1), usize::MAX);
-    // The last line, unless a picture already ended it.
-    if !current.is_empty() || (!hidden && !matches!(items.last(), Some(Item::Picture(_)))) {
-        items.push(Item::Line((current, (first, source + 1))));
+    for (index, picture) in pending {
+        lines.picture(index, picture.cell);
     }
-    items
+    lines.finish()
 }
 
-fn finish_text_line(
-    items: &mut Vec<Item>,
-    current: &mut Segments,
-    range: SourceRange,
-    style: Style,
-) {
-    // An empty line in a colored table cell still paints the cell's background.
-    if current.is_empty() && style.cell_background.is_some() {
-        current.push((String::new(), style));
+/// `split`'s state: the items so far, the line being built and the stored lines it spans
+/// (`first` to `source`), whether the last text or break read was hidden, and the table cell
+/// of the last visible text or picture.
+#[derive(Default)]
+struct Splitting {
+    items: Vec<Item>,
+    current: Segments,
+    first: usize,
+    source: usize,
+    hidden: bool,
+    cell: Option<(u32, u8)>,
+}
+
+impl Splitting {
+    fn end_line(&mut self) {
+        let range = (self.first, self.source + 1);
+        let segments = std::mem::take(&mut self.current);
+        self.items.push(Item::Line((segments, range)));
     }
-    items.push(Item::Line((std::mem::take(current), range)));
+
+    /// Picture `index`, in table cell `cell`, ending the line it falls in.
+    fn picture(&mut self, index: usize, cell: Option<(u32, u8)>) {
+        if !self.current.is_empty() {
+            self.end_line();
+        }
+        self.items.push(Item::Picture(index));
+        self.cell = cell;
+    }
+
+    /// A visible break, in `style`, ends the line, blank or not; a blank line inside a painted
+    /// table cell, after text or a picture of that cell, keeps the break's style, so it still
+    /// paints the cell's background. A hidden one only moves on a stored line: the line it
+    /// falls in draws the stored lines on both sides, and a blank line after it the hidden ones
+    /// before it.
+    fn line_break(&mut self, style: Style) {
+        self.hidden = style.hidden;
+        if !self.hidden {
+            if self.current.is_empty() && style.cell_background.is_some() && style.cell == self.cell
+            {
+                self.current.push((String::new(), style));
+            }
+            self.end_line();
+            self.first = self.source + 1;
+        }
+        self.source += 1;
+    }
+
+    fn text(&mut self, piece: &str, style: Style) {
+        self.hidden = style.hidden;
+        if self.hidden {
+            return;
+        }
+        if self.current.is_empty() {
+            self.first = self.source;
+        }
+        self.cell = style.cell;
+        self.current.push((piece.to_string(), style));
+    }
+
+    /// The items with the last line, unless a picture already ended it or it is only hidden
+    /// text.
+    fn finish(mut self) -> Vec<Item> {
+        let after_picture = matches!(self.items.last(), Some(Item::Picture(_)));
+        if !self.current.is_empty() || (!self.hidden && !after_picture) {
+            self.end_line();
+        }
+        self.items
+    }
 }
 
 /// The first visible stretch is in a `blockquote`, or the text starts with `>`.

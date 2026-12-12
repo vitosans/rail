@@ -143,6 +143,7 @@ fn sort(
             let marker = Body {
                 text: UNREADABLE_BODY.to_string(),
                 attachments_unknown: true,
+                invitation_unknown: true,
                 ..Body::default()
             };
             (BodyOutcome::Unreadable, Some(marker))

@@ -1,0 +1,14 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+1  DATA AND ACCOUNTS
+  Data use and retention:
+  https://help.typesafe.ai/articles/5974
+  925716
+  Error: Connection lost. Reconnect and
+  review before saving.
+  [Cancel]
+  [I agree for selected accounts] (unav…
+> [Reload / Retry]
+Esc back | Tab/Enter | PgUp/PgDn

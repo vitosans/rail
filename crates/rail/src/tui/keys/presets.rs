@@ -8,9 +8,10 @@ use super::Action;
 
 type Overrides = &'static [(Action, &'static [&'static str])];
 
-/// vim's habits: `h` goes out and `l` goes in (list, sidebar, reader), `u` undoes, and
-/// `Ctrl-f`/`Ctrl-b` page. What those keys did moves to capitals: snooze to `Z`, labels to
-/// `L`, read or unread to `U`. `D` trashes without asking; `d` still asks.
+/// vim's habits: `h` goes out and `l` goes in (list, sidebar, reader; `h` also leaves the
+/// calendar's inspector), `u` undoes, and `Ctrl-f`/`Ctrl-b` page (in the calendar, a month or
+/// week). What those keys did moves to capitals: snooze to `Z`, labels to `L`, read or unread
+/// to `U`. `D` trashes without asking; `d` still asks.
 const VIM: Overrides = &[
     (Action::GlobalUndo, &["u"]),
     (Action::ListOpen, &["enter", "l"]),
@@ -37,6 +38,17 @@ const VIM: Overrides = &[
         &["pagedown", "space", "ctrl-f", "ctrl-d"],
     ),
     (Action::ComposePageUp, &["pageup", "ctrl-b", "ctrl-u"]),
+    (Action::CalendarPrevPeriod, &["pageup", "ctrl-u", "ctrl-b"]),
+    (
+        Action::CalendarNextPeriod,
+        &["pagedown", "ctrl-d", "ctrl-f"],
+    ),
+    (Action::EventBack, &["q", "esc", "h"]),
+    (
+        Action::EventPageDown,
+        &["pagedown", "space", "ctrl-f", "ctrl-d"],
+    ),
+    (Action::EventPageUp, &["pageup", "ctrl-b", "ctrl-u"]),
 ];
 
 /// mutt's index and pager habits: `s` saves (moves), `F` flags (stars), `N` toggles new
@@ -45,7 +57,8 @@ const VIM: Overrides = &[
 /// asking. With `g` and `*` single keys, nothing may start with them: top and bottom are `=`
 /// and `*`, the links are `Ctrl-o` and `Ctrl-b`, and select all or by sender are `T a` and
 /// `T f`. In the reader `h` shows the headers, `i` goes back, `v` lists the attachments and
-/// `P` loads the pictures; snooze is `Z` and labels `Y` (neomutt's edit-label).
+/// `P` loads the pictures; snooze is `Z` and labels `Y` (neomutt's edit-label). The calendar's
+/// inspector reads like the pager: `i` goes back, `-` pages up and `=` goes to the top.
 const MUTT: Overrides = &[
     (Action::GlobalUndo, &["u"]),
     (Action::ListRefresh, &["ctrl-r", "$"]),
@@ -72,6 +85,9 @@ const MUTT: Overrides = &[
     (Action::ReaderPageUp, &["pageup", "ctrl-u", "-"]),
     (Action::ReaderTop, &["home", "="]),
     (Action::ComposeRemove, &["x", "D"]),
+    (Action::EventBack, &["q", "esc", "i"]),
+    (Action::EventPageUp, &["pageup", "ctrl-u", "-"]),
+    (Action::EventTop, &["home", "g g", "="]),
 ];
 
 /// emacs's habits, added beside Rail's keys rather than in place of them: `Ctrl-n`/`Ctrl-p`
@@ -79,8 +95,11 @@ const MUTT: Overrides = &[
 /// `Ctrl-g` backs out and `Alt-x` opens the palette. `Ctrl-x` starts the rest: `Ctrl-x u`
 /// undoes, `Ctrl-x o` moves between the sidebar and the list, and in the composer `Ctrl-x
 /// Ctrl-s` saves to Drafts, `Ctrl-x i` attaches and `Ctrl-x k` discards (asking first). In the
-/// list `n` and `p` go to the next and previous thread, as in mu4e and Gnus. `Ctrl-c` quits
-/// Rail everywhere, so no `Ctrl-c` chord is bound.
+/// list `n` and `p` go to the next and previous thread, as in mu4e and Gnus. The calendar
+/// mirrors the list: `Ctrl-b`/`Ctrl-f`/`Ctrl-p`/`Ctrl-n` move the day, `Ctrl-v`/`Alt-v` the
+/// month or week, `Alt-<`/`Alt->` go to its first and last day. Its inspector mirrors the
+/// reader, `Ctrl-x o` moves between the grid and the inspector, and `Ctrl-g` in the grid
+/// clears the chosen event. `Ctrl-c` quits Rail everywhere, so no `Ctrl-c` chord is bound.
 const EMACS: Overrides = &[
     (Action::GlobalPalette, &[":", "f2", "alt-x"]),
     (Action::GlobalUndo, &["z", "ctrl-x u"]),
@@ -118,14 +137,37 @@ const EMACS: Overrides = &[
         &["pagedown", "space", "ctrl-d", "ctrl-v"],
     ),
     (Action::ComposePageUp, &["pageup", "ctrl-u", "alt-v"]),
+    (Action::CalendarLeft, &["h", "left", "ctrl-b"]),
+    (Action::CalendarRight, &["l", "right", "ctrl-f"]),
+    (Action::CalendarUp, &["k", "up", "ctrl-p"]),
+    (Action::CalendarDown, &["j", "down", "ctrl-n"]),
+    (Action::CalendarPrevPeriod, &["pageup", "ctrl-u", "alt-v"]),
+    (
+        Action::CalendarNextPeriod,
+        &["pagedown", "ctrl-d", "ctrl-v"],
+    ),
+    (Action::CalendarFirst, &["home", "g g", "alt-<"]),
+    (Action::CalendarLast, &["end", "G", "alt->"]),
+    (Action::CalendarFocus, &["tab", "ctrl-x o"]),
+    (Action::CalendarUnchoose, &["esc", "ctrl-g"]),
+    (Action::EventBack, &["q", "esc", "ctrl-g"]),
+    (Action::EventDown, &["j", "down", "ctrl-n"]),
+    (Action::EventUp, &["k", "up", "ctrl-p"]),
+    (
+        Action::EventPageDown,
+        &["pagedown", "space", "ctrl-d", "ctrl-v"],
+    ),
+    (Action::EventPageUp, &["pageup", "ctrl-u", "alt-v"]),
+    (Action::EventTop, &["home", "g g", "alt-<"]),
+    (Action::EventBottom, &["end", "G", "alt->"]),
 ];
 
-/// Gmail's web shortcuts: `o` opens, `u` goes back to the list, `Shift-i`/`Shift-u` mark read
-/// and unread, `#` trashes without asking, `v` moves, `b` snoozes, `x` selects, `a` replies to
-/// everyone, `Shift-n` syncs, `g i` goes to the inbox and `* n` clears the selection. `Ctrl-s`
-/// saves the draft. What those keys did in `rail` moves: the sidebar to `B`, a range to `V`,
-/// the attachments to `A` and trusting a sender's pictures to `T`. `d` still asks. Gmail has no
-/// read toggle, so `u` in the list does nothing.
+/// Gmail's web shortcuts: `o` opens, `u` goes back (to the list, or to the calendar's grid),
+/// `Shift-i`/`Shift-u` mark read and unread, `#` trashes without asking, `v` moves, `b`
+/// snoozes, `x` selects, `a` replies to everyone, `Shift-n` syncs, `g i` goes to the inbox and
+/// `* n` clears the selection. `Ctrl-s` saves the draft. What those keys did in `rail` moves:
+/// the sidebar to `B`, a range to `V`, the attachments to `A` and trusting a sender's pictures
+/// to `T`. `d` still asks. Gmail has no read toggle, so `u` in the list does nothing.
 const GMAIL: Overrides = &[
     (Action::ListOpen, &["enter", "o"]),
     (Action::ListUnified, &["0", "g i"]),
@@ -145,6 +187,7 @@ const GMAIL: Overrides = &[
     (Action::ReaderTrustImages, &["T"]),
     (Action::ReaderBack, &["q", "esc", "u"]),
     (Action::ComposePush, &["s", "ctrl-s"]),
+    (Action::EventBack, &["q", "esc", "u"]),
 ];
 
 /// Outlook's shortcuts, from Outlook for Windows and on the web: `Delete` trashes without

@@ -11,6 +11,7 @@ behaves.
 - [`[[accounts]]`](#accounts)
 - [Sync settings](#sync-settings)
 - [`ai_send`: what an AI agent may do with your mail](#ai_send-what-an-ai-agent-may-do-with-your-mail)
+- [Split inboxes and hosted classification](#split-inboxes)
 - [Tokens in 1Password](#tokens-in-1password)
 - [File locations](#file-locations)
 - [The background daemon](#the-background-daemon)
@@ -50,7 +51,7 @@ Where the file lives: [File locations](#file-locations).
 | `icons` | `"unicode"` | `"unicode"` or `"ascii"`. The mail screen's glyphs; `"ascii"` swaps them for `*`, `+`, `@`, `ok`, `~`, `\|`, `v`, `>` and `-` (the rules), for fonts without them. |
 | `theme` | unset | A scheme name as `:theme` lists it (case does not matter; names may contain spaces). Checked when the mail screen starts; a misspelling names the nearest scheme. |
 | `accent` | unset | The accent colour: a palette slot `0` to `15` of the scheme (a number, or a string such as `"5"`), a colour name such as `"blue"`, or `"#rrggbb"`. Without truecolor a `"#rrggbb"` accent is not applied. |
-| `split_threshold` | `140` | At this many columns and wider the reader opens beside the list (in the mail screen). |
+| `split_threshold` | `140` | At this many columns and wider the reader opens beside the list in the mail screen, and the inspector sits beside the grid in the calendar screen (see [The inspector](calendar.md#the-inspector)). |
 | `hints` | `true` | `false` turns the key hints off: the bottom row keeps only notices and each account's state, and the key boxes' rows go to the panes. `:hints` in the palette toggles it and saves it. |
 | `clock` | `true` | `false` hides the time of day at the right edge of the header. `:clock` in the palette toggles it and saves it. |
 | `time` | `"24h"` | `"24h"` writes times of day as `14:05`, `"12h"` as `2:05 pm` (the list, the header's `Synced` and its clock, the Drafts list, `:errors`, the reader's title block and cards (`04:32` today, `Thu 08:55` yesterday and this week), and the `Date:` header line `H` shows). `:time` in the palette toggles it and saves it. |
@@ -202,6 +203,7 @@ host to the capture in each.
 | `label` | no | The account's name on screen: the sidebar, the header, `Write from`, the account states and the palette (at most 40 characters; `name` stays what commands, `--account` and `account:` use). `rail doctor` warns when two accounts show the same one. |
 | `history_days`, `body_cache_days` | no | Per-account overrides of the `[general]` values. |
 | `ai_send` | no | `"confirm"` (default), `"drafts"` or `"client"`; see [below](#ai_send-what-an-ai-agent-may-do-with-your-mail). |
+| `calendar` | no | `true` turns the account's calendar on (default `false`). `rail calendar enable` sets it once the sign-in has granted the calendar permissions, and `rail calendar disable` removes it; see [Calendar](calendar.md). Set by hand, the next login asks for the calendar permissions. |
 | `signature` | no | A text file whose contents go under `-- ` at the end of every new message, reply and forward from this account (`~` is your home directory; trailing blank lines are dropped; at most 4 KiB are used). Read when the mail screen starts; a file that cannot be read is noticed when you start writing, and the message goes without it. |
 | `from_name` | no | The name shown before `address` in `From:` of mail Rail sends (spaces allowed, at most 200 characters). |
 
@@ -211,6 +213,12 @@ host to the capture in each.
 - `from_name` may contain ordinary spaces but no other whitespace, control or format characters.
 
 How to get the `client_id` and the rest: [Account setup](accounts.md).
+
+### Going back to an older Rail
+
+A Rail older than the calendar cannot read a `config.toml` in which an account has `calendar`: it
+reports the config invalid. To go back to an older version, run `rail calendar disable` for each
+such account first, or delete its `calendar` line.
 
 ## Sync settings
 
@@ -277,6 +285,36 @@ one from there exist (`draft.save`, `draft.send`, `draft.discard`, `draft.push`,
 and Rail's own terminal uses them. They are not offered over MCP: no agent tool for mail exists
 yet, so today the key is only recorded and reported (`rail doctor`, `rail_status`,
 `rail_accounts_list`).
+
+## Split inboxes
+
+Split inboxes send the content of your email to TypeSafe, a third-party service,
+for classification by Jev. This is off unless you turn it on for an account.
+TypeSafe can receive up to 24 messages per conversation, including your own sent
+replies, with From, To and Cc addresses (including other people's), subjects,
+snippets and up to 2,048 bytes of plain text per message. It also receives your
+split questions and may receive an extra question about the mail. Attachments,
+HTML, raw headers and the Bcc field are excluded.
+[Fields, retention and deletion](security.md#jev-split-inboxes)
+
+Choose **Enable split inboxes** in the palette to review the accounts and
+authorize these requests. With sorting disabled, **Jev setup settings** lets
+you edit saved accounts and the daily limit offline. Enabling sorting again
+requires fresh approval for the accounts you select. The daemon keeps that
+approval separately from `config.toml`. Adding an address to this file cannot
+grant permission to send that account's mail.
+
+| Under `[split_inboxes]` | Meaning |
+|---|---|
+| `enabled` | Off by default. Enabling hosted sorting requires the in-app consent step. |
+| `accounts` | Accounts selected for sorting. The initial list is empty. |
+| `daily_request_limit` | Classification attempts per UTC day, including retries. The default is 100. Use 1–10,000 for a cap, or 0 (`Unlimited` in setup). TypeSafe bills usage separately. |
+| `setup` | Rail records the setup format and the credential reference (`setup_version`, `credential_backend`, `credential_ref`). The daemon stores each account's consent in the local database. The API key itself is kept in the OS keyring, a 0600 file or the configured 1Password vault. |
+| `splits` | Definitions created with **Manage split inboxes**. Each has `id`, `name`, `question`, `filter`, `enabled`, `hide_empty` and `remove_from_unsorted`. An empty question with an exact filter is evaluated locally. A model match stays visible in Unsorted by default. |
+
+Rail chooses the Jev model and score thresholds. The hosted clients ignore
+environment proxy settings. See [using split inboxes](reading.md#split-inboxes)
+for the status, disable and cleanup controls.
 
 ## Tokens in 1Password
 

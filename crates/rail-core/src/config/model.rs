@@ -18,6 +18,9 @@ pub struct Config {
     /// one is saved, renamed or removed, keeping the rest of the file.
     #[serde(default)]
     pub saved_searches: Vec<SavedSearch>,
+    /// Opt-in split inbox definitions and nonsecret setup metadata.
+    #[serde(default, deserialize_with = "super::splits::deserialize_settings")]
+    pub split_inboxes: super::splits::SplitInboxes,
     /// `[[link_actions]]`: a pattern over a thread's subject and the address it stands for,
     /// so one key reaches the record the thread is about.
     #[serde(default)]
@@ -409,6 +412,10 @@ pub struct AccountConfig {
     /// This account's `body_cache_days`, instead of `[general]`'s.
     #[serde(default)]
     pub body_cache_days: Option<u32>,
+    /// Whether Rail syncs this account's calendars; its logins then ask for calendar access
+    /// too. Off when absent; `rail calendar enable` turns it on, and a new account starts off.
+    #[serde(default)]
+    pub calendar: bool,
 }
 
 /// True when `text` holds no whitespace, no control character and no Unicode format
@@ -600,6 +607,7 @@ impl std::fmt::Debug for AccountConfig {
             .field("ai_send", &self.ai_send)
             .field("history_days", &self.history_days)
             .field("body_cache_days", &self.body_cache_days)
+            .field("calendar", &self.calendar)
             .finish()
     }
 }

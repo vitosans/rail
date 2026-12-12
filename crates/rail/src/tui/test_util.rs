@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rail_core::calendar::invitation::{InvitationFacts, InviteMethod, InviteStart};
 use rail_core::config::{AccountConfig, AccountKind, Config, Icons, ThreadOrder};
 use rail_core::daemon::{
     BeginGate, Connector, DaemonContext, Opener as DaemonOpener, SaveGate, ServeConfig, Server,
@@ -30,11 +31,13 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::app::{Clipboard, Effect, Msg, TaskResult, TaskSink};
 use super::clock::Clock;
-use super::data::{DaemonLink, FakeDaemon, StoreReader};
+use super::data::{CalendarLink, DaemonLink, FakeCalendar, FakeDaemon, StoreReader};
 use super::effects::{EffectContext, Opener};
 use super::keys::Keymap;
 use super::screen::Screen;
-use super::screens::mail::{AccountEntry, MailContext};
+use super::screens::calendar::{CalendarContext, CalendarScreen};
+use super::screens::mail::{AccountEntry, MailContext, MailScreen};
+use super::screens::session::Session;
 use super::screens::wizard::WizardScreen;
 use super::theme::Theme;
 use super::theme::choice::{ColorDepth, ThemeChoice};
@@ -214,6 +217,7 @@ pub fn existing_config() -> Config {
             ai_send: None,
             history_days: None,
             body_cache_days: None,
+            calendar: false,
         }],
         ..Config::default()
     }
@@ -470,6 +474,9 @@ pub fn seed_store(
 /// The fixed "now" of every mail-screen test: 2025-10-10 12:40 UTC.
 pub const NOW: i64 = 1_760_100_000;
 
+/// The split threshold the mail and calendar test contexts share: Rail's default.
+pub const SPLIT_THRESHOLD: u16 = 140;
+
 /// An opener that records instead of starting a browser.
 pub fn recording_opener() -> (Opener, Arc<Mutex<Vec<Url>>>) {
     let opened = Arc::new(Mutex::new(Vec::new()));
@@ -491,10 +498,12 @@ pub fn mail_ctx(paths: &Paths, fake: Arc<FakeDaemon>) -> MailContext {
         keymap_preset: rail_core::config::KeymapPreset::Rail,
         store: StoreReader::new(paths.db_file()),
         link: DaemonLink::fake(fake),
+        calendar: CalendarLink::fake(Arc::new(FakeCalendar::default())),
+        split_setup_recorded: false,
         opener: recording_opener().0,
         clock: Clock::fixed(NOW, jiff::tz::TimeZone::UTC),
         icons: Icons::Unicode,
-        split_threshold: 140,
+        split_threshold: SPLIT_THRESHOLD,
         bulk_confirm: 50,
         hints: true,
         show_clock: true,
@@ -514,6 +523,18 @@ pub fn mail_ctx(paths: &Paths, fake: Arc<FakeDaemon>) -> MailContext {
         attachment_dir: Some(paths.cache_dir.join("saved")),
         saved_searches: vec![],
         saved_search_counts: true,
+    }
+}
+
+/// `mail_ctx` with `calendar` answering the calendar link's calls.
+pub fn mail_ctx_with_calendar(
+    paths: &Paths,
+    fake: Arc<FakeDaemon>,
+    calendar: Arc<FakeCalendar>,
+) -> MailContext {
+    MailContext {
+        calendar: CalendarLink::fake(calendar),
+        ..mail_ctx(paths, fake)
     }
 }
 
@@ -537,11 +558,77 @@ pub fn work_and_home() -> Vec<AccountEntry> {
     ]
 }
 
+/// `calendar_ctx_in` with its files under a directory that does not exist.
+pub fn calendar_ctx(fake: Arc<FakeCalendar>) -> CalendarContext {
+    calendar_ctx_in(Paths::all_in(Path::new("/nonexistent/rail-test")), fake)
+}
+
+/// A calendar context: a fixed clock in UTC, the default keymap, glyphs and field keys, hints
+/// and clock on, mail's test editor, its files under `paths`, and `fake` answering its daemon
+/// calls.
+pub fn calendar_ctx_in(paths: Paths, fake: Arc<FakeCalendar>) -> CalendarContext {
+    CalendarContext {
+        keymap: keymap(),
+        clock: Clock::fixed(NOW, jiff::tz::TimeZone::UTC),
+        icons: Icons::Unicode,
+        hints: true,
+        show_clock: true,
+        split_threshold: SPLIT_THRESHOLD,
+        link: CalendarLink::fake(fake),
+        depth: ColorDepth::TrueColor,
+        field_keys: rail_core::config::FieldKeys::Readline,
+        opener: recording_opener().0,
+        editor: vec!["fake".into()],
+        paths,
+    }
+}
+
+/// A session, not started, over a store at `paths` holding two inbox threads for each of
+/// `work` and `home`; the scripted daemon reports both idle, and the scripted calendar daemon
+/// answers the calendar's sign-ins and disables.
+pub fn session(paths: &Paths) -> (Session, Arc<FakeDaemon>, Arc<FakeCalendar>) {
+    let mut envelopes: Vec<_> = inbox_threads("w", 2).into_iter().map(|e| (0, e)).collect();
+    envelopes.extend(inbox_threads("h", 2).into_iter().map(|e| (1, e)));
+    seed_store(
+        paths,
+        &[("work", "w@example.com"), ("home", "h@example.com")],
+        &envelopes,
+    );
+    let fake = Arc::new(FakeDaemon::default());
+    *fake.statuses.lock().unwrap() = vec![
+        status("work", "w@example.com", SyncPhase::Idle),
+        status("home", "h@example.com", SyncPhase::Idle),
+    ];
+    let mail = MailScreen::new(mail_ctx(paths, fake.clone()), work_and_home());
+    let calendar_fake = Arc::new(FakeCalendar::default());
+    let calendar_ctx = calendar_ctx_in(paths.clone(), calendar_fake.clone());
+    let calendar = CalendarScreen::new(calendar_ctx, work_and_home());
+    (Session::new(mail, calendar), fake, calendar_fake)
+}
+
 pub fn status(name: &str, address: &str, phase: SyncPhase) -> AccountSyncStatus {
     AccountSyncStatus {
         phase,
         last_success_at: Some(NOW - 60),
         ..AccountSyncStatus::new(name, address, AccountKind::Gmail)
+    }
+}
+
+/// A request from sam@example.com to work's w@example.com: `summary`, for half an hour from
+/// `starts_at` (Unix seconds).
+pub fn invitation_facts(summary: &str, starts_at: i64) -> InvitationFacts {
+    const MEETING_SECS: i64 = 1_800;
+    let at = |secs| jiff::Timestamp::from_second(secs).expect("a time in range");
+    InvitationFacts {
+        ical_uid: Some("uid-1@example.com".into()),
+        organizer: Some("sam@example.com".into()),
+        attendees: vec!["w@example.com".into()],
+        summary: Some(summary.into()),
+        starts: Some(InviteStart::Instant {
+            start: at(starts_at),
+            end: at(starts_at + MEETING_SECS),
+        }),
+        ..InvitationFacts::new(InviteMethod::Request)
     }
 }
 

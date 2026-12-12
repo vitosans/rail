@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/note_details_tests.rs
+expression: "shot.drawn(width, height).await"
+---
+▍Calendar · October 2025                                            ● Synced 12:39 │ 12:40
+WED 8 OCT
+  ✎ note        Bring the budget sheet. …
+ ?✎ 08:00-08:45 Budget sync
+ ●  09:00-09:15 Standup
+  ✎ 11:00       Vendor sync (not in Rail now)
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────
+Your note for Wed 8 Oct (a edits):                                                       ▲
+Bring the budget sheet.                                                                  █
+And the pens.                                                                            █
+                                                                                         █
+Vendor sync, 11:00 (not in Rail now):                                                    █
+Bring the contract.                                                                      █
+                                                                                         █
+J or K chooses an event.                                                                 █
+                                                                                         ║
+                                                                                         ║
+                                                                                         ║
+                                                                                         ║
+                                                                                         ▼
+J/K event  a note  g j join  q back  ? help                                       ● work ✓

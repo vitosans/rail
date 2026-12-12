@@ -177,6 +177,21 @@ async fn an_older_actions_failure_shows_its_error_and_puts_its_selection_back() 
 }
 
 #[tokio::test]
+async fn clearing_restored_marks_wins_over_the_next_accounts_failure() {
+    let mut f = fixture(3).await;
+    apply_answers(&f, Err(refused("the daemon said no")));
+    press(&mut f, KeyCode::Char(' ')).await;
+    press(&mut f, KeyCode::Char(' ')).await;
+    let mut calls = press_held(&mut f, KeyCode::Char('e')).into_iter();
+    answer(&mut f, vec![calls.next().expect("first account call")]).await;
+    assert_eq!(f.screen.actions.selection.len(), 1);
+    press(&mut f, KeyCode::Esc).await;
+    answer(&mut f, vec![calls.next().expect("second account call")]).await;
+    assert!(f.screen.actions.selection.is_empty());
+    assert!(calls.next().is_none());
+}
+
+#[tokio::test]
 async fn z_pressed_for_an_older_action_still_undoes_it_when_it_answers() {
     let mut f = fixture(3).await;
     apply_answers(&f, Ok(vec![10]));

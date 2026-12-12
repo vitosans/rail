@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/writes_edit_tests.rs
+expression: shown
+---
+▍Calendar · October 2025                                            ● Synced 12:39 │ 12:40
+ MON        │ TUE        │ WED        │ THU        │ FRI        │ SAT        │ SUN
+ 2┌ Recent errors ─────────────────────────────────────────────────────────────────────┐
+  │12:40  Not sent: the new event "Standup". Microsoft 365 did not answer. Rail could  │
+  │not tell whether Microsoft 365 added it. (Enter checks and sends again)             │
+  │                                                                                    │
+──│                                                                                    │──
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+──│                                                                                    │──
+ 1│                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+──│                                                                                    │──
+ 2│                                                                                    │
+  │                                                                                    │
+  │                                                                                    │
+──│                                                                                    │──
+ 2│                                                                                    │
+  └────────────────────────────────────────────────────────────────────────────────────┘
+            │            │            │            │            │            │
+Not sent: the new event "Standup". Microsoft 365 did not answer. Rail …  ● work ✓ 1 failed

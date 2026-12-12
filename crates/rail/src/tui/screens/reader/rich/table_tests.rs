@@ -9,7 +9,7 @@ use super::super::lines::{LineKind, ReaderLine, Tone};
 use super::super::pictures::{DecodedPicture, Picture, Pictures, Source};
 use super::{Placing, from_html, lines};
 
-fn render(html: &str, width: usize, pictures: &Pictures) -> Vec<ReaderLine> {
+pub(super) fn render(html: &str, width: usize, pictures: &Pictures) -> Vec<ReaderLine> {
     let body = from_html(html);
     let placing = Placing {
         states: pictures,
@@ -22,7 +22,7 @@ fn render(html: &str, width: usize, pictures: &Pictures) -> Vec<ReaderLine> {
     rows
 }
 
-fn picture_starts(line: &ReaderLine) -> Vec<usize> {
+pub(super) fn picture_starts(line: &ReaderLine) -> Vec<usize> {
     match line.kind {
         LineKind::Picture {
             picture, row: 0, ..
@@ -219,6 +219,319 @@ fn empty_table_cells_do_not_make_a_sparse_grid() {
         let text: String = narrow.iter().map(ReaderLine::text).collect();
         assert_eq!(text, "FirstLast");
     }
+}
+
+#[test]
+fn no_break_space_spacer_cells_beside_content_take_no_column() {
+    let text = |html: &str, width| -> Vec<String> {
+        render(html, width, &Pictures::new())
+            .iter()
+            .map(|r| r.text().to_string())
+            .collect()
+    };
+    let plain = "<table><tr><td>Left story</td><td>Right story</td></tr></table>";
+    let spaced = "<table><tr><td>Left story</td><td>&nbsp;</td><td>Right story</td></tr></table>";
+    let framed = concat!(
+        "<table><tr><td>&nbsp;</td><td>Left story</td><td>&#160;</td>",
+        "<td>Right story</td><td>&nbsp;</td></tr></table>"
+    );
+    let wide = text(spaced, 90);
+    assert_eq!(wide.len(), 1);
+    let at = wide[0].find("Right story").unwrap();
+    assert_eq!(crate::tui::text::width(&wide[0][..at]), 46);
+    assert_eq!(wide, text(plain, 90));
+    let narrow = text(framed, 80);
+    assert_eq!(narrow.len(), 1);
+    assert!(narrow[0].contains("Left story") && narrow[0].contains("Right story"));
+    assert_eq!(narrow, text(plain, 80));
+}
+
+/// Spacer cells padded with invisible characters (zero-width and format characters, the
+/// combining grapheme joiner) take no column beside content, as `&nbsp;` alone does; nor does
+/// such padding between two cells.
+#[test]
+fn invisible_spacer_cells_beside_content_take_no_column() {
+    let text = |html: &str| -> Vec<String> {
+        render(html, 90, &Pictures::new())
+            .iter()
+            .map(|r| r.text().to_string())
+            .collect()
+    };
+    let plain = text("<table><tr><td>Left story</td><td>Right story</td></tr></table>");
+    for spacer in ["&zwnj;", "&#8203;&nbsp;", "&#847;", "&#847;&zwnj;&nbsp;"] {
+        let html = format!(
+            "<table><tr><td>Left story</td><td>{spacer}</td><td>Right story</td></tr></table>"
+        );
+        let wide = text(&html);
+        assert_eq!(wide.len(), 1, "{spacer}: {wide:?}");
+        let at = wide[0].find("Right story").unwrap();
+        assert_eq!(crate::tui::text::width(&wide[0][..at]), 46, "{spacer}");
+        assert_eq!(wide, plain, "{spacer}");
+    }
+    let between = "<table><tr><td>Left story</td>&#847;<td>Right story</td></tr></table>";
+    assert_eq!(text(between), plain);
+}
+
+pub(super) const RED: [u8; 3] = [0xcc, 0, 0];
+
+/// A painted spacer beside content is an accent bar: one column of its paint, then the gutter,
+/// with the content taking the rest of the row rather than an equal share of it. However much
+/// padding the spacer holds, the bar is as tall as the content beside it.
+#[test]
+fn a_painted_spacer_beside_content_is_a_one_column_bar() {
+    let story = "A story long enough to need more than half of a ninety column row";
+    for (spacer, width) in [
+        ("&nbsp;", 90_u16),
+        ("&nbsp;", 150),
+        ("&nbsp; &nbsp;<br>&nbsp;", 90),
+    ] {
+        let html = format!(
+            "<table><tr><td bgcolor=#cc0000 width=4>{spacer}</td><td>{story}</td></tr></table>"
+        );
+        let rows = render(&html, usize::from(width), &Pictures::new());
+        let texts: Vec<_> = rows.iter().map(ReaderLine::text).collect();
+        assert_eq!(rows.len(), 1, "{spacer} {width}: {texts:?}");
+        let at = rows[0].text().find(story).unwrap();
+        assert_eq!(
+            crate::tui::text::width(&rows[0].text()[..at]),
+            3,
+            "{spacer} {width}"
+        );
+        let mut painted = vec![None; usize::from(width)];
+        painted[0] = Some(RED);
+        assert_eq!(
+            paints(&rows[0], width),
+            painted,
+            "{spacer} {width}: {:?}",
+            rows[0].fills
+        );
+    }
+}
+
+/// A painted spacer between two cells is a bar between their columns, each beyond a gutter.
+#[test]
+fn a_painted_spacer_between_cells_is_a_bar_between_their_columns() {
+    let html = concat!(
+        "<table><tr><td>Left story</td><td bgcolor=#cc0000>&nbsp;</td>",
+        "<td>Right story</td></tr></table>"
+    );
+    for (width, bar, right) in [(90_u16, 44, 47), (150, 74, 77)] {
+        let rows = render(html, usize::from(width), &Pictures::new());
+        let texts: Vec<_> = rows.iter().map(ReaderLine::text).collect();
+        assert_eq!(rows.len(), 1, "{width}: {texts:?}");
+        let text = rows[0].text();
+        assert!(text.starts_with("Left story"), "{width}: {text:?}");
+        let at = text.find("Right story").unwrap();
+        assert_eq!(crate::tui::text::width(&text[..at]), right, "{width}");
+        let mut painted = vec![None; usize::from(width)];
+        painted[bar] = Some(RED);
+        assert_eq!(
+            paints(&rows[0], width),
+            painted,
+            "{width}: {:?}",
+            rows[0].fills
+        );
+    }
+}
+
+/// Beside cells of pictures only, the room they leave widens the first picture's column, never
+/// the bar.
+#[test]
+fn a_bar_beside_a_picture_keeps_its_one_column() {
+    let html =
+        "<table><tr><td bgcolor=#cc0000>&nbsp;</td><td><img src='cid:logo'></td></tr></table>";
+    let rows = render(html, 90, &Pictures::new());
+    let texts: Vec<_> = rows.iter().map(ReaderLine::text).collect();
+    assert_eq!(texts, ["   [image]"]);
+    let mut painted = vec![None; 90];
+    painted[0] = Some(RED);
+    assert_eq!(paints(&rows[0], 90), painted, "{:?}", rows[0].fills);
+}
+
+/// Too narrow for columns, a row stacks and its accent bar is not drawn: no line and no paint
+/// of its own. The bar and one column of content fit side by side from 19 columns.
+#[test]
+fn a_stacked_row_draws_no_accent_bar() {
+    type Drawn = Vec<(String, Vec<(u16, u16, [u8; 3])>)>;
+    let drawn = |html: &str, width| -> Drawn {
+        render(html, width, &Pictures::new())
+            .iter()
+            .map(|r| (r.text().to_string(), r.fills.clone()))
+            .collect()
+    };
+    let between = concat!(
+        "<table><tr><td>Left story</td><td bgcolor=#cc0000>&nbsp;</td>",
+        "<td>Right story</td></tr></table>"
+    );
+    let plain = "<table><tr><td>Left story</td><td>Right story</td></tr></table>";
+    for width in [0, 1, 20] {
+        assert_eq!(drawn(between, width), drawn(plain, width), "{width}");
+    }
+    let beside = "<table><tr><td bgcolor=#cc0000>&nbsp;</td><td>Story</td></tr></table>";
+    let alone = "<table><tr><td>Story</td></tr></table>";
+    for width in [0, 1, 18] {
+        assert_eq!(drawn(beside, width), drawn(alone, width), "{width}");
+    }
+    let fits = render(beside, 19, &Pictures::new());
+    assert_eq!(
+        fits[0].text().find("Story"),
+        Some(3),
+        "{:?}",
+        fits[0].text()
+    );
+    assert_eq!(paints(&fits[0], 3), [Some(RED), None, None]);
+}
+
+/// A bar never stacks a row whose content fits side by side: where the bar does not fit as
+/// well, it is dropped and the cells are composed as they are without it.
+#[test]
+fn a_bar_that_does_not_fit_is_dropped_rather_than_stacking_the_row() {
+    let between = concat!(
+        "<table><tr><td>Left story</td><td bgcolor=#cc0000>&nbsp;</td>",
+        "<td>Right story</td></tr></table>"
+    );
+    let plain = "<table><tr><td>Left story</td><td>Right story</td></tr></table>";
+    for width in [34, 35, 36] {
+        let rows = drawn(between, width);
+        assert_eq!(rows.len(), 1, "{width}: {rows:?}");
+        assert_eq!(rows, drawn(plain, width), "{width}");
+    }
+    let rows = drawn(between, 37);
+    let mut painted = vec![None; 37];
+    painted[18] = Some(RED);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let at = rows[0].0.find("Right story").unwrap();
+    assert_eq!(crate::tui::text::width(&rows[0].0[..at]), 21, "{rows:?}");
+    assert_eq!(rows[0].1, painted);
+}
+
+pub(super) const WHITE: [u8; 3] = [0xff; 3];
+
+/// Each line's text and the paint of each of its first `width` columns.
+fn drawn(html: &str, width: u16) -> Vec<(String, Vec<Option<[u8; 3]>>)> {
+    render(html, usize::from(width), &Pictures::new())
+        .iter()
+        .map(|r| (r.text().to_string(), paints(r, width)))
+        .collect()
+}
+
+/// A spacer painted only by its table or row, as the content beside it is, takes no column:
+/// the row is drawn as the same painted row without its spacers.
+#[test]
+fn a_spacer_painted_by_its_table_or_row_takes_no_column() {
+    let plain = "<td>Left story</td><td>Right story</td>";
+    let spaced = "<td>Left story</td><td>&nbsp;</td><td>Right story</td>";
+    let framed = concat!(
+        "<td>&nbsp;</td><td>Left story</td><td>&#160;</td>",
+        "<td>Right story</td><td>&nbsp;</td>"
+    );
+    let tables: [fn(&str) -> String; 2] = [
+        |row| format!("<table bgcolor='#ffffff'><tr>{row}</tr></table>"),
+        |row| format!("<table><tr bgcolor='#ffffff'>{row}</tr></table>"),
+    ];
+    for table in tables {
+        for width in [90, 80, 40, 150] {
+            let expected = drawn(&table(plain), width);
+            assert_eq!(expected[0].1[0], Some(WHITE), "{width}");
+            for row in [framed, spaced] {
+                let html = table(row);
+                assert_eq!(drawn(&html, width), expected, "{html} {width}");
+            }
+        }
+    }
+}
+
+/// A spacer painted as the content beside it takes no column, in a painted table or a row
+/// nested in a painted cell; one painted otherwise than both its neighbours is still a bar.
+#[test]
+fn only_a_spacer_painted_unlike_the_content_beside_it_is_a_bar() {
+    let grey = |row: &str| format!("<table bgcolor=#eeeeee><tr>{row}</tr></table>");
+    let outer = |row: &str| {
+        format!(
+            "<table><tr><td bgcolor=#232023><table><tr>{row}</tr></table></td>\
+             <td>Side</td></tr></table>"
+        )
+    };
+    for (wrap, name) in [
+        (&outer as &dyn Fn(&str) -> String, "outer"),
+        (&grey, "grey"),
+    ] {
+        for width in [90, 150] {
+            let spaced = drawn(&wrap("<td>&nbsp;</td><td>Story</td>"), width);
+            assert_eq!(
+                spaced,
+                drawn(&wrap("<td>Story</td>"), width),
+                "{name} {width}"
+            );
+        }
+    }
+    let either = grey("<td>Left story</td><td>&nbsp;</td><td bgcolor=#cc0000>Right story</td>");
+    let without = grey("<td>Left story</td><td bgcolor=#cc0000>Right story</td>");
+    assert_eq!(drawn(&either, 90), drawn(&without, 90));
+    // Beside a cell opening with a nested row, the spacer is compared with that cell's paint.
+    let red_row = "<table><tr><td bgcolor=#cc0000>A</td><td bgcolor=#cc0000>B</td></tr></table>";
+    let holding = grey(&format!("<td>&nbsp;</td><td>{red_row}</td>"));
+    assert_eq!(
+        drawn(&holding, 90),
+        drawn(&grey(&format!("<td>{red_row}</td>")), 90)
+    );
+
+    let accent = drawn(&grey("<td bgcolor=#cc0000>&nbsp;</td><td>Story</td>"), 90);
+    let mut painted = vec![Some([0xee; 3]); 90];
+    painted[0] = Some(RED);
+    painted[1..3].fill(None);
+    assert_eq!(accent, [("   Story".to_string(), painted)]);
+}
+
+/// A row made only of spacer cells keeps its line, so a painted band stays.
+#[test]
+fn a_painted_spacer_row_keeps_its_band() {
+    let html = concat!(
+        "<table><tr><td bgcolor='#123456'>&nbsp;</td></tr>",
+        "<tr><td bgcolor='#654321'>Title</td></tr></table>"
+    );
+    let rows = render(html, 40, &Pictures::new());
+    let texts: Vec<_> = rows.iter().map(ReaderLine::text).collect();
+    assert_eq!(rows[0].text(), "\u{a0}", "{texts:?}");
+    assert!(rows[0].fills.contains(&(0, 40, [0x12, 0x34, 0x56])));
+    let title = rows.iter().find(|r| r.text().contains("Title")).unwrap();
+    assert!(title.fills.contains(&(0, 40, [0x65, 0x43, 0x21])));
+}
+
+/// A blank line ending a painted cell is part of that cell, as a browser draws the cell's last
+/// empty line in its paint, though the next row is unpainted.
+#[test]
+fn a_blank_line_ending_a_painted_cell_keeps_its_paint() {
+    let html = concat!(
+        "<table><tr><td bgcolor='#123456'>Title<br><br></td></tr>",
+        "<tr><td>Body</td></tr></table>"
+    );
+    for width in [40_u16, 90] {
+        let rows = render(html, usize::from(width), &Pictures::new());
+        let texts: Vec<_> = rows.iter().map(ReaderLine::text).collect();
+        assert_eq!(texts, ["Title", "", "Body"], "{width}");
+        for row in &rows[..2] {
+            assert!(
+                row.fills.contains(&(0, width, [0x12, 0x34, 0x56])),
+                "{width}: {:?}",
+                row.fills
+            );
+        }
+        assert!(rows[2].fills.is_empty(), "{width}: {:?}", rows[2].fills);
+    }
+}
+
+/// The paint of each of the first `width` columns, the last fill over it winning as in the view.
+pub(super) fn paints(line: &ReaderLine, width: u16) -> Vec<Option<[u8; 3]>> {
+    (0..width)
+        .map(|x| {
+            line.fills
+                .iter()
+                .rev()
+                .find(|&&(from, cols, _)| (from..from.saturating_add(cols)).contains(&x))
+                .map(|&(_, _, color)| color)
+        })
+        .collect()
 }
 
 #[test]

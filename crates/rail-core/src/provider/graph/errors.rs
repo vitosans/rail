@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::provider::ProviderError;
+use crate::provider::calendar::changed_or_gone;
 use crate::provider::limits::MAX_ERROR_TEXT;
 
 /// A 403 that names access or consent.
@@ -24,6 +25,13 @@ const MAILBOX_CODES: [&str; 2] = [
 const ACCESS_DENIED_CODES: [&str; 2] = ["ErrorAccessDenied", "AccessDenied"];
 const CONSENT_CODES: [&str; 2] = ["Authorization_RequestDenied", "ConsentRequired"];
 const EXPIRED_CODES: [&str; 2] = ["syncStateNotFound", "resyncRequired"];
+/// HTTP 408 Request Timeout, and 400 Bad Request.
+const REQUEST_TIMEOUT: u16 = 408;
+const BAD_REQUEST: u16 = 400;
+/// Graph refused to move one occurrence onto or past the day of another.
+pub const OCCURRENCE_CROSSING: &str = "Microsoft 365 cannot move one occurrence onto or past \
+    the day of the occurrence before or after it.";
+const CROSSING_BOUNDARY: &str = "ErrorOccurrenceCrossingBoundary";
 
 /// How an answer that was not a 2xx reads.
 pub(crate) enum Refusal {
@@ -95,17 +103,39 @@ pub(crate) fn refusal(status: u16, retry_after: Option<Duration>, body: &[u8]) -
             detail,
         },
         404 => ProviderError::NotFound,
-        429 | 500..=599 => ProviderError::Transient {
-            message: format!("Microsoft 365 is busy or unavailable (HTTP {status})"),
-            detail,
-            retry_after,
-        },
+        429 | 500..=599 => busy(status, retry_after, detail),
         _ => ProviderError::Permanent {
             message: refused_message(status),
             detail,
         },
     };
     Refusal::Failed(error)
+}
+
+/// Graph busy or out of reach: worth trying again later.
+fn busy(status: u16, retry_after: Option<Duration>, detail: Option<String>) -> ProviderError {
+    ProviderError::Transient {
+        message: format!("Microsoft 365 is busy or unavailable (HTTP {status})"),
+        detail,
+        retry_after,
+    }
+}
+
+/// `refusal` for Graph's calendar, which reads a changed or gone event as `changed_or_gone`
+/// does, a request that timed out (408) as busy, and a move of one occurrence past its
+/// neighbour in Rail's words; every other answer reads as Graph's.
+pub(crate) fn calendar_refusal(status: u16, retry_after: Option<Duration>, body: &[u8]) -> Refusal {
+    if status == REQUEST_TIMEOUT {
+        return Refusal::Failed(busy(status, retry_after, read(body).1));
+    }
+    if status == BAD_REQUEST
+        && let (code, detail) = read(body)
+        && named(code.as_deref(), &[CROSSING_BOUNDARY])
+    {
+        let message = OCCURRENCE_CROSSING.to_string();
+        return Refusal::Failed(ProviderError::Permanent { message, detail });
+    }
+    changed_or_gone(status).map_or_else(|| refusal(status, retry_after, body), Refusal::Failed)
 }
 
 /// An error of a delta request: there a 410, or one of Graph's sync-state codes, means Graph

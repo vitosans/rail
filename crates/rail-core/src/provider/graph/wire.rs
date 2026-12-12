@@ -109,6 +109,10 @@ pub(crate) struct BatchItem {
 #[derive(Deserialize)]
 pub(crate) struct BodyWire {
     pub id: Option<String>,
+    /// The message's own type when it is not a plain message: `#microsoft.graph.eventMessage`
+    /// or `#microsoft.graph.eventMessageRequest` for one about a meeting.
+    #[serde(rename = "@odata.type")]
+    pub odata_type: Option<String>,
     pub body: Option<ItemBody>,
     #[serde(rename = "hasAttachments")]
     pub has_attachments: Option<bool>,

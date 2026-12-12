@@ -1,0 +1,27 @@
+---
+source: crates/rail/src/tui/screens/jev_setup_tests.rs
+expression: text
+---
+
+ ┌ Set up split inboxes ──────────────────────────────────────────────────────┐
+ │SETUP SAVED                                                                 │
+ │  Settings saved. Rail is preparing your split inboxes. You can read mail   │
+ │  now.                                                                      │
+ │> [Start reading]                                                           │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │Tab focus  Enter choose  PgUp/PgDn scroll  Esc back/cancel                  │
+ └────────────────────────────────────────────────────────────────────────────┘

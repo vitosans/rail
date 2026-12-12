@@ -1,16 +1,40 @@
 //! The one optional modal over the mail screen: confirmations, the link number prompt, the
-//! attachment list, the filter line, the palette, the label and theme pickers, help and `:errors`.
+//! attachment list, the filter line, the palette, the label and theme pickers, help and `:errors`;
+//! the answer box, over the calendar and over an invitation in mail's reader.
 //! Modal keys are fixed (Enter, Esc, `y`/`n`, arrows): they are not keymap actions.
 
+pub mod answer;
+#[cfg(test)]
+mod answer_invitation_tests;
+#[cfg(test)]
+mod answer_tests;
 pub mod attachments;
+mod command_debug;
+#[cfg(test)]
+mod command_debug_tests;
 pub mod confirm;
 pub mod errors;
+#[cfg(test)]
+mod errors_tests;
+pub mod event_boxes;
+#[cfg(test)]
+mod event_boxes_tests;
+pub mod event_review;
+#[cfg(test)]
+mod event_tests;
 pub mod filter;
 pub mod help;
+pub mod note_choice;
+#[cfg(test)]
+mod note_choice_tests;
 pub mod palette;
 pub mod picker;
 pub mod prompt;
 mod scroll;
+pub mod sign_in;
+mod split_cleanup;
+#[cfg(test)]
+mod split_cleanup_tests;
 #[cfg(test)]
 mod tests;
 
@@ -22,22 +46,34 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Borders, Clear};
 use url::Url;
 
+pub use answer::{AnswerBox, InvitationForm, RecipientBlock};
 pub use attachments::{AttachmentList, AttachmentRow, AttachmentTarget};
-pub use confirm::{Confirm, LinkPrompt};
-pub use errors::{ErrorList, ErrorRow};
+pub use confirm::{Confirm, LinkPrompt, link_confirm, refused_link};
+pub use errors::{Check, ErrorList, ErrorRow};
+pub use event_boxes::{DeleteBox, ScopeBox};
+pub use event_review::{EventReview, ReviewKey};
 pub use filter::FilterLine;
 pub use help::Help;
+pub use note_choice::{DayRow, KeptRow, NoteChoice};
 pub use palette::{Palette, PaletteEntry, Target};
 #[cfg(test)]
 pub use picker::PICKER_WIDTH;
 pub use picker::{AccentAnswer, Picker, PickerItem, PickerKind, TrustChoice};
 pub use prompt::TextPrompt;
+pub use sign_in::{SignIn, SignInKey};
+pub use split_cleanup::SplitCleanup;
 
 use crate::tui::theme::Theme;
 
-/// What a modal asks the screen to do once it closes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a modal asks the screen to do once it closes. Its `Debug` (`command_debug.rs`) shows
+/// an answer's note as present or not, never its words.
+#[derive(Clone, PartialEq, Eq)]
 pub enum Command {
+    CleanSplits {
+        expected_revision: rail_core::splits::ConfigRevision,
+        delete_key: bool,
+        delete_data: bool,
+    },
     OpenLink(Url),
     /// Show the address of link `number` (of `links`) for confirmation.
     ChooseLink {
@@ -116,6 +152,51 @@ pub enum Command {
         index: usize,
         name: String,
     },
+    /// The calendar's off question was answered yes for `account`.
+    CalendarOff {
+        account: String,
+    },
+    /// The calendar's go-to prompt's answer: the day `text` names, read again at `Enter`.
+    CalendarGoTo {
+        text: String,
+    },
+    /// The calendar picker's answer: add the new event to calendar `n` (its position).
+    NewEventIn(usize),
+    /// The answer box's answer for the chosen event, or the note prompt's after it: `series`
+    /// answers a repeating event's whole series; `note` goes to the organizer.
+    Answer {
+        answer: rail_core::calendar::model::Answer,
+        series: bool,
+        note: Option<String>,
+    },
+    /// The answer box's `A`, `T` or `D`: ask for the note to send with this answer.
+    AnswerNote {
+        answer: rail_core::calendar::model::Answer,
+        series: bool,
+    },
+    /// The scope box's answer: edit the event it was opened on, for this scope.
+    EditScope(rail_core::ops::WriteScope),
+    /// The delete box's answer: delete the event it was opened on, for this scope.
+    DeleteEvent(rail_core::ops::WriteScope),
+    /// The box over a new event not sent yet was answered yes: take that event back.
+    RemoveNew,
+    /// `e` on a `:errors` entry: open this failed change again.
+    EditChange(rail_core::ops::RowToken),
+    /// A note box's yes, or the note chooser's row.
+    Note(NoteAnswer),
+}
+
+/// Which note box was answered yes: Remove note, The note changed (save over it), The note was
+/// removed (save as a new note), Keep what you wrote? and Edit again? (open the same file); or
+/// the row of the note chooser that `Enter` chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteAnswer {
+    Remove,
+    Overwrite,
+    SaveAsNew,
+    Keep,
+    EditAgain,
+    Choose(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +211,7 @@ pub enum ModalOutcome {
 }
 
 pub enum Modal {
+    SplitCleanup(SplitCleanup),
     Confirm(Confirm),
     LinkNumber(LinkPrompt),
     Attachments(AttachmentList),
@@ -138,13 +220,26 @@ pub enum Modal {
     Picker(Picker),
     Help(Help),
     Errors(ErrorList),
-    /// The one-line name prompt behind `S` and `r`.
+    /// The one-line prompt behind `S`, `r` and the calendar's `g d`.
     Prompt(TextPrompt),
+    /// The calendar's `y`.
+    Answer(AnswerBox),
+    /// The calendar's `e` on a repeating event.
+    Scope(ScopeBox),
+    /// The calendar's `x`.
+    Delete(DeleteBox),
+    /// The calendar's `a` on a day with kept notes.
+    NoteChoice(NoteChoice),
 }
 
 impl Modal {
     pub fn key(&mut self, key: KeyEvent) -> ModalOutcome {
         match self {
+            Self::Answer(answer) => answer.key(key),
+            Self::Scope(scope) => scope.key(key),
+            Self::Delete(delete) => delete.key(key),
+            Self::NoteChoice(choice) => choice.key(key),
+            Self::SplitCleanup(cleanup) => cleanup.key(key),
             Self::Confirm(confirm) => confirm.key(key),
             Self::LinkNumber(prompt) => prompt.key(key),
             Self::Attachments(list) => list.key(key),
@@ -165,7 +260,12 @@ impl Modal {
             Self::Palette(palette) => palette.use_field_keys(keys),
             Self::Picker(picker) => picker.use_field_keys(keys),
             Self::Prompt(prompt) => prompt.use_field_keys(keys),
-            Self::Confirm(_)
+            Self::Answer(_)
+            | Self::Scope(_)
+            | Self::Delete(_)
+            | Self::NoteChoice(_)
+            | Self::SplitCleanup(_)
+            | Self::Confirm(_)
             | Self::LinkNumber(_)
             | Self::Attachments(_)
             | Self::Help(_)
@@ -187,6 +287,11 @@ impl Modal {
 
     pub fn render(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
         match self {
+            Self::Answer(answer) => answer.render(frame, area, theme),
+            Self::Scope(scope) => scope.render(frame, area, theme),
+            Self::Delete(delete) => delete.render(frame, area, theme),
+            Self::NoteChoice(choice) => choice.render(frame, area, theme),
+            Self::SplitCleanup(cleanup) => cleanup.render(frame, area, theme),
             Self::Confirm(confirm) => confirm.render(frame, area, theme),
             Self::LinkNumber(prompt) => prompt.render(frame, area, theme),
             Self::Attachments(list) => list.render(frame, area, theme),

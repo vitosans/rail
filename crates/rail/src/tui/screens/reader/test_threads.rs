@@ -44,6 +44,7 @@ pub fn message(id: i64, from: Mailbox, secs: i64, text: &str) -> MessageView {
         attachments: Vec::new(),
         has_html: false,
         vouched_domains: Vec::new(),
+        invitation: None,
     }
 }
 
@@ -63,6 +64,7 @@ pub fn four(older_left_out: usize) -> ThreadDetail {
     let tom = person(Some("Tom"), "tom@example.com");
     ThreadDetail {
         thread_id: 7,
+        split_ref: None,
         account_id: 1,
         subject: SUBJECT.into(),
         messages: vec![

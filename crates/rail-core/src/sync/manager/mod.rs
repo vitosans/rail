@@ -6,11 +6,11 @@
 //! `op read`) runs without it, so `sync.now`, `search`, the writer checks and shutdown never
 //! wait behind a locked 1Password.
 
+mod calendar;
 mod outbox;
 mod parts;
 mod supervise;
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -65,6 +65,8 @@ pub struct ProviderRequest {
     pub gmail_url: Option<String>,
     /// The Graph API root used instead of Microsoft's (a debug-build test hook).
     pub graph_url: Option<String>,
+    /// The Google Calendar API root used instead of Google's (a debug-build test hook).
+    pub gcal_url: Option<String>,
     pub observer: RetryObserver,
 }
 
@@ -232,6 +234,12 @@ impl SyncManager {
     async fn load_config(&self, ctx: &DaemonContext, fallback: bool) -> Result<Config, OpError> {
         let path = ctx.paths.config_file();
         let (stamp, parsed) = ctx.blocking(move || Ok(read_config(&path))).await?;
+        if parsed
+            .as_ref()
+            .is_ok_and(|config| config.split_inboxes.enabled)
+        {
+            ctx.splits.request_check();
+        }
         // Remembered before the parse result counts: an invalid file is warned about once,
         // not again at every check.
         *lock(&self.config_stamp) = stamp;
@@ -349,12 +357,12 @@ impl SyncManager {
         let id = *ids
             .first()
             .ok_or_else(|| OpError::internal("account writer returned no row"))?;
-        let (account_id, state, reader, outbox_reader) = ctx
+        let (account_id, (state, writes), reader, outbox_reader) = ctx
             .blocking(move || {
                 let store = Store::open_reader(&db)?;
                 Ok((
                     id,
-                    store.sync_state(id)?,
+                    (store.sync_state(id)?, store.calendar_queue_depth(id)?),
                     Store::open_reader(&db)?,
                     Store::open_reader(&db)?,
                 ))
@@ -364,6 +372,7 @@ impl SyncManager {
         Ok(Prepared {
             account_id,
             state,
+            writes,
             reader,
             outbox_reader,
             provider,
@@ -393,7 +402,7 @@ impl SyncManager {
         let account = &planned.account;
         let started = prepared.and_then(|prepared| {
             let writer = Self::writer_in(ctx, &mut engines)?;
-            Ok(self.spawn_engine(planned, prepared, writer, ctx.paths.draft_files_dir()))
+            Ok(self.spawn_engine(planned, prepared, writer, &ctx.paths))
         });
         match started {
             Ok(running) => {
@@ -438,6 +447,7 @@ impl SyncManager {
             token_url: ctx.token_url().map(str::to_string),
             gmail_url: ctx.gmail_url().map(str::to_string),
             graph_url: ctx.graph_url().map(str::to_string),
+            gcal_url: ctx.gcal_url().map(str::to_string),
             observer: retry_observer(self.board.clone(), account.address.to_ascii_lowercase()),
         };
         let factory = self.factory.clone();
@@ -470,7 +480,7 @@ impl SyncManager {
         planned: &PlannedAccount,
         prepared: Prepared,
         writer: WriterHandle,
-        draft_files_dir: PathBuf,
+        paths: &Paths,
     ) -> Running {
         let account = &planned.account;
         self.board.insert(initial_status(account, &prepared.state));
@@ -487,18 +497,20 @@ impl SyncManager {
             address: account.address.to_ascii_lowercase(),
             account_id: prepared.account_id,
             provider: prepared.provider.clone(),
-            writer,
+            writer: writer.clone(),
             reader: prepared.outbox_reader,
             board: self.board.clone(),
             signal: outbox_signal.clone(),
             clock: Arc::new(unix_now),
             from_name: account.from_name.clone(),
             sync_wake: wake.clone(),
-            draft_files_dir,
+            draft_files_dir: paths.draft_files_dir(),
             kind: account.kind,
         });
         let (stop, stopped) = watch::channel(false);
         let outbox_task = tokio::spawn(worker.run(stopped.clone()));
+        let ids = (prepared.account_id, &prepared.provider, prepared.writes);
+        let calendar = self.spawn_calendar(planned, ids, writer, paths.db_file(), stopped.clone());
         Running {
             key: planned.key.clone(),
             name: account.name.clone(),
@@ -509,6 +521,7 @@ impl SyncManager {
             outbox_signal,
             outbox_task,
             provider: prepared.provider,
+            calendar,
         }
     }
 
@@ -543,18 +556,25 @@ impl SyncManager {
         let key = address.to_ascii_lowercase();
         let running = {
             let engines = self.engines.lock().await;
-            engines
-                .running
-                .get(&key)
-                .map(|r| (r.account_id, r.wake.clone(), r.outbox_signal.clone()))
+            engines.running.get(&key).map(|r| {
+                (
+                    r.account_id,
+                    r.wake.clone(),
+                    r.outbox_signal.clone(),
+                    r.calendar_wake(),
+                )
+            })
         };
-        let Some((account_id, wake, outbox_signal)) = running else {
+        let Some((account_id, wake, outbox_signal, calendar_wake)) = running else {
             return self.reconcile_now(ctx, &key).await;
         };
         self.board.update(&key, |s| {
             s.needs_auth = false;
             if s.phase == SyncPhase::NeedsAuth {
                 s.phase = SyncPhase::Idle;
+            }
+            if let Some(calendar) = s.calendar.as_mut() {
+                calendar.needs_auth = false;
             }
         });
         let clear = Batch {
@@ -573,6 +593,9 @@ impl SyncManager {
         }
         wake.notify_one();
         outbox_signal.notify_one();
+        if let Some(calendar) = calendar_wake {
+            calendar.notify_one();
+        }
     }
 
     /// Wake the named account's engine (or every engine) and say which pass to wait for.
@@ -609,6 +632,7 @@ impl SyncManager {
             }
             let pass = status.passes_completed + if status.pass_running { 2 } else { 1 };
             running.wake.notify_one();
+            running.calendar_wake().inspect(|c| c.notify_one());
             targets.push(SyncTarget {
                 name: status.name,
                 address: address.clone(),
@@ -748,6 +772,8 @@ impl SyncManager {
     }
 }
 
+#[cfg(test)]
+mod calendar_tests;
 #[cfg(test)]
 mod outbox_tests;
 #[cfg(test)]

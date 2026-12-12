@@ -71,6 +71,17 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
 
 - **Local first.** A unified inbox and per-account and per-label lists over a local store, kept
   current by a background daemon that can start at login.
+- **Split inboxes (unreleased).** Split inboxes send the content of your email to TypeSafe,
+  a third-party service, for classification by Jev. This is off unless you turn it on
+  for an account. A request can include up to 24 messages, including your own sent replies:
+  subjects, snippets, up to 2,048 bytes of plain text per message, and From, To and Cc
+  addresses, including other people's. It also includes your split questions and may
+  include an extra question about the mail. Rail excludes attachments, HTML, raw headers
+  and the Bcc field. Sender rules and **Teach me** training run on your computer.
+  Before you apply a sender or domain rule, Rail previews how many conversations
+  it affects.
+  [What leaves your device](docs/security.md#jev-split-inboxes) ·
+  [Using split inboxes](docs/reading.md#split-inboxes)
 - **A reader built for threads.** Opens on the newest message with the older ones as cards,
   folded quotes and numbered, clickable links. HTML newsletters can show a picture beside
   its caption and retain colored banners and buttons. Nested rows keep their own backgrounds
@@ -87,6 +98,29 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   cleanly. Rail restores the terminal for your editor, which handles Ctrl-C while it is open.
 - **Gmail and Microsoft 365**, including organisation presets and Microsoft admin consent.
   In setup fields, bracketed paste inserts text at the cursor and ignores control characters.
+- **A calendar per account, off until you turn it on.** `rail calendar enable` asks Google or
+  Microsoft for the calendar permissions; `rail calendar disable` turns it off again and deletes
+  what Rail stored. `rail calendar list`, `agenda` and `show` print what it synced, in your time
+  zone. `n`, `e` and `x` on the calendar screen add, edit and delete events: you write one in
+  your editor, review it, and `z` takes it back for 10 seconds. `rail calendar new`, `edit` and
+  `delete` add, change and delete from the command line, sent at once: `new --file -` reads an
+  event from standard input, and `delete` always asks first. Invitations are answered from the
+  calendar, mail's reader or the command line: `y` on the calendar screen or in the reader, and
+  `rail calendar rsvp`. A message
+  with an invitation opens in the reader with what it is, when, the meeting on your calendar when
+  that reads otherwise, the organizer (with a warning when the receiving server did not verify its
+  address) and your answer, which says so when the account's calendar is off.
+  `rail calendar invitations` lists the invitations in mail, with the meeting's summary and start
+  on your calendar when they are not the email's (for a repeating meeting, only a different
+  summary), and a warning when the receiving server did not verify the organizer's address, and
+  `rail calendar rsvp m<id>` answers one;
+  `rail calendar queue`, `undo` and `retry` list, take back and resend the changes waiting to be
+  sent. `rail calendar note` keeps a private note for a day or an event, written in your editor
+  and never sent. `rail calendar notes` lists your notes, `agenda` shows a day's note and marks
+  an event that has one, and `show` prints an event's note. `a` writes one in the calendar screen,
+  which marks the days and events that have notes and shows the notes in its lists and the
+  inspector. A note whose event left Rail stays, and on its day `a`, with nothing chosen, asks
+  which note to write.
 - **Tokens kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI
   agent.
@@ -209,6 +243,7 @@ Every command and flag is in [Commands](docs/commands.md).
 | [Reading mail](docs/reading.md) | The mail screen, trusting a sender's pictures, retrying downloads for an open thread, links, attachments, filtering, saved searches, the palette, themes. |
 | [Doing things to mail](docs/actions.md) | Archive, trash, star, labels, moving, selections, undo, snooze. |
 | [Writing mail](docs/writing.md) | The editor, the review, sending with undo, drafts, limits. |
+| [Calendar](docs/calendar.md) | Turning an account's calendar on and off, permissions, admin consent. |
 | [Keys](docs/keys.md) | Key names, `[keys]`, presets, editing keys in text fields, and every action with its default keys. |
 | [Configuration](docs/configuration.md) | Every `config.toml` setting, sync, 1Password, file locations, the daemon. |
 | [Commands](docs/commands.md) | Every command, its flags and exit codes. |

@@ -135,6 +135,17 @@ The defaults count too:
   `"reader.headers" = "h"` entry stops Rail from starting with
   `[keys] "list.snooze" (h) and "reader.headers" (h) cannot share a key in the reader view` until
   you remove it or bind `list.snooze` to another key.
+- The calendar takes keys that mail left free. `C` switches to the calendar from the list, the
+  sidebar and the reader, and `y` answers an invitation in the reader. `list.refresh` also works
+  on the calendar screen, so its keys meet the calendar's own there: a `"list.refresh" = "x"`
+  entry stops Rail from starting with
+  `[keys] "list.refresh" (x) and "calendar.delete" (x) cannot share a key in the calendar view`
+  until you change it or move the calendar action to another key.
+- `a` writes a note in the calendar's grid and inspector. An older entry that binds `a` to
+  another action there, such as `"calendar.new" = "a"`, stops Rail from starting with
+  `[keys] "calendar.new" (a) and "calendar.note" (a) cannot share a key in the calendar view`
+  until you change it or move `calendar.note` to another key. Under the `mutt` preset, which
+  leaves `a` free in the list, the sidebar and the reader, `"list.refresh" = "a"` does the same.
 
 ## Key presets
 
@@ -178,13 +189,13 @@ back (`keys: vim · F2 opens the palette`). `[keys]` cannot bind `F2` to another
 
 | Keys | vim preset |
 |---|---|
-| `h` / `l` | Go out / in: `l` opens a thread (list) or a mailbox (sidebar) and unfolds quoted text (reader); `h` goes to the sidebar (list), back to the list (sidebar) or closes the thread (reader). `Tab`, `Enter`, `q` and `Esc` work as before. |
+| `h` / `l` | Go out / in: `l` opens a thread (list) or a mailbox (sidebar) and unfolds quoted text (reader); `h` goes to the sidebar (list), back to the list (sidebar), closes the thread (reader) or goes back to the grid (the calendar's inspector). `Tab`, `Enter`, `q` and `Esc` work as before. |
 | `u` | Undo (`z` is unbound). |
 | `U` | Mark read or unread (`u` in `rail`). |
 | `Z` | Snooze (`h` in `rail`). |
 | `L` | Labels (`l` in `rail`). |
 | `D` | Move to the trash without asking (`list.trash_now`); `d` still asks, and undo still works. In Drafts it asks too, since a discarded draft cannot be undone. |
-| `Ctrl-f` / `Ctrl-b` | One page down / up, beside `PageDown`/`PageUp` and `Ctrl-d`/`Ctrl-u` (also in the reader and the composer). |
+| `Ctrl-f` / `Ctrl-b` | One page down / up, beside `PageDown`/`PageUp` and `Ctrl-d`/`Ctrl-u` (also in the reader, the composer and the calendar's inspector). In the calendar grid, the next / previous month or week. |
 | `N` | Previous message in the reader, beside `p`. |
 
 ### The mutt preset
@@ -204,20 +215,21 @@ Keys follow mutt's index and pager. `d` still asks before trashing, as in `rail`
 | `g` | Reply to everyone (mutt's group reply), beside `R`. |
 | `m` | Write a new message (mutt's mail), beside `c`. |
 | `$` | Sync now, beside `Ctrl-r`. |
-| `=` / `*` | Newest / oldest thread, beside `Home` / `End` (`g g` / `G` in `rail`). In the reader `=` goes to the first line. |
+| `=` / `*` | Newest / oldest thread, beside `Home` / `End` (`g g` / `G` in `rail`). In the reader and the calendar's inspector `=` goes to the first line. |
 | `Ctrl-o` | Open the link the subject names (`g t` in `rail`). |
 | `Z` | Snooze (`h` in `rail`). |
 | `Y` | Labels (neomutt's edit-label; `l` in `rail`). |
 | `h` | Show or hide the headers in the reader (mutt's toggle-weed; `H` in `rail`). |
-| `i` | Close the thread in the reader (mutt's exit from the pager), beside `q` and `Esc`. |
+| `i` | Close the thread in the reader (mutt's exit from the pager), beside `q` and `Esc`. In the calendar's inspector, back to the grid. |
 | `v` | List the attachments in the reader (mutt's view-attachments; `a` in `rail`). |
 | `P` | Load the thread's remote pictures in the reader (`i` in `rail`). |
 | `Ctrl-b` | Open a link in the reader (`g x` in `rail`). |
-| `-` | One page up in the reader, beside `PageUp` and `Ctrl-u`. |
+| `-` | One page up in the reader and the calendar's inspector, beside `PageUp` and `Ctrl-u`. |
 | `D` (composer) | Remove the highlighted attachment (mutt's detach), beside `x`. |
 
 `g` and `*` are single keys here, so no other key starts with them: that is why the top, bottom,
-link and select-all keys move.
+link and select-all keys move. The calendar's inspector has no single `g`, so `g g` still goes to
+its first line.
 
 ### The emacs preset
 
@@ -226,15 +238,16 @@ in the `rail` preset still works.
 
 | Keys | emacs preset |
 |---|---|
-| `Ctrl-n` / `Ctrl-p` | Next / previous line or item (list, sidebar, reader, composer). |
+| `Ctrl-n` / `Ctrl-p` | Next / previous line or item (list, sidebar, reader, composer, the calendar's inspector). In the calendar grid, the same day next / last week. |
+| `Ctrl-f` / `Ctrl-b` | Next / previous day in the calendar, beside `l` / `h`. |
 | `n` / `p` | Next / previous thread in the list, as in mu4e and Gnus. In the reader they still go to the next and previous message. |
-| `Ctrl-v` / `Alt-v` | One page down / up (list, sidebar, reader, composer). |
-| `Alt-<` / `Alt->` | Newest / oldest thread in the list; first / last line in the reader. |
+| `Ctrl-v` / `Alt-v` | One page down / up (list, sidebar, reader, composer, the calendar's inspector). In the calendar grid, the next / previous month or week. |
+| `Alt-<` / `Alt->` | Newest / oldest thread in the list; first / last line in the reader and the calendar's inspector; first / last day of the month or week in the calendar grid. |
 | `Ctrl-s` | Filter the list, beside `/`. |
-| `Ctrl-g` | Back out: clear the selection (list), close the thread (reader), close the composer and keep the draft. |
+| `Ctrl-g` | Back out: clear the selection (list), close the thread (reader), close the composer and keep the draft, clear the chosen event (calendar grid), go back to the grid (the calendar's inspector). |
 | `Alt-x` | Open the command palette, beside `:` and `F2`. |
 | `Ctrl-x u` | Undo, beside `z`. |
-| `Ctrl-x o` | Move between the sidebar and the list, beside `Tab`. |
+| `Ctrl-x o` | Move between the sidebar and the list, or the calendar grid and its inspector, beside `Tab`. |
 | `Ctrl-x Ctrl-s` | Save to Drafts in the composer, beside `s`. |
 | `Ctrl-x i` | Attach a file in the composer, beside `a`. |
 | `Ctrl-x k` | Discard the draft in the composer (asks first), beside `d`. |
@@ -253,7 +266,7 @@ before trashing.
 | Keys | gmail preset |
 |---|---|
 | `o` | Open the thread, beside `Enter`. |
-| `u` | Close the thread in the reader (Gmail's back to the list), beside `q` and `Esc`. In the list `u` does nothing: Gmail has no read toggle. |
+| `u` | Close the thread in the reader (Gmail's back to the list), beside `q` and `Esc`. In the calendar's inspector, back to the grid. In the list `u` does nothing: Gmail has no read toggle. |
 | `I` / `U` | Mark read / mark unread (`list.mark_read`, `list.mark_unread`). |
 | `#` | Move to the trash without asking (`list.trash_now`); undo still works. In Drafts it asks too. |
 | `v` | Move to a label or folder, beside `m`. |
@@ -302,11 +315,14 @@ it archives; `fn`-delete trashes.
 
 | Actions | Take effect in |
 |---|---|
-| `global.*`, `list.*`, `sidebar.*`, `reader.*`, `compose.*` | The mail screen |
+| `global.*`, `list.*`, `sidebar.*`, `reader.*`, `compose.*`, and `calendar.answer` in the reader | The mail screen |
+| `global.*`, `list.refresh`, `calendar.*`, `event.*` | The calendar screen |
 | `wizard.*` | The setup wizard |
 
-In the mail screen `?` lists the keys of the view you are in, with `*` after the ones set in
-`config.toml`.
+`calendar.switch` (`C`) moves between the mail screen and the calendar screen, from the thread
+list, the sidebar, the reader, the calendar's grid, its Day or Agenda list, or its inspector. In
+the mail and calendar screens `?` lists the keys of the view you are in, with `*` after the ones
+set in `config.toml`.
 
 ## Every action
 
@@ -320,6 +336,19 @@ action's own description.
 | `global.palette` | global | `:` `f2` | Open the command palette. | `F2` stays whatever `[keys]` says. |
 | `global.help` | global | `?` | Show the keys for this view. |  |
 | `global.undo` | global | `z` | Undo the last action. |  |
+| `split_toggle` | global | (none) | Enable split inboxes (off by default, email content to TypeSafe). | The palette offers Disable while enabled. |
+| `split_setup` | global | (none) | Jev setup settings. | Available after setup; repair when paused. |
+| `split_manage` | global | (none) | Manage split inboxes. | Available after setup. |
+| `split_cleanup` | global | (none) | Delete saved split data or Jev key. | With hosted sorting off, press `k` to select the key or `d` to select all accounts’ split data. Press `y` to delete the selected items or `Esc` to keep everything. |
+| `split_create` | global | (none) | New split inbox. | With split inboxes enabled, use details from one selected message or start from scratch. |
+| `split_edit` | global | (none) | Edit this split inbox. | Available in an enabled custom split. |
+| `split_next` | global | (none) | Next split inbox. | Cycles through visible split rows. |
+| `split_previous` | global | (none) | Previous split inbox. | Cycles through visible split rows. |
+| `split_move` | global | (none) | Move to split. | List or reader; at most 100 eligible conversations. |
+| `split_remove` | global | (none) | Remove from this split. | List or reader in a custom split. |
+| `split_explain` | global | (none) | Teach me. | Also searchable as **Why is this here?**. Select a split with Up/Down. Press `i` or `e` to file this conversation. Press `t` then `i` or `e` to teach an example for similar mail, or `t` then `f` to forget a saved example. Press `u` for Undo, `r` for routing rules or Esc to return. |
+| `split_reset` | global | (none) | Reset conversation split choices. | Review one conversation's rules before resetting. |
+| `split_retry` | global | (none) | Retry split evaluation. | Queues one conversation when the service permits it. |
 | `list.open` | list | `enter` | Open the thread. |  |
 | `list.filter` | list | `/` | Filter the list as you type. |  |
 | `list.save_search` | list | `S` | Save the filter as a search. |  |
@@ -334,7 +363,7 @@ action's own description.
 | `list.account_8` | list, sidebar | `8` | Go to account 8's inbox. |  |
 | `list.account_9` | list, sidebar | `9` | Go to account 9's inbox. |  |
 | `list.unified` | list, sidebar | `0` | Go to the unified inbox. |  |
-| `list.refresh` | list, sidebar, reader | `ctrl-r` | Sync now; reconnect to the daemon. |  |
+| `list.refresh` | list, sidebar, reader, calendar, event | `ctrl-r` | Sync now; reconnect to the daemon. |  |
 | `list.down` | list | `j` `down` | Next thread. |  |
 | `list.up` | list | `k` `up` | Previous thread. |  |
 | `list.page_down` | list | `pagedown` `ctrl-d` | One page down. |  |
@@ -417,5 +446,38 @@ action's own description.
 | `wizard.toggle` | wizard | `space` | Tick or untick the checkbox. |  |
 | `wizard.retry` | wizard | `r` | Retry after an error. |  |
 | `wizard.copy_url` | wizard | `c` | Copy the URL shown. |  |
+| `calendar.switch` | list, sidebar, reader, calendar, event | `C` | Switch between mail and calendar. |  |
+| `calendar.left` | calendar | `h` `left` | Previous day; in Agenda, the previous day listed. | In Agenda it chooses that day's first event, or nothing on a day with only notes, and stops at the first day of the 30. `Ctrl-b` too in the `emacs` preset. |
+| `calendar.right` | calendar | `l` `right` | Next day; in Agenda, the next day listed. | In Agenda it chooses that day's first event, or nothing on a day with only notes, and stops at the last day of the 30. `Ctrl-f` too in the `emacs` preset. |
+| `calendar.up` | calendar | `k` `up` | Same day last week; previous event in Day and Agenda. | In Agenda it goes on to the day before. `Ctrl-p` too in the `emacs` preset. |
+| `calendar.down` | calendar | `j` `down` | Same day next week; next event in Day and Agenda. | In Agenda it goes on to the next day, and the cursor's day follows the chosen event. `Ctrl-n` too in the `emacs` preset. |
+| `calendar.prev_period` | calendar | `pageup` `ctrl-u` | Previous month, week or day; 30 days back in Agenda. | A month back keeps the day inside the month: 31 March goes to 28 February. `Ctrl-b` too in `vim`, `Alt-v` in `emacs`. |
+| `calendar.next_period` | calendar | `pagedown` `ctrl-d` | Next month, week or day; 30 days on in Agenda. | `Ctrl-f` too in `vim`, `Ctrl-v` in `emacs`. |
+| `calendar.first` | calendar | `home` `g g` | First day of month or week; first event in Day, Agenda. | `Alt-<` too in the `emacs` preset. |
+| `calendar.last` | calendar | `end` `G` | Last day of month or week; last event in Day, Agenda. | `Alt->` too in the `emacs` preset. |
+| `calendar.today` | calendar | `t` | Go to today. | In Agenda the 30 days start today. |
+| `calendar.go_to` | calendar | `g d` | Go to a date. | Takes `2026-03-08`, `mar 8`, `8 march 2027`, `fri`, `next fri`, `tomorrow` or `next week`. In Agenda the 30 days start on that date. See [Moving around](calendar.md#moving-around). |
+| `calendar.month` | calendar | `m` | Show the month. |  |
+| `calendar.week` | calendar | `w` | Show the week. | Weeks start on Monday. |
+| `calendar.day` | calendar | `d` | Show the day. | Your note for the day first, then the all-day events, then the timed ones, with `free` rows between them; a note whose event is not in Rail now sits among them by its start. |
+| `calendar.agenda` | calendar | `A` | Show the agenda: 30 days from the cursor's day. | Days with no events are left out unless they have a note; with nothing chosen the cursor's day always has a heading. |
+| `calendar.next_event` | calendar, event | `J` | Choose the next event of the day. | With nothing chosen, `J` takes the day's first event. It stops at the last. In Agenda it does what `j` does. |
+| `calendar.prev_event` | calendar, event | `K` | Choose the previous event of the day. | With nothing chosen, `K` takes the day's last event. It stops at the first. In Agenda it does what `k` does. |
+| `calendar.open` | calendar | `enter` | Choose an event if none is chosen; focus the inspector. | It chooses the day's first event, and in Agenda the event `j` would. On a day with no events it opens the inspector, which says why. Below the split width the inspector opens over the whole calendar. |
+| `calendar.focus` | calendar, event | `tab` | Move between the grid and the inspector. | In Day and Agenda, between the list and the inspector. `Ctrl-x o` too in the `emacs` preset. |
+| `calendar.unchoose` | calendar | `esc` | Clear the chosen event. | Moving to another day clears it too, unless the key chooses an event there, as Agenda's keys do; `m`, `w`, `d` and `A` keep it. `Ctrl-g` too in the `emacs` preset. |
+| `calendar.join` | calendar, event | `g j` | Open the chosen event's join link. | Asks first, as mail's links do. Rail opens only `https` join links. |
+| `calendar.new` | calendar, event | `n` | Add an event on the cursor's date. | Asks which calendar first when several take new events, then opens the editor on a new event's file. After the editor, a box shows what saving does and whom it emails: `y` saves, `e` edits the text again, `Esc` asks before discarding. For 10 seconds after the event is queued, `z` takes it back. See [Adding events](calendar.md#adding-events). |
+| `calendar.edit` | calendar, event | `e` | Edit the chosen event. | Reads the event afresh, asks first whether to change one occurrence or the whole series of a repeating event, then opens the editor on its file. After the editor, a box shows what changes and whom it tells: `y` saves, `e` edits the text again, `Esc` asks before discarding. Only a failed change, or a new event still waiting, opens again with its saved text, and saving takes its place; on a change still waiting, saving queues a further one. For 10 seconds after the change is queued, `z` takes it back. See [Writing an event](calendar.md#writing-an-event). |
+| `calendar.delete` | calendar, event | `x` | Delete the chosen event (asks first). | Reads the event afresh, then a box says who is told it is cancelled: `y` deletes, `s` switches a repeating event between this occurrence and the whole series, `n` or `Esc` keeps it. On a new event Rail is still adding, it takes that event back instead. For 10 seconds after the deletion is queued, `z` takes it back. `delete` is free; `"calendar.delete" = "delete"` under `[keys]` moves it there. See [Writing an event](calendar.md#writing-an-event). |
+| `calendar.answer` | calendar, event, reader | `y` | Answer the invitation. | Opens a box: `a` accept, `t` tentative, `d` decline; `A`, `T` or `D` add a note to the organizer; `s` switches a repeating event between this occurrence and the whole series. For 10 seconds after the answer is queued, `z` takes it back; after that `z` says `Too late to undo.` (`Nothing to undo.` once a `z` has been used), and `rail calendar undo` still takes it back until it is sent. In mail's reader, it answers the invitation of the message at the cursor, or of the thread's newest message that has one, and `s` does nothing. See [Answering invitations](calendar.md#answering-invitations) and [Answering from the reader](calendar.md#answering-from-the-reader). |
+| `calendar.note` | calendar, event | `a` | Write a note for the chosen event, or for the day. | With nothing chosen it edits the cursor day's note; on a day with kept notes it asks first which note; over the grid `Esc` first clears a choice. Saved when the editor closes; `z` undoes. |
+| `event.back` | event | `q` `esc` | Back to the grid. | `q` goes back here instead of quitting. `h` too in `vim`, `Ctrl-g` in `emacs`, `i` in `mutt`, `u` in `gmail`. |
+| `event.down` | event | `j` `down` | Next line. | `Ctrl-n` too in the `emacs` preset. |
+| `event.up` | event | `k` `up` | Previous line. | `Ctrl-p` too in the `emacs` preset. |
+| `event.page_down` | event | `pagedown` `space` `ctrl-d` | One page down. | `Ctrl-f` too in `vim`, `Ctrl-v` in `emacs`. |
+| `event.page_up` | event | `pageup` `ctrl-u` | One page up. | `Ctrl-b` too in `vim`, `Alt-v` in `emacs`, `-` in `mutt`. |
+| `event.top` | event | `home` `g g` | First line. | `Alt-<` too in `emacs`, `=` in `mutt`. |
+| `event.bottom` | event | `end` `G` | Last line. | `Alt->` too in the `emacs` preset. |
 <!-- actions:end -->
 

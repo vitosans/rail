@@ -1,0 +1,28 @@
+---
+source: crates/rail/src/tui/screens/calendar/new_event_snapshot_tests.rs
+expression: shown
+---
+▍Calendar · October 2025                                            ● Synced 12:39 │ 12:40
+ MON        │ TUE        │ WED        │ THU        │ FRI        │ SAT        │ SUN
+ 29 Sep     │ 30         │  1 Oct     │  2         │  3         │  4         │  5
+            │            │●Offsite    │●Offsite    │            │            │
+            │  ┌ Add to ──────────────────────────────────────────────────┐  │
+            │  │>                                                         │  │
+────────────┼──│                                                          │──┼────────────
+  6         │  │work calendar · work                                      │  │ 12
+●Design rev…│◐B│home calendar · home                                      │  │
+●Standup    │●S│                                                          │  │
+            │  │                                                          │  │
+────────────┼──│                                                          │──┼────────────
+ 13         │ 1│                                                          │  │ 19
+            │  │                                                          │  │
+            │  │                                                          │  │
+────────────┼──│                                                          │──┼────────────
+ 20         │ 2│                                                          │  │ 26
+            │  │                                                          │  │
+            │  │                                                          │  │
+────────────┼──│Enter adds to it · Esc cancels · ↑↓ move                  │──┼────────────
+ 27         │ 2└──────────────────────────────────────────────────────────┘  │  2
+            │            │            │            │            │            │
+            │            │            │            │            │            │
+C mail  Enter open  n new  a note  w week  t today  g d go to  ? help             ● work ✓

@@ -7,17 +7,14 @@ use rail_core::store::view::{BodyState, HtmlBody, ThreadDetail};
 
 use super::{Focus, Glyphs, MailScreen, error_line};
 use crate::tui::app::Effect;
-use crate::tui::data::{FILTER_DEBOUNCE, ReadError, Timer, timer};
+use crate::tui::data::{FILTER_DEBOUNCE, ReadError, ScopeChoice, Timer, timer};
 use crate::tui::keys::{Action, View};
 use crate::tui::modals::{
-    AttachmentList, AttachmentRow, Command, Confirm, ErrorList, ErrorRow, LinkPrompt, Modal,
-    ModalOutcome, Target,
+    AttachmentList, AttachmentRow, Command, Confirm, ErrorList, LinkPrompt, Modal, ModalOutcome,
+    Target, link_confirm,
 };
-use crate::tui::screens::reader::{Reader, ReaderAccount, ReaderOutcome, unread_ids};
-use crate::tui::text::{escape, fit, link_lines, safe_link};
-
-/// How much of a refused address the status bar repeats.
-const SHOWN_LINK_CHARS: usize = 120;
+use crate::tui::screens::reader::{AnswerHint, Reader, ReaderAccount, ReaderOutcome, unread_ids};
+use crate::tui::text::escape;
 
 impl MailScreen {
     pub(super) fn read_thread(&mut self, thread_id: i64) -> Effect {
@@ -58,40 +55,17 @@ impl MailScreen {
         result: Result<Option<ThreadDetail>, ReadError>,
     ) -> Vec<Effect> {
         match result {
-            Ok(Some(mut detail)) => {
+            Ok(Some(detail)) => {
                 let mut marked = Vec::new();
+                let hint = self.answer_hint(detail.account_id);
                 match self.reader.as_mut().filter(|r| r.thread_id() == thread_id) {
                     // A re-read after a store change: the focus stays where it is.
-                    Some(reader) => reader.refresh(detail),
-                    None => {
-                        self.retire_action_picker();
-                        let glyphs = Glyphs::of(self.ctx.icons);
-                        let account = self.reader_account(detail.account_id);
-                        // Kept before the mark-read, so the cards show what was unread.
-                        let unread = unread_ids(&detail);
-                        marked = self.mark_read_on_open(&mut detail);
-                        let reader = Reader::new(
-                            detail,
-                            self.ctx.clock.clone(),
-                            glyphs,
-                            account,
-                            self.ctx.thread_order,
-                        );
-                        let reader = reader
-                            .with_unread(unread)
-                            .with_rich(self.ctx.rich_html)
-                            .with_images(self.picker())
-                            .with_remote(
-                                self.ctx.remote_images,
-                                self.trusted_senders(),
-                                self.remote_hint(),
-                            );
-                        self.reader = Some(reader);
-                        // A read landing under an open composer leaves it the keys.
-                        if self.compose.is_none() {
-                            self.focus = Focus::Reader;
-                        }
+                    Some(reader) => {
+                        reader.set_answer_hint(hint);
+                        reader.refresh(detail);
+                        self.recheck_answering();
                     }
+                    None => marked = self.open_reader(detail, hint),
                 }
                 let mut effects = self.fetch_wanted();
                 effects.extend(self.load_rich());
@@ -116,6 +90,41 @@ impl MailScreen {
                 Vec::new()
             }
         }
+    }
+
+    /// A thread read that is not the open reader's: the reader opens on it, marking its unread
+    /// mail read (the calls that do so are returned), and takes the keys unless a composer is
+    /// open.
+    fn open_reader(&mut self, mut detail: ThreadDetail, hint: Option<AnswerHint>) -> Vec<Effect> {
+        self.retire_action_picker();
+        let glyphs = Glyphs::of(self.ctx.icons);
+        let account = self.reader_account(detail.account_id);
+        // Kept before the mark-read, so the cards show what was unread.
+        let unread = unread_ids(&detail);
+        let marked = self.mark_read_on_open(&mut detail);
+        let reader = Reader::new(
+            detail,
+            self.ctx.clock.clone(),
+            glyphs,
+            account,
+            self.ctx.thread_order,
+        );
+        let reader = reader
+            .with_unread(unread)
+            .with_rich(self.ctx.rich_html)
+            .with_images(self.picker())
+            .with_remote(
+                self.ctx.remote_images,
+                self.trusted_senders(),
+                self.remote_hint(),
+            )
+            .with_answer_hint(hint);
+        self.reader = Some(reader);
+        // A read landing under an open composer leaves it the keys.
+        if self.compose.is_none() {
+            self.focus = Focus::Reader;
+        }
+        marked
     }
 
     /// The thread's account as the reader's title block shows it: its place, colour, badge and
@@ -250,6 +259,7 @@ impl MailScreen {
             self.retire_action_picker();
         }
         self.modal = None;
+        self.invitations.stop_answering();
         self.open_files.remove_all();
         self.opened_attachments.close(self.tick);
         self.pending_open = None;
@@ -480,19 +490,9 @@ impl MailScreen {
 
     /// Show `address` before opening it; refuse one Rail would not open.
     fn confirm_url(&mut self, address: &str) {
-        match safe_link(address) {
-            Some(url) => {
-                self.modal = Some(Modal::Confirm(Confirm::new(
-                    "Open this link?",
-                    link_lines(&url),
-                    Command::OpenLink(url),
-                )));
-            }
-            None => {
-                let text = format!(
-                    "Rail does not open this link: {}",
-                    fit(address, SHOWN_LINK_CHARS)
-                );
+        match link_confirm(address) {
+            Ok(confirm) => self.modal = Some(Modal::Confirm(confirm)),
+            Err(text) => {
                 tracing::warn!("refused to open a link Rail does not accept");
                 self.status.error(text, self.ctx.clock.now(), self.tick);
             }
@@ -544,6 +544,14 @@ impl MailScreen {
                 self.filter_text = text;
                 self.filter_token += 1;
                 vec![timer(FILTER_DEBOUNCE, self.filter_token, Timer::Filter)]
+            }
+            ModalOutcome::Run(Command::Answer {
+                answer,
+                series,
+                note,
+            }) => self.send_invitation_answer(answer, series, note),
+            ModalOutcome::Run(Command::AnswerNote { answer, series }) => {
+                self.ask_invitation_note(answer, series)
             }
             ModalOutcome::Run(command) => self.run_command(command),
         }
@@ -602,8 +610,23 @@ impl MailScreen {
 
     /// A modal closed without an answer: what it was waiting to apply goes, and a previewing
     /// picker puts the kept theme back.
+    /// Only a prompt takes a paste, as one line, so a pasted line break is not read as `Enter`;
+    /// elsewhere the terminal types a paste as keys.
+    pub(super) fn takes_paste(&self) -> bool {
+        matches!(self.modal, Some(Modal::Prompt(_)))
+    }
+
+    /// A paste, into the open prompt.
+    pub(super) fn paste(&mut self, text: &str) -> Vec<Effect> {
+        if let Some(Modal::Prompt(prompt)) = self.modal.as_mut() {
+            prompt.paste(text);
+        }
+        Vec::new()
+    }
+
     fn close_modal(&mut self) -> Vec<Effect> {
         self.modal = None;
+        self.invitations.stop_answering();
         self.actions.picking = None;
         self.compose_modal_closed();
         let mut effects = self.restore_theme();
@@ -632,21 +655,16 @@ impl MailScreen {
         effects
     }
 
+    /// The errors list, newest first, each with its time and any retry.
+    fn open_errors(&mut self) -> Vec<Effect> {
+        let rows = self.status.error_rows(&self.ctx.clock);
+        self.modal = Some(Modal::Errors(ErrorList::with_retries(rows, self.ctx.icons)));
+        Vec::new()
+    }
+
     pub(super) fn run_palette(&mut self, target: Target) -> Vec<Effect> {
         match target {
-            Target::Errors => {
-                let rows = self
-                    .status
-                    .errors()
-                    .rev()
-                    .map(|e| ErrorRow {
-                        text: format!("{}  {}", self.ctx.clock.short(e.at), e.text),
-                        retry: e.retry.clone(),
-                    })
-                    .collect();
-                self.modal = Some(Modal::Errors(ErrorList::with_retries(rows, self.ctx.icons)));
-                Vec::new()
-            }
+            Target::Errors => self.open_errors(),
             Target::Compose => self.start_compose(),
             Target::Drafts => self.drafts_picker(),
             Target::Theme => self.open_theme_picker(),
@@ -668,11 +686,9 @@ impl MailScreen {
             Target::RichHtml => self.toggle_rich_html(),
             Target::Images => self.toggle_images(),
             Target::RemoteImages => self.toggle_remote_images(),
-            Target::Scope(scope) => {
-                let mut effects = self.close_reader();
-                effects.extend(self.set_scope(scope));
-                effects
-            }
+            // Only the calendar's palette offers these.
+            Target::CalendarOn { .. } | Target::CalendarOff { .. } => Vec::new(),
+            Target::Scope(scope) => self.open_palette_scope(scope),
             Target::Action(Action::GlobalQuit) => vec![Effect::Quit],
             Target::Action(action) => {
                 let mut effects = self.focus_for(action);
@@ -680,6 +696,28 @@ impl MailScreen {
                 effects
             }
         }
+    }
+
+    fn open_palette_scope(&mut self, scope: ScopeChoice) -> Vec<Effect> {
+        // A split can be renamed or removed while the palette is open.
+        let scope = if matches!(scope, ScopeChoice::Unsorted | ScopeChoice::Split { .. }) {
+            let Some(current) = self
+                .sidebar
+                .split_scopes()
+                .into_iter()
+                .find(|s| s == &scope)
+            else {
+                self.status
+                    .notify("This split is no longer visible.", self.tick);
+                return Vec::new();
+            };
+            current
+        } else {
+            scope
+        };
+        let mut effects = self.close_reader();
+        effects.extend(self.set_scope(scope));
+        effects
     }
 
     /// The message `o` waits on (tests).

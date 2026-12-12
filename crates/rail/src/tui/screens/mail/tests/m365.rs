@@ -369,6 +369,7 @@ async fn trash_notes_for_an_account_it_does_not_know_add_none() {
         account_id: 9_999,
         starred: false,
         unread: false,
+        split_ref: None,
     };
     assert!(f.screen.trash_notes(&[(1, unknown)]).is_empty());
 }

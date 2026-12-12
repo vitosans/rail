@@ -5,6 +5,8 @@
 
 mod actions;
 #[cfg(test)]
+mod calendar_key_tests;
+#[cfg(test)]
 mod docs_tests;
 mod names;
 #[cfg(test)]

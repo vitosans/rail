@@ -9,11 +9,14 @@ use ratatui::widgets::Paragraph;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Command, ModalOutcome, boxed};
-use crate::tui::text::{width, wrap};
+use crate::tui::text::{fit, link_lines, safe_link, width, wrap};
 use crate::tui::theme::Theme;
 
 /// A confirmation's width, its border included.
 const CONFIRM_WIDTH: u16 = 72;
+
+/// How much of a refused address the status bar repeats.
+const SHOWN_LINK_CHARS: usize = 120;
 
 /// The link prompt's width when the question stands on its own, and the least it takes when
 /// it carries the listing, which grows to its widest row as far as the screen allows.
@@ -84,6 +87,25 @@ impl Confirm {
     }
 }
 
+/// "Open this link?" with where `address` goes, `y` opening it; or, when `safe_link` refuses
+/// it, the status bar's error. Mail's links and the calendar's join links both ask this.
+pub fn link_confirm(address: &str) -> Result<Confirm, String> {
+    let url = safe_link(address).ok_or_else(|| refused_link(address))?;
+    Ok(Confirm::new(
+        "Open this link?",
+        link_lines(&url),
+        Command::OpenLink(url),
+    ))
+}
+
+/// The status bar's error for an address Rail does not open: the address escaped and cut.
+pub fn refused_link(address: &str) -> String {
+    format!(
+        "Rail does not open this link: {}",
+        fit(address, SHOWN_LINK_CHARS)
+    )
+}
+
 /// `row` as it stands, or with its middle cut to fit `cols` columns. A listed address ends in
 /// the id that tells it from the others, and starts with the number and the rule, so both ends
 /// stay.
@@ -114,8 +136,8 @@ fn cut_middle(row: &str, cols: usize) -> String {
     format!("{head}…{}", tail.concat())
 }
 
-/// `row` ending in `…`, within `cols` columns.
-fn ellipsise(row: &str, cols: usize) -> String {
+/// `row` ending in `…`, within `cols` columns. The answer box cuts its rows with it too.
+pub(super) fn ellipsise(row: &str, cols: usize) -> String {
     let mut kept: Vec<&str> = row.graphemes(true).collect();
     while !kept.is_empty() && width(&kept.concat()) + 1 > cols {
         kept.pop();

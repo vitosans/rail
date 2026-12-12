@@ -7,20 +7,18 @@ use color_eyre::eyre::{bail, eyre};
 use rail_core::config::{AccountKind, SecretsBackend};
 use rail_core::daemon::DaemonClient;
 use rail_core::ops::op::{
-    AccountAddBegin, AccountLoginBegin, AccountRemove, AccountsList, PendingCancel, PendingWait,
+    AccountAddBegin, AccountLoginBegin, AccountRemove, AccountsList, PendingCancel,
 };
 use rail_core::ops::{
     AccountAddRequest, AccountRemoveRequest, AccountRemoveResponse, AccountSummary,
-    AccountsListRequest, BeginResponse, CancelRequest, ClientSecretInput, LoginBeginRequest,
-    OpError, PendingId, PendingOutcome, PendingState, SavedAccount, TokenState, WaitRequest,
-    WaitResponse,
+    AccountsListRequest, CancelRequest, ClientSecretInput, LoginBeginRequest, OpError, PendingId,
+    PendingOutcome, PendingState, SavedAccount, TokenState, WaitResponse,
 };
 use rail_core::paths::Paths;
-use tokio::signal::unix::{Signal, SignalKind, signal};
 
 use super::confirm;
+use super::pending::{client, interrupts, show, wait_or_cancel};
 use crate::cli::{AddArgs, KindArg};
-use crate::daemon_link;
 
 impl From<KindArg> for AccountKind {
     fn from(kind: KindArg) -> Self {
@@ -125,63 +123,14 @@ pub(crate) fn new_account_from_args(
     }))
 }
 
-async fn client(paths: &Paths) -> color_eyre::Result<DaemonClient> {
-    daemon_link::connector(paths).client().await.map_err(report)
-}
-
-/// The daemon has already asked the browser to open; the URL is printed too, so a failed
-/// opener still leaves the user a way in.
-fn show(begun: &BeginResponse) {
-    println!(
-        "Open this URL in your browser if it does not open by itself:\n\n  {}\n",
-        begun.url
-    );
-    if !begun.opened {
-        eprintln!("rail: could not start the browser; open the URL above by hand");
-    }
-}
-
-/// Ctrl-C from now on, delivered to `wait_or_cancel` instead of ending the process. Taken just
-/// before the login begins, so a Ctrl-C that arrives while it starts still cancels it; one while
-/// the daemon is still being reached ends the command as usual, with nothing begun.
-fn interrupts() -> color_eyre::Result<Signal> {
-    Ok(signal(SignalKind::interrupt())?)
-}
-
-/// Wait for the login to finish. Ctrl-C cancels it, unless the save has already started, in
-/// which case the save is waited for: it is never interrupted.
-async fn wait_or_cancel(
-    client: &DaemonClient,
-    id: &PendingId,
-    interrupt: &mut Signal,
-) -> color_eyre::Result<WaitResponse> {
-    let wait = WaitRequest {
-        id: id.clone(),
-        timeout_secs: None,
-    };
-    loop {
-        tokio::select! {
-            answer = client.call::<PendingWait>(&wait) => {
-                let answer = answer.map_err(report)?;
-                if answer.state.is_finished() {
-                    return Ok(answer);
-                }
-            }
-            _ = interrupt.recv() => {
-                let answer = cancel(client, id).await?;
-                if answer.state != PendingState::Saving {
-                    return Ok(answer);
-                }
-            }
-        }
-    }
-}
-
 /// The longest a Ctrl-C waits for the daemon to confirm the cancel.
 pub(crate) const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Send `pending.cancel`, bounded: a daemon that does not answer must not trap the user.
-async fn cancel(client: &DaemonClient, id: &PendingId) -> color_eyre::Result<WaitResponse> {
+pub(crate) async fn cancel(
+    client: &DaemonClient,
+    id: &PendingId,
+) -> color_eyre::Result<WaitResponse> {
     let request = CancelRequest { id: id.clone() };
     match tokio::time::timeout(CANCEL_TIMEOUT, client.call::<PendingCancel>(&request)).await {
         Ok(answer) => answer.map_err(report),
@@ -197,7 +146,7 @@ fn cancel_unanswered(waited: Duration) -> color_eyre::Report {
 }
 
 /// The saved account, or the reason there is none.
-fn saved(finished: WaitResponse) -> color_eyre::Result<SavedAccount> {
+pub(crate) fn saved(finished: WaitResponse) -> color_eyre::Result<SavedAccount> {
     match finished.state {
         PendingState::Done {
             outcome: PendingOutcome::Added { account } | PendingOutcome::LoggedIn { account },
@@ -283,7 +232,7 @@ pub async fn list(paths: &Paths) -> color_eyre::Result<()> {
 /// `rail account remove <name-or-address>`: removes only after a person at a terminal read
 /// the daemon's text and said yes (see `confirm`).
 pub async fn remove(paths: &Paths, who: &str) -> color_eyre::Result<()> {
-    confirm::require_terminal(&REMOVE_WORDS)?;
+    confirm::require_terminal(REMOVE_WORDS.not_a_terminal)?;
     let client = client(paths).await?;
     let probe = AccountRemoveRequest {
         account: who.to_string(),

@@ -168,6 +168,71 @@ fn tracking_pixels_unnamed_remote_pictures_and_tiny_declared_ones_take_no_room()
     assert_eq!(texts(&built(html, Some(&tiny))), ["Hi", "", "Bye"]);
 }
 
+/// A hidden block beside a picture leaves the rows the body has without it: the paragraph gap
+/// after the picture, and no blank row under a remote picture that draws nothing at the end.
+#[test]
+fn a_hidden_block_beside_a_picture_leaves_the_rows_it_has_without_the_block() {
+    let hidden = "<div style='display:none'>pre</div>";
+    let named = "<img src='cid:x' alt='pic'>";
+    let pixel = "<img src='https://t.example/p.gif'>";
+    let none = HashMap::new();
+    let plain = format!("<p>A</p>{named}<p>B</p>");
+    assert_eq!(
+        texts(&built(&plain, Some(&none))),
+        ["A", "[image: pic]", "", "B"]
+    );
+    for (with, without) in [
+        (format!("<p>A</p>{named}{hidden}<p>B</p>"), plain.clone()),
+        (format!("<p>A</p>{hidden}{named}<p>B</p>"), plain.clone()),
+        (
+            format!("<p>A</p>{hidden}{pixel}"),
+            format!("<p>A</p>{pixel}"),
+        ),
+    ] {
+        assert_eq!(
+            texts(&built(&with, Some(&none))),
+            texts(&built(&without, Some(&none))),
+            "{with}"
+        );
+    }
+}
+
+/// A hidden block before a picture, holding text or only a picture of its own, leaves the
+/// rows the body has without it: no blank row before the picture, the paragraph gap after it.
+#[test]
+fn a_hidden_block_before_a_picture_leaves_the_rows_it_has_without_the_block() {
+    let named = "<img src='cid:x' alt='pic'>";
+    let none = HashMap::new();
+    let rows = |html: &str| -> Vec<String> {
+        let drawn = built(html, Some(&none));
+        drawn.iter().map(|row| row.text().to_string()).collect()
+    };
+    let cases = [
+        (
+            format!("<p>A</p><div style='display:none'>pre</div>{named}B"),
+            format!("<p>A</p>{named}B"),
+            vec!["A", "[image: pic]", "B"],
+        ),
+        (
+            format!("<p>A</p><div style='display:none'><img src='cid:h'></div>{named}<p>B</p>"),
+            format!("<p>A</p>{named}<p>B</p>"),
+            vec!["A", "[image: pic]", "", "B"],
+        ),
+    ];
+    let drawn: Vec<_> = cases
+        .iter()
+        .map(|(with, without, _)| (with.as_str(), rows(with), rows(without)))
+        .collect();
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(with, _, rows)| {
+            let rows: Vec<String> = rows.iter().map(ToString::to_string).collect();
+            (with.as_str(), rows.clone(), rows)
+        })
+        .collect();
+    assert_eq!(drawn, expected);
+}
+
 #[test]
 fn pictures_do_not_move_the_folds() {
     let html = r#"<img src="cid:logo@x"><blockquote>a<br>b<br>c<br>d</blockquote>"#;
