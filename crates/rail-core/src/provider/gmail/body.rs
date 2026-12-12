@@ -148,11 +148,23 @@ fn vouched(headers: &[Header]) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The part the body is made from, and every attachment.
+/// Whether `choose` skips a part whose `Content-Disposition` marks it as an attachment.
+#[derive(Clone, Copy)]
+enum Dispositions {
+    /// Skip it, so the message's own text wins over an attachment without a file name.
+    Respect,
+    /// Read it like any other part: the fallback when the message has no other text.
+    Ignore,
+}
+
+/// The part the body is made from, and every attachment. A part marked as an attachment
+/// becomes the body only when the message has no other readable part.
 pub(crate) fn walk(payload: &Part) -> Walked {
     let mut attachments = Vec::new();
     collect_attachments(payload, &mut attachments, 0);
-    let chosen = choose(payload, 0).map(|(part, kind)| Chosen {
+    let chosen = choose(payload, 0, Dispositions::Respect)
+        .or_else(|| choose(payload, 0, Dispositions::Ignore));
+    let chosen = chosen.map(|(part, kind)| Chosen {
         kind,
         charset: charset(part),
         data: part.body.data.clone(),
@@ -166,26 +178,52 @@ pub(crate) fn walk(payload: &Part) -> Walked {
 
 /// The text part a reader shows for `part`: a text leaf itself; the HTML (else the first
 /// readable) alternative of a `multipart/alternative`; the first readable part of any other
-/// multipart. Attachments and forwarded messages are never the body.
-fn choose(part: &Part, depth: usize) -> Option<(&Part, Kind)> {
+/// multipart. Parts with a file name and forwarded messages are never the body; with
+/// `Dispositions::Respect`, neither is a part marked as an attachment, nor any part inside it.
+fn choose(part: &Part, depth: usize, dispositions: Dispositions) -> Option<(&Part, Kind)> {
     if depth > MAX_PART_DEPTH || !part.filename.is_empty() {
         return None;
     }
+    if matches!(dispositions, Dispositions::Respect) && !inline_disposition(part) {
+        return None;
+    }
+    let inner = |p| choose(p, depth + 1, dispositions);
     let mime = part.mime_type.to_ascii_lowercase();
     match mime.as_str() {
         "text/html" => Some((part, Kind::Html)),
         "text/plain" => Some((part, Kind::Plain)),
         "multipart/alternative" => {
-            let mut options = part.parts.iter().filter_map(|p| choose(p, depth + 1));
+            let mut options = part.parts.iter().filter_map(inner);
             let first = options.next()?;
             if first.1 == Kind::Html {
                 return Some(first);
             }
             Some(options.find(|c| c.1 == Kind::Html).unwrap_or(first))
         }
-        m if m.starts_with("multipart/") => part.parts.iter().find_map(|p| choose(p, depth + 1)),
+        m if m.starts_with("multipart/") => part.parts.iter().find_map(inner),
         _ => None,
     }
+}
+
+/// RFC 2183 allows an attachment without a filename. A disposition the reader does not
+/// recognize is handled as an attachment, including on a multipart (§2.8). Only a blank
+/// header counts as absent: it says nothing, where a value without a type still may.
+fn inline_disposition(part: &Part) -> bool {
+    part.headers
+        .iter()
+        .filter(|h| h.name.eq_ignore_ascii_case("content-disposition"))
+        .filter(|h| !h.value.trim().is_empty())
+        .all(|h| {
+            let field = format!("{}\n", h.value);
+            mail_parser::parsers::MessageStream::new(field.as_bytes())
+                .parse_content_type()
+                .as_content_type()
+                .is_some_and(|disposition| {
+                    disposition.is_inline()
+                        && disposition.subtype().is_none()
+                        && !disposition.has_attribute("filename")
+                })
+        })
 }
 
 /// Every part with a file name, outside forwarded messages, at most `MAX_ATTACHMENTS`.

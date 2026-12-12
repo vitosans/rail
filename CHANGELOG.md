@@ -38,6 +38,10 @@ All notable changes to Rail are recorded here. The format follows
   message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
   message keeps its cached body. A complete listing can clear a missing copy that was still
   appearing in search or receiving the thread's star action.
+- **Gmail: the message's own text wins over an attachment without a file name.** A part
+  marked as an attachment, or with a disposition Rail does not recognize, is skipped with
+  every part inside it when Rail picks the body, as a part with a file name already was.
+  When the message has no other text, Rail still shows that part, as before.
 
 ### Upgrading
 

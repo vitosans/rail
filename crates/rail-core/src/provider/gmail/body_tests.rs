@@ -51,6 +51,34 @@ async fn multipart_alternative_prefers_the_html_rendered_without_scripts() {
 }
 
 #[tokio::test]
+async fn unnamed_attachment_parts_and_their_children_are_never_the_body() {
+    let gmail = Gmail::start().await;
+    let disposition = json!({"name":"cOnTeNt-DiSpOsItIoN","value":" ATTACHMENT ; size=19"});
+    let attached_text = part_json("text/plain", "text/plain", b"attachment contents");
+    let mut inline_text = part_json("text/plain", "text/plain", b"Inline message");
+    inline_text["headers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"Content-Disposition","value":"iNlInE; size=14"}));
+    let payload = json!({
+        "mimeType": "multipart/mixed",
+        "parts": [
+            {"mimeType":"multipart/alternative","headers":[disposition],
+             "parts":[attached_text]},
+            {"mimeType":"text/plain","headers":[disposition],
+             "body":{"attachmentId":"unnamed-payload","size":19}},
+            {"mimeType":"text/plain","headers":[{"name":"Content-Disposition",
+              "value":"inline; filename=\"report.txt\""}],
+             "body":{"attachmentId":"inline-file","size":19}},
+            inline_text
+        ]
+    });
+    let body = body_of(&gmail, payload).await.unwrap();
+    assert_eq!(body.text, "Inline message");
+    assert_eq!(gmail.server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn remote_images_and_links_are_never_fetched() {
     let gmail = Gmail::start().await;
     let html = format!(
@@ -516,4 +544,100 @@ async fn results_a_sender_wrote_itself_vouch_for_nothing() {
     assert!(body.vouched_domains.is_empty());
     let none = body_of(&gmail, with_headers(json!([]))).await.unwrap();
     assert!(none.vouched_domains.is_empty());
+}
+
+#[tokio::test]
+async fn an_unnamed_attachment_that_is_the_only_text_is_still_the_body() {
+    let gmail = Gmail::start().await;
+    let mut alone = part_json("text/plain", "text/plain", b"report text");
+    alone["headers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "Content-Disposition", "value": "attachment"}));
+    let lone = body_as(&gmail, "m1", alone.clone()).await.unwrap();
+    assert_eq!(lone.text, "report text");
+    let only_child = json!({"mimeType": "multipart/mixed", "parts": [alone]});
+    let nested = body_as(&gmail, "m2", only_child).await.unwrap();
+    assert_eq!(nested.text, "report text");
+}
+
+#[tokio::test]
+async fn an_empty_disposition_counts_as_no_disposition() {
+    let gmail = Gmail::start().await;
+    for (id, value) in [("m1", ""), ("m2", "   ")] {
+        let mut text = part_json("text/plain", "text/plain", b"Real body");
+        text["headers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "Content-Disposition", "value": value}));
+        let signature = part_json("text/plain", "text/plain", b"-- sig");
+        let payload = json!({"mimeType": "multipart/mixed", "parts": [text, signature]});
+        let body = body_as(&gmail, id, payload).await.unwrap();
+        assert_eq!(body.text, "Real body", "Content-Disposition {value:?}");
+    }
+}
+
+/// `part` with one more `Content-Disposition` header.
+fn disposed(mut part: serde_json::Value, value: &str) -> serde_json::Value {
+    part["headers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "Content-Disposition", "value": value}));
+    part
+}
+
+#[tokio::test]
+async fn a_disposition_with_parameters_but_no_type_counts_as_an_attachment() {
+    let gmail = Gmail::start().await;
+    let odd = part_json("text/plain", "text/plain", b"attachment contents");
+    let real = part_json("text/plain", "text/plain", b"Real body");
+    let parts = [disposed(odd, "; filename=\"a.txt\""), real];
+    let payload = json!({"mimeType": "multipart/mixed", "parts": parts});
+    let body = body_of(&gmail, payload).await.unwrap();
+    assert_eq!(body.text, "Real body");
+}
+
+#[tokio::test]
+async fn an_inline_disposition_with_a_subtype_counts_as_an_attachment() {
+    let gmail = Gmail::start().await;
+    let odd = part_json("text/plain", "text/plain", b"attachment contents");
+    let real = part_json("text/plain", "text/plain", b"Real body");
+    let parts = [disposed(odd, "inline/foo"), real];
+    let payload = json!({"mimeType": "multipart/mixed", "parts": parts});
+    let body = body_of(&gmail, payload).await.unwrap();
+    assert_eq!(body.text, "Real body");
+}
+
+#[tokio::test]
+async fn the_fallback_still_prefers_html_when_every_alternative_is_marked() {
+    let gmail = Gmail::start().await;
+    let plain = part_json("text/plain", "text/plain", b"Hello (plain)");
+    let html = part_json("text/html", "text/html", b"<p>Hello (html)</p>");
+    let parts = [disposed(plain, "attachment"), disposed(html, "attachment")];
+    let payload = json!({"mimeType": "multipart/alternative", "parts": parts});
+    let body = body_of(&gmail, payload).await.unwrap();
+    assert!(body.text.contains("Hello (html)"), "{:?}", body.text);
+    assert!(body.html.is_some());
+}
+
+#[tokio::test]
+async fn one_attachment_disposition_among_several_marks_the_part() {
+    let gmail = Gmail::start().await;
+    let odd = part_json("text/plain", "text/plain", b"attachment contents");
+    let real = part_json("text/plain", "text/plain", b"Real body");
+    let parts = [disposed(disposed(odd, "inline"), "attachment"), real];
+    let payload = json!({"mimeType": "multipart/mixed", "parts": parts});
+    let body = body_of(&gmail, payload).await.unwrap();
+    assert_eq!(body.text, "Real body");
+}
+
+#[tokio::test]
+async fn a_disposition_type_rail_does_not_know_counts_as_an_attachment() {
+    let gmail = Gmail::start().await;
+    let odd = part_json("text/plain", "text/plain", b"attachment contents");
+    let real = part_json("text/plain", "text/plain", b"Real body");
+    let parts = [disposed(odd, "x-unknown"), real];
+    let payload = json!({"mimeType": "multipart/mixed", "parts": parts});
+    let body = body_of(&gmail, payload).await.unwrap();
+    assert_eq!(body.text, "Real body");
 }
