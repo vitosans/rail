@@ -129,6 +129,14 @@ impl ListWindow {
         None
     }
 
+    /// A read of the first or last page while another list is still loading: the window on
+    /// screen is not that list, so the read always goes out, and like `top` and `bottom` it
+    /// holds back the older and newer reads a move would start until its page arrives.
+    pub fn read_end(&mut self, at: PageAt) -> PageAt {
+        self.loading = true;
+        at
+    }
+
     fn wanted(&mut self, height: usize) -> Option<PageAt> {
         if self.loading {
             return None;

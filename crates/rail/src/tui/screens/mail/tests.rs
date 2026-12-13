@@ -378,6 +378,41 @@ async fn a_requery_during_a_scope_change_does_not_override_it() {
 }
 
 #[tokio::test]
+async fn end_pressed_while_the_next_scope_loads_uses_the_new_scopes_oldest_thread() {
+    let mut f = fixture(3).await;
+    let first = f.screen.set_scope(ScopeChoice::Account(0));
+    let end = f.screen.update(Msg::Key(key(KeyCode::End)));
+    settle(&mut f.screen, end).await;
+    settle(&mut f.screen, first).await;
+    assert_eq!(selected(&f).as_deref(), Some("subject wm0"));
+}
+
+#[tokio::test]
+async fn home_pressed_while_end_loads_uses_the_newest_thread() {
+    let mut f = fixture(700).await;
+    press(&mut f, KeyCode::Char('1')).await;
+    let end = f.screen.update(Msg::Key(key(KeyCode::End)));
+    let home = f.screen.update(Msg::Key(key(KeyCode::Home)));
+    settle(&mut f.screen, end).await;
+    settle(&mut f.screen, home).await;
+    assert_eq!(selected(&f).as_deref(), Some("subject wm699"));
+}
+
+#[tokio::test]
+async fn a_move_after_end_while_the_next_scope_loads_keeps_the_end() {
+    let mut f = fixture(700).await;
+    let edge = f.screen.list.rows().len() - f.screen.height();
+    press_n(&mut f, KeyCode::Char('j'), edge - 1).await;
+    let first = f.screen.set_scope(ScopeChoice::Account(0));
+    let end = f.screen.update(Msg::Key(key(KeyCode::End)));
+    let down = f.screen.update(Msg::Key(key(KeyCode::Char('j'))));
+    settle(&mut f.screen, first).await;
+    settle(&mut f.screen, end).await;
+    settle(&mut f.screen, down).await;
+    assert_eq!(selected(&f).as_deref(), Some("subject wm0"));
+}
+
+#[tokio::test]
 async fn a_requery_during_end_does_not_drop_it() {
     let mut f = fixture(5).await;
     press(&mut f, KeyCode::Char('1')).await;

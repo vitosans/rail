@@ -621,6 +621,10 @@ impl MailScreen {
             Action::ListUp => self.list.move_by(-1, height),
             Action::ListPageDown => self.page(true, top, height),
             Action::ListPageUp => self.page(false, top, height),
+            Action::ListTop if self.navigating.is_some() => Some(self.list.read_end(PageAt::First)),
+            Action::ListBottom if self.navigating.is_some() => {
+                Some(self.list.read_end(PageAt::Last))
+            }
             Action::ListTop => self.list.top(height),
             Action::ListBottom => self.list.bottom(height),
             _ => None,

@@ -38,6 +38,13 @@ All notable changes to Rail are recorded here. The format follows
   message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
   message keeps its cached body. A complete listing can clear a missing copy that was still
   appearing in search or receiving the thread's star action.
+- **`Home` and `End` while a list is loading.** `End` pressed before a new list arrives (after
+  you switch inbox, account or folder, change the filter, or start Rail) now selects the oldest
+  thread of that list. Before, if the list still on screen had no older threads to load, `End`
+  moved in that list, and the new list then opened at its newest thread. `Home` pressed while
+  `End` still loads the oldest threads of a long list now selects the newest thread. Before, if
+  the list on screen had no newer threads to load, `Home` moved in that list, and the `End` page
+  then arrived and won.
 
 ### Upgrading
 
