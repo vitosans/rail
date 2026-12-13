@@ -526,7 +526,6 @@ pub(crate) fn open_lock_file(dir: &Path, path: &Path) -> std::io::Result<File> {
 
 fn lock_file(dir: &Path, path: &Path) -> std::io::Result<File> {
     let file = open_lock_file(dir, path)?;
-    // By path: `file.lock()` would resolve to `std::fs::File::lock`, newer than our MSRV.
     fs4::FileExt::lock(&file)?;
     Ok(file)
 }

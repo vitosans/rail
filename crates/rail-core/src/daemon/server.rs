@@ -381,8 +381,7 @@ fn already_running(socket: &Path) -> OpError {
 const LOCK_RETRIES: u32 = 20;
 const LOCK_RETRY_DELAY: Duration = Duration::from_millis(25);
 
-/// Take `daemon.lock` without blocking the thread. By path: `file.try_lock()` would resolve to
-/// std's `File::try_lock`, newer than our MSRV.
+/// Take `daemon.lock` without blocking the thread.
 async fn take_lifetime_lock(paths: &Paths, socket: &Path) -> Result<File, OpError> {
     let io = |e: std::io::Error| OpError::io(ErrorCode::Daemon, "locking the daemon", &e);
     let file = open_lock_file(&paths.runtime_dir, &paths.daemon_lock_file()).map_err(io)?;
