@@ -11,16 +11,16 @@ const ACCOUNT: &str = "[[accounts]]\nname='reader'\nkind='gmail'\naddress='reade
 
 #[derive(Default)]
 struct MemoryKeys {
-    keys: Mutex<HashMap<CredentialRef, JevApiKey>>,
+    keys: Mutex<HashMap<CredentialRef, ClassifierApiKey>>,
     fail_put_after_write: bool,
     fail_delete: bool,
 }
 
-impl JevKeyStore for MemoryKeys {
-    fn get(&self, reference: &CredentialRef) -> Result<Option<JevApiKey>, SecretError> {
+impl ClassifierKeyStore for MemoryKeys {
+    fn get(&self, reference: &CredentialRef) -> Result<Option<ClassifierApiKey>, SecretError> {
         Ok(self.keys.lock().unwrap().get(reference).cloned())
     }
-    fn put(&self, reference: &CredentialRef, key: &JevApiKey) -> Result<(), SecretError> {
+    fn put(&self, reference: &CredentialRef, key: &ClassifierApiKey) -> Result<(), SecretError> {
         self.keys.lock().unwrap().insert(*reference, key.clone());
         if self.fail_put_after_write {
             return Err(SecretError::Keyring("synthetic partial write".into()));
@@ -49,7 +49,7 @@ fn settings() -> SetupSettings {
 
 #[test]
 fn split_c05_key_validation_is_bounded_and_redacted() {
-    let key = JevApiKey::new(format!("  {KEY}\n")).unwrap();
+    let key = ClassifierApiKey::new(format!("  {KEY}\n")).unwrap();
     assert_eq!(key.expose(), KEY);
     assert!(!format!("{key:?}").contains(KEY));
     for invalid in [
@@ -58,10 +58,10 @@ fn split_c05_key_validation_is_bounded_and_redacted() {
         format!("{KEY}\nembedded"),
         "x".repeat(4097),
     ] {
-        let err = JevApiKey::new(invalid).unwrap_err();
+        let err = ClassifierApiKey::new(invalid).unwrap_err();
         assert!(!format!("{err:?} {err}").contains(KEY));
     }
-    assert!(JevApiKey::new("x".repeat(4096)).is_ok());
+    assert!(ClassifierApiKey::new("x".repeat(4096)).is_ok());
     assert!(key.authorization_header().is_sensitive());
 }
 
@@ -73,14 +73,14 @@ struct FakeKeyring {
 
 impl KeyringAccess for FakeKeyring {
     fn get(&self, service: &str, reference: &str) -> Result<Option<String>, keyring::Error> {
-        assert_eq!(service, "rail.jev");
+        assert_eq!(service, "rail.classifier");
         if self.fail {
             return Err(keyring::Error::Invalid(KEY.into(), KEY.into()));
         }
         Ok(self.values.lock().unwrap().get(reference).cloned())
     }
     fn put(&self, service: &str, reference: &str, key: &str) -> Result<(), keyring::Error> {
-        assert_eq!(service, "rail.jev");
+        assert_eq!(service, "rail.classifier");
         if self.fail {
             return Err(keyring::Error::Invalid(KEY.into(), KEY.into()));
         }
@@ -91,7 +91,7 @@ impl KeyringAccess for FakeKeyring {
         Ok(())
     }
     fn delete(&self, service: &str, reference: &str) -> Result<(), keyring::Error> {
-        assert_eq!(service, "rail.jev");
+        assert_eq!(service, "rail.classifier");
         self.values.lock().unwrap().remove(reference);
         Ok(())
     }
@@ -99,16 +99,16 @@ impl KeyringAccess for FakeKeyring {
 
 #[test]
 fn split_c05_keyring_isolated_namespace_and_sanitized_failure() {
-    let store = KeyringJevKeyStore {
+    let store = KeyringClassifierKeyStore {
         access: Arc::new(FakeKeyring::default()),
     };
     let reference = CredentialRef::new();
-    let key = JevApiKey::new(KEY).unwrap();
+    let key = ClassifierApiKey::new(KEY).unwrap();
     store.put(&reference, &key).unwrap();
     assert_eq!(store.get(&reference).unwrap(), Some(key));
     store.delete(&reference).unwrap();
     assert_eq!(store.get(&reference).unwrap(), None);
-    let failing = KeyringJevKeyStore {
+    let failing = KeyringClassifierKeyStore {
         access: Arc::new(FakeKeyring {
             fail: true,
             ..FakeKeyring::default()
@@ -125,15 +125,15 @@ fn split_c05_file_keys_are_private_separate_and_versioned() {
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let oauth = dir.path().join("secrets.json");
     std::fs::write(&oauth, "existing oauth bytes").unwrap();
-    let store = FileJevKeyStore::new(dir.path());
+    let store = FileClassifierKeyStore::new(dir.path());
     let reference = CredentialRef::new();
-    let key = JevApiKey::new(KEY).unwrap();
+    let key = ClassifierApiKey::new(KEY).unwrap();
     assert_eq!(store.get(&reference).unwrap(), None);
     store.put(&reference, &key).unwrap();
     assert_eq!(store.get(&reference).unwrap(), Some(key));
     let path = dir
         .path()
-        .join("jev-keys")
+        .join("classifier-keys")
         .join(format!("{reference}.json"));
     assert_eq!(
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -167,11 +167,11 @@ fn split_c05_file_keys_are_private_separate_and_versioned() {
 fn split_c05_file_store_rejects_symlink_directory() {
     let dir = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(outside.path(), dir.path().join("jev-keys")).unwrap();
-    let store = FileJevKeyStore::new(dir.path());
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("classifier-keys")).unwrap();
+    let store = FileClassifierKeyStore::new(dir.path());
     assert!(
         store
-            .put(&CredentialRef::new(), &JevApiKey::new(KEY).unwrap())
+            .put(&CredentialRef::new(), &ClassifierApiKey::new(KEY).unwrap())
             .is_err()
     );
     assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
@@ -181,15 +181,15 @@ fn split_c05_file_store_rejects_symlink_directory() {
 fn split_c05_1password_uses_dedicated_identity_and_stdin() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeOp::install(dir.path());
-    let store = OnePasswordJevKeyStore::new(fake.cli(), "Rail".into());
+    let store = OnePasswordClassifierKeyStore::new(fake.cli(), "Rail".into());
     let reference = CredentialRef::new();
-    let key = JevApiKey::new(KEY).unwrap();
+    let key = ClassifierApiKey::new(KEY).unwrap();
     assert_eq!(store.get(&reference).unwrap(), None);
     store.put(&reference, &key).unwrap();
     assert_eq!(store.get(&reference).unwrap(), Some(key));
     let item = &fake.items()[0];
-    assert!(item.contains("rail-jev"));
-    assert!(item.contains(&format!("Rail Jev {reference}")));
+    assert!(item.contains("rail-classifier"));
+    assert!(item.contains(&format!("Rail classifier {reference}")));
     assert!(item.contains("CONCEALED"));
     assert!(!item.contains("access_token"));
     assert!(!fake.argv().contains(KEY));
@@ -202,12 +202,12 @@ fn split_c05_1password_failure_never_falls_back_or_echoes_key() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeOp::install(dir.path());
     fake.fail_on(KEY);
-    let store = OnePasswordJevKeyStore::new(fake.cli(), "Rail".into());
+    let store = OnePasswordClassifierKeyStore::new(fake.cli(), "Rail".into());
     let err = store
-        .put(&CredentialRef::new(), &JevApiKey::new(KEY).unwrap())
+        .put(&CredentialRef::new(), &ClassifierApiKey::new(KEY).unwrap())
         .unwrap_err();
     assert!(!format!("{err:?} {err}").contains(KEY));
-    assert!(!dir.path().join("jev-keys").exists());
+    assert!(!dir.path().join("classifier-keys").exists());
     assert!(fake.items().is_empty());
 }
 
@@ -215,15 +215,18 @@ fn split_c05_1password_failure_never_falls_back_or_echoes_key() {
 fn split_c05_1password_update_is_verified() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeOp::install(dir.path());
-    let store = OnePasswordJevKeyStore::new(fake.cli(), "Rail".into());
+    let store = OnePasswordClassifierKeyStore::new(fake.cli(), "Rail".into());
     let reference = CredentialRef::new();
     store
-        .put(&reference, &JevApiKey::new(KEY).unwrap())
+        .put(&reference, &ClassifierApiKey::new(KEY).unwrap())
         .unwrap();
     fake.edit_ignores_stdin();
     assert!(
         store
-            .put(&reference, &JevApiKey::new("new-synthetic-key").unwrap())
+            .put(
+                &reference,
+                &ClassifierApiKey::new("new-synthetic-key").unwrap()
+            )
             .is_err()
     );
     assert_eq!(store.get(&reference).unwrap().unwrap().expose(), KEY);
@@ -233,16 +236,16 @@ fn split_c05_1password_update_is_verified() {
 fn split_c05_1password_rejects_same_title_without_exact_uuid_tags() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeOp::install(dir.path());
-    let store = OnePasswordJevKeyStore::new(fake.cli(), "Rail".into());
+    let store = OnePasswordClassifierKeyStore::new(fake.cli(), "Rail".into());
     let reference = CredentialRef::new();
-    let key = JevApiKey::new(KEY).unwrap();
+    let key = ClassifierApiKey::new(KEY).unwrap();
     store.put(&reference, &key).unwrap();
     let item_path = fake.state.join("items/main/rail/item1.json");
     let original = std::fs::read(&item_path).unwrap();
     for tags in [
-        serde_json::json!(["rail-jev"]),
+        serde_json::json!(["rail-classifier"]),
         serde_json::json!([reference.to_string()]),
-        serde_json::json!(["rail-jev", CredentialRef::new().to_string()]),
+        serde_json::json!(["rail-classifier", CredentialRef::new().to_string()]),
     ] {
         let mut item: serde_json::Value = serde_json::from_slice(&original).unwrap();
         item["tags"] = tags;
@@ -297,9 +300,10 @@ fn split_c03_partial_stage_failure_cleans_only_new_key_or_reports_reference() {
             .keys
             .lock()
             .unwrap()
-            .insert(existing, JevApiKey::new(KEY).unwrap());
+            .insert(existing, ClassifierApiKey::new(KEY).unwrap());
         let error =
-            PendingJevKey::stage(store.clone(), &JevApiKey::new("new-key").unwrap()).unwrap_err();
+            PendingClassifierKey::stage(store.clone(), &ClassifierApiKey::new("new-key").unwrap())
+                .unwrap_err();
         assert!(!format!("{error:?} {error}").contains(KEY));
         let keys = store.keys.lock().unwrap();
         assert!(keys.contains_key(&existing));
@@ -318,7 +322,8 @@ fn split_c03_c06_staged_key_cancel_and_conflict_preserve_configured_key() {
     let path = dir.path().join("config.toml");
     std::fs::write(&path, ACCOUNT).unwrap();
     let store = Arc::new(MemoryKeys::default());
-    let first = PendingJevKey::stage(store.clone(), &JevApiKey::new(KEY).unwrap()).unwrap();
+    let first =
+        PendingClassifierKey::stage(store.clone(), &ClassifierApiKey::new(KEY).unwrap()).unwrap();
     let initial = first
         .commit_config(
             &path,
@@ -327,13 +332,19 @@ fn split_c03_c06_staged_key_cancel_and_conflict_preserve_configured_key() {
         )
         .unwrap();
     let old_ref = first.reference();
-    let replacement =
-        PendingJevKey::stage(store.clone(), &JevApiKey::new("replacement-key").unwrap()).unwrap();
+    let replacement = PendingClassifierKey::stage(
+        store.clone(),
+        &ClassifierApiKey::new("replacement-key").unwrap(),
+    )
+    .unwrap();
     replacement.cancel(&path).unwrap();
     assert!(store.get(&old_ref).unwrap().is_some());
     assert!(store.get(&replacement.reference()).unwrap().is_none());
-    let replacement =
-        PendingJevKey::stage(store.clone(), &JevApiKey::new("replacement-key").unwrap()).unwrap();
+    let replacement = PendingClassifierKey::stage(
+        store.clone(),
+        &ClassifierApiKey::new("replacement-key").unwrap(),
+    )
+    .unwrap();
     let changed = format!("# edited\n{}", std::fs::read_to_string(&path).unwrap());
     std::fs::write(&path, &changed).unwrap();
     assert!(
@@ -357,7 +368,8 @@ fn split_c07_committed_key_survives_until_reconciliation_and_cleanup_is_safe() {
     let path = dir.path().join("config.toml");
     std::fs::write(&path, ACCOUNT).unwrap();
     let store = Arc::new(MemoryKeys::default());
-    let old = PendingJevKey::stage(store.clone(), &JevApiKey::new(KEY).unwrap()).unwrap();
+    let old =
+        PendingClassifierKey::stage(store.clone(), &ClassifierApiKey::new(KEY).unwrap()).unwrap();
     let first = old
         .commit_config(
             &path,
@@ -365,8 +377,11 @@ fn split_c07_committed_key_survives_until_reconciliation_and_cleanup_is_safe() {
             settings(),
         )
         .unwrap();
-    let new =
-        PendingJevKey::stage(store.clone(), &JevApiKey::new("replacement-key").unwrap()).unwrap();
+    let new = PendingClassifierKey::stage(
+        store.clone(),
+        &ClassifierApiKey::new("replacement-key").unwrap(),
+    )
+    .unwrap();
     let committed = new
         .commit_config(&path, &first.revision, settings())
         .unwrap();
@@ -391,7 +406,8 @@ fn split_c03_cleanup_failure_is_explicit_and_bad_config_retains_key() {
         fail_delete: true,
         ..MemoryKeys::default()
     });
-    let pending = PendingJevKey::stage(store.clone(), &JevApiKey::new(KEY).unwrap()).unwrap();
+    let pending =
+        PendingClassifierKey::stage(store.clone(), &ClassifierApiKey::new(KEY).unwrap()).unwrap();
     let warning = pending.cancel(&path).unwrap_err();
     assert_eq!(warning.credential_ref, pending.reference());
     assert!(!format!("{warning:?}").contains(KEY));

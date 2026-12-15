@@ -1,4 +1,4 @@
-//! Dedicated, redacted Jev credentials, independent of OAuth tokens.
+//! Dedicated, redacted classifier credentials, independent of OAuth tokens.
 
 use std::fmt;
 use std::io::Read;
@@ -17,17 +17,17 @@ use crate::ops::splits::{SplitCleanupWarning, SplitCleanupWarningCode};
 use crate::paths::{Paths, create_private_dir, replace_private_atomic};
 use crate::splits::{ConfigRevision, CredentialRef, SplitSetupRecord};
 
-const KEYRING_SERVICE: &str = "rail.jev";
+const KEYRING_SERVICE: &str = "rail.classifier";
 const MAX_KEY_FILE_BYTES: u64 = 16 * 1024;
 
 /// Validated key bytes; diagnostics and the HTTP header are redacted by construction.
 #[derive(Clone, PartialEq, Eq)]
-pub struct JevApiKey {
+pub struct ClassifierApiKey {
     value: String,
     authorization: HeaderValue,
 }
 
-impl JevApiKey {
+impl ClassifierApiKey {
     pub fn new(input: impl Into<String>) -> Result<Self, SecretError> {
         let input = input.into();
         let value = input.trim();
@@ -53,33 +53,33 @@ impl JevApiKey {
     }
 }
 
-impl fmt::Debug for JevApiKey {
+impl fmt::Debug for ClassifierApiKey {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("JevApiKey(<redacted>)")
+        out.write_str("ClassifierApiKey(<redacted>)")
     }
 }
 
 fn invalid_key() -> SecretError {
-    SecretError::Encoding("Jev key must contain 1 through 4096 UTF-8 bytes, no embedded controls, and a valid Bearer header value".into())
+    SecretError::Encoding("Classifier key must contain 1 through 4096 UTF-8 bytes, no embedded controls, and a valid Bearer header value".into())
 }
 
-pub trait JevKeyStore: Send + Sync {
-    fn get(&self, reference: &CredentialRef) -> Result<Option<JevApiKey>, SecretError>;
-    fn put(&self, reference: &CredentialRef, key: &JevApiKey) -> Result<(), SecretError>;
+pub trait ClassifierKeyStore: Send + Sync {
+    fn get(&self, reference: &CredentialRef) -> Result<Option<ClassifierApiKey>, SecretError>;
+    fn put(&self, reference: &CredentialRef, key: &ClassifierApiKey) -> Result<(), SecretError>;
     fn delete(&self, reference: &CredentialRef) -> Result<(), SecretError>;
     fn backend_name(&self) -> &'static str;
 }
 
 /// The explicit selection is authoritative. Backend failures never choose another store.
-pub fn open_jev_key_store(
+pub fn open_classifier_key_store(
     backend: SecretsBackend,
     config: &Config,
     paths: &Paths,
-) -> Arc<dyn JevKeyStore> {
+) -> Arc<dyn ClassifierKeyStore> {
     match backend {
-        SecretsBackend::Keyring => Arc::new(KeyringJevKeyStore::default()),
-        SecretsBackend::File => Arc::new(FileJevKeyStore::new(&paths.data_dir)),
-        SecretsBackend::OnePassword => Arc::new(OnePasswordJevKeyStore::new(
+        SecretsBackend::Keyring => Arc::new(KeyringClassifierKeyStore::default()),
+        SecretsBackend::File => Arc::new(FileClassifierKeyStore::new(&paths.data_dir)),
+        SecretsBackend::OnePassword => Arc::new(OnePasswordClassifierKeyStore::new(
             OpCli::from_config(config.onepassword.as_ref(), &paths.runtime_dir),
             config
                 .onepassword
@@ -107,7 +107,7 @@ pub(crate) fn locator_fingerprint(
     match setup.credential_backend {
         SecretsBackend::Keyring => field(KEYRING_SERVICE.as_bytes()),
         SecretsBackend::File => {
-            let path = FileJevKeyStore::new(&paths.data_dir).path(&setup.credential_ref);
+            let path = FileClassifierKeyStore::new(&paths.data_dir).path(&setup.credential_ref);
             field(path.as_os_str().as_encoded_bytes());
         }
         SecretsBackend::OnePassword => {
@@ -172,11 +172,11 @@ impl KeyringAccess for NativeKeyring {
     }
 }
 
-pub struct KeyringJevKeyStore {
+pub struct KeyringClassifierKeyStore {
     access: Arc<dyn KeyringAccess>,
 }
 
-impl Default for KeyringJevKeyStore {
+impl Default for KeyringClassifierKeyStore {
     fn default() -> Self {
         Self {
             access: Arc::new(NativeKeyring),
@@ -189,21 +189,21 @@ fn keyring_error(error: keyring::Error) -> SecretError {
         keyring::Error::NoStorageAccess(_)
         | keyring::Error::PlatformFailure(_)
         | keyring::Error::NoDefaultStore => {
-            SecretError::KeyringUnavailable("Jev credential store is unavailable".into())
+            SecretError::KeyringUnavailable("Classifier credential store is unavailable".into())
         }
-        _ => SecretError::Keyring("Jev credential operation failed".into()),
+        _ => SecretError::Keyring("Classifier credential operation failed".into()),
     }
 }
 
-impl JevKeyStore for KeyringJevKeyStore {
-    fn get(&self, reference: &CredentialRef) -> Result<Option<JevApiKey>, SecretError> {
+impl ClassifierKeyStore for KeyringClassifierKeyStore {
+    fn get(&self, reference: &CredentialRef) -> Result<Option<ClassifierApiKey>, SecretError> {
         self.access
             .get(KEYRING_SERVICE, &reference.to_string())
             .map_err(keyring_error)?
-            .map(JevApiKey::new)
+            .map(ClassifierApiKey::new)
             .transpose()
     }
-    fn put(&self, reference: &CredentialRef, key: &JevApiKey) -> Result<(), SecretError> {
+    fn put(&self, reference: &CredentialRef, key: &ClassifierApiKey) -> Result<(), SecretError> {
         self.access
             .put(KEYRING_SERVICE, &reference.to_string(), key.expose())
             .map_err(keyring_error)
@@ -218,7 +218,7 @@ impl JevKeyStore for KeyringJevKeyStore {
     }
 }
 
-pub struct FileJevKeyStore {
+pub struct FileClassifierKeyStore {
     directory: PathBuf,
 }
 
@@ -229,10 +229,10 @@ struct KeyRecord {
     api_key: String,
 }
 
-impl FileJevKeyStore {
+impl FileClassifierKeyStore {
     pub fn new(data_dir: &Path) -> Self {
         Self {
-            directory: data_dir.join("jev-keys"),
+            directory: data_dir.join("classifier-keys"),
         }
     }
 
@@ -284,8 +284,8 @@ fn check_key_file(path: &Path) -> Result<bool, SecretError> {
     Ok(true)
 }
 
-impl JevKeyStore for FileJevKeyStore {
-    fn get(&self, reference: &CredentialRef) -> Result<Option<JevApiKey>, SecretError> {
+impl ClassifierKeyStore for FileClassifierKeyStore {
+    fn get(&self, reference: &CredentialRef) -> Result<Option<ClassifierApiKey>, SecretError> {
         let path = self.path(reference);
         if !self.directory_exists()? || !check_key_file(&path)? {
             return Ok(None);
@@ -301,11 +301,11 @@ impl JevKeyStore for FileJevKeyStore {
         let record: KeyRecord = serde_json::from_slice(&bytes)
             .map_err(|error| corrupt(&path, &json_message(&error)))?;
         if record.version != 1 {
-            return Err(corrupt(&path, "unsupported Jev credential version"));
+            return Err(corrupt(&path, "unsupported classifier credential version"));
         }
-        JevApiKey::new(record.api_key).map(Some)
+        ClassifierApiKey::new(record.api_key).map(Some)
     }
-    fn put(&self, reference: &CredentialRef, key: &JevApiKey) -> Result<(), SecretError> {
+    fn put(&self, reference: &CredentialRef, key: &ClassifierApiKey) -> Result<(), SecretError> {
         self.directory_exists()?;
         let path = self.path(reference);
         check_key_file(&path)?;
@@ -333,7 +333,7 @@ impl JevKeyStore for FileJevKeyStore {
     }
 }
 
-pub struct OnePasswordJevKeyStore {
+pub struct OnePasswordClassifierKeyStore {
     op: OpCli,
     vault: String,
 }
@@ -380,14 +380,14 @@ fn op_error(error: SecretError) -> SecretError {
             SecretError::OnePasswordLocked("credential store unavailable".into())
         }
         error if error.class() == ErrorClass::Transient => SecretError::OnePasswordIo {
-            what: "access Jev credentials with",
+            what: "access classifier credentials with",
             message: "operation failed".into(),
         },
-        _ => SecretError::OnePassword("Jev credential operation failed".into()),
+        _ => SecretError::OnePassword("Classifier credential operation failed".into()),
     }
 }
 
-impl OnePasswordJevKeyStore {
+impl OnePasswordClassifierKeyStore {
     pub fn new(op: OpCli, vault: String) -> Self {
         Self { op, vault }
     }
@@ -400,7 +400,7 @@ impl OnePasswordJevKeyStore {
     ) -> Result<Vec<u8>, SecretError> {
         if self.vault.trim().is_empty() {
             return Err(SecretError::OnePasswordInvalid(
-                "Jev credentials require an explicitly configured 1Password vault".into(),
+                "Classifier credentials require an explicitly configured 1Password vault".into(),
             ));
         }
         self.op.run(args, stdin, redact).map_err(op_error)
@@ -414,7 +414,7 @@ impl OnePasswordJevKeyStore {
                 "--vault",
                 &self.vault,
                 "--tags",
-                "rail-jev",
+                "rail-classifier",
                 "--format",
                 "json",
             ],
@@ -422,11 +422,11 @@ impl OnePasswordJevKeyStore {
             &[],
         )?;
         let identities: Vec<ItemIdentity> = parse_json(&bytes)?;
-        let title = format!("Rail Jev {reference}");
+        let title = format!("Rail classifier {reference}");
         let reference_tag = reference.to_string();
         let mut found = identities.into_iter().filter(|identity| {
             identity.title == title
-                && identity.tags.iter().any(|tag| tag == "rail-jev")
+                && identity.tags.iter().any(|tag| tag == "rail-classifier")
                 && identity.tags.contains(&reference_tag)
         });
         let Some(identity) = found.next() else {
@@ -437,13 +437,13 @@ impl OnePasswordJevKeyStore {
             || !identity.id.bytes().all(|byte| byte.is_ascii_alphanumeric())
         {
             return Err(SecretError::OnePassword(
-                "ambiguous or invalid Jev credential identity".into(),
+                "ambiguous or invalid classifier credential identity".into(),
             ));
         }
         Ok(Some(identity.id))
     }
 
-    fn read_item(&self, id: &str) -> Result<JevApiKey, SecretError> {
+    fn read_item(&self, id: &str) -> Result<ClassifierApiKey, SecretError> {
         let bytes = self.run(
             &[
                 "item",
@@ -469,18 +469,24 @@ impl OnePasswordJevKeyStore {
             .filter(|field| field.label == "api_key" && field.kind == "CONCEALED");
         let field = matching
             .next()
-            .ok_or_else(|| SecretError::Encoding("Jev key field is missing".into()))?;
+            .ok_or_else(|| SecretError::Encoding("Classifier key field is missing".into()))?;
         if matching.next().is_some() {
-            return Err(SecretError::Encoding("duplicate Jev key fields".into()));
+            return Err(SecretError::Encoding(
+                "duplicate classifier key fields".into(),
+            ));
         }
-        JevApiKey::new(field.value)
+        ClassifierApiKey::new(field.value)
     }
 
-    fn template(&self, reference: &CredentialRef, key: &JevApiKey) -> Result<Vec<u8>, SecretError> {
+    fn template(
+        &self,
+        reference: &CredentialRef,
+        key: &ClassifierApiKey,
+    ) -> Result<Vec<u8>, SecretError> {
         let template = KeyTemplate {
             category: "API_CREDENTIAL",
-            title: format!("Rail Jev {reference}"),
-            tags: vec!["rail-jev".into(), reference.to_string()],
+            title: format!("Rail classifier {reference}"),
+            tags: vec!["rail-classifier".into(), reference.to_string()],
             fields: vec![KeyField {
                 id: "api_key".into(),
                 label: "api_key".into(),
@@ -494,7 +500,7 @@ impl OnePasswordJevKeyStore {
     fn write_item(
         &self,
         reference: &CredentialRef,
-        key: &JevApiKey,
+        key: &ClassifierApiKey,
     ) -> Result<String, SecretError> {
         let json = self.template(reference, key)?;
         if let Some(id) = self.find(reference)? {
@@ -529,24 +535,24 @@ impl OnePasswordJevKeyStore {
         let identity: ItemIdentity = parse_json(&bytes)?;
         if identity.id.is_empty() || !identity.id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
             return Err(SecretError::OnePassword(
-                "invalid Jev credential identity".into(),
+                "invalid classifier credential identity".into(),
             ));
         }
         Ok(identity.id)
     }
 }
 
-impl JevKeyStore for OnePasswordJevKeyStore {
-    fn get(&self, reference: &CredentialRef) -> Result<Option<JevApiKey>, SecretError> {
+impl ClassifierKeyStore for OnePasswordClassifierKeyStore {
+    fn get(&self, reference: &CredentialRef) -> Result<Option<ClassifierApiKey>, SecretError> {
         self.find(reference)?
             .map(|id| self.read_item(&id))
             .transpose()
     }
-    fn put(&self, reference: &CredentialRef, key: &JevApiKey) -> Result<(), SecretError> {
+    fn put(&self, reference: &CredentialRef, key: &ClassifierApiKey) -> Result<(), SecretError> {
         let id = self.write_item(reference, key)?;
         if self.find(reference)?.as_ref() != Some(&id) || self.read_item(&id)? != *key {
             return Err(SecretError::OnePassword(
-                "Jev key write could not be verified".into(),
+                "Classifier key write could not be verified".into(),
             ));
         }
         Ok(())
@@ -562,13 +568,13 @@ impl JevKeyStore for OnePasswordJevKeyStore {
     }
 }
 
-fn backend(store: &dyn JevKeyStore) -> Result<SecretsBackend, SecretError> {
+fn backend(store: &dyn ClassifierKeyStore) -> Result<SecretsBackend, SecretError> {
     match store.backend_name() {
         "keyring" => Ok(SecretsBackend::Keyring),
         "file" => Ok(SecretsBackend::File),
         "1password" => Ok(SecretsBackend::OnePassword),
         _ => Err(SecretError::Encoding(
-            "unsupported Jev credential backend".into(),
+            "unsupported classifier credential backend".into(),
         )),
     }
 }
@@ -582,7 +588,7 @@ fn cleanup_warning(reference: CredentialRef) -> SplitCleanupWarning {
 
 /// Caller holds the same config lock as commit. An unreadable/invalid file retains the key.
 pub fn cleanup_key_if_unreferenced(
-    store: &dyn JevKeyStore,
+    store: &dyn ClassifierKeyStore,
     reference: CredentialRef,
     config_path: &Path,
 ) -> Result<(), SplitCleanupWarning> {
@@ -597,21 +603,21 @@ pub fn cleanup_key_if_unreferenced(
     store.delete(&reference).map_err(|_| warning)
 }
 
-pub struct PendingJevKey {
-    store: Arc<dyn JevKeyStore>,
+pub struct PendingClassifierKey {
+    store: Arc<dyn ClassifierKeyStore>,
     record: SplitSetupRecord,
 }
 
-impl fmt::Debug for PendingJevKey {
+impl fmt::Debug for PendingClassifierKey {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_struct("PendingJevKey")
+        out.debug_struct("PendingClassifierKey")
             .field("record", &self.record)
             .finish_non_exhaustive()
     }
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("could not stage Jev credential: {source}")]
+#[error("could not stage classifier credential: {source}")]
 pub struct StageKeyError {
     pub source: SecretError,
     pub cleanup_warning: Option<SplitCleanupWarning>,
@@ -624,7 +630,7 @@ impl StageKeyError {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("could not commit Jev setup: {source}")]
+#[error("could not commit split setup: {source}")]
 pub struct SetupCommitError {
     pub source: SplitConfigError,
     pub cleanup_warning: Option<SplitCleanupWarning>,
@@ -642,8 +648,11 @@ pub struct SetupCommit {
     pub superseded: Option<SplitSetupRecord>,
 }
 
-impl PendingJevKey {
-    pub fn stage(store: Arc<dyn JevKeyStore>, key: &JevApiKey) -> Result<Self, StageKeyError> {
+impl PendingClassifierKey {
+    pub fn stage(
+        store: Arc<dyn ClassifierKeyStore>,
+        key: &ClassifierApiKey,
+    ) -> Result<Self, StageKeyError> {
         let credential_backend = backend(store.as_ref()).map_err(|source| StageKeyError {
             source,
             cleanup_warning: None,
@@ -658,7 +667,9 @@ impl PendingJevKey {
             .is_some()
         {
             return Err(StageKeyError {
-                source: SecretError::Encoding("Jev credential reference already exists".into()),
+                source: SecretError::Encoding(
+                    "Classifier credential reference already exists".into(),
+                ),
                 cleanup_warning: None,
             });
         }
@@ -711,12 +722,12 @@ impl PendingJevKey {
                 .store
                 .get(&self.reference())
                 .map_err(|_| {
-                    SplitConfigError::Invalid("staged Jev credential is unavailable".into())
+                    SplitConfigError::Invalid("staged classifier credential is unavailable".into())
                 })?
                 .is_none()
             {
                 return Err(SplitConfigError::Invalid(
-                    "staged Jev credential is missing".into(),
+                    "staged classifier credential is missing".into(),
                 ));
             }
             let revision = splits::commit(
@@ -744,5 +755,5 @@ impl PendingJevKey {
 }
 
 #[cfg(test)]
-#[path = "jev_key_tests.rs"]
+#[path = "classifier_key_tests.rs"]
 mod tests;

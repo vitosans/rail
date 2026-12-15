@@ -1,9 +1,9 @@
 //! OAuth2 login, token storage and refresh.
 
+pub mod classifier_key;
 pub mod client;
 pub mod endpoints;
 pub mod flow;
-pub mod jev_key;
 pub mod loopback;
 pub mod migrate;
 pub mod onepassword;
