@@ -28,4 +28,6 @@ mod normalize_tests;
 #[cfg(test)]
 mod resolve_tests;
 #[cfg(test)]
+mod setup_consent_tests;
+#[cfg(test)]
 mod setup_tests;

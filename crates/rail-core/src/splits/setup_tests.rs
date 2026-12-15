@@ -1,3 +1,4 @@
+use super::setup_consent_tests::agree;
 use crate::config::SecretsBackend;
 use crate::ops::splits::*;
 use crate::splits::setup::*;
@@ -52,7 +53,7 @@ fn split_setup_u02_authoritative_repair_result_retires_session_before_retry() {
     }
 }
 
-fn settings(mode: SplitSetupMode) -> SplitSetupSettings {
+pub(super) fn settings(mode: SplitSetupMode) -> SplitSetupSettings {
     let initial = mode == SplitSetupMode::Initial;
     SplitSetupSettings {
         enabled: !initial,
@@ -76,14 +77,18 @@ fn settings(mode: SplitSetupMode) -> SplitSetupSettings {
     }
 }
 
-fn respond(wizard: &mut SetupWizard, effect: &SetupEffect, reply: SetupReply) -> Vec<SetupEffect> {
+pub(super) fn respond(
+    wizard: &mut SetupWizard,
+    effect: &SetupEffect,
+    reply: SetupReply,
+) -> Vec<SetupEffect> {
     wizard.apply(SetupEvent::Response {
         id: effect.id,
         reply,
     })
 }
 
-fn opened(mode: SplitSetupMode) -> SetupWizard {
+pub(super) fn opened(mode: SplitSetupMode) -> SetupWizard {
     let mut wizard = SetupWizard::new(mode, revision());
     let effects = wizard.handle(SetupInput::Start);
     assert_eq!(effects.len(), 1);
@@ -101,7 +106,7 @@ fn opened(mode: SplitSetupMode) -> SetupWizard {
 fn connect() -> SetupWizard {
     let mut wizard = opened(SplitSetupMode::Initial);
     wizard.handle(SetupInput::ToggleAccount(0));
-    wizard.handle(SetupInput::Continue);
+    agree(&mut wizard);
     assert_eq!(wizard.step(), SetupStep::Connect);
     wizard
 }
@@ -153,7 +158,7 @@ fn split_setup_u02_initial_consent_starts_empty_and_unknown_accounts_do_not_gran
     wizard.handle(SetupInput::ToggleAccount(99));
     assert!(wizard.draft().accounts.is_empty());
     wizard.handle(SetupInput::ToggleAccount(0));
-    wizard.handle(SetupInput::Continue);
+    agree(&mut wizard);
     assert_eq!(wizard.step(), SetupStep::Connect);
 }
 
@@ -273,7 +278,7 @@ fn split_setup_c04_repair_uses_saved_reference_only_after_deliberate_choice() {
     assert!(wizard.handle(SetupInput::Continue).is_empty());
     assert_eq!(wizard.step(), SetupStep::Consent);
     wizard.handle(SetupInput::ToggleAccount(0));
-    wizard.handle(SetupInput::Continue);
+    agree(&mut wizard);
     assert_eq!(wizard.step(), SetupStep::Connect);
     assert!(wizard.can_reuse_key());
     assert!(!wizard.key_ready());
@@ -345,7 +350,7 @@ fn split_setup_enabled_settings_cannot_preapprove_an_initial_account_selection()
     assert!(wizard.draft().accounts.is_empty());
     assert!(wizard.handle(SetupInput::Verify(None)).is_empty());
     wizard.handle(SetupInput::ToggleAccount(0));
-    wizard.handle(SetupInput::Continue);
+    agree(&mut wizard);
     assert_eq!(wizard.step(), SetupStep::Connect);
 }
 
@@ -364,7 +369,7 @@ fn split_setup_u02_return_to_consent_requires_new_account_approval_and_key_check
     wizard.handle(SetupInput::Continue);
     assert_eq!(wizard.step(), SetupStep::Consent);
     wizard.handle(SetupInput::ToggleAccount(0));
-    wizard.handle(SetupInput::Continue);
+    agree(&mut wizard);
     wizard.handle(SetupInput::Continue);
     assert_eq!(wizard.step(), SetupStep::Connect);
     assert!(!format!("{wizard:?}").contains("synthetic-setup-key"));
@@ -448,7 +453,7 @@ fn split_setup_explicit_reenable_requires_fresh_selection_and_can_reuse_key() {
     assert!(wizard.draft().accounts.is_empty());
     assert!(!wizard.can_continue());
     wizard.handle(SetupInput::ToggleAccount(0));
-    wizard.handle(SetupInput::Continue);
+    agree(&mut wizard);
     assert_eq!(wizard.step(), SetupStep::Connect);
     assert!(wizard.can_reuse_key());
 }

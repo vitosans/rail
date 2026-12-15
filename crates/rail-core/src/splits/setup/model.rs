@@ -3,6 +3,7 @@
 use std::fmt;
 
 use crate::config::SecretsBackend;
+use crate::ops::confirm::ConfirmPlan;
 use crate::ops::splits::*;
 use crate::splits::{ConfigRevision, SplitAccount};
 
@@ -19,6 +20,7 @@ pub enum SetupStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupBusy {
     Starting,
+    Consenting,
     Verifying,
     Saving,
     Cancelling,
@@ -98,6 +100,17 @@ impl fmt::Debug for SetupDraft {
     }
 }
 
+/// The consent text and plan digest the daemon showed, held until the next Continue. The text
+/// names the selected accounts, so diagnostics never print it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RedactedPlan(pub ConfirmPlan);
+
+impl fmt::Debug for RedactedPlan {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("RedactedPlan { <redacted> }")
+    }
+}
+
 pub enum SetupInput {
     Start,
     Continue,
@@ -123,6 +136,7 @@ pub enum SetupRequest {
     Verify(SplitSetupVerifyRequest),
     Commit(SplitSetupCommitRequest),
     Cancel(SplitSetupCancelRequest),
+    Consent(SplitSetupConsentRequest),
     Reload(SplitListRequest),
 }
 
@@ -138,6 +152,8 @@ pub enum SetupReply {
     Verified(SplitSetupVerifyResponse),
     Committed(SplitSetupCommitResponse),
     Cancelled(SplitSetupCancelResponse),
+    ConsentPlan(RedactedPlan),
+    Consented(SplitSetupConsentResponse),
     Revision(ConfigRevision),
     Failed(SetupFailure),
 }

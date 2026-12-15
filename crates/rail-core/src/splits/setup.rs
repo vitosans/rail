@@ -9,13 +9,14 @@ use crate::auth::classifier_key::ClassifierApiKey;
 use crate::config::SecretsBackend;
 use crate::config::splits::{UNLIMITED_DAILY_REQUESTS, validate_request_limit};
 use crate::ops::Secret;
+use crate::ops::confirm::ConfirmPlan;
 use crate::ops::splits::*;
 use crate::splits::{ConfigRevision, SetupSessionId};
 
 mod model;
 pub use model::{
-    SetupBusy, SetupDraft, SetupEffect, SetupEvent, SetupFailure, SetupInput, SetupReply,
-    SetupRequest, SetupStep,
+    RedactedPlan, SetupBusy, SetupDraft, SetupEffect, SetupEvent, SetupFailure, SetupInput,
+    SetupReply, SetupRequest, SetupStep,
 };
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
@@ -69,6 +70,7 @@ pub struct SetupWizard {
     commit_state: Option<SplitApplyState>,
     saved_pause: Option<SplitPauseReason>,
     cleanup_warning: Option<SplitCleanupWarning>,
+    consent_plan: Option<RedactedPlan>,
 }
 
 impl SetupWizard {
@@ -100,6 +102,7 @@ impl SetupWizard {
             commit_state: None,
             saved_pause: None,
             cleanup_warning: None,
+            consent_plan: None,
         }
     }
 
@@ -174,6 +177,12 @@ impl SetupWizard {
     #[must_use]
     pub const fn cleanup_warning(&self) -> Option<&SplitCleanupWarning> {
         self.cleanup_warning.as_ref()
+    }
+
+    /// The consent text and plan the daemon showed, held until the next Continue confirms it.
+    #[must_use]
+    pub fn consent_plan(&self) -> Option<&ConfirmPlan> {
+        self.consent_plan.as_ref().map(|held| &held.0)
     }
     #[must_use]
     pub fn can_reuse_key(&self) -> bool {
@@ -263,6 +272,15 @@ impl SetupWizard {
                 Vec::new()
             }
             SetupReply::Cancelled(response) => self.cancelled(response),
+            SetupReply::ConsentPlan(plan) => {
+                self.consent_plan = Some(plan);
+                Vec::new()
+            }
+            SetupReply::Consented(_) => {
+                self.consent_plan = None;
+                self.step = SetupStep::Connect;
+                Vec::new()
+            }
             SetupReply::Revision(revision) => self.reloaded(revision),
             SetupReply::Failed(failure) => self.failed(pending.kind, failure),
         }
@@ -274,6 +292,7 @@ impl SetupWizard {
             SetupRequest::Verify(_) => SetupBusy::Verifying,
             SetupRequest::Commit(_) => SetupBusy::Saving,
             SetupRequest::Cancel(_) => SetupBusy::Cancelling,
+            SetupRequest::Consent(_) => SetupBusy::Consenting,
             SetupRequest::Reload(_) => SetupBusy::Reloading,
         };
         let id = request_id();
@@ -362,6 +381,7 @@ impl SetupWizard {
         } else {
             self.draft.accounts.push(address);
         }
+        self.consent_plan = None;
         self.verified = false;
         self.error = None;
     }
@@ -444,12 +464,9 @@ impl SetupWizard {
             SetupStep::Consent if !self.has_account_consent() => {
                 self.error = Some(SetupFailure::NoAccounts)
             }
+            SetupStep::Consent if self.enables_splits() => return self.consent(),
             SetupStep::Consent => {
-                self.step = if self.enables_splits() {
-                    SetupStep::Connect
-                } else {
-                    SetupStep::Review
-                };
+                self.step = SetupStep::Review;
                 self.error = None;
             }
             SetupStep::Connect if self.verified => {
@@ -464,6 +481,21 @@ impl SetupWizard {
             | SetupStep::Closed => {}
         }
         Vec::new()
+    }
+
+    /// Asks the daemon for its consent text, or confirms the plan it showed with that text.
+    fn consent(&mut self) -> Vec<SetupEffect> {
+        let Some(session_id) = self.session else {
+            return Vec::new();
+        };
+        let shown = self.consent_plan.as_ref().map(|held| held.0.plan.clone());
+        self.error = None;
+        self.issue(SetupRequest::Consent(SplitSetupConsentRequest {
+            session_id,
+            accounts: self.draft.accounts.clone(),
+            confirm: shown.is_some(),
+            plan: shown,
+        }))
     }
 
     fn can_save(&self) -> bool {
@@ -551,7 +583,11 @@ impl SetupWizard {
                 | SetupBusy::Cancelling
                 | SetupBusy::Reloading,
             ) => return self.cancel(),
-            Some(SetupBusy::Verifying) | None => {}
+            Some(SetupBusy::Consenting | SetupBusy::Verifying) | None => {}
+        }
+        if self.step == SetupStep::Consent && self.consent_plan.take().is_some() {
+            self.error = None;
+            return Vec::new();
         }
         match self.step {
             SetupStep::Connect => {
@@ -631,6 +667,7 @@ impl SetupWizard {
     }
 
     fn failed(&mut self, kind: SetupBusy, failure: SetupFailure) -> Vec<SetupEffect> {
+        self.consent_plan = None;
         if kind == SetupBusy::Verifying
             && self.step == SetupStep::Consent
             && matches!(
@@ -669,6 +706,7 @@ impl SetupWizard {
         self.needs_reload |= save_unknown;
         self.pending = None;
         self.session = None;
+        self.consent_plan = None;
         self.verified = false;
         self.reuse_backend = None;
         self.preserve_draft = self.loaded;
@@ -694,6 +732,10 @@ fn accepts(kind: SetupBusy, reply: &SetupReply) -> bool {
         (kind, reply),
         (_, SetupReply::Failed(_))
             | (SetupBusy::Starting, SetupReply::Begun(_))
+            | (
+                SetupBusy::Consenting,
+                SetupReply::ConsentPlan(_) | SetupReply::Consented(_)
+            )
             | (SetupBusy::Verifying, SetupReply::Verified(_))
             | (SetupBusy::Saving, SetupReply::Committed(_))
             | (SetupBusy::Cancelling, SetupReply::Cancelled(_))

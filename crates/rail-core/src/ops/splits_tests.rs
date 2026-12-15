@@ -249,3 +249,45 @@ fn split_cleanup_warning_identifies_only_the_temporary_reference() {
     let response: SplitSetupCancelResponse = serde_json::from_value(sample.clone()).unwrap();
     assert_eq!(serde_json::to_value(response).unwrap(), sample);
 }
+
+#[test]
+fn consent_request_defaults_confirm_and_plan() {
+    let sample = json!({
+        "session_id": "00000000-0000-4000-8000-000000000001",
+        "accounts": ["reader@example.test"],
+    });
+    let request: SplitSetupConsentRequest = serde_json::from_value(sample).unwrap();
+    assert!(!request.confirm);
+    assert_eq!(request.plan, None);
+}
+
+#[test]
+fn consent_request_rejects_unknown_fields() {
+    let sample = json!({
+        "session_id": "00000000-0000-4000-8000-000000000001",
+        "accounts": ["reader@example.test"],
+        "confirm": true,
+        "plan": "plan-digest",
+        "consent_version": 1,
+    });
+    assert!(serde_json::from_value::<SplitSetupConsentRequest>(sample).is_err());
+}
+
+#[test]
+fn consent_request_debug_hides_addresses() {
+    let request = SplitSetupConsentRequest {
+        session_id: SetupSessionId::new(),
+        accounts: vec!["reader@example.test".into()],
+        confirm: true,
+        plan: Some("Accounts: reader@example.test".into()),
+    };
+    assert!(!format!("{request:?}").contains("example.test"));
+}
+
+#[test]
+fn consent_response_debug_hides_addresses() {
+    let response = SplitSetupConsentResponse {
+        accounts: vec!["reader@example.test".into()],
+    };
+    assert!(!format!("{response:?}").contains("example.test"));
+}

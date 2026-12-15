@@ -677,6 +677,39 @@ pub struct SplitSetupCancelResponse {
     pub cleanup_warning: Option<SplitCleanupWarning>,
 }
 
+/// The setup wizard's request to record hosted-sorting consent for the session's accounts. The
+/// first request carries no `confirm`; the second carries `confirm: true` and the `plan` digest
+/// that the daemon showed with its consent text.
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SplitSetupConsentRequest {
+    pub session_id: SetupSessionId,
+    pub accounts: Vec<String>,
+    #[serde(default)]
+    pub confirm: bool,
+    #[serde(default)]
+    pub plan: Option<String>,
+}
+
+impl fmt::Debug for SplitSetupConsentRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SplitSetupConsentRequest { <redacted> }")
+    }
+}
+
+/// The normalised account addresses for which the daemon recorded consent.
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SplitSetupConsentResponse {
+    pub accounts: Vec<String>,
+}
+
+impl fmt::Debug for SplitSetupConsentResponse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SplitSetupConsentResponse { <redacted> }")
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SplitChangedNotice {
