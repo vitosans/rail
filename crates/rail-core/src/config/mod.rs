@@ -9,6 +9,7 @@ pub mod lock;
 mod lock_tests;
 pub mod model;
 pub mod saved;
+pub mod splits;
 
 pub use edit::{
     append_account, default_account_name, put_saved_search, remove_account, remove_saved_search,

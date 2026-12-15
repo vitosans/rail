@@ -20,6 +20,7 @@ pub mod remote_image;
 pub mod saved;
 pub mod secrets;
 pub mod snooze;
+pub mod splits;
 pub mod status;
 pub mod sync;
 pub mod untrusted;

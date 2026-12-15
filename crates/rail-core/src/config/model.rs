@@ -18,6 +18,9 @@ pub struct Config {
     /// one is saved, renamed or removed, keeping the rest of the file.
     #[serde(default)]
     pub saved_searches: Vec<SavedSearch>,
+    /// Opt-in split inbox definitions and nonsecret setup metadata.
+    #[serde(default, deserialize_with = "super::splits::deserialize_settings")]
+    pub split_inboxes: super::splits::SplitInboxes,
     /// `[[link_actions]]`: a pattern over a thread's subject and the address it stands for,
     /// so one key reaches the record the thread is about.
     #[serde(default)]
