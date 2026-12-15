@@ -90,6 +90,10 @@ pub fn open_classifier_key_store(
 }
 
 /// Fingerprint the lookup parameters without opening a keyring, reading a key, or invoking op.
+#[expect(
+    dead_code,
+    reason = "the hosted consent record calls it; that code arrives in a later part of this stack"
+)]
 pub(crate) fn locator_fingerprint(
     paths: &Paths,
     setup: &SplitSetupRecord,
