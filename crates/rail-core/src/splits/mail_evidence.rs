@@ -39,6 +39,10 @@ impl MailEvidence {
         self as u8
     }
 
+    #[expect(
+        dead_code,
+        reason = "the local feature encoding and the store read it; that code arrives in a later part of this stack"
+    )]
     pub(crate) fn from_code(code: u8) -> Option<Self> {
         Self::ALL.into_iter().find(|value| value.code() == code)
     }
