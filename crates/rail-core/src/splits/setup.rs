@@ -11,7 +11,7 @@ use crate::config::splits::{UNLIMITED_DAILY_REQUESTS, validate_request_limit};
 use crate::ops::Secret;
 use crate::ops::confirm::ConfirmPlan;
 use crate::ops::splits::*;
-use crate::splits::{ConfigRevision, SetupSessionId};
+use crate::splits::{ConfigRevision, SetupSessionId, normalize_sender};
 
 mod model;
 pub use model::{
@@ -45,6 +45,8 @@ fn request_id() -> u64 {
 struct Pending {
     id: u64,
     kind: SetupBusy,
+    /// A consent request that confirms the plan the daemon showed.
+    confirming: bool,
 }
 
 /// Owns no key bytes, database, clock, transport, or credential store.
@@ -276,11 +278,7 @@ impl SetupWizard {
                 self.consent_plan = Some(plan);
                 Vec::new()
             }
-            SetupReply::Consented(_) => {
-                self.consent_plan = None;
-                self.step = SetupStep::Connect;
-                Vec::new()
-            }
+            SetupReply::Consented(response) => self.consented(pending, &response),
             SetupReply::Revision(revision) => self.reloaded(revision),
             SetupReply::Failed(failure) => self.failed(pending.kind, failure),
         }
@@ -295,8 +293,13 @@ impl SetupWizard {
             SetupRequest::Consent(_) => SetupBusy::Consenting,
             SetupRequest::Reload(_) => SetupBusy::Reloading,
         };
+        let confirming = matches!(&request, SetupRequest::Consent(consent) if consent.confirm);
         let id = request_id();
-        self.pending = Some(Pending { id, kind });
+        self.pending = Some(Pending {
+            id,
+            kind,
+            confirming,
+        });
         vec![SetupEffect { id, request }]
     }
 
@@ -496,6 +499,38 @@ impl SetupWizard {
             confirm: shown.is_some(),
             plan: shown,
         }))
+    }
+
+    /// Opens the key step when the daemon records consent for the confirmed plan. A record for a
+    /// request that confirmed no plan, or for other accounts than the selection, does not fit:
+    /// it fails as a conflict, and the reload that follows cancels the session.
+    fn consented(
+        &mut self,
+        pending: Pending,
+        response: &SplitSetupConsentResponse,
+    ) -> Vec<SetupEffect> {
+        if !pending.confirming || !self.matches_selection(&response.accounts) {
+            return self.failed(pending.kind, SetupFailure::Conflict);
+        }
+        self.consent_plan = None;
+        self.step = SetupStep::Connect;
+        Vec::new()
+    }
+
+    /// Whether `recorded` names the selected accounts, compared as the daemon compares them: each
+    /// address normalised, both lists sorted.
+    fn matches_selection(&self, recorded: &[String]) -> bool {
+        let normalised = |addresses: &[String]| {
+            let mut list = addresses
+                .iter()
+                .map(|address| normalize_sender(address).map(|sender| sender.address))
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            list.sort_unstable();
+            Some(list)
+        };
+        let selected = normalised(&self.draft.accounts);
+        selected.is_some() && selected == normalised(recorded)
     }
 
     fn can_save(&self) -> bool {

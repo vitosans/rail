@@ -2,7 +2,7 @@ use super::setup_tests::{opened, respond, settings};
 use crate::ops::confirm::ConfirmPlan;
 use crate::ops::splits::*;
 use crate::splits::setup::*;
-use crate::splits::{ConfigRevision, SetupSessionId};
+use crate::splits::{ConfigRevision, SetupSessionId, SplitAccount};
 
 fn revision() -> ConfigRevision {
     ConfigRevision::from_bytes(b"setup consent fixture")
@@ -201,4 +201,81 @@ fn a_held_consent_plan_hides_its_text_in_debug() {
     let reply = SetupReply::ConsentPlan(plan.clone());
     assert!(!format!("{plan:?}").contains("example.test"));
     assert!(!format!("{reply:?}").contains("example.test"));
+}
+
+/// An initial wizard on the Consent step that offers two accounts, the second in mixed case.
+fn two_accounts() -> SetupWizard {
+    let mut wizard = SetupWizard::new(SplitSetupMode::Initial, revision());
+    let starting = wizard.handle(SetupInput::Start);
+    let mut offered = settings(SplitSetupMode::Initial);
+    offered.available_accounts = vec![
+        SplitAccount {
+            account_id: 1,
+            address: "zed@example.test".into(),
+        },
+        SplitAccount {
+            account_id: 2,
+            address: "Reader@Example.TEST".into(),
+        },
+    ];
+    respond(
+        &mut wizard,
+        &starting[0],
+        SetupReply::Begun(SplitSetupBeginResponse {
+            session_id: SetupSessionId::new(),
+            current_nonsecret_settings: offered,
+        }),
+    );
+    wizard
+}
+
+/// Shows the plan, confirms it, and answers the confirmation with `accounts` as the daemon's
+/// record.
+fn consented(wizard: &mut SetupWizard, accounts: &[&str]) {
+    shown_plan(wizard);
+    let confirmed = wizard.handle(SetupInput::Continue);
+    consent_request(&confirmed);
+    respond(
+        wizard,
+        &confirmed[0],
+        SetupReply::Consented(SplitSetupConsentResponse {
+            accounts: accounts.iter().map(ToString::to_string).collect(),
+        }),
+    );
+}
+
+#[test]
+fn a_consented_reply_to_the_first_request_does_not_fit() {
+    let mut wizard = selected();
+    let asked = wizard.handle(SetupInput::Continue);
+    consent_request(&asked);
+    respond(
+        &mut wizard,
+        &asked[0],
+        SetupReply::Consented(SplitSetupConsentResponse {
+            accounts: vec!["reader@example.test".into()],
+        }),
+    );
+    assert_eq!(wizard.step(), SetupStep::Consent);
+    assert_eq!(wizard.error(), Some(SetupFailure::Conflict));
+    assert!(wizard.consent_plan().is_none());
+}
+
+#[test]
+fn a_consented_reply_for_other_accounts_does_not_fit() {
+    let mut wizard = selected();
+    consented(&mut wizard, &["other@example.test"]);
+    assert_eq!(wizard.step(), SetupStep::Consent);
+    assert_eq!(wizard.error(), Some(SetupFailure::Conflict));
+    assert!(wizard.consent_plan().is_none());
+}
+
+#[test]
+fn a_consented_reply_may_list_the_selection_normalised_and_sorted() {
+    let mut wizard = two_accounts();
+    wizard.handle(SetupInput::ToggleAccount(0));
+    wizard.handle(SetupInput::ToggleAccount(1));
+    consented(&mut wizard, &["reader@example.test", "zed@example.test"]);
+    assert_eq!(wizard.step(), SetupStep::Connect);
+    assert_eq!(wizard.error(), None);
 }
