@@ -391,7 +391,7 @@ fn split_setup_back_during_key_check_ignores_key_results_on_consent_screen() {
         assert_eq!(wizard.step(), SetupStep::Consent);
         assert_eq!(wizard.error(), None);
         assert!(!wizard.key_ready());
-        wizard.handle(SetupInput::Continue);
+        agree(&mut wizard);
         assert!(!wizard.can_continue());
     }
 }
