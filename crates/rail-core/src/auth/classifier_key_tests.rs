@@ -198,6 +198,20 @@ fn split_c05_1password_uses_dedicated_identity_and_stdin() {
 }
 
 #[test]
+fn split_c05_1password_lists_items_by_the_classifier_tag() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeOp::install(dir.path());
+    let store = OnePasswordClassifierKeyStore::new(fake.cli(), "Rail".into());
+    assert_eq!(store.get(&CredentialRef::new()).unwrap(), None);
+    assert!(
+        fake.argv()
+            .contains("item list --vault Rail --tags rail-classifier --format json"),
+        "{}",
+        fake.argv()
+    );
+}
+
+#[test]
 fn split_c05_1password_failure_never_falls_back_or_echoes_key() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeOp::install(dir.path());
