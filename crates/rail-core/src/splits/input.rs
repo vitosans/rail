@@ -19,10 +19,10 @@ use super::{
 
 pub const MAX_STATE_BYTES: usize = 24 * 1024;
 pub const MAX_REQUEST_BYTES: usize = 60 * 1024;
-const MAX_MESSAGES: usize = 24;
+pub(super) const MAX_MESSAGES: usize = 24;
 pub(crate) const MAX_BODY_BYTES: usize = 2048;
-const MAX_HEADER_BYTES: usize = 512;
-const MAX_RECIPIENTS: usize = 20;
+pub(super) const MAX_HEADER_BYTES: usize = 512;
+pub(super) const MAX_RECIPIENTS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InputError {

@@ -72,16 +72,33 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
 - **Local first.** A unified inbox and per-account and per-label lists over a local store, kept
   current by a background daemon that can start at login.
 - **Split inboxes (unreleased).** Split inboxes send the content of your email to TypeSafe,
-  a third-party service, for classification by its hosted classifier. This is off unless you turn it on
-  for an account. A request can include up to 24 messages, including your own sent replies:
-  subjects, snippets, up to 2,048 bytes of plain text per message, and From, To and Cc
-  addresses, including other people's. It also includes your split questions and may
-  include an extra question about the mail. Rail excludes attachments, HTML, raw headers
-  and the Bcc field. Sender rules and **Teach me** training run on your computer.
+  a third-party service, for classification by its hosted classifier. This is off unless you
+  turn it on for an account. Sender rules and **Teach me** training run on your computer.
   Before you apply a sender or domain rule, Rail previews how many conversations
   it affects.
   [What leaves your device](docs/security.md#hosted-classifier) ·
   [Using split inboxes](docs/reading.md#split-inboxes)
+
+  TypeSafe runs the hosted classifier at api.typesafe.ai. The key check sends your API key
+  there. Classification sends mail for the selected accounts directly to TypeSafe.
+
+  The hosted classifier receives up to 24 messages per conversation, in order, including your
+  own sent replies. Each carries a timestamp, sent/received direction, From, To and Cc addresses
+  (up to 20 each for To and Cc), subject and snippet (up to 512 bytes each), and up to 2,048
+  bytes of plain text. This includes other people's addresses.
+
+  It also receives your account address, the model name, a request format version, conversation
+  completeness, split questions and any extra mail-evidence question. Attachments, HTML markup,
+  raw headers and Bcc are excluded. Excerpts can include quoted or forwarded content.
+
+  TypeSafe says it does not train the hosted classifier on inputs or outputs. It gives no fixed
+  standard retention period. Rail cannot control what TypeSafe retains.
+
+  Privacy policy: https://typesafe.ai/legal/privacy-policy
+
+  Data use and retention: https://help.typesafe.ai/articles/5974925716
+
+  A request is at most 60 KiB. Its conversation part is at most 24 KiB.
 - **A reader built for threads.** Opens on the newest message with the older ones as cards,
   folded quotes and numbered, clickable links. HTML newsletters can show a picture beside
   its caption and retain colored banners and buttons. Nested rows keep their own backgrounds

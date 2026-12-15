@@ -190,7 +190,9 @@ pub(crate) fn evaluation_payload(request: &EvaluationRequest) -> Value {
     json!({"model": MODEL, "state": request.state, "questions": questions})
 }
 
-fn request_bytes(request: &EvaluationRequest) -> Result<(Vec<u8>, bool), ClassifierError> {
+pub(super) fn request_bytes(
+    request: &EvaluationRequest,
+) -> Result<(Vec<u8>, bool), ClassifierError> {
     if request.questions.is_empty() || request.questions.len() > 20 || !request.state.is_object() {
         return Err(ClassifierError::new(ClassifierErrorKind::InvalidRequest));
     }

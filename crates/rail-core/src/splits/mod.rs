@@ -1,6 +1,7 @@
 //! Pure split-inbox domain contracts and routing policy.
 
 pub mod classifier;
+pub mod disclosure;
 pub mod input;
 mod mail_evidence;
 mod model;

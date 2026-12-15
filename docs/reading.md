@@ -121,13 +121,30 @@ Every other folder or label (up to 500 per account) is under `More folders (N)`,
 
 Split inboxes send the content of your email to TypeSafe, a third-party service,
 for classification by its hosted classifier. This is off unless you turn it on for an account.
-Up to 24 messages per conversation can leave the device, including your own
-sent replies. The hosted classifier receives subjects, snippets, up to 2,048 bytes of plain text
-per message, From, To and Cc addresses (including other people's), your split
-questions and, when applicable, an extra question about the mail. Rail excludes
-attachments, HTML, raw headers and the Bcc field. Consider whether you can send
-other people's messages to this service, especially for a work account.
+Consider whether you can send other people's messages to this service, especially for a work
+account.
 [Data, retention and deletion](security.md#hosted-classifier)
+
+TypeSafe runs the hosted classifier at api.typesafe.ai. The key check sends your API key there.
+Classification sends mail for the selected accounts directly to TypeSafe.
+
+The hosted classifier receives up to 24 messages per conversation, in order, including your own
+sent replies. Each carries a timestamp, sent/received direction, From, To and Cc addresses (up
+to 20 each for To and Cc), subject and snippet (up to 512 bytes each), and up to 2,048 bytes of
+plain text. This includes other people's addresses.
+
+It also receives your account address, the model name, a request format version, conversation
+completeness, split questions and any extra mail-evidence question. Attachments, HTML markup,
+raw headers and Bcc are excluded. Excerpts can include quoted or forwarded content.
+
+TypeSafe says it does not train the hosted classifier on inputs or outputs. It gives no fixed
+standard retention period. Rail cannot control what TypeSafe retains.
+
+Privacy policy: https://typesafe.ai/legal/privacy-policy
+
+Data use and retention: https://help.typesafe.ai/articles/5974925716
+
+A request is at most 60 KiB. Its conversation part is at most 24 KiB.
 
 For example, create a split with the question “Does this conversation ask me to
 pay an invoice?” Open the command palette with `:` or `F2` and choose **Enable

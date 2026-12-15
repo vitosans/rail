@@ -118,16 +118,31 @@ through Rail. Consider your obligations to them before authorizing an account.
 | You confirm the disclosure for the selected accounts and verify the key | An authenticated request to `https://api.typesafe.ai/v1/models` to check access. The key check includes no messages. |
 | An eligible conversation needs a hosted decision | An authenticated request to `https://api.typesafe.ai/v1/systemone` with the fields below. |
 
-Each classification includes the account owner's address, the model identifier,
-your split questions and whether the available conversation is complete. For up
-to 24 of the most recent messages, including your own sent replies, Rail sends
-the time, direction (sent or received), From address, up to 20 To and 20 Cc
-addresses, subject and snippet (up to 512 bytes each), and up to 2,048 bytes of
-cached plain text per message. The conversation portion is capped at 24 KiB
-and the whole JSON request at 60 KiB, so fewer messages or shorter excerpts may
-be sent. A complete conversation ending with incoming mail may include one
-extra factual question about the message's purpose when there is room and the
-answer is missing. Rail includes this question in a scheduled evaluation.
+TypeSafe runs the hosted classifier at api.typesafe.ai. The key check sends your API key there.
+Classification sends mail for the selected accounts directly to TypeSafe.
+
+The hosted classifier receives up to 24 messages per conversation, in order, including your own
+sent replies. Each carries a timestamp, sent/received direction, From, To and Cc addresses (up
+to 20 each for To and Cc), subject and snippet (up to 512 bytes each), and up to 2,048 bytes of
+plain text. This includes other people's addresses.
+
+It also receives your account address, the model name, a request format version, conversation
+completeness, split questions and any extra mail-evidence question. Attachments, HTML markup,
+raw headers and Bcc are excluded. Excerpts can include quoted or forwarded content.
+
+TypeSafe says it does not train the hosted classifier on inputs or outputs. It gives no fixed
+standard retention period. Rail cannot control what TypeSafe retains.
+
+Privacy policy: https://typesafe.ai/legal/privacy-policy
+
+Data use and retention: https://help.typesafe.ai/articles/5974925716
+
+A request is at most 60 KiB. Its conversation part is at most 24 KiB.
+
+Because of these caps, fewer messages or shorter excerpts may be sent. A complete
+conversation ending with incoming mail may include one extra factual question about the
+message's purpose when there is room and the answer is missing. Rail includes this question
+in a scheduled evaluation.
 
 Rail excludes attachments, HTML markup, raw headers and the Bcc field. The
 plain-text excerpt can include text from an HTML message or details someone

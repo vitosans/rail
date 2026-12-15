@@ -642,3 +642,143 @@ fn split_j04_invalid_sender_is_null_and_invalid_time_falls_back() {
     raw.messages[0].internal_date = i64::MAX;
     assert_eq!(canonical_input(&raw).unwrap_err(), InputError::InputLimited);
 }
+
+/// Each key path of the hosted request, with the words of the disclosure that name it.
+const DOCUMENTED_KEYS: [(&[&str], &str); 15] = [
+    (&["model"], "the model name"),
+    (&["state.schema_version"], "a request format version"),
+    (&["state.account_owner"], "your account address"),
+    (
+        &["state.completeness.status", "state.completeness.reasons"],
+        "conversation completeness",
+    ),
+    (&["state.messages[].position"], "in order"),
+    (&["state.messages[].direction"], "sent/received direction"),
+    (&["state.messages[].from"], "From"),
+    (&["state.messages[].to"], "To and Cc"),
+    (&["state.messages[].cc"], "To and Cc"),
+    (&["state.messages[].subject"], "subject"),
+    (&["state.messages[].sent_at"], "a timestamp"),
+    (&["state.messages[].snippet"], "snippet"),
+    (&["state.messages[].body_text"], "plain text"),
+    (
+        &[
+            "questions.split_<id>.type",
+            "questions.split_<id>.instructions.task",
+            "questions.split_<id>.instructions.criterion",
+            "questions.split_<id>.instructions.context_rule",
+        ],
+        "split questions",
+    ),
+    (
+        &[
+            "questions.rail_mail_evidence_v1.type",
+            "questions.rail_mail_evidence_v1.instructions",
+            "questions.rail_mail_evidence_v1.criteria",
+        ],
+        "any extra mail-evidence question",
+    ),
+];
+
+/// Leaf key paths of a JSON value. A split id becomes `split_<id>`; `criteria` (fixed
+/// descriptions) and arrays of scalars, even empty ones, are one leaf; an array of objects
+/// adds `[]` and recurses.
+fn leaf_paths(value: &Value, path: &str, out: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(map) if !path.ends_with("criteria") => {
+            for (key, child) in map {
+                let key = if key.starts_with("split_") {
+                    "split_<id>"
+                } else {
+                    key.as_str()
+                };
+                let child_path = if path.is_empty() {
+                    key.to_owned()
+                } else {
+                    format!("{path}.{key}")
+                };
+                leaf_paths(child, &child_path, out);
+            }
+        }
+        Value::Array(items) if items.iter().any(Value::is_object) => {
+            for item in items {
+                leaf_paths(item, &format!("{path}[]"), out);
+            }
+        }
+        _ => {
+            out.insert(path.to_owned());
+        }
+    }
+}
+
+/// The key paths of a request that the input code builds with every optional key present: the
+/// evidence question, one split question, and one message with To and Cc.
+fn sent_key_paths() -> BTreeSet<String> {
+    let mut mail = message(1);
+    mail.cc_raw = "Copy <copy@example.test>".into();
+    let input = canonical_input(&conversation(vec![mail])).unwrap();
+    let mut request = evaluation_request(&input, &[split(1)]).unwrap();
+    request.collect_mail_evidence = true;
+    let (bytes, with_evidence) = super::classifier::request_bytes(&request).unwrap();
+    assert!(with_evidence, "the evidence question was not added");
+    let payload: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut paths = BTreeSet::new();
+    leaf_paths(&payload, "", &mut paths);
+    paths
+}
+
+fn assert_docs_hold_the_disclosure() {
+    let docs = [
+        (
+            "README.md",
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")),
+        ),
+        (
+            "docs/reading.md",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../docs/reading.md"
+            )),
+        ),
+        (
+            "docs/security.md",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../docs/security.md"
+            )),
+        ),
+    ];
+    for (file, text) in docs {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for (index, paragraph) in disclosure::PARAGRAPHS.iter().enumerate() {
+            assert!(
+                text.contains(paragraph),
+                "{file} lacks disclosure paragraph {}",
+                index + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn outbound_payload_keys_match_the_documented_list() {
+    let documented: BTreeSet<String> = DOCUMENTED_KEYS
+        .iter()
+        .flat_map(|(keys, _)| keys.iter().map(|key| (*key).to_owned()))
+        .collect();
+    assert_eq!(sent_key_paths(), documented);
+    let text = disclosure::PARAGRAPHS.join(" ");
+    for (keys, phrase) in DOCUMENTED_KEYS {
+        assert!(text.contains(phrase), "no phrase \"{phrase}\" for {keys:?}");
+    }
+    let messages = disclosure::PARAGRAPHS[1];
+    assert!(messages.contains(&format!("up to {MAX_MESSAGES} messages")));
+    assert!(messages.contains(&format!("up to {MAX_RECIPIENTS} each")));
+    assert!(messages.contains(&format!("up to {MAX_HEADER_BYTES} bytes each")));
+    assert_eq!(MAX_BODY_BYTES, 2048);
+    assert!(messages.contains("up to 2,048 bytes"));
+    let caps = disclosure::PARAGRAPHS[6];
+    assert!(caps.contains(&format!("{} KiB", MAX_REQUEST_BYTES / 1024)));
+    assert!(caps.contains(&format!("{} KiB", MAX_STATE_BYTES / 1024)));
+    assert_docs_hold_the_disclosure();
+}
