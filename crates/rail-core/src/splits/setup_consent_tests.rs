@@ -299,3 +299,19 @@ fn back_while_the_confirmation_is_in_flight_changes_nothing() {
     );
     assert_eq!(wizard.step(), SetupStep::Connect);
 }
+
+#[test]
+fn a_failed_confirmation_drops_the_held_plan() {
+    let mut wizard = selected();
+    shown_plan(&mut wizard);
+    let confirmed = wizard.handle(SetupInput::Continue);
+    consent_request(&confirmed);
+    respond(
+        &mut wizard,
+        &confirmed[0],
+        SetupReply::Failed(SetupFailure::SessionExpired),
+    );
+    assert_eq!(wizard.error(), Some(SetupFailure::SessionExpired));
+    assert_eq!(wizard.step(), SetupStep::Consent);
+    assert!(wizard.consent_plan().is_none());
+}
