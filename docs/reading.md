@@ -125,8 +125,9 @@ Consider whether you can send other people's messages to this service, especiall
 account.
 [Data, retention and deletion](security.md#hosted-classifier)
 
-TypeSafe runs the hosted classifier at api.typesafe.ai. The key check sends your API key there.
-Classification sends mail for the selected accounts directly to TypeSafe.
+TypeSafe runs the hosted classifier at api.typesafe.ai. Your API key goes there with the key
+check and with each classification request. Classification sends mail for the selected accounts
+directly to TypeSafe.
 
 The hosted classifier receives up to 24 messages per conversation, in order, including your own
 sent replies. Each carries a timestamp, sent/received direction, From, To and Cc addresses (up

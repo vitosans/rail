@@ -118,8 +118,9 @@ through Rail. Consider your obligations to them before authorizing an account.
 | You confirm the disclosure for the selected accounts and verify the key | An authenticated request to `https://api.typesafe.ai/v1/models` to check access. The key check includes no messages. |
 | An eligible conversation needs a hosted decision | An authenticated request to `https://api.typesafe.ai/v1/systemone` with the fields below. |
 
-TypeSafe runs the hosted classifier at api.typesafe.ai. The key check sends your API key there.
-Classification sends mail for the selected accounts directly to TypeSafe.
+TypeSafe runs the hosted classifier at api.typesafe.ai. Your API key goes there with the key
+check and with each classification request. Classification sends mail for the selected accounts
+directly to TypeSafe.
 
 The hosted classifier receives up to 24 messages per conversation, in order, including your own
 sent replies. Each carries a timestamp, sent/received direction, From, To and Cc addresses (up
@@ -144,8 +145,7 @@ conversation ending with incoming mail may include one extra factual question ab
 message's purpose when there is room and the answer is missing. Rail includes this question
 in a scheduled evaluation.
 
-Rail excludes attachments, HTML markup, raw headers and the Bcc field. The
-plain-text excerpt can include text from an HTML message or details someone
+The plain-text excerpt can include text from an HTML message or details someone
 quoted or forwarded. Rail reads its existing cache and does not download
 missing bodies for classification. A body excerpt becomes eligible when an
 ordinary mail fetch records its source for an account with hosted sorting on.
@@ -160,12 +160,8 @@ filing, Teach me examples and CPU training run on your computer. Saving or
 undoing a lesson does not itself send the lesson or its training examples;
 hosted sorting can still evaluate eligible mail while it is enabled.
 
-TypeSafe says it does not train the hosted classifier on customer inputs or outputs. Its standard
-service has no published fixed retention period. Rail cannot see or enforce
-your TypeSafe organization's retention settings. Turning the feature off or
-deleting local results cannot recall content already sent. Review
-[TypeSafe's privacy policy](https://typesafe.ai/legal/privacy-policy) and
-[its explanation of submitted data, retention and deletion](https://help.typesafe.ai/articles/5974925716).
+Your TypeSafe organization can have its own retention settings, which Rail cannot see or
+enforce. Turning the feature off or deleting local results cannot recall content already sent.
 
 The profile keeps split definitions and questions, predictions and their
 question versions, factual answers, sender/domain rules, manual filings and
