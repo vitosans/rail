@@ -1,11 +1,11 @@
-//! Pure Jev setup transitions. Effects are local daemon requests, never executed here.
+//! Pure split setup transitions. Effects are local daemon requests, never executed here.
 //!
 //! A verified key is session state, not a completion record. Only an authoritative
 //! final commit response marks completion. Request IDs make late replies harmless.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::auth::jev_key::JevApiKey;
+use crate::auth::classifier_key::ClassifierApiKey;
 use crate::config::SecretsBackend;
 use crate::config::splits::{UNLIMITED_DAILY_REQUESTS, validate_request_limit};
 use crate::ops::Secret;
@@ -394,7 +394,7 @@ impl SetupWizard {
         self.verifying_reuse = value.is_none();
         self.verified = false;
         let api_key = match value {
-            Some(value) => match JevApiKey::new(value) {
+            Some(value) => match ClassifierApiKey::new(value) {
                 Ok(key) => Some(Secret::new(key.expose())),
                 Err(_) => {
                     self.error = Some(SetupFailure::InvalidKey);
