@@ -778,7 +778,7 @@ fn outbound_payload_keys_match_the_documented_list() {
     assert_eq!(MAX_BODY_BYTES, 2048);
     assert!(messages.contains("up to 2,048 bytes"));
     let caps = disclosure::PARAGRAPHS[6];
-    assert!(caps.contains(&format!("{} KiB", MAX_REQUEST_BYTES / 1024)));
-    assert!(caps.contains(&format!("{} KiB", MAX_STATE_BYTES / 1024)));
+    assert!(caps.contains(&format!("at most {} KiB", MAX_REQUEST_BYTES / 1024)));
+    assert!(caps.contains(&format!("at most {} KiB", MAX_STATE_BYTES / 1024)));
     assert_docs_hold_the_disclosure();
 }
