@@ -279,3 +279,23 @@ fn a_consented_reply_may_list_the_selection_normalised_and_sorted() {
     assert_eq!(wizard.step(), SetupStep::Connect);
     assert_eq!(wizard.error(), None);
 }
+
+#[test]
+fn back_while_the_confirmation_is_in_flight_changes_nothing() {
+    let mut wizard = selected();
+    shown_plan(&mut wizard);
+    let confirmed = wizard.handle(SetupInput::Continue);
+    consent_request(&confirmed);
+    let effects = wizard.handle(SetupInput::Back);
+    assert!(wizard.consent_plan().is_some());
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(wizard.busy(), Some(SetupBusy::Consenting));
+    respond(
+        &mut wizard,
+        &confirmed[0],
+        SetupReply::Consented(SplitSetupConsentResponse {
+            accounts: vec!["reader@example.test".into()],
+        }),
+    );
+    assert_eq!(wizard.step(), SetupStep::Connect);
+}

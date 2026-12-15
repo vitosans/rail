@@ -611,6 +611,10 @@ impl SetupWizard {
         if self.error == Some(SetupFailure::CommitUnknown) && self.session.is_none() {
             return self.cancel();
         }
+        // The confirmation is on its way and may already be recorded; its answer decides the step.
+        if self.pending.is_some_and(|pending| pending.confirming) {
+            return Vec::new();
+        }
         match self.busy() {
             Some(
                 SetupBusy::Starting
