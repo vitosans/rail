@@ -162,7 +162,7 @@ fn consented_reply_opens_the_key_step() {
 }
 
 #[test]
-fn a_plan_reply_while_idle_is_ignored() {
+fn a_plan_reply_to_another_request_is_ignored() {
     let mut wizard = SetupWizard::new(SplitSetupMode::Initial, revision());
     let starting = wizard.handle(SetupInput::Start);
     respond(
@@ -336,4 +336,28 @@ fn busy_reports_confirming_while_the_confirmation_is_pending() {
     );
     wizard.handle(SetupInput::Continue);
     assert_eq!(wizard.busy(), Some(SetupBusy::Confirming));
+}
+
+#[test]
+fn a_new_plan_in_answer_to_the_confirmation_replaces_the_held_one() {
+    let mut wizard = selected();
+    shown_plan(&mut wizard);
+    let confirmed = wizard.handle(SetupInput::Continue);
+    consent_request(&confirmed);
+    let renewed = ConfirmPlan {
+        text: "Accounts: reader@example.test (renewed)".into(),
+        plan: "renewed-plan-digest".into(),
+    };
+    respond(
+        &mut wizard,
+        &confirmed[0],
+        SetupReply::ConsentPlan(RedactedPlan(renewed.clone())),
+    );
+    assert_eq!(wizard.consent_plan(), Some(&RedactedPlan(renewed)));
+    assert_eq!(wizard.busy(), None);
+    assert_eq!(wizard.step(), SetupStep::Consent);
+    let again = wizard.handle(SetupInput::Continue);
+    let request = consent_request(&again);
+    assert!(request.confirm);
+    assert_eq!(request.plan.as_deref(), Some("renewed-plan-digest"));
 }
