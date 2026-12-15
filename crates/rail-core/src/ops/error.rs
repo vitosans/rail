@@ -307,7 +307,10 @@ impl From<StoreError> for OpError {
             .with_detail(source.to_string()),
             StoreError::TooNew { .. }
             | StoreError::NotSetUp { .. }
-            | StoreError::BrokenReference { .. } => {
+            | StoreError::BrokenReference { .. }
+            | StoreError::SplitSchemaTooNew { .. }
+            | StoreError::SplitSchemaInUse
+            | StoreError::DamagedSplitSchema { .. } => {
                 Self::new(ErrorCode::Store, class, error.to_string())
             }
         }
