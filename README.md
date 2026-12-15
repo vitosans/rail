@@ -92,8 +92,8 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   completeness, split questions and any extra mail-evidence question. Attachments, HTML markup,
   raw headers and Bcc are excluded. Excerpts can include quoted or forwarded content.
 
-  TypeSafe says it does not train the hosted classifier on inputs or outputs. It gives no fixed
-  standard retention period. Rail cannot control what TypeSafe retains.
+  TypeSafe says it does not train the hosted classifier on inputs or outputs. It publishes no
+  fixed retention period for standard usage. Rail cannot control what TypeSafe retains.
 
   Privacy policy: https://typesafe.ai/legal/privacy-policy
 
