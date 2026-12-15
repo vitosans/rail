@@ -283,12 +283,8 @@ yet, so today the key is only recorded and reported (`rail doctor`, `rail_status
 
 Split inboxes send the content of your email to TypeSafe, a third-party service,
 for classification by its hosted classifier. This is off unless you turn it on for an account.
-TypeSafe can receive up to 24 messages per conversation, including your own sent
-replies, with From, To and Cc addresses (including other people's), subjects,
-snippets and up to 2,048 bytes of plain text per message. It also receives your
-split questions and may receive an extra question about the mail. Attachments,
-HTML, raw headers and the Bcc field are excluded.
-[Fields, retention and deletion](security.md#hosted-classifier)
+What the hosted classifier receives is listed in
+[Security: Hosted classifier](security.md#hosted-classifier).
 
 Choose **Enable split inboxes** in the palette to review the accounts and
 authorize these requests. With sorting disabled, **Split setup settings** lets

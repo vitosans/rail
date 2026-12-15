@@ -106,8 +106,6 @@ for agents with shell access.
 
 ## Hosted classifier
 
-The hosted classifier is Jev, a model that TypeSafe runs.
-
 Split inboxes send the content of your email to TypeSafe, a third-party service,
 for classification by its hosted classifier. This is off unless you turn it on for an account.
 People who send you mail or appear on a To or Cc line have not given consent
