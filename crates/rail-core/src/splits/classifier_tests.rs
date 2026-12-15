@@ -7,9 +7,9 @@ use async_trait::async_trait;
 use reqwest::header::HeaderValue;
 use serde_json::{Value, json};
 
-use super::jev::*;
+use super::classifier::*;
 use super::*;
-use crate::auth::jev_key::JevApiKey;
+use crate::auth::classifier_key::ClassifierApiKey;
 use crate::error::ErrorClass;
 
 fn request() -> EvaluationRequest {
@@ -53,13 +53,13 @@ fn split_mail_evidence_is_optional_and_cannot_replace_a_split_answer() {
     assert_eq!(omitted.mail_evidence, None);
 }
 
-fn key() -> JevApiKey {
-    JevApiKey::new("synthetic-only-key").unwrap()
+fn key() -> ClassifierApiKey {
+    ClassifierApiKey::new("synthetic-only-key").unwrap()
 }
 
 fn invalid(value: Value) {
     let error = validate_response(&serde_json::to_vec(&value).unwrap(), &request()).unwrap_err();
-    assert_eq!(error.kind, JevErrorKind::InvalidResponse);
+    assert_eq!(error.kind, ClassifierErrorKind::InvalidResponse);
     assert_eq!(error.class(), ErrorClass::Permanent);
 }
 
@@ -136,7 +136,7 @@ fn split_j02_rejects_duplicate_raw_json_keys_at_every_depth() {
             validate_response(raw.as_bytes(), &request())
                 .unwrap_err()
                 .kind,
-            JevErrorKind::InvalidResponse
+            ClassifierErrorKind::InvalidResponse
         );
     }
     for raw in [
@@ -204,8 +204,8 @@ struct Chunks {
 }
 
 #[async_trait]
-impl JevBody for Chunks {
-    async fn chunk(&mut self) -> Result<Option<Vec<u8>>, JevError> {
+impl ClassifierBody for Chunks {
+    async fn chunk(&mut self) -> Result<Option<Vec<u8>>, ClassifierError> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         if self.pending {
             std::future::pending::<()>().await;
@@ -220,7 +220,7 @@ struct Scripted {
     status: u16,
     bytes: Vec<Vec<u8>>,
     pending: bool,
-    failure: Option<JevErrorKind>,
+    failure: Option<ClassifierErrorKind>,
 }
 
 impl Scripted {
@@ -237,19 +237,19 @@ impl Scripted {
 }
 
 #[async_trait]
-impl JevTransport for Scripted {
+impl ClassifierTransport for Scripted {
     async fn post(
         &self,
         body: Vec<u8>,
         authorization: HeaderValue,
-    ) -> Result<JevResponse, JevError> {
+    ) -> Result<ClassifierResponse, ClassifierError> {
         self.sends.fetch_add(1, Ordering::SeqCst);
         assert!(authorization.is_sensitive());
         assert!(body.len() <= 60 * 1024);
         if let Some(kind) = self.failure {
-            return Err(JevError::new(kind));
+            return Err(ClassifierError::new(kind));
         }
-        Ok(JevResponse {
+        Ok(ClassifierResponse {
             status: self.status,
             retry_after: Some(Duration::from_secs(10)),
             body: Box::new(Chunks {
@@ -266,7 +266,7 @@ async fn split_j01_streamed_response_reassembles_utf8_and_json_boundaries() {
     let bytes = response();
     let transport = Scripted::new(200, bytes.chunks(7).map(<[u8]>::to_vec).collect());
     let sends = transport.sends.clone();
-    let batch = JevClient::new(transport)
+    let batch = ClassifierClient::new(transport)
         .evaluate(&request(), &key())
         .await
         .unwrap();
@@ -279,11 +279,11 @@ async fn split_j04_bounded_stream_aborts_before_reading_remaining_chunks() {
     let transport = Scripted::new(200, vec![vec![b' '; 64 * 1024], vec![b' '; 1], response()]);
     let reads = transport.reads.clone();
     let sends = transport.sends.clone();
-    let error = JevClient::new(transport)
+    let error = ClassifierClient::new(transport)
         .evaluate(&request(), &key())
         .await
         .unwrap_err();
-    assert_eq!(error.kind, JevErrorKind::InvalidResponse);
+    assert_eq!(error.kind, ClassifierErrorKind::InvalidResponse);
     assert_eq!(reads.load(Ordering::SeqCst), 2);
     assert_eq!(sends.load(Ordering::SeqCst), 1);
 }
@@ -292,7 +292,7 @@ async fn split_j04_bounded_stream_aborts_before_reading_remaining_chunks() {
 async fn split_j04_invalid_or_oversized_requests_never_reach_transport() {
     let transport = Scripted::new(200, vec![response()]);
     let sends = transport.sends.clone();
-    let client = JevClient::new(transport);
+    let client = ClassifierClient::new(transport);
     let mut oversized = request();
     oversized.state = json!({"large":"x".repeat(60 * 1024)});
     assert!(client.evaluate(&oversized, &key()).await.is_err());
@@ -330,26 +330,26 @@ async fn split_j04_invalid_or_oversized_requests_never_reach_transport() {
 #[tokio::test]
 async fn split_j07_status_classification_is_one_attempt_and_discards_error_bodies() {
     for (status, kind, transient) in [
-        (401, JevErrorKind::AuthFailed, false),
-        (403, JevErrorKind::AuthFailed, false),
-        (408, JevErrorKind::Timeout, true),
-        (429, JevErrorKind::RateLimited, true),
-        (500, JevErrorKind::Unavailable, true),
-        (502, JevErrorKind::Unavailable, true),
-        (503, JevErrorKind::Unavailable, true),
-        (504, JevErrorKind::Unavailable, true),
-        (529, JevErrorKind::Unavailable, true),
-        (400, JevErrorKind::Rejected, false),
-        (404, JevErrorKind::Rejected, false),
-        (413, JevErrorKind::Rejected, false),
-        (422, JevErrorKind::Rejected, false),
-        (501, JevErrorKind::Rejected, false),
-        (302, JevErrorKind::Rejected, false),
+        (401, ClassifierErrorKind::AuthFailed, false),
+        (403, ClassifierErrorKind::AuthFailed, false),
+        (408, ClassifierErrorKind::Timeout, true),
+        (429, ClassifierErrorKind::RateLimited, true),
+        (500, ClassifierErrorKind::Unavailable, true),
+        (502, ClassifierErrorKind::Unavailable, true),
+        (503, ClassifierErrorKind::Unavailable, true),
+        (504, ClassifierErrorKind::Unavailable, true),
+        (529, ClassifierErrorKind::Unavailable, true),
+        (400, ClassifierErrorKind::Rejected, false),
+        (404, ClassifierErrorKind::Rejected, false),
+        (413, ClassifierErrorKind::Rejected, false),
+        (422, ClassifierErrorKind::Rejected, false),
+        (501, ClassifierErrorKind::Rejected, false),
+        (302, ClassifierErrorKind::Rejected, false),
     ] {
         let transport = Scripted::new(status, vec![b"PRIVATE_SERVER_BODY".to_vec()]);
         let sends = transport.sends.clone();
         let reads = transport.reads.clone();
-        let error = JevClient::new(transport)
+        let error = ClassifierClient::new(transport)
             .evaluate(&request(), &key())
             .await
             .unwrap_err();
@@ -370,11 +370,11 @@ async fn split_j07_total_timeout_includes_body_read_without_inner_retry() {
     transport.pending = true;
     let sends = transport.sends.clone();
     let start = tokio::time::Instant::now();
-    let error = JevClient::new(transport)
+    let error = ClassifierClient::new(transport)
         .evaluate(&request(), &key())
         .await
         .unwrap_err();
-    assert_eq!(error.kind, JevErrorKind::Timeout);
+    assert_eq!(error.kind, ClassifierErrorKind::Timeout);
     assert_eq!(start.elapsed(), Duration::from_secs(30));
     assert_eq!(sends.load(Ordering::SeqCst), 1);
 }
@@ -382,9 +382,9 @@ async fn split_j07_total_timeout_includes_body_read_without_inner_retry() {
 #[tokio::test]
 async fn split_j07_transport_failure_is_retryable_without_retrying_in_adapter() {
     let mut transport = Scripted::new(200, vec![]);
-    transport.failure = Some(JevErrorKind::Transport);
+    transport.failure = Some(ClassifierErrorKind::Transport);
     let sends = transport.sends.clone();
-    let error = JevClient::new(transport)
+    let error = ClassifierClient::new(transport)
         .evaluate(&request(), &key())
         .await
         .unwrap_err();

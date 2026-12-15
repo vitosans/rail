@@ -15,7 +15,7 @@ use serde_json::{Map, Number, Value, json};
 use super::input::{MAX_REQUEST_BYTES, MAX_STATE_BYTES, canonical_json};
 use super::mail_evidence;
 use super::{EvaluationRequest, SplitId, TokenUsage, ValidatedBatch};
-use crate::auth::jev_key::JevApiKey;
+use crate::auth::classifier_key::ClassifierApiKey;
 use crate::error::ErrorClass;
 
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
@@ -24,7 +24,7 @@ const ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 pub(super) const MODEL: &str = "jev-latest";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JevErrorKind {
+pub enum ClassifierErrorKind {
     InvalidRequest,
     InvalidResponse,
     AuthFailed,
@@ -37,14 +37,14 @@ pub enum JevErrorKind {
 
 /// Only typed failure and bounded scheduling metadata escape the adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct JevError {
-    pub kind: JevErrorKind,
+pub struct ClassifierError {
+    pub kind: ClassifierErrorKind,
     pub retry_after: Option<Duration>,
 }
 
-impl JevError {
+impl ClassifierError {
     #[must_use]
-    pub const fn new(kind: JevErrorKind) -> Self {
+    pub const fn new(kind: ClassifierErrorKind) -> Self {
         Self {
             kind,
             retry_after: None,
@@ -54,71 +54,71 @@ impl JevError {
     #[must_use]
     pub const fn class(self) -> ErrorClass {
         match self.kind {
-            JevErrorKind::RateLimited
-            | JevErrorKind::Unavailable
-            | JevErrorKind::Transport
-            | JevErrorKind::Timeout => ErrorClass::Transient,
-            JevErrorKind::InvalidRequest
-            | JevErrorKind::InvalidResponse
-            | JevErrorKind::AuthFailed
-            | JevErrorKind::Rejected => ErrorClass::Permanent,
+            ClassifierErrorKind::RateLimited
+            | ClassifierErrorKind::Unavailable
+            | ClassifierErrorKind::Transport
+            | ClassifierErrorKind::Timeout => ErrorClass::Transient,
+            ClassifierErrorKind::InvalidRequest
+            | ClassifierErrorKind::InvalidResponse
+            | ClassifierErrorKind::AuthFailed
+            | ClassifierErrorKind::Rejected => ErrorClass::Permanent,
         }
     }
 }
 
-impl fmt::Display for JevError {
+impl fmt::Display for ClassifierError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self.kind {
-            JevErrorKind::InvalidRequest => "invalid Jev evaluation request",
-            JevErrorKind::InvalidResponse => "invalid Jev evaluation response",
-            JevErrorKind::AuthFailed => "Jev authentication failed",
-            JevErrorKind::RateLimited => "Jev request rate limited",
-            JevErrorKind::Unavailable => "Jev service unavailable",
-            JevErrorKind::Rejected => "Jev rejected the request",
-            JevErrorKind::Transport => "Jev connection failed",
-            JevErrorKind::Timeout => "Jev request timed out",
+            ClassifierErrorKind::InvalidRequest => "invalid hosted classifier request",
+            ClassifierErrorKind::InvalidResponse => "invalid hosted classifier response",
+            ClassifierErrorKind::AuthFailed => "hosted classifier authentication failed",
+            ClassifierErrorKind::RateLimited => "hosted classifier request rate limited",
+            ClassifierErrorKind::Unavailable => "hosted classifier unavailable",
+            ClassifierErrorKind::Rejected => "hosted classifier rejected the request",
+            ClassifierErrorKind::Transport => "hosted classifier connection failed",
+            ClassifierErrorKind::Timeout => "hosted classifier request timed out",
         })
     }
 }
 
-impl std::error::Error for JevError {}
+impl std::error::Error for ClassifierError {}
 
 /// Chunks are decoded application bytes. Implementations must not collect a full body.
 #[async_trait]
-pub trait JevBody: Send {
-    async fn chunk(&mut self) -> Result<Option<Vec<u8>>, JevError>;
+pub trait ClassifierBody: Send {
+    async fn chunk(&mut self) -> Result<Option<Vec<u8>>, ClassifierError>;
 }
 
-pub struct JevResponse {
+pub struct ClassifierResponse {
     pub status: u16,
     pub retry_after: Option<Duration>,
-    pub body: Box<dyn JevBody>,
+    pub body: Box<dyn ClassifierBody>,
 }
 
-impl fmt::Debug for JevResponse {
+impl fmt::Debug for ClassifierResponse {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("JevResponse")
+            .debug_struct("ClassifierResponse")
             .field("status", &self.status)
             .finish_non_exhaustive()
     }
 }
 
 #[async_trait]
-pub trait JevTransport: Send + Sync {
+pub trait ClassifierTransport: Send + Sync {
     /// Exactly one transport attempt. No backoff, retry loop or credential refresh.
     async fn post(
         &self,
         body: Vec<u8>,
         authorization: HeaderValue,
-    ) -> Result<JevResponse, JevError>;
+    ) -> Result<ClassifierResponse, ClassifierError>;
 }
 
-pub struct JevClient<T> {
+pub struct ClassifierClient<T> {
     transport: T,
 }
 
-impl<T: JevTransport> JevClient<T> {
+impl<T: ClassifierTransport> ClassifierClient<T> {
     #[must_use]
     pub const fn new(transport: T) -> Self {
         Self { transport }
@@ -127,8 +127,8 @@ impl<T: JevTransport> JevClient<T> {
     pub async fn evaluate(
         &self,
         request: &EvaluationRequest,
-        key: &JevApiKey,
-    ) -> Result<ValidatedBatch, JevError> {
+        key: &ClassifierApiKey,
+    ) -> Result<ValidatedBatch, ClassifierError> {
         let (body, asked_evidence) = request_bytes(request)?;
         let attempt = async {
             let mut response = self
@@ -136,7 +136,7 @@ impl<T: JevTransport> JevClient<T> {
                 .post(body, key.authorization_header())
                 .await?;
             if let Some(kind) = status_error(response.status) {
-                return Err(JevError {
+                return Err(ClassifierError {
                     kind,
                     retry_after: response
                         .retry_after
@@ -148,23 +148,23 @@ impl<T: JevTransport> JevClient<T> {
         };
         match tokio::time::timeout(REQUEST_TIMEOUT, attempt).await {
             Ok(result) => result,
-            Err(_) => Err(JevError::new(JevErrorKind::Timeout)),
+            Err(_) => Err(ClassifierError::new(ClassifierErrorKind::Timeout)),
         }
     }
 }
 
-fn status_error(status: u16) -> Option<JevErrorKind> {
+fn status_error(status: u16) -> Option<ClassifierErrorKind> {
     match status {
         200..=299 => None,
-        401 | 403 => Some(JevErrorKind::AuthFailed),
-        408 => Some(JevErrorKind::Timeout),
-        429 => Some(JevErrorKind::RateLimited),
-        500 | 502 | 503 | 504 | 529 => Some(JevErrorKind::Unavailable),
-        _ => Some(JevErrorKind::Rejected),
+        401 | 403 => Some(ClassifierErrorKind::AuthFailed),
+        408 => Some(ClassifierErrorKind::Timeout),
+        429 => Some(ClassifierErrorKind::RateLimited),
+        500 | 502 | 503 | 504 | 529 => Some(ClassifierErrorKind::Unavailable),
+        _ => Some(ClassifierErrorKind::Rejected),
     }
 }
 
-async fn read_response(body: &mut dyn JevBody) -> Result<Vec<u8>, JevError> {
+async fn read_response(body: &mut dyn ClassifierBody) -> Result<Vec<u8>, ClassifierError> {
     let mut bytes = Vec::new();
     while let Some(chunk) = body.chunk().await? {
         if chunk.len() > MAX_RESPONSE_BYTES.saturating_sub(bytes.len()) {
@@ -190,61 +190,62 @@ pub(crate) fn evaluation_payload(request: &EvaluationRequest) -> Value {
     json!({"model": MODEL, "state": request.state, "questions": questions})
 }
 
-fn request_bytes(request: &EvaluationRequest) -> Result<(Vec<u8>, bool), JevError> {
+fn request_bytes(request: &EvaluationRequest) -> Result<(Vec<u8>, bool), ClassifierError> {
     if request.questions.is_empty() || request.questions.len() > 20 || !request.state.is_object() {
-        return Err(JevError::new(JevErrorKind::InvalidRequest));
+        return Err(ClassifierError::new(ClassifierErrorKind::InvalidRequest));
     }
     for id in request.questions.keys() {
         requested_split(id)?;
     }
-    let state =
-        canonical_json(&request.state).map_err(|_| JevError::new(JevErrorKind::InvalidRequest))?;
+    let state = canonical_json(&request.state)
+        .map_err(|_| ClassifierError::new(ClassifierErrorKind::InvalidRequest))?;
     if state.len() > MAX_STATE_BYTES {
-        return Err(JevError::new(JevErrorKind::InvalidRequest));
+        return Err(ClassifierError::new(ClassifierErrorKind::InvalidRequest));
     }
     let mut value = evaluation_payload(request);
     if request.collect_mail_evidence && request.questions.len() < 20 {
         let questions = value["questions"]
             .as_object_mut()
-            .ok_or(JevError::new(JevErrorKind::InvalidRequest))?;
+            .ok_or(ClassifierError::new(ClassifierErrorKind::InvalidRequest))?;
         questions.insert(
             mail_evidence::QUESTION_ID.to_owned(),
             mail_evidence::question(),
         );
-        let augmented =
-            canonical_json(&value).map_err(|_| JevError::new(JevErrorKind::InvalidRequest))?;
+        let augmented = canonical_json(&value)
+            .map_err(|_| ClassifierError::new(ClassifierErrorKind::InvalidRequest))?;
         if augmented.len() <= MAX_REQUEST_BYTES {
             return Ok((augmented, true));
         }
         value["questions"]
             .as_object_mut()
-            .ok_or(JevError::new(JevErrorKind::InvalidRequest))?
+            .ok_or(ClassifierError::new(ClassifierErrorKind::InvalidRequest))?
             .remove(mail_evidence::QUESTION_ID);
     }
-    let bytes = canonical_json(&value).map_err(|_| JevError::new(JevErrorKind::InvalidRequest))?;
+    let bytes = canonical_json(&value)
+        .map_err(|_| ClassifierError::new(ClassifierErrorKind::InvalidRequest))?;
     if bytes.len() > MAX_REQUEST_BYTES {
-        return Err(JevError::new(JevErrorKind::InvalidRequest));
+        return Err(ClassifierError::new(ClassifierErrorKind::InvalidRequest));
     }
     Ok((bytes, false))
 }
 
-fn requested_split(id: &str) -> Result<SplitId, JevError> {
+fn requested_split(id: &str) -> Result<SplitId, ClassifierError> {
     let split = id
         .strip_prefix("split_")
         .and_then(|suffix| suffix.parse::<SplitId>().ok())
         .filter(|split| split.question_id() == id);
-    split.ok_or(JevError::new(JevErrorKind::InvalidRequest))
+    split.ok_or(ClassifierError::new(ClassifierErrorKind::InvalidRequest))
 }
 
-fn invalid_response<T>() -> Result<T, JevError> {
-    Err(JevError::new(JevErrorKind::InvalidResponse))
+fn invalid_response<T>() -> Result<T, ClassifierError> {
+    Err(ClassifierError::new(ClassifierErrorKind::InvalidResponse))
 }
 
 /// Reject duplicates at the raw JSON boundary, before a map can overwrite them.
 pub fn validate_response(
     bytes: &[u8],
     request: &EvaluationRequest,
-) -> Result<ValidatedBatch, JevError> {
+) -> Result<ValidatedBatch, ClassifierError> {
     let (_, asked_evidence) = request_bytes(request)?;
     decode_response(bytes, request, asked_evidence)
 }
@@ -253,15 +254,15 @@ fn decode_response(
     bytes: &[u8],
     request: &EvaluationRequest,
     asked_evidence: bool,
-) -> Result<ValidatedBatch, JevError> {
+) -> Result<ValidatedBatch, ClassifierError> {
     if bytes.len() > MAX_RESPONSE_BYTES {
         return invalid_response();
     }
     let StrictJson(value) = serde_json::from_slice::<StrictJson>(bytes)
-        .map_err(|_| JevError::new(JevErrorKind::InvalidResponse))?;
+        .map_err(|_| ClassifierError::new(ClassifierErrorKind::InvalidResponse))?;
     let object = value
         .as_object()
-        .ok_or(JevError::new(JevErrorKind::InvalidResponse))?;
+        .ok_or(ClassifierError::new(ClassifierErrorKind::InvalidResponse))?;
     // The provider returns the resolved name, which can differ from the requested alias.
     if object
         .get("model")
@@ -273,7 +274,7 @@ fn decode_response(
     let raw_answers = object
         .get("answers")
         .and_then(Value::as_object)
-        .ok_or(JevError::new(JevErrorKind::InvalidResponse))?;
+        .ok_or(ClassifierError::new(ClassifierErrorKind::InvalidResponse))?;
     let optional = asked_evidence && raw_answers.contains_key(mail_evidence::QUESTION_ID);
     if raw_answers.len() != request.questions.len() + usize::from(optional) {
         return invalid_response();
@@ -294,7 +295,7 @@ fn decode_response(
         .get("usage")
         .map(|value| serde_json::from_value::<TokenUsage>(value.clone()))
         .transpose()
-        .map_err(|_| JevError::new(JevErrorKind::InvalidResponse))?;
+        .map_err(|_| ClassifierError::new(ClassifierErrorKind::InvalidResponse))?;
     Ok(ValidatedBatch {
         mail_evidence: evidence,
         answers,
@@ -302,7 +303,7 @@ fn decode_response(
     })
 }
 
-fn probability(answer: &Value) -> Result<f64, JevError> {
+fn probability(answer: &Value) -> Result<f64, ClassifierError> {
     let Some(object) = answer.as_object() else {
         return invalid_response();
     };
@@ -313,7 +314,7 @@ fn probability(answer: &Value) -> Result<f64, JevError> {
         .get("noul")
         .and_then(Value::as_f64)
         .filter(|probability| probability.is_finite() && (0.0..=1.0).contains(probability));
-    value.ok_or(JevError::new(JevErrorKind::InvalidResponse))
+    value.ok_or(ClassifierError::new(ClassifierErrorKind::InvalidResponse))
 }
 
 struct StrictJson(Value);
@@ -382,10 +383,10 @@ pub struct ReqwestTransport {
 }
 
 impl ReqwestTransport {
-    pub fn new() -> Result<Self, JevError> {
+    pub fn new() -> Result<Self, ClassifierError> {
         let client = transport_builder()
             .build()
-            .map_err(|_| JevError::new(JevErrorKind::InvalidRequest))?;
+            .map_err(|_| ClassifierError::new(ClassifierErrorKind::InvalidRequest))?;
         Ok(Self {
             client,
             #[cfg(all(debug_assertions, feature = "test-gates"))]
@@ -398,12 +399,12 @@ impl ReqwestTransport {
     /// # Errors
     /// Returns a static invalid-request error for an invalid base or client setup.
     #[cfg(all(debug_assertions, feature = "test-gates"))]
-    pub fn for_loopback_fixture(base: &str) -> Result<Self, JevError> {
+    pub fn for_loopback_fixture(base: &str) -> Result<Self, ClassifierError> {
         let endpoint = fixture_endpoint(base, "/v1/systemone")?;
         let client = transport_builder()
             .https_only(false)
             .build()
-            .map_err(|_| JevError::new(JevErrorKind::InvalidRequest))?;
+            .map_err(|_| ClassifierError::new(ClassifierErrorKind::InvalidRequest))?;
         Ok(Self {
             client,
             fixture_endpoint: Some(endpoint),
@@ -444,8 +445,8 @@ fn transport_builder() -> reqwest::ClientBuilder {
 
 /// Validate the literal authority before URL normalization can hide userinfo or dot paths.
 #[cfg(all(debug_assertions, feature = "test-gates"))]
-pub(crate) fn fixture_endpoint(base: &str, path: &str) -> Result<reqwest::Url, JevError> {
-    let invalid = || JevError::new(JevErrorKind::InvalidRequest);
+pub(crate) fn fixture_endpoint(base: &str, path: &str) -> Result<reqwest::Url, ClassifierError> {
+    let invalid = || ClassifierError::new(ClassifierErrorKind::InvalidRequest);
     let rest = base.strip_prefix("http://").ok_or_else(invalid)?;
     let authority = rest.strip_suffix('/').unwrap_or(rest);
     if authority.is_empty()
@@ -483,14 +484,14 @@ pub(crate) fn fixture_endpoint(base: &str, path: &str) -> Result<reqwest::Url, J
 }
 
 #[async_trait]
-impl JevTransport for ReqwestTransport {
+impl ClassifierTransport for ReqwestTransport {
     async fn post(
         &self,
         body: Vec<u8>,
         authorization: HeaderValue,
-    ) -> Result<JevResponse, JevError> {
+    ) -> Result<ClassifierResponse, ClassifierError> {
         if body.len() > MAX_REQUEST_BYTES {
-            return Err(JevError::new(JevErrorKind::InvalidRequest));
+            return Err(ClassifierError::new(ClassifierErrorKind::InvalidRequest));
         }
         let response = self
             .request(body, authorization)
@@ -507,7 +508,7 @@ impl JevTransport for ReqwestTransport {
         if status_error(status).is_none() {
             validate_encoding(&response)?;
         }
-        Ok(JevResponse {
+        Ok(ClassifierResponse {
             status,
             retry_after,
             body: Box::new(ReqwestBody(response)),
@@ -515,7 +516,7 @@ impl JevTransport for ReqwestTransport {
     }
 }
 
-fn validate_encoding(response: &reqwest::Response) -> Result<(), JevError> {
+fn validate_encoding(response: &reqwest::Response) -> Result<(), ClassifierError> {
     for value in response.headers().get_all(CONTENT_ENCODING) {
         if !value
             .to_str()
@@ -536,8 +537,8 @@ fn validate_encoding(response: &reqwest::Response) -> Result<(), JevError> {
 struct ReqwestBody(reqwest::Response);
 
 #[async_trait]
-impl JevBody for ReqwestBody {
-    async fn chunk(&mut self) -> Result<Option<Vec<u8>>, JevError> {
+impl ClassifierBody for ReqwestBody {
+    async fn chunk(&mut self) -> Result<Option<Vec<u8>>, ClassifierError> {
         match self.0.chunk().await.map_err(transport_error)? {
             Some(chunk) if chunk.len() > MAX_RESPONSE_BYTES => invalid_response(),
             Some(chunk) => Ok(Some(chunk.to_vec())),
@@ -546,11 +547,11 @@ impl JevBody for ReqwestBody {
     }
 }
 
-fn transport_error(error: reqwest::Error) -> JevError {
-    JevError::new(if error.is_timeout() {
-        JevErrorKind::Timeout
+fn transport_error(error: reqwest::Error) -> ClassifierError {
+    ClassifierError::new(if error.is_timeout() {
+        ClassifierErrorKind::Timeout
     } else {
-        JevErrorKind::Transport
+        ClassifierErrorKind::Transport
     })
 }
 
@@ -565,5 +566,5 @@ pub fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
 pub(crate) use transport_tests::fixture_request;
 
 #[cfg(test)]
-#[path = "jev_transport_tests.rs"]
+#[path = "classifier_transport_tests.rs"]
 mod transport_tests;

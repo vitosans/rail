@@ -1,7 +1,7 @@
 //! Pure split-inbox domain contracts and routing policy.
 
+pub mod classifier;
 pub mod input;
-pub mod jev;
 mod mail_evidence;
 mod model;
 mod normalize;
@@ -15,9 +15,9 @@ pub use normalize::{AddressError, normalize_sender};
 pub use resolve::{remains_unsorted, resolve_split, resolve_with_filter_mode};
 
 #[cfg(test)]
-mod input_tests;
+mod classifier_tests;
 #[cfg(test)]
-mod jev_tests;
+mod input_tests;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]

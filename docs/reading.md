@@ -120,14 +120,14 @@ Every other folder or label (up to 500 per account) is under `More folders (N)`,
 ### Split inboxes
 
 Split inboxes send the content of your email to TypeSafe, a third-party service,
-for classification by Jev. This is off unless you turn it on for an account.
+for classification by its hosted classifier. This is off unless you turn it on for an account.
 Up to 24 messages per conversation can leave the device, including your own
-sent replies. Jev receives subjects, snippets, up to 2,048 bytes of plain text
+sent replies. The hosted classifier receives subjects, snippets, up to 2,048 bytes of plain text
 per message, From, To and Cc addresses (including other people's), your split
 questions and, when applicable, an extra question about the mail. Rail excludes
 attachments, HTML, raw headers and the Bcc field. Consider whether you can send
 other people's messages to this service, especially for a work account.
-[Data, retention and deletion](security.md#jev-split-inboxes)
+[Data, retention and deletion](security.md#hosted-classifier)
 
 For example, create a split with the question “Does this conversation ask me to
 pay an invoice?” Open the command palette with `:` or `F2` and choose **Enable
@@ -139,7 +139,7 @@ inboxes** to start sorting. Keep the default of
 100 requests per UTC day, enter a different limit, or type `Unlimited` to
 allow sorting to continue without a daily cap.
 
-When the sidebar says **Jev unavailable**, open **Manage split inboxes** to see
+When the sidebar says **classifier unavailable**, open **Manage split inboxes** to see
 when Rail will retry. To check recovery, Rail sends one queued conversation
 from an approved account to TypeSafe for classification. You can keep reading,
 create a split or make local corrections in **Teach me** while Rail waits.
@@ -148,7 +148,7 @@ Highlight a conversation or open a particular message. Press `:` or `F2` and
 choose **New split inbox**. Rail offers exact rules from available message
 details, including the sender, sender domain, recipient, subject and applied
 provider labels. Choose one, enter a name and save. A rule such as “sender is
-receipts@example.org” sorts locally, including when the daily Jev limit is
+receipts@example.org” sorts locally, including when the daily request limit is
 exhausted. To specify a question about meaning, choose **From scratch** and
 enter the name and question. When no message details are available, you can
 still create a split from scratch.
@@ -173,8 +173,8 @@ split counts** until their counts arrive. A conversation in both VIP and
 Important appears in each split's count. During a pause, the manager shows the
 reason and any waiting or failed conversations from its latest refresh.
 While counts are loading, the sidebar shows `...`. If you reach a daily request
-limit, the manager shows how many requests you used and when Jev can resume.
-If Jev requests a temporary pause, the manager shows its retry time when available.
+limit, the manager shows how many requests you used and when the hosted classifier can resume.
+If the hosted classifier requests a temporary pause, the manager shows its retry time when available.
 After three unsuccessful attempts on the same input and questions, the manager
 counts that evaluation as failed. Select the conversation and choose **Retry
 split evaluation** to try again, or use **Teach me** to file it locally.
@@ -235,7 +235,7 @@ For example, teach an outage alert to **Alerts**. Rail checks other conversation
 already in that account's Inbox in the background and checks new arrivals as they
 come in. A later alert with a changed incident number can match. A newsletter
 from the same address needs its own evidence. When the match is weak or examples
-disagree, the usual split rules and Jev answer decide. Open **Teach me** on the
+disagree, the usual split rules and the hosted classifier's answer decide. Open **Teach me** on the
 second conversation to see what actually filed it.
 
 To withdraw an example later, open **Teach me** on the conversation you used,
@@ -243,7 +243,7 @@ select its split, press `t`, then `f`. Forgetting an example preserves the
 individual filing. Stored examples are local to this profile. Each account and
 split has its own choices.
 
-When Jev makes a filing, **Teach me** shows which version of the question Rail
+When the hosted classifier makes a filing, **Teach me** shows which version of the question Rail
 sent. **Question v3** is used for new evaluations. An
 older filing can still show **Question v1**. Upgrading leaves that filing in
 place, and your explicit choice always takes precedence.
@@ -270,16 +270,16 @@ restore the previous choice.
 Use **Manage split inboxes** or `rail daemon status` to see which accounts
 have hosted sorting active. Choose **Disable split inboxes** to stop sending
 mail to TypeSafe. In the cleanup dialog, press `Esc` to keep the key and data.
-To delete either item, press `k` to select the saved Jev key, `d` to select
+To delete either item, press `k` to select the saved classifier key, `d` to select
 local split data for all accounts, or both. Press `y` to confirm. Local split
 data includes rules, predictions and learned examples. Deletion leaves your
 mail in place. TypeSafe handles any mail it already received.
 
-You can reopen the dialog from **Delete saved split data or Jev key** while
-sorting is off. **Jev setup settings** lets you change the saved accounts
+You can reopen the dialog from **Delete saved split data or classifier key** while
+sorting is off. **Split setup settings** lets you change the saved accounts
 and request limit offline. Enabling hosted sorting again requires fresh
 approval for the accounts you select. You can reuse a saved key.
-[Configuration](configuration.md#split-inboxes) and [data sent to Jev](security.md#jev-split-inboxes)
+[Configuration](configuration.md#split-inboxes) and [data sent to the hosted classifier](security.md#hosted-classifier)
 
 ### Opening and folding
 

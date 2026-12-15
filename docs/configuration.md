@@ -282,16 +282,16 @@ yet, so today the key is only recorded and reported (`rail doctor`, `rail_status
 ## Split inboxes
 
 Split inboxes send the content of your email to TypeSafe, a third-party service,
-for classification by Jev. This is off unless you turn it on for an account.
+for classification by its hosted classifier. This is off unless you turn it on for an account.
 TypeSafe can receive up to 24 messages per conversation, including your own sent
 replies, with From, To and Cc addresses (including other people's), subjects,
 snippets and up to 2,048 bytes of plain text per message. It also receives your
 split questions and may receive an extra question about the mail. Attachments,
 HTML, raw headers and the Bcc field are excluded.
-[Fields, retention and deletion](security.md#jev-split-inboxes)
+[Fields, retention and deletion](security.md#hosted-classifier)
 
 Choose **Enable split inboxes** in the palette to review the accounts and
-authorize these requests. With sorting disabled, **Jev setup settings** lets
+authorize these requests. With sorting disabled, **Split setup settings** lets
 you edit saved accounts and the daily limit offline. Enabling sorting again
 requires fresh approval for the accounts you select. The daemon keeps that
 approval separately from `config.toml`. Adding an address to this file cannot
@@ -305,7 +305,7 @@ grant permission to send that account's mail.
 | `setup` | Rail records the setup format and the credential reference (`setup_version`, `credential_backend`, `credential_ref`). The daemon stores each account's consent in the local database. The API key itself is kept in the OS keyring, a 0600 file or the configured 1Password vault. |
 | `splits` | Definitions created with **Manage split inboxes**. Each has `id`, `name`, `question`, `filter`, `enabled`, `hide_empty` and `remove_from_unsorted`. An empty question with an exact filter is evaluated locally. A model match stays visible in Unsorted by default. |
 
-Rail chooses the Jev model and score thresholds. The hosted clients ignore
+Rail chooses the hosted classifier's model and score thresholds. The hosted clients ignore
 environment proxy settings. See [using split inboxes](reading.md#split-inboxes)
 for the status, disable and cleanup controls.
 

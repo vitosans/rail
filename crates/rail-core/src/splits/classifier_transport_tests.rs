@@ -105,7 +105,7 @@ async fn split_j04_real_reqwest_body_accepts_exact_cap_and_rejects_compression()
     .await;
     assert_eq!(
         validate_encoding(&compressed).unwrap_err().kind,
-        JevErrorKind::InvalidResponse
+        ClassifierErrorKind::InvalidResponse
     );
 }
 
@@ -117,7 +117,7 @@ async fn split_j04_real_reqwest_body_rejects_oversized_content_length() {
     .await;
     assert_eq!(
         validate_encoding(&response).unwrap_err().kind,
-        JevErrorKind::InvalidResponse
+        ClassifierErrorKind::InvalidResponse
     );
 }
 
@@ -176,6 +176,6 @@ fn split_mail_evidence_yields_to_the_exact_wire_byte_limit() {
         .push('x');
     assert_eq!(
         request_bytes(&request).unwrap_err().kind,
-        JevErrorKind::InvalidRequest
+        ClassifierErrorKind::InvalidRequest
     );
 }

@@ -191,7 +191,7 @@ pub fn evaluation_request_with_template(
         request
             .questions
             .insert(id.clone(), template.compile(&split.question));
-        let value = super::jev::evaluation_payload(&request);
+        let value = super::classifier::evaluation_payload(&request);
         if canonical_bytes(&value).len() > MAX_REQUEST_BYTES {
             request.questions.remove(&id);
             break;

@@ -8,7 +8,7 @@ daemon, the logs and AI agents are kept in bounds.
 - [What Rail changes on the server](#what-rail-changes-on-the-server)
 - [Remote content](#remote-content)
 - [Mail and AI agents](#mail-and-ai-agents)
-- [Jev split inboxes](#jev-split-inboxes)
+- [Hosted classifier](#hosted-classifier)
 - [The daemon](#the-daemon)
 - [Logs](#logs)
 
@@ -104,10 +104,12 @@ The per-account [`ai_send`](configuration.md#ai_send-what-an-ai-agent-may-do-wit
 policy will govern sending once send tools exist. See [the honest limit](mcp.md#the-honest-limit)
 for agents with shell access.
 
-## Jev split inboxes
+## Hosted classifier
+
+The hosted classifier is Jev, a model that TypeSafe runs.
 
 Split inboxes send the content of your email to TypeSafe, a third-party service,
-for classification by Jev. This is off unless you turn it on for an account.
+for classification by its hosted classifier. This is off unless you turn it on for an account.
 People who send you mail or appear on a To or Cc line have not given consent
 through Rail. Consider your obligations to them before authorizing an account.
 
@@ -143,7 +145,7 @@ filing, Teach me examples and CPU training run on your computer. Saving or
 undoing a lesson does not itself send the lesson or its training examples;
 hosted sorting can still evaluate eligible mail while it is enabled.
 
-TypeSafe says it does not train Jev on customer inputs or outputs. Its standard
+TypeSafe says it does not train the hosted classifier on customer inputs or outputs. Its standard
 service has no published fixed retention period. Rail cannot see or enforce
 your TypeSafe organization's retention settings. Turning the feature off or
 deleting local results cannot recall content already sent. Review
@@ -165,11 +167,11 @@ full shell and filesystem access can act with your OS permissions.
 [The limit of agent permissions](mcp.md#the-honest-limit)
 
 The TypeSafe API key is separate from mail-provider tokens. Setup can store it
-in the OS keyring, in a 0600 file under `jev-keys/` in Rail's data directory,
+in the OS keyring, in a 0600 file under `classifier-keys/` in Rail's data directory,
 or in the configured 1Password vault. **Disable split inboxes** revokes local
 consent. The cleanup dialog initially keeps the key and local split data. You
 can delete either independently, including later through **Delete saved split
-data or Jev key** while sorting is off. Deleting local data clears definitions,
+data or classifier key** while sorting is off. Deleting local data clears definitions,
 rules, filings and learned examples for all accounts in this profile. Your mail
 stays in place. To invalidate the key at TypeSafe, revoke it in your TypeSafe
 account.

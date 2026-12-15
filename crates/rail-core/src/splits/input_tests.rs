@@ -504,7 +504,7 @@ fn split_j06_input_and_errors_keep_untrusted_text_out_of_diagnostics() {
 
 #[test]
 fn split_j01_request_fixture_matches_compiled_questions_and_overlap_ids() {
-    let fixture = jev::fixture_request();
+    let fixture = classifier::fixture_request();
     let golden: Value = serde_json::from_str(include_str!("fixtures/request.json")).unwrap();
     let defs: Vec<_> = fixture
         .questions
@@ -523,7 +523,7 @@ fn split_j01_request_fixture_matches_compiled_questions_and_overlap_ids() {
     };
     let frozen =
         evaluation_request_with_template(&canonical, &defs, &BASELINE_QUESTION_TEMPLATE).unwrap();
-    assert_eq!(jev::evaluation_payload(&frozen), golden);
+    assert_eq!(classifier::evaluation_payload(&frozen), golden);
     let mut expected = fixture;
     for question in expected.questions.values_mut() {
         *question = ACTIVE_QUESTION_TEMPLATE.compile(&question.instructions.criterion);
@@ -564,14 +564,14 @@ fn split_j04_request_batches_are_sorted_and_capped_before_transport() {
         let request = evaluation_request(&input, &defs).unwrap();
         let frozen =
             evaluation_request_with_template(&input, &defs, &BASELINE_QUESTION_TEMPLATE).unwrap();
-        let bytes = canonical_json(&jev::evaluation_payload(&request)).unwrap();
+        let bytes = canonical_json(&classifier::evaluation_payload(&request)).unwrap();
         assert_eq!(
             request.questions.keys().collect::<Vec<_>>(),
             frozen.questions.keys().collect::<Vec<_>>()
         );
         assert_ne!(
             bytes,
-            canonical_json(&jev::evaluation_payload(&frozen)).unwrap()
+            canonical_json(&classifier::evaluation_payload(&frozen)).unwrap()
         );
         assert!(bytes.len() <= 60 * 1024);
         let expected: Vec<_> = (first..first + 4)

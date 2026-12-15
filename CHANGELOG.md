@@ -9,7 +9,7 @@ All notable changes to Rail are recorded here. The format follows
 ### Added
 
 - **Optional split inboxes.** Split inboxes send email content from accounts you select to
-  TypeSafe, a third-party service, for classification by Jev. You can file conversations
+  TypeSafe, a third-party service, for classification by its hosted classifier. You can file conversations
   by hand, set rules and teach Rail from corrections on your computer. Split views leave
   the provider's folders and labels alone. [Using split inboxes](docs/reading.md#split-inboxes)
 
