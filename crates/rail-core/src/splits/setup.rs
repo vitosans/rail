@@ -9,7 +9,6 @@ use crate::auth::classifier_key::ClassifierApiKey;
 use crate::config::SecretsBackend;
 use crate::config::splits::{UNLIMITED_DAILY_REQUESTS, validate_request_limit};
 use crate::ops::Secret;
-use crate::ops::confirm::ConfirmPlan;
 use crate::ops::splits::*;
 use crate::splits::{ConfigRevision, SetupSessionId, normalize_sender};
 
@@ -182,9 +181,10 @@ impl SetupWizard {
     }
 
     /// The consent text and plan the daemon showed, held until the next Continue confirms it.
+    /// The wrapper's `Debug` prints neither, because the text names the accounts.
     #[must_use]
-    pub fn consent_plan(&self) -> Option<&ConfirmPlan> {
-        self.consent_plan.as_ref().map(|held| &held.0)
+    pub const fn consent_plan(&self) -> Option<&RedactedPlan> {
+        self.consent_plan.as_ref()
     }
     #[must_use]
     pub fn can_reuse_key(&self) -> bool {

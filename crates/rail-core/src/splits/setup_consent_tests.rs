@@ -102,7 +102,7 @@ fn continue_on_consent_asks_the_daemon_for_its_plan() {
 fn the_second_continue_confirms_the_plan_the_daemon_showed() {
     let mut wizard = selected();
     shown_plan(&mut wizard);
-    assert_eq!(wizard.consent_plan(), Some(&shown()));
+    assert_eq!(wizard.consent_plan(), Some(&RedactedPlan(shown())));
     let confirmed = wizard.handle(SetupInput::Continue);
     let request = consent_request(&confirmed);
     assert!(request.confirm);
@@ -314,4 +314,12 @@ fn a_failed_confirmation_drops_the_held_plan() {
     assert_eq!(wizard.error(), Some(SetupFailure::SessionExpired));
     assert_eq!(wizard.step(), SetupStep::Consent);
     assert!(wizard.consent_plan().is_none());
+}
+
+#[test]
+fn the_consent_plan_accessor_hides_its_text_in_debug() {
+    let mut wizard = selected();
+    shown_plan(&mut wizard);
+    assert!(wizard.consent_plan().is_some());
+    assert!(!format!("{:?}", wizard.consent_plan()).contains("example.test"));
 }
