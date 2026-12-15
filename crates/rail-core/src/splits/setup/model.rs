@@ -21,6 +21,8 @@ pub enum SetupStep {
 pub enum SetupBusy {
     Starting,
     Consenting,
+    /// A consent request that confirms the plan the daemon showed.
+    Confirming,
     Verifying,
     Saving,
     Cancelling,

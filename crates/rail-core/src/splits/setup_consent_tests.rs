@@ -289,7 +289,7 @@ fn back_while_the_confirmation_is_in_flight_changes_nothing() {
     let effects = wizard.handle(SetupInput::Back);
     assert!(wizard.consent_plan().is_some());
     assert!(effects.is_empty(), "{effects:?}");
-    assert_eq!(wizard.busy(), Some(SetupBusy::Consenting));
+    assert_eq!(wizard.busy(), Some(SetupBusy::Confirming));
     respond(
         &mut wizard,
         &confirmed[0],
@@ -322,4 +322,18 @@ fn the_consent_plan_accessor_hides_its_text_in_debug() {
     shown_plan(&mut wizard);
     assert!(wizard.consent_plan().is_some());
     assert!(!format!("{:?}", wizard.consent_plan()).contains("example.test"));
+}
+
+#[test]
+fn busy_reports_confirming_while_the_confirmation_is_pending() {
+    let mut wizard = selected();
+    let asked = wizard.handle(SetupInput::Continue);
+    assert_eq!(wizard.busy(), Some(SetupBusy::Consenting));
+    respond(
+        &mut wizard,
+        &asked[0],
+        SetupReply::ConsentPlan(RedactedPlan(shown())),
+    );
+    wizard.handle(SetupInput::Continue);
+    assert_eq!(wizard.busy(), Some(SetupBusy::Confirming));
 }

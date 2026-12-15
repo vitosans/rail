@@ -132,7 +132,13 @@ impl SetupWizard {
     }
     #[must_use]
     pub fn busy(&self) -> Option<SetupBusy> {
-        self.pending.map(|pending| pending.kind)
+        self.pending.map(|pending| {
+            if pending.confirming {
+                SetupBusy::Confirming
+            } else {
+                pending.kind
+            }
+        })
     }
     #[must_use]
     pub const fn error(&self) -> Option<SetupFailure> {
@@ -611,10 +617,6 @@ impl SetupWizard {
         if self.error == Some(SetupFailure::CommitUnknown) && self.session.is_none() {
             return self.cancel();
         }
-        // The confirmation is on its way and may already be recorded; its answer decides the step.
-        if self.pending.is_some_and(|pending| pending.confirming) {
-            return Vec::new();
-        }
         match self.busy() {
             Some(
                 SetupBusy::Starting
@@ -622,6 +624,8 @@ impl SetupWizard {
                 | SetupBusy::Cancelling
                 | SetupBusy::Reloading,
             ) => return self.cancel(),
+            // A confirmation is in flight and may already be recorded; its answer decides the step.
+            Some(SetupBusy::Confirming) => return Vec::new(),
             Some(SetupBusy::Consenting | SetupBusy::Verifying) | None => {}
         }
         if self.step == SetupStep::Consent && self.consent_plan.take().is_some() {
