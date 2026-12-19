@@ -12,6 +12,8 @@ All notable changes to Rail are recorded here. The format follows
   the sidebar; now they do everywhere, beside `PageDown`/`Space` and `PageUp`. The `emacs` and
   `mutt` presets get them too. In the `outlook` preset `Ctrl-u` still marks unread, so page up
   in the reader stays `PageUp`, as in the list.
+- Renovate replaces Dependabot for dependency updates, with the same cooldowns, grouping and
+  auto-merge rules. The release build's container now moves with `rust-toolchain.toml`.
 
 ### Fixed
 

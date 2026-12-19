@@ -51,30 +51,3 @@ jobs:
           set -euo pipefail
           pinned="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
           nix develop -c rustc --version | tee /dev/stderr | grep -F "rustc $pinned "
-
-  # Dependabot's flake.lock updates merge only once the flake builds. This check can't be a
-  # required one (it runs only for some paths), so the general auto-merge workflow leaves Nix
-  # updates alone and this job turns on auto-merge after it passes.
-  auto-merge:
-    name: auto-merge flake.lock update
-    needs: flake-check
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.repository == 'vitosans/rail'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - id: metadata
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Merge when every required check passes
-        if: steps.metadata.outputs.package-ecosystem == 'nix'
-        run: gh pr merge --auto --merge "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

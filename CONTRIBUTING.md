@@ -125,10 +125,10 @@ pseudo-terminal, and the Nix sandbox blocks both. Run `cargo test --workspace --
 `nix develop` instead.
 
 The flake reads the Rust version from `rust-toolchain.toml` through rust-overlay, which only knows
-releases up to the date `flake.lock` pins it at. Dependabot updates `flake.lock` weekly, so by the
+releases up to the date `flake.lock` pins it at. Renovate updates `flake.lock` weekly, so by the
 time it proposes a new Rust version the lock usually knows it. The `nix` workflow builds the
 package and shell on every pull request that touches the flake, `rust-toolchain.toml` or the Cargo
-manifests; if it fails on a toolchain bump, merge Dependabot's pending `flake.lock` update first, or
+manifests; if it fails on a toolchain bump, merge Renovate's pending `flake.lock` update first, or
 run `nix flake update rust-overlay` in the same pull request.
 
 Run tests in the default (debug) profile. Under `cargo test --release` the test URL overrides
@@ -140,18 +140,19 @@ minimum supported Rust version (1.90), and reports line coverage.
 
 GitHub also scans Rust and Actions workflows with CodeQL on pull requests, pushes to `main`
 and weekly. Workflows use actions pinned to commit SHAs, read-only default tokens and explicit
-timeouts. Keep action pins current through Dependabot. CI and release builds install the
+timeouts. Renovate keeps action pins current. CI and release builds install the
 compiler `rust-toolchain.toml` names; only the `msrv` job overrides it, with `RUSTUP_TOOLCHAIN`.
 
-Dependabot checks Cargo, Actions, the Rust toolchain and the Nix flake's inputs weekly and opens
-security updates:
+Renovate (`renovate.json`) checks Cargo, Actions, the Rust toolchain and the Nix flake's inputs
+every Monday, opens security updates at once, and keeps a Dependency Dashboard issue listing
+what is pending:
 
 | Update | What happens |
 |---|---|
 | Patch or minor (Cargo is grouped) | Proposed after a cooldown (3 days for a Cargo patch, 7 otherwise), then merged on its own once every required check passes |
 | Major | Labelled `major update`; a person reviews and merges it |
-| Rust toolchain (`rust-toolchain.toml`) | Proposed 7 days after a Rust release and labelled `toolchain update`; a person merges it, with any fixes for new rustfmt or clippy rules in the same pull request. If the `nix` check fails, the `flake.lock` update below goes first |
-| Nix flake inputs (`flake.lock`) | Proposed 3 days after an upstream change; the `nix` workflow turns on auto-merge once the flake builds, and it merges when every required check passes |
+| Rust toolchain (`rust-toolchain.toml` and the release build's container) | Proposed together 7 days after a Rust release and labelled `toolchain update`; a person merges it, with any fixes for new rustfmt or clippy rules in the same pull request. If the `nix` check fails, the `flake.lock` update below goes first |
+| Nix flake inputs (`flake.lock`) | Refreshed weekly and labelled `nix`; the refresh has no release dates to wait out, so a person merges it once every check, the `nix` workflow included, passes. A single input Renovate can date waits 3 days and then merges on its own after the same checks |
 | Security | Proposed at once, no cooldown; merged like the rows above |
 
 Auto-merged updates reach users only in the next release, whose pull request lists them.
