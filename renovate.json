@@ -1,6 +1,61 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended"
+  "extends": ["config:recommended", ":semanticCommits"],
+  "schedule": ["* 0-5 * * 1"],
+  "labels": ["dependencies"],
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "nix": {
+    "enabled": true,
+    "lockFileMaintenance": {
+      "enabled": true
+    }
+  },
+  "packageRules": [
+    {
+      "description": "A malicious release is usually found and yanked within days; Cargo patch releases wait 3 days, everything else 7. Security updates skip the wait.",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["patch"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "One pull request for every Cargo minor and patch update.",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "cargo minor and patch"
+    },
+    {
+      "description": "Patch, minor and digest updates merge on their own once every required check passes.",
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "automerge": true
+    },
+    {
+      "description": "A person reviews and merges major updates.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "addLabels": ["major update"]
+    },
+    {
+      "description": "A new compiler can change formatting, lints and code generation, so a person merges it. The release build's container moves with rust-toolchain.toml.",
+      "matchManagers": ["rust-toolchain"],
+      "groupName": "rust toolchain",
+      "automerge": false,
+      "addLabels": ["toolchain update"]
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["container"],
+      "matchPackageNames": ["docker.io/library/rust", "rust"],
+      "groupName": "rust toolchain",
+      "automerge": false,
+      "addLabels": ["toolchain update"]
+    },
+    {
+      "description": "flake.lock updates wait 3 days and merge only after every check passes, including the nix workflow, which is not a required check (so Renovate merges, not GitHub auto-merge).",
+      "matchManagers": ["nix"],
+      "minimumReleaseAge": "3 days",
+      "automerge": true,
+      "platformAutomerge": false
+    }
   ]
 }
