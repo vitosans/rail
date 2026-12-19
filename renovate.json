@@ -56,6 +56,12 @@
       "minimumReleaseAge": "3 days",
       "automerge": true,
       "platformAutomerge": false
+    },
+    {
+      "description": "The weekly flake.lock refresh has no release dates to wait out, so a person reviews it instead of a cooldown.",
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "automerge": false,
+      "addLabels": ["nix"]
     }
   ]
 }

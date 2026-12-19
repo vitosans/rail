@@ -152,7 +152,7 @@ what is pending:
 | Patch or minor (Cargo is grouped) | Proposed after a cooldown (3 days for a Cargo patch, 7 otherwise), then merged on its own once every required check passes |
 | Major | Labelled `major update`; a person reviews and merges it |
 | Rust toolchain (`rust-toolchain.toml` and the release build's container) | Proposed together 7 days after a Rust release and labelled `toolchain update`; a person merges it, with any fixes for new rustfmt or clippy rules in the same pull request. If the `nix` check fails, the `flake.lock` update below goes first |
-| Nix flake inputs (`flake.lock`) | Proposed 3 days after an upstream change; Renovate merges it once every check, the `nix` workflow included, passes |
+| Nix flake inputs (`flake.lock`) | Refreshed weekly and labelled `nix`; the refresh has no release dates to wait out, so a person merges it once every check, the `nix` workflow included, passes. A single input Renovate can date waits 3 days and then merges on its own after the same checks |
 | Security | Proposed at once, no cooldown; merged like the rows above |
 
 Auto-merged updates reach users only in the next release, whose pull request lists them.
