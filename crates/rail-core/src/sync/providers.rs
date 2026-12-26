@@ -79,68 +79,61 @@ pub fn imap_smtp_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpEr
 fn imap_smtp_provider(
     request: &ProviderRequest,
 ) -> Result<crate::provider::imap_smtp::ImapSmtpProvider, OpError> {
-    if request.account.kind != AccountKind::ImapSmtp {
+    use crate::provider::imap_smtp::ImapSmtpProvider;
+    let account = &request.account;
+    if account.kind != AccountKind::ImapSmtp {
         return Err(OpError::invalid_input(
             "this account is not an IMAP/SMTP account",
         ));
     }
-    let imap_host = request
-        .account
-        .imap_host
-        .clone()
-        .ok_or_else(|| OpError::invalid_input("missing imap_host for IMAP/SMTP account"))?;
-    let imap_port = request.account.imap_port.unwrap_or(993);
-    let imap_tls_mode = request
-        .account
-        .imap_tls
-        .unwrap_or(crate::config::model::TlsMode::Required);
+    let host = |host: &Option<String>, key: &str| {
+        (host.clone().filter(|h| !h.trim().is_empty()))
+            .ok_or_else(|| OpError::invalid_input(format!("missing {key} for IMAP/SMTP account")))
+    };
+    let (imap_password, smtp_password) = stored_passwords(request)?;
+    // Ports and TLS modes through the account's accessors, as `account.validate` reads
+    // them: a validated account must sync and send on the ports that were tested.
+    let provider = ImapSmtpProvider::new(
+        host(&account.imap_host, "imap_host")?,
+        account.imap_port(),
+        account.imap_tls(),
+        account.imap_user().to_string(),
+        imap_password,
+        host(&account.smtp_host, "smtp_host")?,
+        Some(account.smtp_port()),
+        account.smtp_tls(),
+        Some(account.smtp_user().to_string()),
+        smtp_password,
+        account.sent_folder.clone(),
+    );
+    Ok(ImapSmtpProvider {
+        append_to_sent: account.append_to_sent.unwrap_or(true),
+        ..provider
+    })
+}
 
-    let smtp_host = request
-        .account
-        .smtp_host
-        .clone()
-        .ok_or_else(|| OpError::invalid_input("missing smtp_host for IMAP/SMTP account"))?;
-    let smtp_port = request.account.smtp_port;
-    let smtp_tls_mode = request
-        .account
-        .smtp_tls
-        .unwrap_or(crate::config::model::TlsMode::Required);
-
+/// The account's IMAP password and, if it may be given one, its SMTP password. Without an
+/// SMTP password the account still reads mail; a send is refused (`smtp_transport`).
+fn stored_passwords(
+    request: &ProviderRequest,
+) -> Result<
+    (
+        crate::ops::Secret<String>,
+        Option<crate::ops::Secret<String>>,
+    ),
+    OpError,
+> {
     let secrets = open_secret_store(&request.config, &request.paths, &request.ids);
     let passwords =
         crate::auth::AccountPasswords::read(secrets.as_ref(), &request.account.address)?;
-    let imap_password = passwords.for_imap().cloned().ok_or_else(|| {
+    let imap = passwords.for_imap().cloned().ok_or_else(|| {
         OpError::new(
             crate::ops::ErrorCode::Auth,
             crate::error::ErrorClass::Permanent,
-            "no IMAP password stored for this account; run 'rail secrets password'",
+            "no IMAP password stored for this account; run `rail secrets password <account>`",
         )
     })?;
-    // Without one the account still reads mail; a send is refused (`smtp_transport`).
-    let smtp_password = passwords.for_smtp().cloned();
-
-    let username = request.account.imap_user().to_string();
-    let smtp_username = request.account.smtp_user().to_string();
-    let sent_mailbox_name = request.account.sent_folder.clone();
-    let append_to_sent = request.account.append_to_sent.unwrap_or(true);
-
-    let provider = crate::provider::imap_smtp::ImapSmtpProvider::new(
-        imap_host,
-        imap_port,
-        imap_tls_mode,
-        username,
-        imap_password,
-        smtp_host,
-        smtp_port,
-        smtp_tls_mode,
-        Some(smtp_username),
-        smtp_password,
-        sent_mailbox_name,
-    );
-    Ok(crate::provider::imap_smtp::ImapSmtpProvider {
-        append_to_sent,
-        ..provider
-    })
+    Ok((imap, passwords.for_smtp().cloned()))
 }
 
 /// The account's `history_days` as its engine gets it: `SyncSettings` from the same config
@@ -315,5 +308,37 @@ mod tests {
         assert_eq!(smtp_password(&request).as_deref(), Some("shared"));
         store(Some("smtp"), "smtp-only");
         assert_eq!(smtp_password(&request).as_deref(), Some("smtp-only"));
+    }
+
+    /// `account.validate` reads ports and TLS modes through `AccountConfig`'s accessors. The
+    /// provider must read them the same way, or a validated account syncs on another port.
+    #[test]
+    fn the_provider_uses_the_ports_and_tls_modes_validation_uses() {
+        use crate::config::model::TlsMode;
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::all_in(tmp.path());
+        for tls in [None, Some(TlsMode::Opportunistic), Some(TlsMode::Off)] {
+            let account = AccountConfig {
+                kind: AccountKind::ImapSmtp,
+                imap_host: Some("imap.example.com".into()),
+                smtp_host: Some("smtp.example.com".into()),
+                imap_tls: tls,
+                smtp_tls: tls,
+                ..sample_account()
+            };
+            let request = request(account.clone(), paths.clone());
+            let secrets = open_secret_store(&request.config, &paths, &request.ids);
+            let key = crate::auth::password_key(&account.address, None);
+            secrets
+                .set_password(&key, &crate::ops::Secret::new("pw"))
+                .unwrap();
+
+            let provider = imap_smtp_provider(&request).unwrap();
+
+            assert_eq!(provider.imap_port, account.imap_port(), "{tls:?}");
+            assert_eq!(provider.imap_tls_mode, account.imap_tls(), "{tls:?}");
+            assert_eq!(provider.smtp_port, Some(account.smtp_port()), "{tls:?}");
+            assert_eq!(provider.smtp_tls_mode, account.smtp_tls(), "{tls:?}");
+        }
     }
 }
