@@ -428,6 +428,10 @@ flags include `--imap-port`, `--imap-user`, `--smtp-port`, `--smtp-user`, `--nam
   rail secrets password <account> --service smtp
   ```
 
+  Each server gets its own password if one is stored, otherwise the one stored without
+  `--service`. The password stored with `--service imap` is never sent to the SMTP server, so an
+  account with only that one reads mail but refuses to send until an SMTP password is stored.
+
 ### Mailbox discovery and capabilities
 
 - Rail syncs the **INBOX only** in this version. Other folders are discovered and can be

@@ -1,6 +1,6 @@
 //! `account.validate`: test IMAP and SMTP connectivity and credentials.
 
-use crate::auth::{open_secret_store, password_key};
+use crate::auth::{AccountPasswords, open_secret_store};
 use crate::config::load_text_or_empty;
 use crate::config::model::TlsMode;
 use crate::daemon::registry::Call;
@@ -9,6 +9,9 @@ use crate::ops::{AccountValidateRequest, AccountValidateResponse, ErrorCode, OpE
 use crate::provider::imap_smtp::client::connect_and_login_imap;
 use crate::provider::imap_smtp::folders::discover_folders;
 use crate::provider::imap_smtp::smtp::{build_smtp_transport, validate_smtp_connection};
+
+/// What to do when only an IMAP-only password is stored: it is never sent to the SMTP server.
+const SMTP_PASSWORD_HINT: &str = "the password stored for IMAP only is never sent to the SMTP server; store one for both with `rail secrets password <account>`, or one for SMTP with `rail secrets password <account> --service smtp`";
 
 /// Validates IMAP and SMTP connections and credentials.
 pub(super) async fn validate(
@@ -120,32 +123,14 @@ async fn resolve_from_account(
 
     let store = open_secret_store(&config, &call.ctx.paths, &call.ctx.op_ids);
 
-    let stored = |service: Option<&str>| {
-        store
-            .get_password(&password_key(&account.address, service))
-            .map_err(|e| OpError::internal(e.to_string()))
-    };
-    let imap_pass = match req.password {
-        Some(ref p) => p.clone(),
-        None => stored(Some("imap"))?.or(stored(None)?).ok_or_else(|| {
-            OpError::new(
-                ErrorCode::Auth,
-                ErrorClass::Permanent,
-                "IMAP password not found in secret store",
-            )
-        })?,
-    };
-
-    let smtp_pass = match req.smtp_password.as_ref() {
-        Some(p) => p.clone(),
-        None => match stored(Some("smtp"))? {
-            Some(p) => p,
-            None => match req.password.as_ref() {
-                Some(p) => p.clone(),
-                None => stored(None)?.unwrap_or_else(|| imap_pass.clone()),
-            },
-        },
-    };
+    let passwords = AccountPasswords::read(store.as_ref(), &account.address)?
+        .with_typed(req.password.clone(), req.smtp_password.clone());
+    let missing = |message: &str| OpError::new(ErrorCode::Auth, ErrorClass::Permanent, message);
+    let imap_pass = (passwords.for_imap().cloned())
+        .ok_or_else(|| missing("IMAP password not found in secret store"))?;
+    let smtp_pass = passwords.for_smtp().cloned().ok_or_else(|| {
+        missing("SMTP password not found in secret store").with_hint(SMTP_PASSWORD_HINT)
+    })?;
 
     let imap = EndpointParams {
         host: account.imap_host.clone().unwrap_or_default(),

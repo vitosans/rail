@@ -26,6 +26,8 @@ OAuth tokens and account passwords are never written to `config.toml`. They live
 - Passwords entered in the terminal or setup wizard are masked without local echo.
 - Passwords are typed as `Secret<String>` and redacted at the type level (`Debug` output and logs display `<redacted>`).
 - IMAP/SMTP passwords live under their own `pw:` secret-store keys, separate from OAuth tokens.
+- A password stored for IMAP only (`--service imap`) is never sent to the SMTP server, which may
+  be another company's relay.
 - TLS is required by default. `opportunistic` still refuses to authenticate without TLS; a failed
   STARTTLS handshake is final. `off` sends the password and mail in clear text, logs a warning
   when the config is loaded, and is meant only for a trusted local server.

@@ -73,6 +73,12 @@ pub fn graph_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpError>
 
 /// An IMAP/SMTP provider for the account.
 pub fn imap_smtp_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpError> {
+    Ok(Arc::new(imap_smtp_provider(&request)?))
+}
+
+fn imap_smtp_provider(
+    request: &ProviderRequest,
+) -> Result<crate::provider::imap_smtp::ImapSmtpProvider, OpError> {
     if request.account.kind != AccountKind::ImapSmtp {
         return Err(OpError::invalid_input(
             "this account is not an IMAP/SMTP account",
@@ -101,21 +107,17 @@ pub fn imap_smtp_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpEr
         .unwrap_or(crate::config::model::TlsMode::Required);
 
     let secrets = open_secret_store(&request.config, &request.paths, &request.ids);
-    let address = &request.account.address;
-    let read = |service: Option<&str>| {
-        secrets
-            .get_password(&crate::auth::password_key(address, service))
-            .ok()
-            .flatten()
-    };
-    let imap_password = read(Some("imap")).or_else(|| read(None)).ok_or_else(|| {
+    let passwords =
+        crate::auth::AccountPasswords::read(secrets.as_ref(), &request.account.address)?;
+    let imap_password = passwords.for_imap().cloned().ok_or_else(|| {
         OpError::new(
             crate::ops::ErrorCode::Auth,
             crate::error::ErrorClass::Permanent,
             "no IMAP password stored for this account; run 'rail secrets password'",
         )
     })?;
-    let smtp_password = read(Some("smtp")).or_else(|| Some(imap_password.clone()));
+    // Without one the account still reads mail; a send is refused (`smtp_transport`).
+    let smtp_password = passwords.for_smtp().cloned();
 
     let username = request.account.imap_user().to_string();
     let smtp_username = request.account.smtp_user().to_string();
@@ -135,10 +137,10 @@ pub fn imap_smtp_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpEr
         smtp_password,
         sent_mailbox_name,
     );
-    Ok(Arc::new(crate::provider::imap_smtp::ImapSmtpProvider {
+    Ok(crate::provider::imap_smtp::ImapSmtpProvider {
         append_to_sent,
         ..provider
-    }))
+    })
 }
 
 /// The account's `history_days` as its engine gets it: `SyncSettings` from the same config
@@ -279,5 +281,39 @@ mod tests {
         assert!(built.is_ok());
         let provider = provider_for(request(account, paths));
         assert!(provider.is_ok());
+    }
+
+    /// Second review, must fix 4: the SMTP server gets the `smtp` entry, else the shared
+    /// one, and never the entry stored for IMAP only.
+    #[test]
+    fn the_smtp_server_is_never_given_the_imap_only_password() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::all_in(tmp.path());
+        let account = AccountConfig {
+            kind: AccountKind::ImapSmtp,
+            imap_host: Some("imap.example.com".into()),
+            smtp_host: Some("relay.example.net".into()),
+            ..sample_account()
+        };
+        let request = request(account.clone(), paths.clone());
+        let secrets = open_secret_store(&request.config, &paths, &request.ids);
+        let store = |service, password: &str| {
+            let key = crate::auth::password_key(&account.address, service);
+            secrets
+                .set_password(&key, &crate::ops::Secret::new(password))
+                .unwrap();
+        };
+        let smtp_password = |request: &ProviderRequest| {
+            let provider = imap_smtp_provider(request).unwrap();
+            assert_eq!(provider.password.expose(), "imap-only");
+            provider.smtp_password.map(|p| p.expose().to_string())
+        };
+
+        store(Some("imap"), "imap-only");
+        assert_eq!(smtp_password(&request), None);
+        store(None, "shared");
+        assert_eq!(smtp_password(&request).as_deref(), Some("shared"));
+        store(Some("smtp"), "smtp-only");
+        assert_eq!(smtp_password(&request).as_deref(), Some("smtp-only"));
     }
 }

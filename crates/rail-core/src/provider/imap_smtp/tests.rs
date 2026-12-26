@@ -47,3 +47,18 @@ fn test_relay_accepted_tracking() {
     provider.mark_relay_accepted(msg_id);
     assert!(provider.is_relay_accepted(msg_id));
 }
+
+/// Second review, must fix 4: with no password for SMTP, a send is refused before any
+/// connection, not tried with the IMAP password or with no login at all.
+#[tokio::test]
+async fn a_send_without_an_smtp_password_is_refused() {
+    let provider = ImapSmtpProvider {
+        smtp_password: None,
+        ..sample_provider()
+    };
+    let Err(error) = provider.smtp_transport() else {
+        panic!("a send with no SMTP password must be refused");
+    };
+    assert_eq!(error, ProviderError::permanent(NO_SMTP_PASSWORD));
+    assert!(sample_provider().smtp_transport().is_ok());
+}

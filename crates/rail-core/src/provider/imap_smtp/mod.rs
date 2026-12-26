@@ -46,6 +46,9 @@ use client::{ImapCapabilities, ImapStream, connect_and_login_imap};
 use folders::DiscoveredFolders;
 use smtp::{SmtpTransport, build_smtp_transport};
 
+/// The refusal of a send from an account with no password its SMTP server may be given.
+pub const NO_SMTP_PASSWORD: &str = "no SMTP password is stored for this account; the password stored for IMAP only is never sent to the SMTP server. Store one with `rail secrets password <account> --service smtp`";
+
 /// A mail provider that reads via IMAP and sends via SMTP.
 #[derive(Clone)]
 pub struct ImapSmtpProvider {
@@ -123,7 +126,13 @@ impl ImapSmtpProvider {
         .await
     }
 
+    /// The transport a send uses. An account with no password for SMTP (only an IMAP-only
+    /// one is stored) is refused here: it must neither send the IMAP password to the SMTP
+    /// server nor try the relay without logging in.
     fn smtp_transport(&self) -> Result<SmtpTransport, ProviderError> {
+        if self.smtp_password.is_none() {
+            return Err(ProviderError::permanent(NO_SMTP_PASSWORD));
+        }
         build_smtp_transport(
             &self.smtp_host,
             self.smtp_port,
