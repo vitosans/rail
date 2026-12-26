@@ -444,20 +444,27 @@ async fn persist_imapsmtp(
         }
         rail_core::paths::replace_private_atomic(&config_path, new_text.as_bytes())
             .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
-        rail_core::store::Store::open(&store_path)
-            .and_then(|store| store.upsert_account(&account))
+        // A removed account keeps its row, so the address may already have one. Only a row
+        // this add creates may be taken back if the password step fails.
+        let created = rail_core::store::Store::open(&store_path)
+            .and_then(|store| {
+                let before = store.account_id_for_address(&account.address)?;
+                let id = store.upsert_account(&account)?;
+                Ok(before.is_none().then_some(id))
+            })
             .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
-        Ok(DoneReport {
+        let report = DoneReport {
             config_path,
             token_backend: "secrets".to_string(),
             token_location: "secret store".to_string(),
             store_path,
-        })
+        };
+        Ok((report, created))
     })
     .await
     .unwrap_or_else(|e| Err(Failure::new(e.to_string(), ErrorClass::Permanent)));
 
-    let saved = match save_res {
+    let (saved, created) = match save_res {
         Ok(saved) => saved,
         Err(e) => {
             send(&sink, Event::Persisted(Err(e)));
@@ -475,7 +482,7 @@ async fn persist_imapsmtp(
         .call::<rail_core::ops::op::AccountPasswordSet>(&set_pw)
         .await
     {
-        let e = rollback_failed_account(&ctx, name, e).await;
+        let e = rollback_failed_account(&ctx, name, created, e).await;
         send(&sink, Event::Persisted(Err(e)));
         return;
     }
@@ -490,7 +497,7 @@ async fn persist_imapsmtp(
             .call::<rail_core::ops::op::AccountPasswordSet>(&set_smtp)
             .await
         {
-            let e = rollback_failed_account(&ctx, name, e).await;
+            let e = rollback_failed_account(&ctx, name, created, e).await;
             send(&sink, Event::Persisted(Err(e)));
             return;
         }
@@ -500,8 +507,15 @@ async fn persist_imapsmtp(
 }
 
 /// The account was written before its password; if the password cannot be stored, remove the
-/// half-created entry so a retry does not hit a duplicate name.
-async fn rollback_failed_account(ctx: &EffectContext, name: String, error: OpError) -> Failure {
+/// half-created entry so a retry does not hit a duplicate name. `created` is the store row the
+/// add inserted, if it inserted one: that row goes, by id. A row the address already had, and
+/// every other account's row, stays, whatever its name.
+async fn rollback_failed_account(
+    ctx: &EffectContext,
+    name: String,
+    created: Option<i64>,
+    error: OpError,
+) -> Failure {
     let paths = ctx.daemon.paths().clone();
     let rollback_name = name.clone();
     let removed = tokio::task::spawn_blocking(move || -> Result<(), String> {
@@ -513,11 +527,11 @@ async fn rollback_failed_account(ctx: &EffectContext, name: String, error: OpErr
             .map_err(|e| e.to_string())?;
         rail_core::paths::replace_private_atomic(&config_path, new_text.as_bytes())
             .map_err(|e| e.to_string())?;
+        let Some(id) = created else {
+            return Ok(());
+        };
         let store = rail_core::store::Store::open(&store_path).map_err(|e| e.to_string())?;
-        store
-            .conn()
-            .execute("DELETE FROM accounts WHERE name = ?1", [&rollback_name])
-            .map_err(|e| e.to_string())?;
+        store.remove_new_account(id).map_err(|e| e.to_string())?;
         Ok(())
     })
     .await
