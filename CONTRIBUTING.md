@@ -139,7 +139,10 @@ All four must pass before a pull request is opened. CI runs them on Linux and ma
 minimum supported Rust version (1.90), and reports line coverage.
 
 GitHub also scans Rust and Actions workflows with CodeQL on pull requests, pushes to `main`
-and weekly. Workflows use actions pinned to commit SHAs, read-only default tokens and explicit
+and weekly. CodeQL skips `tests.rs`, `*_tests.rs` and `tests/` directories because it flags
+assertion diagnostics as cleartext logging.
+
+Workflows use actions pinned to commit SHAs, read-only default tokens and explicit
 timeouts. Renovate keeps action pins current. CI and release builds install the
 compiler `rust-toolchain.toml` names; only the `msrv` job overrides it, with `RUSTUP_TOOLCHAIN`.
 
