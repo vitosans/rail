@@ -409,6 +409,10 @@ rail account add imapsmtp --address you@example.com \
 The command prompts for your password securely before validating the connection. Additional
 flags include `--imap-port`, `--imap-user`, `--smtp-port`, `--smtp-user`, `--name`, and `--color`.
 
+Before a new account is written, any password still stored for its address (from an account
+removed earlier) is deleted, so the new account only ever uses what you typed for it. If the
+secret store cannot be reached for that, nothing is added.
+
 The wizard and the command both write the account first and store its password second. If the
 password cannot be stored (a locked keyring, for example), the account is taken out of
 `config.toml` again and nothing is left half-added: fix the problem and add it again. Should

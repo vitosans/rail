@@ -53,14 +53,46 @@ pub(super) struct EngineKey {
     settings: SyncSettings,
     secrets: SecretsBackend,
     onepassword: Option<OnePasswordConfig>,
+    /// How many times the account's stored passwords have changed. An IMAP/SMTP provider is
+    /// built with the passwords of the moment, so a change must build it again.
+    passwords: u64,
 }
 
-pub(super) fn key(config: &Config, account: &AccountConfig) -> EngineKey {
+pub(super) fn key(config: &Config, account: &AccountConfig, passwords: u64) -> EngineKey {
     EngineKey {
         account: account.clone(),
         settings: SyncSettings::for_account(&config.general, account),
         secrets: config.general.secrets,
         onepassword: config.onepassword.clone(),
+        passwords,
+    }
+}
+
+/// Per address (lowercase), how many times its stored passwords changed since the daemon
+/// started.
+#[derive(Default)]
+pub(super) struct PasswordChanges(std::sync::Mutex<std::collections::HashMap<String, u64>>);
+
+impl PasswordChanges {
+    fn counts(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, u64>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn of(&self, address: &str) -> u64 {
+        let counts = self.counts();
+        counts
+            .get(&address.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub(super) fn record(&self, address: &str) {
+        *self
+            .counts()
+            .entry(address.to_ascii_lowercase())
+            .or_default() += 1;
     }
 }
 

@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use crate::auth::{ItemIdCache, open_secret_store, password_key};
 use crate::config::lock::lock_config;
 use crate::config::{self, AccountConfig, load_text_or_empty};
 use crate::daemon::Connector;
@@ -38,13 +39,32 @@ fn internal(error: impl std::fmt::Display) -> OpError {
     OpError::internal("could not finish adding the account").with_detail(error.to_string())
 }
 
-/// Write the account's config entry and its store row, under the config lock.
+/// Remove every password entry the address still has. A new account starts with none: an
+/// address can hold entries from an account removed earlier (a removal that could not reach
+/// the secret store), and the daemon would start syncing the new account with them the
+/// moment its config entry appears, sending an old password to the servers it now names.
+fn clear_stale_passwords(
+    config: &config::Config,
+    paths: &Paths,
+    address: &str,
+) -> Result<(), OpError> {
+    let store = open_secret_store(config, paths, &ItemIdCache::default());
+    for service in [None, Some("imap"), Some("smtp")] {
+        store.delete_password(&password_key(address, service))?;
+    }
+    Ok(())
+}
+
+/// Write the account's config entry and its store row, under the config lock. Before the
+/// entry is written, any password still stored for the address is removed; if that fails,
+/// nothing is written.
 pub fn save(paths: &Paths, account: &AccountConfig) -> Result<SavedImapAccount, OpError> {
     let config_path = paths.config_file();
     let store_path = paths.db_file();
     let _lock = lock_config(&config_path).map_err(internal)?;
-    let (text, _) = load_text_or_empty(&config_path)?;
+    let (text, parsed) = load_text_or_empty(&config_path)?;
     let new_text = config::append_account(&text, &config_path, account)?;
+    clear_stale_passwords(&parsed, paths, &account.address)?;
     // Looked up before config changes: once the entry is there the daemon may insert the
     // row itself, and it would then pass for an older one.
     let store = Store::open(&store_path)?;
@@ -113,37 +133,20 @@ async fn set_password(
     Ok(set.backend)
 }
 
-/// Remove a password entry the address may still have from an earlier account. An error is
-/// returned: leaving the entry would let it stand in for what was just typed.
-async fn clear_password(daemon: &Connector, account: &str, service: &str) -> Result<(), OpError> {
-    let request = AccountPasswordDeleteRequest {
-        account: account.to_string(),
-        service: Some(service.to_string()),
-    };
-    daemon.call::<AccountPasswordDelete>(&request).await?;
-    Ok(())
-}
-
-/// Make the account's stored passwords exactly what was typed. A new account has the shared
-/// password and, if one was typed, the SMTP one; nothing else. The address can still hold
-/// entries from an account removed earlier (a removal that could not reach the secret
-/// store): an old `imap` entry would win over the password just typed, and an old `smtp`
-/// entry would be sent to whichever SMTP server the new account names.
+/// Store what was typed. The SMTP password goes first: the daemon starts syncing the
+/// account as soon as it has an IMAP password, and a provider built then holds the passwords
+/// of that moment. Stored the other way round, it would hold the shared password for SMTP too
+/// and could send it to the SMTP server, which may be another company's relay.
 async fn store_passwords(
     daemon: &Connector,
     account: &str,
     password: Secret<String>,
     smtp_password: Option<Secret<String>>,
 ) -> Result<String, OpError> {
-    let backend = set_password(daemon, account, None, password).await?;
-    clear_password(daemon, account, "imap").await?;
-    match smtp_password {
-        Some(smtp) => {
-            set_password(daemon, account, Some("smtp"), smtp).await?;
-        }
-        None => clear_password(daemon, account, "smtp").await?,
+    if let Some(smtp) = smtp_password {
+        set_password(daemon, account, Some("smtp"), smtp).await?;
     }
-    Ok(backend)
+    set_password(daemon, account, None, password).await
 }
 
 /// Remove whatever passwords the failed add stored, while the account is still in config
@@ -171,6 +174,17 @@ pub async fn add_imap_account(
 ) -> Result<AddedImapAccount, OpError> {
     let paths = daemon.paths().clone();
     let saved = blocking(move || save(&paths, &account)).await?;
+    store_or_take_back(daemon, saved, password, smtp_password).await
+}
+
+/// The second half of an add: store the passwords of the account `save` wrote, or take the
+/// account back.
+async fn store_or_take_back(
+    daemon: &Connector,
+    saved: SavedImapAccount,
+    password: Secret<String>,
+    smtp_password: Option<Secret<String>>,
+) -> Result<AddedImapAccount, OpError> {
     match store_passwords(daemon, &saved.name, password, smtp_password).await {
         Ok(backend) => Ok(AddedImapAccount { saved, backend }),
         Err(error) => {

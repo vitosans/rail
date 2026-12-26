@@ -40,6 +40,7 @@ fn require_imapsmtp(account: &crate::config::AccountConfig) -> Result<(), OpErro
 /// The account a password request names, its entry's key and the secret store it lives in.
 struct Entry {
     account: String,
+    address: String,
     key: String,
     store: std::sync::Arc<dyn SecretStore>,
 }
@@ -56,6 +57,7 @@ fn entry(call: &Call, who: &str, service: Option<&str>) -> Result<Entry, OpError
     let key = password_key(&account.address, checked_service(service)?);
     Ok(Entry {
         account: account.name.clone(),
+        address: account.address.clone(),
         key,
         store: open_secret_store(&config, &call.ctx.paths, &call.ctx.op_ids),
     })
@@ -68,7 +70,11 @@ pub(super) async fn set(
 ) -> Result<AccountPasswordSetResponse, OpError> {
     let entry = entry(&call, &request.account, request.service.as_deref())?;
     entry.store.set_password(&entry.key, &request.password)?;
-    call.ctx.sync.reconcile(&call.ctx).await;
+    // The account's provider holds the passwords it was built with: build it again.
+    call.ctx
+        .sync
+        .password_changed(&call.ctx, &entry.address)
+        .await;
     Ok(AccountPasswordSetResponse {
         account: entry.account,
         service: request.service,
@@ -102,8 +108,12 @@ pub(super) async fn delete(
     let deleted = entry.store.has_password(&entry.key)?;
     if deleted {
         entry.store.delete_password(&entry.key)?;
+        // The account's provider holds the passwords it was built with: build it again.
+        call.ctx
+            .sync
+            .password_changed(&call.ctx, &entry.address)
+            .await;
     }
-    call.ctx.sync.reconcile(&call.ctx).await;
     Ok(AccountPasswordDeleteResponse {
         account: entry.account,
         service: request.service,

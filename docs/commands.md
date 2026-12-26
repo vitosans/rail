@@ -81,6 +81,7 @@ Prompts for and saves the password for an IMAP/SMTP account in the configured se
 - With `--service imap` or `--service smtp`, sets a service-specific password override.
 - The SMTP server is given the `smtp` password, else the one set without `--service`; never the
   `imap` one. With only an `imap` password stored, sending is refused.
+- A new password takes effect at once: the daemon restarts the account's sync with it.
 
 ## `rail sync`
 
