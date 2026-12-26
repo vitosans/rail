@@ -201,66 +201,81 @@ fn validate_accounts(config: &Config) -> Result<(), String> {
     let mut names = HashSet::new();
     let mut addresses = HashSet::new();
     for account in &config.accounts {
-        let name_ok = !account.name.is_empty()
-            && account
-                .name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        if !name_ok {
-            return Err(format!(
-                "account name {:?} must be non-empty and use only letters, digits, '-' or '_'",
-                account.name
-            ));
-        }
-        if !names.insert(account.name.to_ascii_lowercase()) {
-            return Err(format!(
-                "duplicate account name {:?} (names are compared ignoring case)",
-                account.name
-            ));
-        }
-        if !account.address.contains('@') {
-            return Err(format!(
-                "account {:?}: {:?} is not an email address",
-                account.name, account.address
-            ));
-        }
-        if account.address.chars().count() > MAX_ADDRESS_CHARS {
-            return Err(format!(
-                "account {:?}: the address is longer than {MAX_ADDRESS_CHARS} characters",
-                account.name
-            ));
-        }
-        if !addresses.insert(account.address.to_ascii_lowercase()) {
-            return Err(format!("duplicate account address {:?}", account.address));
-        }
-        if account.kind == super::model::AccountKind::ImapSmtp {
-            if account.imap_tls() == super::model::TlsMode::Off {
-                tracing::warn!(
-                    account = %account.name,
-                    "IMAP TLS is off: the password and mail will travel in clear text"
-                );
-            }
-            if account.smtp_tls() == super::model::TlsMode::Off {
-                tracing::warn!(
-                    account = %account.name,
-                    "SMTP TLS is off: the password and mail will travel in clear text"
-                );
-            }
-            if account.imap_host.as_deref().unwrap_or("").trim().is_empty() {
-                return Err(format!(
-                    "account {:?}: missing required imap_host",
-                    account.name
-                ));
-            }
-            if account.smtp_host.as_deref().unwrap_or("").trim().is_empty() {
-                return Err(format!(
-                    "account {:?}: missing required smtp_host",
-                    account.name
-                ));
-            }
-        } else if account.client_id.trim().is_empty() {
+        validate_name_and_address(account, &mut names, &mut addresses)?;
+        validate_connection(account)?;
+    }
+    Ok(())
+}
+
+/// The account's name and address are well formed and no other account has them.
+fn validate_name_and_address(
+    account: &super::model::AccountConfig,
+    names: &mut HashSet<String>,
+    addresses: &mut HashSet<String>,
+) -> Result<(), String> {
+    let name_ok = !account.name.is_empty()
+        && account
+            .name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !name_ok {
+        return Err(format!(
+            "account name {:?} must be non-empty and use only letters, digits, '-' or '_'",
+            account.name
+        ));
+    }
+    if !names.insert(account.name.to_ascii_lowercase()) {
+        return Err(format!(
+            "duplicate account name {:?} (names are compared ignoring case)",
+            account.name
+        ));
+    }
+    if !account.address.contains('@') {
+        return Err(format!(
+            "account {:?}: {:?} is not an email address",
+            account.name, account.address
+        ));
+    }
+    if account.address.chars().count() > MAX_ADDRESS_CHARS {
+        return Err(format!(
+            "account {:?}: the address is longer than {MAX_ADDRESS_CHARS} characters",
+            account.name
+        ));
+    }
+    if !addresses.insert(account.address.to_ascii_lowercase()) {
+        return Err(format!("duplicate account address {:?}", account.address));
+    }
+    Ok(())
+}
+
+/// What the account needs to connect: both hosts for IMAP/SMTP (with a warning in the log
+/// when TLS is off), a client id for the others.
+fn validate_connection(account: &super::model::AccountConfig) -> Result<(), String> {
+    use super::model::{AccountKind, TlsMode};
+    if account.kind != AccountKind::ImapSmtp {
+        if account.client_id.trim().is_empty() {
             return Err(format!(
                 "account {:?}: client_id must not be empty",
+                account.name
+            ));
+        }
+        return Ok(());
+    }
+    for (what, tls) in [("IMAP", account.imap_tls()), ("SMTP", account.smtp_tls())] {
+        if tls == TlsMode::Off {
+            tracing::warn!(
+                account = %account.name,
+                "{what} TLS is off: the password and mail will travel in clear text"
+            );
+        }
+    }
+    for (key, host) in [
+        ("imap_host", &account.imap_host),
+        ("smtp_host", &account.smtp_host),
+    ] {
+        if host.as_deref().unwrap_or("").trim().is_empty() {
+            return Err(format!(
+                "account {:?}: missing required {key}",
                 account.name
             ));
         }
