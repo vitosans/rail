@@ -202,3 +202,63 @@ fn take_back_is_fine_when_the_entry_is_already_gone() {
     assert_eq!(config_text(&paths), FILE_BACKEND);
     assert_eq!(count(&paths, "SELECT count(*) FROM accounts"), 0);
 }
+
+/// An address can still have passwords from an earlier account: one that was removed while
+/// the secret store could not be reached, say. A new add must not leave them in charge. The
+/// old `imap` entry would win over the password just typed, and the old `smtp` entry would
+/// be sent to whatever SMTP server the new account names.
+#[tokio::test]
+async fn an_add_replaces_passwords_left_over_for_the_address() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, daemon) = daemon(&tmp).await;
+    let secrets = FileSecretStore::new(paths.secrets_file());
+    for service in ["imap", "smtp"] {
+        let key = password_key("me@example.com", Some(service));
+        secrets.set_password(&key, &Secret::new("stale")).unwrap();
+    }
+    let stored = |service| {
+        let found = secrets
+            .get_password(&password_key("me@example.com", service))
+            .unwrap();
+        found.map(|p| p.expose().to_string())
+    };
+
+    let shared_only = account("work", "me@example.com");
+    add_imap_account(&daemon, shared_only, Secret::new("typed"), None)
+        .await
+        .unwrap();
+
+    assert_eq!(stored(None).as_deref(), Some("typed"));
+    assert_eq!(
+        stored(Some("imap")),
+        None,
+        "the stale IMAP password is gone"
+    );
+    assert_eq!(
+        stored(Some("smtp")),
+        None,
+        "the stale SMTP password is gone"
+    );
+}
+
+#[tokio::test]
+async fn an_add_with_an_smtp_password_replaces_a_left_over_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, daemon) = daemon(&tmp).await;
+    let secrets = FileSecretStore::new(paths.secrets_file());
+    let smtp = password_key("me@example.com", Some("smtp"));
+    secrets.set_password(&smtp, &Secret::new("stale")).unwrap();
+
+    let both = account("work", "me@example.com");
+    add_imap_account(
+        &daemon,
+        both,
+        Secret::new("typed"),
+        Some(Secret::new("typed-smtp")),
+    )
+    .await
+    .unwrap();
+
+    let found = secrets.get_password(&smtp).unwrap();
+    assert_eq!(found.as_ref().map(|p| p.expose()), Some("typed-smtp"));
+}

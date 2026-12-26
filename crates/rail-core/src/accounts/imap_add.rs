@@ -113,11 +113,44 @@ async fn set_password(
     Ok(set.backend)
 }
 
+/// Remove a password entry the address may still have from an earlier account. An error is
+/// returned: leaving the entry would let it stand in for what was just typed.
+async fn clear_password(daemon: &Connector, account: &str, service: &str) -> Result<(), OpError> {
+    let request = AccountPasswordDeleteRequest {
+        account: account.to_string(),
+        service: Some(service.to_string()),
+    };
+    daemon.call::<AccountPasswordDelete>(&request).await?;
+    Ok(())
+}
+
+/// Make the account's stored passwords exactly what was typed. A new account has the shared
+/// password and, if one was typed, the SMTP one; nothing else. The address can still hold
+/// entries from an account removed earlier (a removal that could not reach the secret
+/// store): an old `imap` entry would win over the password just typed, and an old `smtp`
+/// entry would be sent to whichever SMTP server the new account names.
+async fn store_passwords(
+    daemon: &Connector,
+    account: &str,
+    password: Secret<String>,
+    smtp_password: Option<Secret<String>>,
+) -> Result<String, OpError> {
+    let backend = set_password(daemon, account, None, password).await?;
+    clear_password(daemon, account, "imap").await?;
+    match smtp_password {
+        Some(smtp) => {
+            set_password(daemon, account, Some("smtp"), smtp).await?;
+        }
+        None => clear_password(daemon, account, "smtp").await?,
+    }
+    Ok(backend)
+}
+
 /// Remove whatever passwords the failed add stored, while the account is still in config
 /// for the operation to find. Best effort: an entry left behind is under the account's own
 /// `pw:` key and the next add overwrites it.
 async fn forget_passwords(daemon: &Connector, account: &str) {
-    for service in [None, Some("smtp")] {
+    for service in [None, Some("imap"), Some("smtp")] {
         let request = AccountPasswordDeleteRequest {
             account: account.to_string(),
             service: service.map(str::to_string),
@@ -138,14 +171,7 @@ pub async fn add_imap_account(
 ) -> Result<AddedImapAccount, OpError> {
     let paths = daemon.paths().clone();
     let saved = blocking(move || save(&paths, &account)).await?;
-    let stored = async {
-        let backend = set_password(daemon, &saved.name, None, password).await?;
-        if let Some(smtp) = smtp_password {
-            set_password(daemon, &saved.name, Some("smtp"), smtp).await?;
-        }
-        Ok(backend)
-    };
-    match stored.await {
+    match store_passwords(daemon, &saved.name, password, smtp_password).await {
         Ok(backend) => Ok(AddedImapAccount { saved, backend }),
         Err(error) => {
             forget_passwords(daemon, &saved.name).await;
