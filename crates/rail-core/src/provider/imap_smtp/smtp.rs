@@ -43,12 +43,13 @@ pub fn build_smtp_transport(
     Ok(builder.build())
 }
 
-/// Default port per TLS mode.
+/// Default port per TLS mode: the same answer as `AccountConfig::smtp_port`, which
+/// `account.validate` uses, so a send and a validation reach the same port. Without TLS that
+/// is the submission port 587, not 25: Rail submits mail, it does not relay it.
 pub fn default_smtp_port(tls_mode: TlsMode) -> u16 {
     match tls_mode {
         TlsMode::Required => 465,
-        TlsMode::Opportunistic => 587,
-        TlsMode::Off => 25,
+        TlsMode::Opportunistic | TlsMode::Off => 587,
     }
 }
 

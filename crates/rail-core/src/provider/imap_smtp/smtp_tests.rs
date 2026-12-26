@@ -10,7 +10,20 @@ use crate::store::drafts::DraftKind;
 fn test_default_smtp_ports() {
     assert_eq!(default_smtp_port(TlsMode::Required), 465);
     assert_eq!(default_smtp_port(TlsMode::Opportunistic), 587);
-    assert_eq!(default_smtp_port(TlsMode::Off), 25);
+    assert_eq!(default_smtp_port(TlsMode::Off), 587);
+}
+
+/// Second review, should fix: `account.validate` takes the port from the account and a send
+/// takes it from here. With different defaults the two would talk to different ports.
+#[test]
+fn a_send_and_a_validation_default_to_the_same_port() {
+    for tls in [TlsMode::Required, TlsMode::Opportunistic, TlsMode::Off] {
+        let account = crate::config::AccountConfig {
+            smtp_tls: Some(tls),
+            ..Default::default()
+        };
+        assert_eq!(default_smtp_port(tls), account.smtp_port(), "{tls:?}");
+    }
 }
 
 #[tokio::test]
