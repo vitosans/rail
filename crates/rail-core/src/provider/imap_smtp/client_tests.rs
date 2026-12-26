@@ -117,3 +117,20 @@ async fn test_mock_stream_greeting_and_login() {
     server_handle.await.unwrap();
     let _ = session;
 }
+
+#[test]
+fn a_mailbox_name_is_quoted_with_its_backslashes_and_quotes_escaped() {
+    use super::client::quoted;
+    assert_eq!(quoted("INBOX").unwrap(), "\"INBOX\"");
+    assert_eq!(quoted("Sent Items").unwrap(), "\"Sent Items\"");
+    assert_eq!(quoted("a\\b \"c\"").unwrap(), "\"a\\\\b \\\"c\\\"\"");
+}
+
+/// A name with a line break would end the command and start one of the server's choosing.
+#[test]
+fn a_mailbox_name_that_would_break_out_of_the_command_is_refused() {
+    use super::client::quoted;
+    for name in ["Trash\r\nA1 DELETE INBOX", "a\nb", "a\0b"] {
+        assert!(quoted(name).is_err(), "{name:?}");
+    }
+}

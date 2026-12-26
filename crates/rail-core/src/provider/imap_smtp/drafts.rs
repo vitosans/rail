@@ -2,7 +2,7 @@
 
 use async_imap::Session;
 
-use super::client::{ImapCapabilities, ImapStream, classify_imap_error};
+use super::client::{ImapCapabilities, ImapStream, classify_imap_error, delete_uids};
 use super::identity::ImapMessageId;
 use crate::provider::gmail::mime::build;
 use crate::provider::{DraftIds, OutgoingMail, ProviderError, RemoteId, SavedDraft};
@@ -70,9 +70,7 @@ pub async fn delete_draft(
         return Err(ProviderError::permanent(NEEDS_UIDPLUS));
     }
 
-    // async-imap's STORE and EXPUNGE streams end at the tagged reply without reading its
-    // status, so a `NO` would pass for success. The existence check and the two checked
-    // commands below report each outcome.
+    // The existence check tells "gone" from "refused"; `delete_uids` reports a refusal.
     let present = session
         .uid_search(format!("UID {}", parsed.uid))
         .await
@@ -80,15 +78,7 @@ pub async fn delete_draft(
     if !present.contains(&parsed.uid) {
         return Err(ProviderError::NotFound);
     }
-    for command in [
-        format!("UID STORE {} +FLAGS.SILENT (\\Deleted)", parsed.uid),
-        format!("UID EXPUNGE {}", parsed.uid),
-    ] {
-        session
-            .run_command_and_check_ok(&command)
-            .await
-            .map_err(|e| classify_imap_error(&e))?;
-    }
+    delete_uids(session, &parsed.uid.to_string()).await?;
     Ok(())
 }
 

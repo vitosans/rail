@@ -646,3 +646,43 @@ async fn a_move_whose_folder_was_deleted_in_outlook_names_microsoft_365() {
     assert!(rig.mock.with(|m| m.applied.is_empty()), "nothing sent");
     assert_eq!(rig.depth(), (0, 1, 0));
 }
+
+/// Second review, must fix 6: a provider whose ids change (IMAP) moved the first thread's
+/// message and part of the second before failing. Both moves are written, or the store would
+/// keep UIDs the mailbox no longer has.
+#[tokio::test]
+async fn moves_made_before_a_failure_are_recorded() {
+    let mut rig = rig().await;
+    let (t1, t2) = {
+        let s = rig.store();
+        (t(&s, "t1"), t(&s, "t2"))
+    };
+    let moved = |old: &str, new: &str| vec![(old.to_string(), new.to_string())];
+    rig.mock.with(|m| {
+        m.move_answers
+            .push_back(crate::provider::Applied::moved(moved("m1", "m1-moved")));
+        m.move_answers.push_back(crate::provider::Applied {
+            moves: moved("m2", "m2-copied"),
+            result: Err(ProviderError::permanent(
+                "the original could not be removed",
+            )),
+        });
+    });
+    rig.enqueue(Action::Trash {}, vec![t1, t2], "a").await;
+    rig.start();
+    rig.until("the notice", |r| !r.failures.lock().unwrap().is_empty())
+        .await;
+
+    let store = rig.store();
+    let mut stmt = store
+        .conn()
+        .prepare("SELECT remote_id FROM messages ORDER BY remote_id")
+        .unwrap();
+    let ids: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(ids, ["m1-moved", "m2-copied"]);
+    assert_eq!(rig.depth(), (0, 1, 0), "the row still failed");
+}

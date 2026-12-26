@@ -38,9 +38,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::config::model::TlsMode;
 use crate::ops::Secret;
 use crate::provider::{
-    Body, Change, ChangeSet, EnvelopePage, IdPage, OutgoingMail, PageToken, Profile, Provider,
-    ProviderError, RemoteFolder, RemoteId, SavedDraft, SentReceipt, SyncCursor, ThreadTarget,
-    Window,
+    Applied, Body, Change, ChangeSet, EnvelopePage, IdPage, OutgoingMail, PageToken, Profile,
+    Provider, ProviderError, RemoteFolder, RemoteId, SavedDraft, SentReceipt, SyncCursor,
+    ThreadTarget, Window,
 };
 use client::{ImapCapabilities, ImapStream, connect_and_login_imap};
 use folders::DiscoveredFolders;
@@ -223,16 +223,18 @@ impl Provider for ImapSmtpProvider {
     }
 
     async fn apply(&self, threads: &[ThreadTarget], change: &Change) -> Result<(), ProviderError> {
-        self.apply_with_moves(threads, change).await.map(|_| ())
+        self.apply_with_moves(threads, change).await.result
     }
 
-    async fn apply_with_moves(
-        &self,
-        threads: &[ThreadTarget],
-        change: &Change,
-    ) -> Result<Vec<(RemoteId, RemoteId)>, ProviderError> {
-        let (mut session, caps) = self.connect_imap().await?;
-        let discovered = self.discover_folders(&mut session).await?;
+    async fn apply_with_moves(&self, threads: &[ThreadTarget], change: &Change) -> Applied {
+        let (mut session, caps) = match self.connect_imap().await {
+            Ok(connected) => connected,
+            Err(error) => return Applied::failed(error),
+        };
+        let discovered = match self.discover_folders(&mut session).await {
+            Ok(discovered) => discovered,
+            Err(error) => return Applied::failed(error),
+        };
         actions::apply_change(&mut session, &caps, &discovered, threads, change).await
     }
 

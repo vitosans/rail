@@ -28,10 +28,10 @@ pub(crate) mod mock;
 
 pub use error::ProviderError;
 pub use types::{
-    AttachmentMeta, Body, Carried, Change, ChangeSet, DraftIds, Envelope, EnvelopePage, FolderKind,
-    INBOX_LABEL, IdPage, MAX_PAGE_TOKEN_BYTES, Mailbox, Outgoing, OutgoingAttachment, OutgoingMail,
-    PageToken, Profile, Relabel, RemoteFolder, RemoteId, STARRED_LABEL, SavedDraft, SentReceipt,
-    SyncCursor, TargetMessage, ThreadTarget, UNREAD_LABEL, Window,
+    Applied, AttachmentMeta, Body, Carried, Change, ChangeSet, DraftIds, Envelope, EnvelopePage,
+    FolderKind, INBOX_LABEL, IdPage, MAX_PAGE_TOKEN_BYTES, Mailbox, Outgoing, OutgoingAttachment,
+    OutgoingMail, PageToken, Profile, Relabel, RemoteFolder, RemoteId, STARRED_LABEL, SavedDraft,
+    SentReceipt, SyncCursor, TargetMessage, ThreadTarget, UNREAD_LABEL, Window,
 };
 
 /// One account's mailbox, read through its provider's API. Every method speaks Rail types;
@@ -92,14 +92,10 @@ pub trait Provider: Send + Sync {
     async fn apply(&self, threads: &[ThreadTarget], change: &Change) -> Result<(), ProviderError>;
 
     /// `apply`, plus any provider ids that changed (an IMAP move gives the message a new
-    /// UID): old id to new id. Providers without such ids return none.
-    async fn apply_with_moves(
-        &self,
-        threads: &[ThreadTarget],
-        change: &Change,
-    ) -> Result<Vec<(RemoteId, RemoteId)>, ProviderError> {
-        self.apply(threads, change).await?;
-        Ok(Vec::new())
+    /// UID): old id to new id, reported even when the change then failed. Providers without
+    /// such ids report none.
+    async fn apply_with_moves(&self, threads: &[ThreadTarget], change: &Change) -> Applied {
+        Applied::unmoved(self.apply(threads, change).await)
     }
 
     /// Send `mail`. NEVER retried blindly: a request that may have reached the provider is not

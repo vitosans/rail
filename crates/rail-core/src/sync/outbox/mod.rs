@@ -374,11 +374,9 @@ impl Worker {
         match planned {
             Plan::Nothing => Ok(Landed::Done),
             Plan::LabelGone => Err(ProviderError::permanent(&gone_words(self.kind))),
-            Plan::Send { threads, change } => {
-                let moves = unobserved(self.call_each(&threads, &change)).await?;
-                self.record_moves(moves).await;
-                Ok(done(()))
-            }
+            Plan::Send { threads, change } => unobserved(self.call_each(&threads, &change))
+                .await
+                .map(done),
             Plan::SendDraft(draft) => unobserved(self.send_draft(row, draft)).await.map(done),
             Plan::PushDraft(draft) => unobserved(self.push_draft(draft))
                 .await
@@ -389,21 +387,29 @@ impl Worker {
 
     /// One provider call per thread, stopping at the first error: a failure part-way fails the
     /// whole row (threads the provider already changed come back through the next sync).
-    /// Provider ids that changed (an IMAP move) are written before the row settles.
+    /// Provider ids that changed (an IMAP move) are written before the row settles, on the
+    /// error path too: the moves made before a failure happened, and without them the store
+    /// would keep ids the mailbox no longer has.
     async fn call_each(
         &self,
         threads: &[ThreadTarget],
         change: &Change,
-    ) -> Result<Vec<(crate::provider::RemoteId, crate::provider::RemoteId)>, ProviderError> {
+    ) -> Result<(), ProviderError> {
         let mut moves = Vec::new();
+        let mut result = Ok(());
         for thread in threads {
-            moves.extend(
-                self.provider
-                    .apply_with_moves(std::slice::from_ref(thread), change)
-                    .await?,
-            );
+            let applied = self
+                .provider
+                .apply_with_moves(std::slice::from_ref(thread), change)
+                .await;
+            moves.extend(applied.moves);
+            if applied.result.is_err() {
+                result = applied.result;
+                break;
+            }
         }
-        Ok(moves)
+        self.record_moves(moves).await;
+        result
     }
 
     /// Record moved provider ids in the store. The provider already moved them, so this is

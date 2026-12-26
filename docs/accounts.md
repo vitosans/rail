@@ -444,6 +444,10 @@ flags include `--imap-port`, `--imap-user`, `--smtp-port`, `--smtp-user`, `--nam
   - If the server has `MOVE`, Rail uses it. Without `MOVE`, Rail copies and deletes with `UID
     EXPUNGE`, which needs `UIDPLUS`; without both it refuses the move rather than remove mail
     unsafely.
+  - Copy-then-delete is two steps, not one. If the copy is made and the original cannot be
+    removed, the action fails, Rail keeps track of the copy, and a retry does not copy again.
+    The original stays in its mailbox and shows up again at the next sync; move it once more.
+  - Mail that is already in the mailbox it is moved to is left alone.
   - Saving a draft again replaces the copy in Drafts: Rail removes the old one, then adds the new
     one. Removing one message needs `UIDPLUS`; without it, or when the server refuses, the save
     fails and nothing is added, so saves never pile up copies. The first save needs neither.

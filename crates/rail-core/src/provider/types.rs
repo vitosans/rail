@@ -490,6 +490,39 @@ pub struct TargetMessage {
     pub date: i64,
 }
 
+/// What `Provider::apply_with_moves` did: the provider ids that changed (old id, new id) and
+/// whether the change finished. Both at once, because a failure part-way does not undo the
+/// moves already made: the caller records `moves` whatever `result` says, or the store keeps
+/// ids the mailbox no longer has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    pub moves: Vec<(RemoteId, RemoteId)>,
+    pub result: Result<(), super::ProviderError>,
+}
+
+impl Applied {
+    /// Nothing moved; `result` is the whole answer.
+    pub fn unmoved(result: Result<(), super::ProviderError>) -> Self {
+        Self {
+            moves: Vec::new(),
+            result,
+        }
+    }
+
+    /// The change finished and moved these.
+    pub fn moved(moves: Vec<(RemoteId, RemoteId)>) -> Self {
+        Self {
+            moves,
+            result: Ok(()),
+        }
+    }
+
+    /// The change stopped at `error` before anything moved.
+    pub fn failed(error: super::ProviderError) -> Self {
+        Self::unmoved(Err(error))
+    }
+}
+
 /// One thread an action names: its provider id, and the facts of the messages the store holds
 /// in it. A one-folder provider (Graph) acts on the messages the scope rule picks; Gmail acts
 /// on the thread and ignores them.

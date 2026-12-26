@@ -286,6 +286,48 @@ pub async fn query_session_capabilities(
     Ok(ImapCapabilities::from_capabilities(&caps))
 }
 
+/// A mailbox name as a quoted string, for a command Rail writes itself. Names come from the
+/// server's own listing; one with a line break or a NUL cannot be quoted and is refused,
+/// because it would end the command and start another.
+pub(super) fn quoted(mailbox: &str) -> Result<String, ProviderError> {
+    if mailbox.chars().any(|c| matches!(c, '\r' | '\n' | '\0')) {
+        return Err(ProviderError::permanent(
+            "this mailbox's name holds a character Rail cannot send to the IMAP server",
+        ));
+    }
+    Ok(format!(
+        "\"{}\"",
+        mailbox.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
+}
+
+/// Run `command` and read its tagged reply: `NO` and `BAD` are errors. async-imap's own
+/// `uid_store`, `uid_expunge`, `uid_fetch` and `uid_search` stop at the tagged reply without
+/// reading its status, so a refused command there looks like an empty success.
+pub(super) async fn run_checked(
+    session: &mut Session<ImapStream>,
+    command: &str,
+) -> Result<(), ProviderError> {
+    session
+        .run_command_and_check_ok(command)
+        .await
+        .map_err(|e| classify_imap_error(&e))
+}
+
+/// Remove exactly the messages of `uid_set` from the selected mailbox: flag them deleted, then
+/// `UID EXPUNGE` them (UIDPLUS), which leaves alone what another client flagged.
+pub(super) async fn delete_uids(
+    session: &mut Session<ImapStream>,
+    uid_set: &str,
+) -> Result<(), ProviderError> {
+    run_checked(
+        session,
+        &format!("UID STORE {uid_set} +FLAGS.SILENT (\\Deleted)"),
+    )
+    .await?;
+    run_checked(session, &format!("UID EXPUNGE {uid_set}")).await
+}
+
 /// Classify an `async_imap::error::Error` into Rail's `ProviderError`. Server text is detail
 /// only; `message` is always Rail's own words.
 pub fn classify_imap_error(err: &ImapError) -> ProviderError {
