@@ -14,23 +14,39 @@ use crate::provider::{
 };
 use crate::store::outbox::OutboxState;
 
-/// Mock provider that tracks SMTP submission count and simulates Sent append failures.
-#[derive(Clone)]
+/// A provider that sends in two phases, as IMAP/SMTP does: `relay_send` is the SMTP
+/// submission and `finish_send` the Sent copy. It keeps no memory of what it relayed, so a
+/// clone handed to a second worker behaves like the provider of a restarted daemon; only the
+/// counters are shared.
+#[derive(Clone, Default)]
 struct MockTwoPhaseProvider {
+    /// How many times a message was submitted over SMTP.
     smtp_sends: Arc<AtomicUsize>,
-    sent_appends: Arc<AtomicUsize>,
-    fail_sent_append: Arc<AtomicBool>,
-    relay_accepted: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// Whether each relayed message came with a provider draft (`mail.remote`).
+    relayed_with_remote: Arc<std::sync::Mutex<Vec<bool>>>,
+    finish_calls: Arc<AtomicUsize>,
+    /// `finish_send` fails with a transient error while set.
+    fail_finish: Arc<AtomicBool>,
+    /// `finish_send` signals `in_finish` and then never returns while set: the daemon dies
+    /// there.
+    hang_in_finish: Arc<AtomicBool>,
+    in_finish: Arc<Notify>,
+    sent_already_calls: Arc<AtomicUsize>,
+    /// What `sent_already` answers; `None` is "not in Sent".
+    sent_already_error: Arc<std::sync::Mutex<Option<ProviderError>>>,
 }
 
 impl MockTwoPhaseProvider {
     fn new() -> Self {
-        Self {
-            smtp_sends: Arc::new(AtomicUsize::new(0)),
-            sent_appends: Arc::new(AtomicUsize::new(0)),
-            fail_sent_append: Arc::new(AtomicBool::new(false)),
-            relay_accepted: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
-        }
+        Self::default()
+    }
+
+    fn smtp_sends(&self) -> usize {
+        self.smtp_sends.load(Ordering::SeqCst)
+    }
+
+    fn finish_calls(&self) -> usize {
+        self.finish_calls.load(Ordering::SeqCst)
     }
 }
 
@@ -86,27 +102,42 @@ impl Provider for MockTwoPhaseProvider {
         Ok(())
     }
 
-    async fn send(&self, mail: &OutgoingMail) -> Result<SentReceipt, ProviderError> {
-        let msg_id = &mail.outgoing.message_id;
-        let relay_done = self.relay_accepted.lock().unwrap().contains(msg_id);
+    /// The worker must never call this for a two-phase provider: it would relay and file
+    /// in one step, with nothing recorded in between.
+    async fn send(&self, _mail: &OutgoingMail) -> Result<SentReceipt, ProviderError> {
+        panic!("a two-phase provider is sent through relay_send and finish_send");
+    }
 
-        if !relay_done {
-            self.smtp_sends.fetch_add(1, Ordering::SeqCst);
-            self.relay_accepted.lock().unwrap().insert(msg_id.clone());
-        }
+    fn two_phase_send(&self) -> bool {
+        true
+    }
 
-        self.sent_appends.fetch_add(1, Ordering::SeqCst);
-        if self.fail_sent_append.load(Ordering::SeqCst) {
-            return Err(ProviderError::transient(
-                "IMAP server full or append failed",
-            ));
-        }
-
-        self.relay_accepted.lock().unwrap().remove(msg_id);
+    async fn relay_send(&self, mail: &OutgoingMail) -> Result<SentReceipt, ProviderError> {
+        self.smtp_sends.fetch_add(1, Ordering::SeqCst);
+        self.relayed_with_remote
+            .lock()
+            .unwrap()
+            .push(mail.remote.is_some());
         Ok(SentReceipt {
-            message_id: Some(msg_id.clone()),
+            message_id: Some(mail.outgoing.message_id.clone()),
             thread_id: None,
         })
+    }
+
+    async fn finish_send(
+        &self,
+        _mail: &OutgoingMail,
+        receipt: SentReceipt,
+    ) -> Result<SentReceipt, ProviderError> {
+        self.finish_calls.fetch_add(1, Ordering::SeqCst);
+        if self.hang_in_finish.load(Ordering::SeqCst) {
+            self.in_finish.notify_one();
+            std::future::pending::<()>().await;
+        }
+        if self.fail_finish.load(Ordering::SeqCst) {
+            return Err(ProviderError::transient("the Sent copy could not be filed"));
+        }
+        Ok(receipt)
     }
 
     async fn draft_save(&self, _mail: &OutgoingMail) -> Result<SavedDraft, ProviderError> {
@@ -114,7 +145,11 @@ impl Provider for MockTwoPhaseProvider {
     }
 
     async fn sent_already(&self, _mail: &OutgoingMail) -> Result<bool, ProviderError> {
-        Ok(false)
+        self.sent_already_calls.fetch_add(1, Ordering::SeqCst);
+        match self.sent_already_error.lock().unwrap().clone() {
+            Some(error) => Err(error),
+            None => Ok(false),
+        }
     }
 
     fn send_consumes_draft(&self) -> bool {
@@ -138,43 +173,137 @@ impl Provider for MockTwoPhaseProvider {
     }
 }
 
+fn worker_over(h: &Harness, provider: &MockTwoPhaseProvider) -> super::Worker {
+    let provider = Arc::new(provider.clone());
+    h.rig.worker_on(provider, None, Arc::new(Notify::new()))
+}
+
+/// Second review, item 10, the test that gates the merge. The relay accepts the message and
+/// the Sent copy fails. The acceptance is in the store, so a daemon restarted from there
+/// files the Sent copy and never submits the message a second time.
 #[tokio::test]
-async fn test_outbox_two_phase_send_retries_sent_file_without_resending_smtp() {
+async fn a_failed_sent_copy_is_finished_after_a_restart_without_a_second_smtp_send() {
     let h = Harness::new().await;
     let provider = MockTwoPhaseProvider::new();
-    provider.fail_sent_append.store(true, Ordering::SeqCst);
-
+    provider.fail_finish.store(true, Ordering::SeqCst);
     let (draft, row) = queued_draft(&h, 42, vec![]).await;
-    let worker = h
-        .rig
-        .worker_on(Arc::new(provider.clone()), None, Arc::new(Notify::new()));
 
-    // First attempt: SMTP succeeds (1 send), but IMAP Sent append fails
-    worker.step().await;
+    worker_over(&h, &provider).step().await;
 
-    assert_eq!(provider.smtp_sends.load(Ordering::SeqCst), 1);
-    assert_eq!(provider.sent_appends.load(Ordering::SeqCst), 1);
-
+    assert_eq!(provider.smtp_sends(), 1, "relayed once");
+    assert_eq!(provider.finish_calls(), 1);
     let pending = h.row(row).await.unwrap();
     assert_eq!(pending.state, OutboxState::Pending);
     assert_eq!(pending.attempts, 1);
+    assert!(
+        pending.relay_accepted_at.is_some(),
+        "the acceptance is stored with the row"
+    );
     assert!(h.with_store(|s| s.draft(draft).unwrap()).is_some());
 
-    // Second attempt: Sent append now succeeds; SMTP MUST NOT be invoked again!
-    provider.fail_sent_append.store(false, Ordering::SeqCst);
+    // The daemon restarts: a new worker, a provider with no memory of the relay.
+    provider.fail_finish.store(false, Ordering::SeqCst);
+    let restarted = worker_over(&h, &provider);
+    restarted.recover().await;
+    h.advance_past(pending.not_before).await;
+    restarted.step().await;
+
+    assert_eq!(provider.smtp_sends(), 1, "no second SMTP send");
+    assert_eq!(
+        provider.finish_calls(),
+        2,
+        "only the Sent copy was tried again"
+    );
+    assert!(h.row(row).await.is_none());
+    assert!(h.with_store(|s| s.draft(draft).unwrap()).is_none());
+}
+
+/// The daemon dies after the relay accepted the message and before the Sent copy is filed:
+/// the row is found in flight at the next start, and still is not relayed again.
+#[tokio::test]
+async fn a_row_in_flight_after_the_relay_is_not_relayed_again_at_the_next_start() {
+    let h = Harness::new().await;
+    let provider = MockTwoPhaseProvider::new();
+    provider.hang_in_finish.store(true, Ordering::SeqCst);
+    let (_draft, row) = queued_draft(&h, 43, vec![]).await;
+
+    let first = worker_over(&h, &provider);
+    let died = tokio::time::timeout(super::tests::WAIT, async {
+        tokio::select! {
+            _ = first.step() => panic!("the step cannot finish: finish_send hangs"),
+            () = provider.in_finish.notified() => {}
+        }
+    });
+    died.await.expect("the worker reaches finish_send");
+    drop(first);
+    let inflight = h.row(row).await.unwrap();
+    assert_eq!(inflight.state, OutboxState::Inflight);
+    assert!(inflight.relay_accepted_at.is_some());
+
+    provider.hang_in_finish.store(false, Ordering::SeqCst);
+    let restarted = worker_over(&h, &provider);
+    restarted.recover_and_step().await;
+
+    assert_eq!(provider.smtp_sends(), 1, "no second SMTP send");
+    assert_eq!(provider.finish_calls(), 2);
+    assert!(h.row(row).await.is_none());
+}
+
+/// First review, must fix 1: a draft that was saved to the server (`mail.remote` is set) is
+/// still submitted over SMTP when it is sent.
+#[tokio::test]
+async fn a_draft_saved_to_the_server_is_still_relayed() {
+    let h = Harness::new().await;
+    let provider = MockTwoPhaseProvider::new();
+    let (draft, row) = queued_draft(&h, 44, vec![]).await;
+    h.with_store(|s| {
+        s.conn()
+            .execute(
+                "UPDATE drafts SET remote_draft_id = 'Drafts:9:1', remote_message_id = 'Drafts:9:1'
+                 WHERE id = ?1",
+                [draft],
+            )
+            .unwrap();
+    });
+
+    worker_over(&h, &provider).step().await;
+
+    assert_eq!(provider.smtp_sends(), 1);
+    assert_eq!(*provider.relayed_with_remote.lock().unwrap(), [true]);
+    assert!(h.row(row).await.is_none());
+}
+
+/// Second review, item 10: when the Sent mailbox cannot be asked, the answer is not "not
+/// sent". The row waits; nothing is relayed until the question can be answered.
+#[tokio::test]
+async fn a_sent_lookup_that_fails_relays_nothing() {
+    let h = Harness::new().await;
+    let provider = MockTwoPhaseProvider::new();
+    provider.fail_finish.store(true, Ordering::SeqCst);
+    let (_draft, row) = queued_draft(&h, 45, vec![]).await;
+    let worker = worker_over(&h, &provider);
+    worker.step().await;
+    assert_eq!(provider.smtp_sends(), 1);
+    // Forget the stored acceptance, as a row written before 0014 would have none: the
+    // lookup alone now stands between the retry and a second relay.
+    h.with_store(|s| {
+        s.conn()
+            .execute(
+                "UPDATE outbox SET relay_accepted_at = NULL WHERE id = ?1",
+                [row],
+            )
+            .unwrap();
+    });
+    *provider.sent_already_error.lock().unwrap() =
+        Some(ProviderError::transient("IMAP network error"));
+
+    let pending = h.row(row).await.unwrap();
     h.advance_past(pending.not_before).await;
     worker.step().await;
 
-    // Verify SMTP was still called ONLY ONCE in total!
-    assert_eq!(
-        provider.smtp_sends.load(Ordering::SeqCst),
-        1,
-        "SMTP submission must never be retried after relay acceptance"
-    );
-    // Sent append was retried and succeeded (total 2 calls)
-    assert_eq!(provider.sent_appends.load(Ordering::SeqCst), 2);
-
-    // Row and draft are now completed and cleaned up
-    assert!(h.row(row).await.is_none());
-    assert!(h.with_store(|s| s.draft(draft).unwrap()).is_none());
+    assert_eq!(provider.sent_already_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.smtp_sends(), 1, "an unanswered lookup is not a no");
+    let waiting = h.row(row).await.unwrap();
+    assert_eq!(waiting.state, OutboxState::Pending);
+    assert_eq!(waiting.attempts, 2);
 }
