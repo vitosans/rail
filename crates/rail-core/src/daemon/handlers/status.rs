@@ -55,6 +55,32 @@ pub(super) async fn status(call: Call, _: StatusRequest) -> Result<StatusRespons
     })
 }
 
+/// Whether the account's secret is in the store: tokens for an OAuth account, a password the
+/// IMAP server may be given (the shared one or the IMAP one) for an IMAP/SMTP account.
+fn secret_state(
+    account: &config::AccountConfig,
+    secrets: &dyn crate::auth::SecretStore,
+) -> TokenState {
+    let held = match account.kind {
+        config::AccountKind::ImapSmtp => {
+            [None, Some("imap")]
+                .into_iter()
+                .try_fold(false, |found, service| {
+                    let key = crate::auth::password_key(&account.address, service);
+                    Ok(found || secrets.has_password(&key)?)
+                })
+        }
+        _ => secrets.has_tokens(&account.address),
+    };
+    match held {
+        Ok(true) => TokenState::Present,
+        Ok(false) => TokenState::Missing,
+        Err(error) => TokenState::Error {
+            message: error.to_string().into(),
+        },
+    }
+}
+
 pub(super) async fn accounts_list(
     call: Call,
     _: AccountsListRequest,
@@ -72,37 +98,7 @@ pub(super) async fn accounts_list(
                     kind: account.kind,
                     address: account.address.clone(),
                     color: account.color.clone(),
-                    tokens: match account.kind {
-                        config::AccountKind::ImapSmtp => {
-                            match secrets
-                                .has_password(&crate::auth::password_key(&account.address, None))
-                            {
-                                Ok(true) => TokenState::Present,
-                                Ok(false) => {
-                                    match secrets.has_password(&crate::auth::password_key(
-                                        &account.address,
-                                        Some("imap"),
-                                    )) {
-                                        Ok(true) => TokenState::Present,
-                                        Ok(false) => TokenState::Missing,
-                                        Err(e) => TokenState::Error {
-                                            message: e.to_string().into(),
-                                        },
-                                    }
-                                }
-                                Err(e) => TokenState::Error {
-                                    message: e.to_string().into(),
-                                },
-                            }
-                        }
-                        _ => match secrets.has_tokens(&account.address) {
-                            Ok(true) => TokenState::Present,
-                            Ok(false) => TokenState::Missing,
-                            Err(e) => TokenState::Error {
-                                message: e.to_string().into(),
-                            },
-                        },
-                    },
+                    tokens: secret_state(account, secrets.as_ref()),
                     ai_send: account.ai_send(),
                 })
                 .collect();

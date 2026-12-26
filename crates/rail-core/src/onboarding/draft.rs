@@ -412,54 +412,37 @@ impl AccountDraft {
     /// The account to log in and persist. `None` until a provider is chosen.
     pub fn to_account(&self) -> Option<AccountConfig> {
         let kind = self.kind?;
-        let (imap_port, smtp_port, imap_tls, smtp_tls) = if kind == AccountKind::ImapSmtp {
-            let i_port = if self.imap_port.trim().is_empty() {
-                Some(993)
-            } else {
-                self.imap_port.trim().parse::<u16>().ok()
-            };
-            let s_port = if self.smtp_port.trim().is_empty() {
-                Some(465)
-            } else {
-                self.smtp_port.trim().parse::<u16>().ok()
-            };
-            (
-                i_port,
-                s_port,
-                Some(parse_tls(&self.imap_tls)),
-                Some(parse_tls(&self.smtp_tls)),
-            )
-        } else {
-            (None, None, None, None)
-        };
+        let imap = kind == AccountKind::ImapSmtp;
         Some(AccountConfig {
             name: self.name.trim().to_string(),
             kind,
             address: self.address.trim().to_ascii_lowercase(),
             color: non_empty(&self.color),
-            label: None,
             client_id: self.client_id.trim().to_string(),
             client_secret: non_empty(&self.client_secret),
             tenant: match kind {
                 AccountKind::M365 => non_empty(&self.tenant),
                 _ => None,
             },
-            signature: None,
-            from_name: None,
-            ai_send: None,
-            history_days: None,
-            body_cache_days: None,
             imap_host: non_empty(&self.imap_host),
-            imap_port,
-            imap_tls,
+            imap_port: imap.then(|| port_or(&self.imap_port, 993)).flatten(),
+            imap_tls: imap.then(|| parse_tls(&self.imap_tls)),
             imap_user: non_empty(&self.imap_user),
             smtp_host: non_empty(&self.smtp_host),
-            smtp_port,
-            smtp_tls,
+            smtp_port: imap.then(|| port_or(&self.smtp_port, 465)).flatten(),
+            smtp_tls: imap.then(|| parse_tls(&self.smtp_tls)),
             smtp_user: non_empty(&self.smtp_user),
-            sent_folder: None,
-            append_to_sent: None,
+            ..AccountConfig::default()
         })
+    }
+}
+
+/// The port typed into a wizard field: `default` when it is left empty, `None` when it is not
+/// a port (validation has refused it by then).
+fn port_or(text: &str, default: u16) -> Option<u16> {
+    match text.trim() {
+        "" => Some(default),
+        typed => typed.parse().ok(),
     }
 }
 
