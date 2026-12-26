@@ -179,3 +179,57 @@ fn cmd_tag(bytes: &[u8]) -> String {
         .unwrap_or("A0000")
         .to_string()
 }
+
+mod sent_lookup {
+    //! `check_sent_already` against the scripted server.
+
+    use super::super::send::check_sent_already;
+    use super::super::test_server::{found, no, selected, serve, session, within};
+    use crate::provider::ProviderError;
+
+    async fn lookup(
+        answer: impl FnMut(&str) -> String + Send + 'static,
+    ) -> (Result<bool, ProviderError>, Vec<String>) {
+        let (mut session, io) = session().await;
+        let server = tokio::spawn(serve(io, answer));
+        let sent = within(check_sent_already(&mut session, "Sent", "<m1@example.com>")).await;
+        drop(session);
+        (sent, server.await.unwrap())
+    }
+
+    fn sent_mailbox(uids: &'static [u32]) -> impl FnMut(&str) -> String + Send {
+        move |command| {
+            if command.starts_with("EXAMINE") {
+                selected(5)
+            } else {
+                found(uids)
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_in_sent_is_sent_already_and_one_that_is_not_there_is_not() {
+        let (there, seen) = lookup(sent_mailbox(&[12])).await;
+        assert_eq!(there, Ok(true));
+        assert_eq!(
+            seen,
+            [
+                "EXAMINE \"Sent\"",
+                "UID SEARCH HEADER Message-ID \"m1@example.com\""
+            ]
+        );
+        let (missing, _) = lookup(sent_mailbox(&[])).await;
+        assert_eq!(missing, Ok(false));
+    }
+
+    /// First review, must fix 3: a Sent mailbox that cannot be opened is an error. Answering
+    /// "not sent" would make the outbox send the message again.
+    #[tokio::test]
+    async fn a_sent_mailbox_that_cannot_be_opened_is_an_error_not_a_no() {
+        let (sent, _) = lookup(|_| no()).await;
+        assert!(
+            matches!(sent, Err(ProviderError::Permanent { .. })),
+            "{sent:?}"
+        );
+    }
+}

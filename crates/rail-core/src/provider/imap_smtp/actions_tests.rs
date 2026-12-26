@@ -440,3 +440,57 @@ async fn a_copyuid_range_larger_than_the_request_is_not_expanded() {
     assert_eq!(applied, crate::provider::Applied::moved(Vec::new()));
     server.await.unwrap();
 }
+
+/// First review, must fix 4: the stored id is from before a UIDVALIDITY reset. Its UID now
+/// names some other message, so nothing is done to it.
+#[tokio::test]
+async fn an_id_from_another_uidvalidity_is_acted_on_by_no_command() {
+    let stale = [("INBOX:99:42", FolderKind::Inbox)];
+    for change in [
+        Change::Trash,
+        Change::Archive,
+        Change::Read { on: true },
+        Change::Move {
+            to: "Archive".to_string(),
+        },
+    ] {
+        let (applied, seen) = run(
+            WITH_MOVE,
+            standard_folders(),
+            ANSWER_ALL,
+            &stale,
+            change.clone(),
+        )
+        .await;
+        assert_eq!(
+            applied,
+            crate::provider::Applied::failed(ProviderError::CursorExpired),
+            "{change:?}"
+        );
+        assert_eq!(seen, ["SELECT \"INBOX\""], "{change:?}");
+    }
+}
+
+/// First review, must fix 5: with no Trash folder the mail would have to be deleted for
+/// good, and with no Archive folder nothing would happen while the store recorded a change.
+/// Both are refused, and nothing is sent after the mailbox is opened.
+#[tokio::test]
+async fn trash_and_archive_without_their_folder_are_refused() {
+    let no_folders = || DiscoveredFolders::new(Vec::new());
+    for change in [Change::Trash, Change::Archive] {
+        let (applied, seen) = run(
+            WITH_MOVE,
+            no_folders(),
+            ANSWER_ALL,
+            INBOX_42,
+            change.clone(),
+        )
+        .await;
+        assert!(
+            matches!(applied.result, Err(ProviderError::Permanent { .. })),
+            "{change:?}: {applied:?}"
+        );
+        assert!(applied.moves.is_empty());
+        assert_eq!(seen, ["SELECT \"INBOX\""], "{change:?}");
+    }
+}

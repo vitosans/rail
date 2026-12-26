@@ -62,3 +62,78 @@ async fn a_send_without_an_smtp_password_is_refused() {
     assert_eq!(error, ProviderError::permanent(NO_SMTP_PASSWORD));
     assert!(sample_provider().smtp_transport().is_ok());
 }
+
+/// A listener on this machine that counts the connections it is offered and closes each at
+/// once; its port stands in for an IMAP server.
+async fn counting_listener() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = count.clone();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(socket);
+        }
+    });
+    (port, count)
+}
+
+fn mail(message_id: &str) -> OutgoingMail {
+    OutgoingMail {
+        outgoing: crate::provider::Outgoing {
+            from_name: None,
+            from: "me@example.com".into(),
+            to: vec![crate::provider::Mailbox {
+                name: None,
+                address: "you@example.com".into(),
+            }],
+            cc: vec![],
+            bcc: vec![],
+            subject: "hello".into(),
+            message_id: message_id.into(),
+            in_reply_to: None,
+            references: vec![],
+            body: "hi".into(),
+            attachments: vec![],
+        },
+        thread: None,
+        remote: None,
+        kind: crate::store::drafts::DraftKind::New,
+        source: None,
+    }
+}
+
+/// Second review, item 10: with `append_to_sent = false` the Sent copy is the server's own
+/// business. Finishing a send does not even connect to IMAP. With the default it does, and a
+/// copy that cannot be filed still leaves the send a success: the relay has the message.
+#[tokio::test]
+async fn finishing_a_send_files_a_sent_copy_only_when_asked_to() {
+    use std::sync::atomic::Ordering;
+    for (append_to_sent, connections) in [(false, 0), (true, 1)] {
+        let (port, count) = counting_listener().await;
+        let provider = ImapSmtpProvider {
+            imap_host: "127.0.0.1".into(),
+            imap_port: port,
+            imap_tls_mode: TlsMode::Off,
+            append_to_sent,
+            ..sample_provider()
+        };
+        let message = mail("<m1@example.com>");
+        provider.mark_relay_accepted(&message.outgoing.message_id);
+        let receipt = SentReceipt {
+            message_id: Some("<m1@example.com>".into()),
+            thread_id: None,
+        };
+
+        let finished = provider.finish_send(&message, receipt.clone()).await;
+
+        assert_eq!(finished, Ok(receipt), "append_to_sent = {append_to_sent}");
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            connections,
+            "append_to_sent = {append_to_sent}"
+        );
+        assert!(!provider.is_relay_accepted("<m1@example.com>"));
+    }
+}

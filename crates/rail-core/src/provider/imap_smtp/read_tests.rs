@@ -237,4 +237,25 @@ mod wire {
             assert_eq!(listed, Err(ProviderError::PageTokenRejected), "{token}");
         }
     }
+
+    /// First review, must fix 4: a body, an attachment or an envelope asked for by an id
+    /// from before a UIDVALIDITY reset is not fetched; its UID names another message now.
+    #[tokio::test]
+    async fn an_id_from_another_uidvalidity_is_never_fetched() {
+        use super::super::read::{fetch_attachment, fetch_body, fetch_envelopes};
+        let stale = "INBOX:99:7".to_string();
+
+        let (mut session, io) = session().await;
+        let server = tokio::spawn(serve(io, mailbox(100, &[7])));
+        let body = within(fetch_body(&mut session, &stale)).await;
+        let part = within(fetch_attachment(&mut session, &stale, "0")).await;
+        let page = within(fetch_envelopes(&mut session, std::slice::from_ref(&stale))).await;
+        drop(session);
+
+        assert_eq!(body.err(), Some(ProviderError::NotFound));
+        assert_eq!(part.err(), Some(ProviderError::NotFound));
+        assert_eq!(page.err(), Some(ProviderError::CursorExpired));
+        let seen = server.await.unwrap();
+        assert!(seen.iter().all(|c| c.starts_with("EXAMINE")), "{seen:?}");
+    }
 }
