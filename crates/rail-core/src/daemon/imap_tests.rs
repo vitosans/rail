@@ -14,6 +14,8 @@ use crate::ops::{
 use crate::paths::Paths;
 use crate::test_support::{daemon_context, start_daemon};
 
+/// The servers are a closed port on this machine: a test that makes Rail connect (a sync,
+/// `account.validate`) is refused at once and nothing leaves the host.
 const IMAP_CONFIG: &str = r#"
 [general]
 secrets = "file"
@@ -22,11 +24,11 @@ secrets = "file"
 name = "mail"
 kind = "imapsmtp"
 address = "user@example.com"
-imap_host = "imap.example.com"
-imap_port = 993
+imap_host = "127.0.0.1"
+imap_port = 9
 imap_tls = "required"
-smtp_host = "smtp.example.com"
-smtp_port = 465
+smtp_host = "127.0.0.1"
+smtp_port = 9
 smtp_tls = "required"
 "#;
 
