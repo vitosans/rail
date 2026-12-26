@@ -86,42 +86,42 @@ pub async fn sync_changes(
     })
 }
 
-async fn fetch_new_messages(
+/// The UIDs above the cursor, ascending. (`UID n:*` always names the last message, even
+/// when its UID is below `n`, hence the filter.)
+async fn uids_after_cursor(
     session: &mut Session<ImapStream>,
     parsed: &ImapSyncCursor,
-    page_size: usize,
-) -> Result<(crate::provider::EnvelopePage, u32, bool), ProviderError> {
+) -> Result<Vec<u32>, ProviderError> {
     let query = if parsed.last_uid > 0 {
         format!("UID {}:*", parsed.last_uid.saturating_add(1))
     } else {
         "ALL".to_string()
     };
-
-    let uids_set = session
+    let found = session
         .uid_search(&query)
         .await
         .map_err(|e| classify_imap_error(&e))?;
-
-    let mut new_uids: Vec<u32> = uids_set
-        .into_iter()
+    let mut uids: Vec<u32> = (found.into_iter())
         .filter(|&uid| uid > parsed.last_uid)
         .collect();
-    new_uids.sort_unstable();
+    uids.sort_unstable();
+    Ok(uids)
+}
 
-    if new_uids.is_empty() {
-        return Ok((
-            crate::provider::EnvelopePage::default(),
-            parsed.last_uid,
-            false,
-        ));
+/// One page of new mail: its envelopes, the UID the cursor may move to, and whether to ask
+/// again at once.
+async fn fetch_new_messages(
+    session: &mut Session<ImapStream>,
+    parsed: &ImapSyncCursor,
+    page_size: usize,
+) -> Result<(crate::provider::EnvelopePage, u32, bool), ProviderError> {
+    let new_uids = uids_after_cursor(session, parsed).await?;
+    let truncated = new_uids.len() > page_size;
+    let page_uids = &new_uids[..new_uids.len().min(page_size)];
+    if page_uids.is_empty() {
+        let nothing = crate::provider::EnvelopePage::default();
+        return Ok((nothing, parsed.last_uid, false));
     }
-
-    let (page_uids, more) = if new_uids.len() > page_size {
-        (&new_uids[..page_size], true)
-    } else {
-        (&new_uids[..], false)
-    };
-
     let ids: Vec<RemoteId> = page_uids
         .iter()
         .map(|&uid| ImapMessageId::new(&parsed.mailbox, parsed.uidvalidity, uid).to_remote_id())
@@ -132,17 +132,20 @@ async fn fetch_new_messages(
         .filter_map(|e| ImapMessageId::parse(&e.remote_id).map(|id| id.uid))
         .collect();
     let next_uid = contiguous_through(parsed.last_uid, page_uids, &received);
-    let hole = received.len() < page_uids.len();
-    if hole {
+    let missing = page_uids
+        .iter()
+        .filter(|uid| !received.contains(uid))
+        .count();
+    if missing > 0 {
         tracing::warn!(
             asked = page_uids.len(),
-            received = received.len(),
+            missing,
             "an IMAP fetch did not return every message asked for; the cursor stops before the first missing one"
         );
     }
     // More is owed when the page was cut short or has a hole, but only ask at once after
     // progress: a message the server lists and never sends must not be asked for in a loop.
-    let more = (more || hole) && next_uid > parsed.last_uid;
+    let more = (truncated || missing > 0) && next_uid > parsed.last_uid;
     Ok((envelopes, next_uid, more))
 }
 

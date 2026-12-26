@@ -18,72 +18,62 @@ pub(super) async fn validate(
     call: Call,
     request: AccountValidateRequest,
 ) -> Result<AccountValidateResponse, OpError> {
-    let (imap_params, smtp_params) = resolve_params(&call, &request).await?;
+    let (imap, smtp) = resolve_params(&call, &request).await?;
 
     let (mut session, caps) = connect_and_login_imap(
-        &imap_params.host,
-        imap_params.port,
-        imap_params.tls,
-        &imap_params.username,
-        &imap_params.password,
+        &imap.host,
+        imap.port,
+        imap.tls,
+        &imap.username,
+        &imap.password,
     )
-    .await
-    .map_err(OpError::from)?;
-
-    let discovered = discover_folders(&mut session, None)
-        .await
-        .map_err(OpError::from)?;
+    .await?;
+    let discovered = discover_folders(&mut session, None).await?;
 
     let transport = build_smtp_transport(
-        &smtp_params.host,
-        Some(smtp_params.port),
-        smtp_params.tls,
-        Some(&smtp_params.username),
-        Some(&smtp_params.password),
-    )
-    .map_err(OpError::from)?;
-    validate_smtp_connection(&transport)
-        .await
-        .map_err(OpError::from)?;
-
-    let mut cap_strings = Vec::new();
-    if caps.move_support {
-        cap_strings.push("MOVE".to_string());
-    }
-    if caps.uidplus_support {
-        cap_strings.push("UIDPLUS".to_string());
-    }
-    if caps.idle_support {
-        cap_strings.push("IDLE".to_string());
-    }
-
-    let special_mailboxes = discovered
-        .folders
-        .iter()
-        .map(|f| format!("{}:{}", f.name, f.kind.as_str()))
-        .collect();
-
-    let mut warnings = Vec::new();
-    if imap_params.tls == TlsMode::Off {
-        warnings.push(
-            "IMAP TLS is off: your password and mail travel in clear text. Use required or opportunistic."
-                .to_string(),
-        );
-    }
-    if smtp_params.tls == TlsMode::Off {
-        warnings.push(
-            "SMTP TLS is off: your password and mail travel in clear text. Use required or opportunistic."
-                .to_string(),
-        );
-    }
+        &smtp.host,
+        Some(smtp.port),
+        smtp.tls,
+        Some(&smtp.username),
+        Some(&smtp.password),
+    )?;
+    validate_smtp_connection(&transport).await?;
 
     Ok(AccountValidateResponse {
         imap_ok: true,
         smtp_ok: true,
-        imap_capabilities: cap_strings,
-        special_use_mailboxes: special_mailboxes,
-        warnings,
+        imap_capabilities: capability_names(&caps),
+        special_use_mailboxes: (discovered.folders.iter())
+            .map(|f| format!("{}:{}", f.name, f.kind.as_str()))
+            .collect(),
+        warnings: tls_warnings(imap.tls, smtp.tls),
     })
+}
+
+/// The capabilities Rail's behaviour depends on, by their IMAP names.
+fn capability_names(caps: &crate::provider::imap_smtp::client::ImapCapabilities) -> Vec<String> {
+    [
+        (caps.move_support, "MOVE"),
+        (caps.uidplus_support, "UIDPLUS"),
+        (caps.idle_support, "IDLE"),
+    ]
+    .into_iter()
+    .filter(|(supported, _)| *supported)
+    .map(|(_, name)| name.to_string())
+    .collect()
+}
+
+/// One loud line per server whose TLS is off.
+fn tls_warnings(imap: TlsMode, smtp: TlsMode) -> Vec<String> {
+    [("IMAP", imap), ("SMTP", smtp)]
+        .into_iter()
+        .filter(|(_, tls)| *tls == TlsMode::Off)
+        .map(|(what, _)| {
+            format!(
+                "{what} TLS is off: your password and mail travel in clear text. Use required or opportunistic."
+            )
+        })
+        .collect()
 }
 
 struct EndpointParams {
@@ -197,4 +187,35 @@ fn resolve_from_inline(
     };
 
     Ok((imap, smtp))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::imap_smtp::client::ImapCapabilities;
+
+    #[test]
+    fn capabilities_are_named_in_a_fixed_order_and_only_when_present() {
+        let all = ImapCapabilities {
+            move_support: true,
+            uidplus_support: true,
+            idle_support: true,
+            starttls_support: true,
+        };
+        assert_eq!(capability_names(&all), ["MOVE", "UIDPLUS", "IDLE"]);
+        let only_idle = ImapCapabilities {
+            idle_support: true,
+            ..Default::default()
+        };
+        assert_eq!(capability_names(&only_idle), ["IDLE"]);
+    }
+
+    #[test]
+    fn each_server_without_tls_gets_its_own_warning() {
+        assert!(tls_warnings(TlsMode::Required, TlsMode::Opportunistic).is_empty());
+        let both = tls_warnings(TlsMode::Off, TlsMode::Off);
+        assert_eq!(both.len(), 2);
+        assert!(both[0].starts_with("IMAP TLS is off: your password and mail travel in clear"));
+        assert!(both[1].starts_with("SMTP TLS is off"));
+    }
 }
