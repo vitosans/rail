@@ -123,10 +123,13 @@ for agents with shell access.
 
 `rail.log` never holds tokens or mail at the default levels.
 
-Rail keeps the HTTP, TLS, IMAP and SMTP libraries (`hyper`, `hyper_util`, `h2`, `reqwest`,
-`rustls`, `async_imap`, `imap_proto`, `lettre`) at `warn` whatever `RUST_LOG` says. At trace
-level those libraries log IMAP `LOGIN` commands and SMTP `AUTH` lines, including passwords.
+Rail keeps the HTTP and TLS libraries (`hyper`, `hyper_util`, `h2`, `reqwest`, `rustls`) at
+`warn` when `RUST_LOG` raises the general level. Setting a more specific target, such as
+`RUST_LOG=hyper::proto=debug` or `RUST_LOG=rmcp::handler=warn`, overrides that and can write
+request lines, access tokens, mail or tool arguments to `rail.log`. Treat the log as sensitive
+if you do.
 
-Setting a more specific target, such as `RUST_LOG=hyper::proto=debug` or
-`RUST_LOG=rmcp::handler=warn`, overrides that and can write request lines, access tokens, mail or
-tool arguments to `rail.log`. Treat the log as sensitive if you do.
+The IMAP and SMTP libraries (`async_imap`, `imap_proto`, `lettre`) are capped at `warn` and no
+`RUST_LOG` value lifts that, however specific (`RUST_LOG=async_imap::client=trace` included). At
+trace level they would log IMAP `LOGIN` commands and SMTP `AUTH` lines with the password, and
+the messages sent.
