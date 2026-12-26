@@ -626,6 +626,18 @@ pub(crate) fn recover(tx: &Transaction, account: i64) -> Result<Vec<OutboxId>, S
     Ok(ids.collect::<Result<_, _>>()?)
 }
 
+/// The writes that change one row and answer `Done`: it completed, it went back to pending,
+/// or its relay accepted the message.
+fn settle(tx: &Transaction, write: &OutboxWrite, now: i64) -> Result<OutboxOutcome, StoreError> {
+    match write {
+        OutboxWrite::Complete { id, draft_consumed } => complete(tx, *id, *draft_consumed, now)?,
+        OutboxWrite::Release { id } => release(tx, *id)?,
+        OutboxWrite::RelayAccepted { id } => relay_accepted(tx, *id, now)?,
+        _ => {}
+    }
+    Ok(OutboxOutcome::Done)
+}
+
 impl Store {
     /// One outbox write in one `IMMEDIATE` transaction.
     pub fn outbox_write(
@@ -645,22 +657,13 @@ impl Store {
             OutboxWrite::Claim { account_id } => {
                 OutboxOutcome::Claimed(claim_next(&tx, *account_id, now)?)
             }
-            OutboxWrite::Complete { id, draft_consumed } => {
-                complete(&tx, *id, *draft_consumed, now)?;
-                OutboxOutcome::Done
-            }
             OutboxWrite::Fail { id, failure } => {
                 let (gave_up, row) = fail(&tx, *id, failure)?;
                 OutboxOutcome::Failed { gave_up, row }
             }
-            OutboxWrite::Release { id } => {
-                release(&tx, *id)?;
-                OutboxOutcome::Done
-            }
-            OutboxWrite::RelayAccepted { id } => {
-                relay_accepted(&tx, *id, now)?;
-                OutboxOutcome::Done
-            }
+            OutboxWrite::Complete { .. }
+            | OutboxWrite::Release { .. }
+            | OutboxWrite::RelayAccepted { .. } => settle(&tx, write, now)?,
             OutboxWrite::Undo { rows } => {
                 let (undone, too_late) = remove_pending(&tx, rows)?;
                 OutboxOutcome::Undone { undone, too_late }
@@ -768,40 +771,5 @@ impl Store {
         let limit = i64::try_from(MAX_FAILED_ROWS).unwrap_or(i64::MAX);
         let rows = stmt.query_map(params![account_id, limit], read_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    /// The provider ids of the threads of `threads` the store still holds for the account.
-    pub fn thread_remotes(
-        &self,
-        account_id: i64,
-        threads: &[i64],
-    ) -> Result<Vec<String>, StoreError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT remote_id FROM threads WHERE account_id = ?1
-             AND id IN (SELECT value FROM json_each(?2)) ORDER BY id",
-        )?;
-        let rows = stmt.query_map(params![account_id, json(&threads)], |r| r.get(0))?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    /// True when every id of `labels` is one of the account's labels (kind `label` or `user`).
-    pub fn user_labels(&self, account_id: i64, labels: &[i64]) -> Result<bool, StoreError> {
-        let n: i64 = self.conn.query_row(
-            "SELECT count(*) FROM folders WHERE account_id = ?1 AND kind IN ('label', 'user')
-             AND id IN (SELECT value FROM json_each(?2))",
-            params![account_id, json(&labels)],
-            |r| r.get(0),
-        )?;
-        let distinct: BTreeSet<i64> = labels.iter().copied().collect();
-        Ok(usize::try_from(n).unwrap_or(0) == distinct.len())
-    }
-
-    /// The provider id of one of the account's folders.
-    pub fn folder_remote(
-        &self,
-        account_id: i64,
-        folder_id: i64,
-    ) -> Result<Option<String>, StoreError> {
-        super::targets::folder_remote_in(&self.conn, account_id, folder_id)
     }
 }

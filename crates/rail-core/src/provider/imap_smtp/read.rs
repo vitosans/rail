@@ -70,20 +70,26 @@ pub fn build_search_query(window: &Window) -> String {
     }
 }
 
-/// Parses an RFC 5322 header block into an Envelope.
-#[allow(clippy::too_many_arguments)]
+/// What a `FETCH` record says about a message besides its header.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Fetched {
+    pub uid: u32,
+    pub internal_date_ms: i64,
+    pub size: i64,
+    pub is_read: bool,
+    pub is_starred: bool,
+    pub is_draft: bool,
+}
+
+/// Parses an RFC 5322 header block into an Envelope. A header that does not parse still
+/// gives an envelope, with the facts the server reported and nothing else.
 pub fn parse_envelope(
     mailbox: &str,
     uidvalidity: u32,
-    uid: u32,
-    internal_date_ms: i64,
-    size: i64,
-    is_read: bool,
-    is_starred: bool,
-    is_draft: bool,
+    fetched: &Fetched,
     raw_header: &[u8],
 ) -> Option<Envelope> {
-    let remote_id = ImapMessageId::new(mailbox, uidvalidity, uid).to_remote_id();
+    let remote_id = ImapMessageId::new(mailbox, uidvalidity, fetched.uid).to_remote_id();
     let parsed = MessageParser::default().parse(raw_header);
     let msg = parsed.as_ref();
 
@@ -95,15 +101,12 @@ pub fn parse_envelope(
         in_reply_to.as_deref(),
         &references,
     );
-
-    let subject = msg
-        .and_then(|p| p.subject())
+    let subject = (msg.and_then(|p| p.subject()))
         .map(|s| one_line_capped(s, MAX_SUBJECT_CHARS))
         .unwrap_or_default();
-    let date = msg
-        .and_then(|p| p.date())
+    let date = (msg.and_then(|p| p.date()))
         .map(|d| d.to_timestamp())
-        .unwrap_or_else(|| internal_date_ms.div_euclid(1000));
+        .unwrap_or_else(|| fetched.internal_date_ms.div_euclid(1000));
 
     Some(Envelope {
         remote_id,
@@ -111,20 +114,20 @@ pub fn parse_envelope(
         message_id: msg_id,
         in_reply_to,
         references,
-        subject: subject.clone(),
+        snippet: subject.chars().take(MAX_SNIPPET_CHARS).collect(),
+        subject,
         from: msg.map(|p| mailboxes(p.from())).unwrap_or_default(),
         to: msg.map(|p| mailboxes(p.to())).unwrap_or_default(),
         cc: msg.map(|p| mailboxes(p.cc())).unwrap_or_default(),
         reply_to: msg.map(|p| mailboxes(p.reply_to())).unwrap_or_default(),
         bcc: msg.map(|p| mailboxes(p.bcc())).unwrap_or_default(),
         date,
-        internal_date: internal_date_ms,
-        snippet: subject.chars().take(MAX_SNIPPET_CHARS).collect(),
+        internal_date: fetched.internal_date_ms,
         folders: vec![mailbox.to_string()],
-        is_read,
-        is_starred,
-        is_draft,
-        size: size.max(0),
+        is_read: fetched.is_read,
+        is_starred: fetched.is_starred,
+        is_draft: fetched.is_draft,
+        size: fetched.size.max(0),
     })
 }
 
@@ -380,34 +383,22 @@ async fn fetch_mailbox_envelopes(
 
 /// Builds an `Envelope` from one IMAP `FETCH` record.
 fn envelope_from_fetch(mailbox: &str, uidvalidity: u32, fetch: &Fetch) -> Option<Envelope> {
-    let uid = fetch.uid?;
-    let internal_date_ms = fetch
-        .internal_date()
-        .map(|dt| dt.timestamp_millis())
-        .unwrap_or(0);
-    let size = fetch.size.unwrap_or(0) as i64;
-    let mut is_read = false;
-    let mut is_starred = false;
-    let mut is_draft = false;
+    let mut fetched = Fetched {
+        uid: fetch.uid?,
+        internal_date_ms: (fetch.internal_date()).map_or(0, |dt| dt.timestamp_millis()),
+        size: i64::from(fetch.size.unwrap_or(0)),
+        ..Fetched::default()
+    };
     for flag in fetch.flags() {
         match flag {
-            Flag::Seen => is_read = true,
-            Flag::Flagged => is_starred = true,
-            Flag::Draft => is_draft = true,
+            Flag::Seen => fetched.is_read = true,
+            Flag::Flagged => fetched.is_starred = true,
+            Flag::Draft => fetched.is_draft = true,
             _ => {}
         }
     }
-    parse_envelope(
-        mailbox,
-        uidvalidity,
-        uid,
-        internal_date_ms,
-        size,
-        is_read,
-        is_starred,
-        is_draft,
-        fetch.header().unwrap_or_default(),
-    )
+    let header = fetch.header().unwrap_or_default();
+    parse_envelope(mailbox, uidvalidity, &fetched, header)
 }
 
 /// Checks a message's UIDVALIDITY and RFC822.SIZE before fetching its whole body.

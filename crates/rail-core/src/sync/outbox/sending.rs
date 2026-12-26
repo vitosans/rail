@@ -14,7 +14,7 @@ use super::Worker;
 use super::compose::{self, Assembly};
 use crate::ops::{DraftId, OutboxId};
 use crate::paths::{import_dir_in, remove_dir_if_present};
-use crate::provider::{DraftIds, ProviderError, SentReceipt};
+use crate::provider::{DraftIds, OutgoingMail, ProviderError, SentReceipt};
 use crate::store::drafts::ListedFile;
 use crate::store::outbox::{OutboxOutcome, OutboxRow, OutboxWrite};
 
@@ -119,23 +119,28 @@ impl Worker {
             remote = Some(saved.ids);
         }
         self.stamp(draft, remote, listed).await?;
-        if self.provider.two_phase_send() {
-            let receipt = if row.relay_accepted_at.is_some() {
-                SentReceipt {
-                    message_id: Some(mail.outgoing.message_id.clone()),
-                    thread_id: None,
-                }
-            } else {
-                let receipt = self.provider.relay_send(&mail).await?;
-                // The relay accepted it: record that before touching the Sent copy, so a
-                // restart or a retry never submits the message a second time.
-                self.record_relay_accepted(row.id).await?;
-                receipt
-            };
-            self.provider.finish_send(&mail, receipt).await.map(|_| ())
-        } else {
-            self.provider.send(&mail).await.map(|_| ())
+        self.deliver(row, &mail).await
+    }
+
+    /// Hand the message to the provider. A two-phase provider (SMTP, then the Sent copy)
+    /// relays it unless the row says a relay already accepted it, and that acceptance is
+    /// stored before the Sent copy is touched, so a restart or a retry never submits the
+    /// message a second time.
+    async fn deliver(&self, row: &OutboxRow, mail: &OutgoingMail) -> Result<(), ProviderError> {
+        if !self.provider.two_phase_send() {
+            return self.provider.send(mail).await.map(|_| ());
         }
+        let receipt = if row.relay_accepted_at.is_some() {
+            SentReceipt {
+                message_id: Some(mail.outgoing.message_id.clone()),
+                thread_id: None,
+            }
+        } else {
+            let receipt = self.provider.relay_send(mail).await?;
+            self.record_relay_accepted(row.id).await?;
+            receipt
+        };
+        self.provider.finish_send(mail, receipt).await.map(|_| ())
     }
 
     /// Persist relay acceptance, retrying only this write: the message has left Rail and must

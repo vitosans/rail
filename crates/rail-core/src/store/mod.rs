@@ -23,6 +23,7 @@ pub mod outbox;
 mod outbox_drafts;
 #[cfg(test)]
 mod outbox_drafts_tests;
+mod outbox_lookups;
 #[cfg(test)]
 mod outbox_tests;
 mod rollup;

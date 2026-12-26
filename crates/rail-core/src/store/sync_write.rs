@@ -84,16 +84,7 @@ impl Store {
         if let Some(folders) = &batch.folders {
             store_folders(&tx, account, folders, batch.partial_folders)?;
         }
-        for envelope in &batch.upserts {
-            upsert(&tx, account, envelope, batch.origin, now, &mut touched)?;
-        }
-        outcome.upserted = batch.upserts.len();
-        for (old, new) in &batch.moves {
-            move_message(&tx, account, old, new, &mut touched)?;
-        }
-        for change in &batch.relabels {
-            relabel(&tx, account, change, &mut touched)?;
-        }
+        outcome.upserted = write_messages(&tx, batch, now, &mut touched)?;
         outcome.deleted = delete(&tx, account, &batch.deletes, &mut touched)?;
         // Fresh server state settles the threads' failed actions.
         outcome.failed_cleared = super::outbox::clear_failed(&tx, account, &touched)?;
@@ -123,6 +114,28 @@ impl Store {
         tx.commit()?;
         Ok(outcome)
     }
+}
+
+/// The batch's messages, in the order that keeps ids straight: new and changed envelopes,
+/// then provider ids that changed (a move), then folder and flag changes. How many envelopes
+/// were written.
+fn write_messages(
+    tx: &Transaction,
+    batch: &Batch,
+    now: i64,
+    touched: &mut BTreeSet<i64>,
+) -> Result<usize, StoreError> {
+    let account = batch.account_id;
+    for envelope in &batch.upserts {
+        upsert(tx, account, envelope, batch.origin, now, touched)?;
+    }
+    for (old, new) in &batch.moves {
+        move_message(tx, account, old, new, touched)?;
+    }
+    for change in &batch.relabels {
+        relabel(tx, account, change, touched)?;
+    }
+    Ok(batch.upserts.len())
 }
 
 /// Mail the batch put in the inbox brings a snoozed thread back early: how many snoozes that

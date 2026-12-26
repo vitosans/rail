@@ -141,15 +141,20 @@ pub(crate) struct Mailbox {
     pub standing_error: Option<ProviderError>,
 }
 
+/// The one folder a new mock mailbox has.
+fn inbox_folder() -> RemoteFolder {
+    RemoteFolder {
+        parent: None,
+        remote_id: "INBOX".into(),
+        name: "Inbox".into(),
+        kind: FolderKind::Inbox,
+    }
+}
+
 impl Default for Mailbox {
     fn default() -> Self {
         Self {
-            folders: vec![RemoteFolder {
-                parent: None,
-                remote_id: "INBOX".into(),
-                name: "Inbox".into(),
-                kind: FolderKind::Inbox,
-            }],
+            folders: vec![inbox_folder()],
             messages: BTreeMap::new(),
             bodies: HashMap::new(),
             history: Vec::new(),

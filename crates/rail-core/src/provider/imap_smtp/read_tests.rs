@@ -40,18 +40,15 @@ Message-ID: <msg001@example.com>\r\n\
 Date: Mon, 1 Jan 2024 12:00:00 +0000\r\n\
 \r\n";
 
-    let env = parse_envelope(
-        "INBOX",
-        12345,
-        42,
-        1_704_110_400_000,
-        1024,
-        true,
-        true,
-        false,
-        raw_header,
-    )
-    .expect("should parse envelope");
+    let fetched = Fetched {
+        uid: 42,
+        internal_date_ms: 1_704_110_400_000,
+        size: 1024,
+        is_read: true,
+        is_starred: true,
+        is_draft: false,
+    };
+    let env = parse_envelope("INBOX", 12345, &fetched, raw_header).expect("should parse envelope");
 
     assert_eq!(env.remote_id.as_str(), "INBOX:12345:42");
     assert_eq!(env.subject, "Test Subject");
