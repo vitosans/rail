@@ -435,6 +435,14 @@ async fn persist_imapsmtp(
             .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
         let new_text = rail_core::config::append_account(&text, &config_path, &account)
             .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
+        // A removed account keeps its row, so the address may already have one. Looked up
+        // before config changes: once the entry is written the daemon may insert the row
+        // itself. Only a row this add brought about may be taken back if the password fails.
+        let store = rail_core::store::Store::open(&store_path)
+            .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
+        let before = store
+            .account_id_for_address(&account.address)
+            .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
         if let Some(dir) = config_path
             .parent()
             .filter(|d| !d.as_os_str().is_empty() && !d.is_dir())
@@ -444,14 +452,9 @@ async fn persist_imapsmtp(
         }
         rail_core::paths::replace_private_atomic(&config_path, new_text.as_bytes())
             .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
-        // A removed account keeps its row, so the address may already have one. Only a row
-        // this add creates may be taken back if the password step fails.
-        let created = rail_core::store::Store::open(&store_path)
-            .and_then(|store| {
-                let before = store.account_id_for_address(&account.address)?;
-                let id = store.upsert_account(&account)?;
-                Ok(before.is_none().then_some(id))
-            })
+        let created = store
+            .upsert_account(&account)
+            .map(|id| before.is_none().then_some(id))
             .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
         let report = DoneReport {
             config_path,
