@@ -437,6 +437,9 @@ flags include `--imap-port`, `--imap-user`, `--smtp-port`, `--smtp-user`, `--nam
 - Rail syncs the **INBOX only** in this version. Other folders are discovered and can be
   targeted by moves, but their mail is not synced, and `deleted` is always empty.
 - Flag updates cover the newest 500 UIDs on each pass.
+- New mail is fetched in UID order. If the server does not return a message Rail asked for,
+  Rail stops there and asks again on the next pass; it never moves past a message it has not
+  received.
 - Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
   automatically using RFC 6154 special-use attributes.
 - You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`.

@@ -30,6 +30,8 @@ pub mod sync;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
+mod test_server;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashSet;

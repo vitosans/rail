@@ -1,5 +1,6 @@
 //! UID range backfill, delta sync loops, and IDLE/bounded polling for IMAP.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use async_imap::Session;
@@ -127,16 +128,35 @@ async fn fetch_new_messages(
         .collect();
 
     let envelopes = fetch_envelopes(session, &ids).await?;
-    // Advance only to the highest UID whose envelope actually arrived. A fetch that lost a
-    // record must leave its UID for the next pass.
-    let highest_received = envelopes
-        .envelopes
-        .iter()
+    let received: HashSet<u32> = (envelopes.envelopes.iter())
         .filter_map(|e| ImapMessageId::parse(&e.remote_id).map(|id| id.uid))
-        .max();
-    let next_uid =
-        highest_received.unwrap_or_else(|| *page_uids.last().unwrap_or(&parsed.last_uid));
+        .collect();
+    let next_uid = contiguous_through(parsed.last_uid, page_uids, &received);
+    let hole = received.len() < page_uids.len();
+    if hole {
+        tracing::warn!(
+            asked = page_uids.len(),
+            received = received.len(),
+            "an IMAP fetch did not return every message asked for; the cursor stops before the first missing one"
+        );
+    }
+    // More is owed when the page was cut short or has a hole, but only ask at once after
+    // progress: a message the server lists and never sends must not be asked for in a loop.
+    let more = (more || hole) && next_uid > parsed.last_uid;
     Ok((envelopes, next_uid, more))
+}
+
+/// The UID the cursor may move to after a page: the last one such that it and every UID
+/// asked for before it arrived. A UID missing from the middle keeps the cursor before it, so
+/// the next pass asks again (and no longer lists it, if it was expunged meanwhile). Moving to
+/// the highest UID received would skip the missing one for good.
+fn contiguous_through(last_uid: u32, asked: &[u32], received: &HashSet<u32>) -> u32 {
+    asked
+        .iter()
+        .take_while(|uid| received.contains(uid))
+        .last()
+        .copied()
+        .unwrap_or(last_uid)
 }
 
 async fn fetch_flag_updates(
