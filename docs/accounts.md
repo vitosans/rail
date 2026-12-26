@@ -475,6 +475,11 @@ Relay acceptance is recorded in the store before the Sent copy is attempted, so 
 daemon restart never submits the message again. An append failure is logged; the recipient
 already has the message.
 
+One gap cannot be closed over SMTP. If Rail stops between the server's acceptance and the write
+that records it (a crash, or the power going), nothing says the message went out: it is not in
+Sent yet, so the next start submits it again and the recipient gets it twice. The gap is a
+single write wide.
+
 Some servers, including Gmail and iCloud, file their own copy of mail submitted over SMTP. On
 those set:
 
