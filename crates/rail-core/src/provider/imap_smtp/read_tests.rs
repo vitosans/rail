@@ -129,3 +129,112 @@ Attachment content here.\r\n\
     let att_by_name = extract_attachment(raw_mime, "note.txt").expect("should extract by name");
     assert_eq!(att_by_name, b"Attachment content here.");
 }
+
+mod wire {
+    //! `search` and `list` against the scripted server.
+
+    use super::super::read::{list_messages, search_messages};
+    use super::super::test_server::{found, ok, selected, serve, session, within};
+    use crate::provider::{IdPage, PageToken, ProviderError, Window};
+
+    /// A mailbox with UIDVALIDITY `validity` (none when 0) whose searches find `uids`.
+    fn mailbox(validity: u32, uids: &'static [u32]) -> impl FnMut(&str) -> String + Send {
+        move |command| {
+            if command.starts_with("EXAMINE") && validity == 0 {
+                ok()
+            } else if command.starts_with("EXAMINE") {
+                selected(validity)
+            } else {
+                found(uids)
+            }
+        }
+    }
+
+    async fn list(
+        validity: u32,
+        uids: &'static [u32],
+        page: Option<&str>,
+    ) -> Result<IdPage, ProviderError> {
+        let (mut session, io) = session().await;
+        let server = tokio::spawn(serve(io, mailbox(validity, uids)));
+        let token = page.map(|t| PageToken(t.to_string()));
+        let window = Window {
+            after_ms: None,
+            before_ms: None,
+        };
+        let listed = within(list_messages(
+            &mut session,
+            "INBOX",
+            &window,
+            token.as_ref(),
+            2,
+        ))
+        .await;
+        drop(session);
+        server.await.unwrap();
+        listed
+    }
+
+    /// Second review, must fix 8: hits carry the UIDVALIDITY the mailbox has now, the one
+    /// its stored messages carry, not a value handed in by the caller.
+    #[tokio::test]
+    async fn search_hits_carry_the_mailboxs_current_uidvalidity() {
+        let (mut session, io) = session().await;
+        let server = tokio::spawn(serve(io, mailbox(100, &[7, 9, 8])));
+        let hits = within(search_messages(&mut session, "INBOX", "hello", 2))
+            .await
+            .unwrap();
+        drop(session);
+        assert_eq!(hits, ["INBOX:100:9", "INBOX:100:8"], "newest first, capped");
+        let seen = server.await.unwrap();
+        assert_eq!(seen[1], "UID SEARCH TEXT \"hello\"");
+    }
+
+    #[tokio::test]
+    async fn a_mailbox_without_a_uidvalidity_is_an_error_for_search_and_list() {
+        let (mut session, io) = session().await;
+        let server = tokio::spawn(serve(io, mailbox(0, &[7])));
+        let hits = within(search_messages(&mut session, "INBOX", "hello", 2)).await;
+        drop(session);
+        server.await.unwrap();
+        assert!(
+            matches!(hits, Err(ProviderError::Permanent { .. })),
+            "{hits:?}"
+        );
+        let listed = list(0, &[7], None).await;
+        assert!(
+            matches!(listed, Err(ProviderError::Permanent { .. })),
+            "{listed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_listing_pages_downwards_and_its_token_names_the_uidvalidity() {
+        let first = list(100, &[5, 7, 6], None).await.unwrap();
+        assert_eq!(first.ids, ["INBOX:100:7", "INBOX:100:6"]);
+        assert_eq!(first.next, Some(PageToken("100.6".into())));
+
+        let second = list(100, &[5, 7, 6], Some("100.6")).await.unwrap();
+        assert_eq!(second.ids, ["INBOX:100:5"]);
+        assert_eq!(second.next, None);
+    }
+
+    /// The next page is "below this UID", not "from this offset": mail that arrived or was
+    /// expunged between two pages neither repeats nor skips a message.
+    #[tokio::test]
+    async fn a_listing_is_not_shifted_by_mail_that_came_or_went_between_pages() {
+        let second = list(100, &[3, 4, 5, 9, 10], Some("100.6")).await.unwrap();
+        assert_eq!(second.ids, ["INBOX:100:5", "INBOX:100:4"]);
+        assert_eq!(second.next, Some(PageToken("100.4".into())));
+    }
+
+    /// Second review, must fix 8: a page token from before a UIDVALIDITY reset is refused, so
+    /// the backfill lists again from the top; its UIDs would name other messages now.
+    #[tokio::test]
+    async fn a_page_token_from_another_uidvalidity_is_refused() {
+        for token in ["99.6", "2", "100.x", "100.", ".6"] {
+            let listed = list(100, &[5, 6, 7], Some(token)).await;
+            assert_eq!(listed, Err(ProviderError::PageTokenRejected), "{token}");
+        }
+    }
+}

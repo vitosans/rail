@@ -182,15 +182,7 @@ impl Provider for ImapSmtpProvider {
         page: Option<&PageToken>,
     ) -> Result<IdPage, ProviderError> {
         let (mut session, _) = self.connect_imap().await?;
-        read::list_messages(
-            &mut session,
-            "INBOX",
-            0,
-            window,
-            page,
-            self.list_page_size(),
-        )
-        .await
+        read::list_messages(&mut session, "INBOX", window, page, self.list_page_size()).await
     }
 
     fn list_page_size(&self) -> usize {
@@ -216,7 +208,7 @@ impl Provider for ImapSmtpProvider {
 
     async fn search(&self, query: &str, limit: usize) -> Result<Vec<RemoteId>, ProviderError> {
         let (mut session, _) = self.connect_imap().await?;
-        read::search_messages(&mut session, "INBOX", 0, query, limit).await
+        read::search_messages(&mut session, "INBOX", query, limit).await
     }
 
     async fn envelopes(&self, ids: &[RemoteId]) -> Result<EnvelopePage, ProviderError> {

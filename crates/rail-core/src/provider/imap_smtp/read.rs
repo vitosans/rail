@@ -226,20 +226,55 @@ pub fn extract_attachment(raw_bytes: &[u8], part: &str) -> Result<Vec<u8>, Provi
     Err(ProviderError::NotFound)
 }
 
-/// Lists message IDs in a mailbox within a receive-time window, returning a paginated `IdPage`.
+/// Open `mailbox` read-only and return the UIDVALIDITY it has now. A UID means nothing
+/// without it, so a mailbox that reports none cannot be listed or searched.
+async fn examine_uidvalidity(
+    session: &mut Session<ImapStream>,
+    mailbox: &str,
+) -> Result<u32, ProviderError> {
+    let status = session
+        .examine(mailbox)
+        .await
+        .map_err(|e| classify_imap_error(&e))?;
+    status.uid_validity.ok_or_else(|| {
+        ProviderError::permanent("the IMAP server gave no UIDVALIDITY for this mailbox")
+    })
+}
+
+/// A listing's page token: the UIDVALIDITY the listing started under and the lowest UID
+/// already listed, as `validity.uid`. The next page is the UIDs below that one, so mail that
+/// arrives or is expunged between two pages neither repeats nor skips a message.
+fn list_token(uidvalidity: u32, lowest_listed: u32) -> PageToken {
+    PageToken(format!("{uidvalidity}.{lowest_listed}"))
+}
+
+/// The UID a page token says to list below. A token Rail did not write, or one from another
+/// UIDVALIDITY (its UIDs would name other messages now), is refused: the backfill lists the
+/// window again from the top.
+fn list_below(token: &PageToken, uidvalidity: u32) -> Result<u32, ProviderError> {
+    let parsed = token.0.split_once('.').and_then(|(validity, uid)| {
+        Some((validity.parse::<u32>().ok()?, uid.parse::<u32>().ok()?))
+    });
+    match parsed {
+        Some((validity, uid)) if validity == uidvalidity => Ok(uid),
+        _ => Err(ProviderError::PageTokenRejected),
+    }
+}
+
+/// Lists message IDs in a mailbox within a receive-time window, newest first, returning a
+/// paginated `IdPage`. Ids carry the UIDVALIDITY the mailbox has now.
 pub async fn list_messages(
     session: &mut Session<ImapStream>,
     mailbox: &str,
-    uidvalidity: u32,
     window: &Window,
     page: Option<&PageToken>,
     page_size: usize,
 ) -> Result<IdPage, ProviderError> {
-    let examine_status = session
-        .examine(mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-    let current_uidvalidity = examine_status.uid_validity.unwrap_or(uidvalidity);
+    let uidvalidity = examine_uidvalidity(session, mailbox).await?;
+    let below = match page {
+        Some(token) => list_below(token, uidvalidity)?,
+        None => u32::MAX,
+    };
 
     let query = build_search_query(window);
     let uids_set = session
@@ -247,37 +282,21 @@ pub async fn list_messages(
         .await
         .map_err(|e| classify_imap_error(&e))?;
 
-    let mut uids: Vec<u32> = uids_set.into_iter().collect();
+    let mut uids: Vec<u32> = (uids_set.into_iter())
+        .filter(|uid| page.is_none() || *uid < below)
+        .collect();
     uids.sort_unstable_by(|a, b| b.cmp(a));
 
-    let offset = match page {
-        Some(token) => token
-            .0
-            .parse::<usize>()
-            .map_err(|_| ProviderError::PageTokenRejected)?,
-        None => 0,
+    let more = uids.len() > page_size;
+    uids.truncate(page_size);
+    let next = match uids.last() {
+        Some(lowest) if more => Some(list_token(uidvalidity, *lowest)),
+        _ => None,
     };
-
-    if offset >= uids.len() {
-        return Ok(IdPage {
-            ids: Vec::new(),
-            next: None,
-        });
-    }
-
-    let end = (offset + page_size).min(uids.len());
-    let page_uids = &uids[offset..end];
-    let ids: Vec<RemoteId> = page_uids
+    let ids = uids
         .iter()
-        .map(|uid| ImapMessageId::new(mailbox, current_uidvalidity, *uid).to_remote_id())
+        .map(|uid| ImapMessageId::new(mailbox, uidvalidity, *uid).to_remote_id())
         .collect();
-
-    let next = if end < uids.len() {
-        Some(PageToken(end.to_string()))
-    } else {
-        None
-    };
-
     Ok(IdPage { ids, next })
 }
 
@@ -480,18 +499,15 @@ pub async fn fetch_attachment(
     Err(ProviderError::NotFound)
 }
 
-/// Performs an IMAP search on the given mailbox matching text query terms.
+/// Performs an IMAP search on the given mailbox matching text query terms. Hits carry the
+/// UIDVALIDITY the mailbox has now, the one its stored messages carry.
 pub async fn search_messages(
     session: &mut Session<ImapStream>,
     mailbox: &str,
-    uidvalidity: u32,
     query: &str,
     limit: usize,
 ) -> Result<Vec<RemoteId>, ProviderError> {
-    session
-        .examine(mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
+    let uidvalidity = examine_uidvalidity(session, mailbox).await?;
 
     let sanitized = query.replace(['\\', '"', '\r', '\n'], "");
     let criteria = format!("TEXT \"{sanitized}\"");
