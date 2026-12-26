@@ -5,6 +5,7 @@ allow = [
 ]
 
 [advisories]
+unmaintained = "all"
 yanked = "deny"
 # These standalone crates were folded into zbus 6, not reported vulnerable.
 # keyring 4.2's Linux backend still requires zbus 5. Remove these when the
@@ -14,6 +15,9 @@ ignore = [
   { id = "RUSTSEC-2026-0371", reason = "zbus_names: transitive keyring dependency; migration requires zbus 6" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: transitive keyring dependency; migration requires zbus 6" },
   { id = "RUSTSEC-2026-0441", reason = "pin-utils: unmaintained-crate advisory, not a vulnerability; transitive async-imap dependency; upstream repository archived" },
+  # oauth2 5.0 still uses chrono; its jiff migration (ramosbugs/oauth2-rs#355) is unreleased.
+  # Remove this when an oauth2 release drops chrono (#215).
+  { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, not vulnerable; needed by oauth2 5.0 until #215" },
 ]
 
 [bans]

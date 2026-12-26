@@ -1,4 +1,6 @@
-use rusqlite::{Connection, TransactionBehavior};
+use std::collections::HashSet;
+
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::StoreError;
 
@@ -29,18 +31,56 @@ pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
 /// `migrate`, stopping after version `target`. Each migration and its `user_version` bump
 /// commit together, so a reader sees one version or the next, never a half-applied one.
 pub(crate) fn migrate_up_to(conn: &mut Connection, target: i64) -> Result<(), StoreError> {
+    apply(conn, MIGRATIONS, target)
+}
+
+/// Run `migrations` (in version order) up to `target`, following SQLite's procedure for schema
+/// changes: foreign-key enforcement is turned off before each transaction, because the pragma
+/// is ignored inside one, so a migration can rebuild a parent table (create, copy, drop,
+/// rename) without the drop cascading into its children. Before committing, the runner checks
+/// that the migration left no new reference pointing at a missing row; if it did, the migration
+/// is rolled back. Violations already in the database before the migration (an old orphan row)
+/// are logged, not blamed on it. The connection's enforcement setting is restored afterwards,
+/// whether or not the run succeeded.
+pub(super) fn apply(
+    conn: &mut Connection,
+    migrations: &[(i64, &str)],
+    target: i64,
+) -> Result<(), StoreError> {
+    let latest = migrations.last().map_or(0, |(version, _)| *version);
     let current: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if current > LATEST_VERSION {
+    if current > latest {
         return Err(StoreError::TooNew {
             found: current,
-            supported: LATEST_VERSION,
+            supported: latest,
         });
     }
-    let fk_enabled: bool = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
-    if fk_enabled {
+    if current >= target.min(latest) {
+        return Ok(());
+    }
+    let enforced: bool = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
+    if enforced {
         conn.pragma_update(None, "foreign_keys", "OFF")?;
     }
-    for (version, sql) in MIGRATIONS {
+    let applied = apply_each(conn, migrations, target, latest);
+    if enforced && let Err(error) = conn.pragma_update(None, "foreign_keys", "ON") {
+        // After a failed migration the caller drops this connection; its error is the one
+        // worth reporting.
+        if applied.is_ok() {
+            return Err(error.into());
+        }
+        tracing::warn!(%error, "could not turn foreign keys back on after a failed migration");
+    }
+    applied
+}
+
+fn apply_each(
+    conn: &mut Connection,
+    migrations: &[(i64, &str)],
+    target: i64,
+    latest: i64,
+) -> Result<(), StoreError> {
+    for (version, sql) in migrations {
         if *version > target {
             break;
         }
@@ -48,90 +88,62 @@ pub(crate) fn migrate_up_to(conn: &mut Connection, target: i64) -> Result<(), St
         // waits here and then sees the version we committed instead of re-applying.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if current > LATEST_VERSION {
+        if current > latest {
             return Err(StoreError::TooNew {
                 found: current,
-                supported: LATEST_VERSION,
+                supported: latest,
             });
         }
         if *version <= current {
             continue;
         }
         tracing::info!(version, "applying store migration");
+        let before = broken_references(&tx)?;
+        if !before.is_empty() {
+            tracing::warn!(
+                version,
+                count = before.len(),
+                "the store already has rows pointing at missing rows; migrating anyway"
+            );
+        }
         tx.execute_batch(sql)?;
+        refuse_new_breaks(&tx, *version, &before)?;
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
-    }
-    if fk_enabled {
-        conn.pragma_update(None, "foreign_keys", "ON")?;
     }
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::Store;
+/// One row `pragma_foreign_key_check` reports: the child table, its rowid (NULL for a
+/// `WITHOUT ROWID` table), the parent table and the constraint's index.
+type BrokenReference = (String, Option<i64>, String, i64);
 
-    #[test]
-    fn migration_thirteen_widens_accounts_kind_and_preserves_data() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("rail.db");
-        {
-            let store = Store::open_at_version(&path, 12).unwrap();
-            store
-                .conn()
-                .execute_batch(
-                    "INSERT INTO accounts (name, kind, address) VALUES ('work', 'gmail', 'w@example.com');
-                     INSERT INTO threads (account_id, remote_id) VALUES (1, 't1');
-                     INSERT INTO messages (account_id, thread_id, remote_id) VALUES (1, 1, 'm1');",
-                )
-                .unwrap();
-            // Kind 'imapsmtp' must fail on version 12
-            assert!(
-                store
-                    .conn()
-                    .execute(
-                        "INSERT INTO accounts (name, kind, address) VALUES ('imap', 'imapsmtp', 'i@e.com')",
-                        [],
-                    )
-                    .is_err(),
-                "version 12 check constraint rejects imapsmtp"
-            );
-        }
-
-        let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), LATEST_VERSION);
-
-        // Verify existing rows survived
-        let count: i64 = store
-            .conn()
-            .query_row(
-                "SELECT count(*) FROM messages WHERE account_id = 1",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(count, 1);
-
-        // Verify imapsmtp is accepted on version 13
-        store
-            .conn()
-            .execute(
-                "INSERT INTO accounts (name, kind, address) VALUES ('imap', 'imapsmtp', 'i@e.com')",
-                [],
-            )
-            .unwrap();
-
-        // Verify invalid kind is still rejected
-        assert!(
-            store
-                .conn()
-                .execute(
-                    "INSERT INTO accounts (name, kind, address) VALUES ('pop', 'pop3', 'p@e.com')",
-                    [],
-                )
-                .is_err()
-        );
-    }
+fn broken_references(tx: &Transaction<'_>) -> Result<HashSet<BrokenReference>, StoreError> {
+    let mut stmt =
+        tx.prepare("SELECT \"table\", rowid, parent, fkid FROM pragma_foreign_key_check")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
+
+/// The first reference the migration broke, as an error. Returning it drops the transaction,
+/// which rolls the migration back.
+fn refuse_new_breaks(
+    tx: &Transaction<'_>,
+    version: i64,
+    before: &HashSet<BrokenReference>,
+) -> Result<(), StoreError> {
+    let after = broken_references(tx)?;
+    let Some((table, rowid, parent, _)) = after.into_iter().find(|v| !before.contains(v)) else {
+        return Ok(());
+    };
+    tracing::warn!(version, %table, ?rowid, %parent, "migration left a dangling reference");
+    Err(StoreError::BrokenReference {
+        version,
+        table,
+        parent,
+    })
+}
+
+#[cfg(test)]
+#[path = "migrations_tests.rs"]
+mod tests;

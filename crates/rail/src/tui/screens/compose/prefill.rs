@@ -139,7 +139,7 @@ fn rfc2822(date: i64, tz: &TimeZone) -> String {
     Timestamp::from_second(date).map_or_else(
         |_| "an unknown date".to_string(),
         |t| {
-            t.to_zoned(tz.clone())
+            t.to_zoned_datetime(tz.clone())
                 .strftime("%a, %-d %b %Y %H:%M:%S %z")
                 .to_string()
         },

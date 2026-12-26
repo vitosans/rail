@@ -2,7 +2,7 @@
 //! rows or placeholder stand among a rich body's lines, and remote ones held back until loaded.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use image::{DynamicImage, RgbaImage};
 
@@ -25,7 +25,7 @@ const HINT: &str =
 const FONT: (u16, u16) = (8, 16);
 
 fn picture(width: u32, height: u32) -> Picture {
-    Picture::Ready(Rc::new(DecodedPicture {
+    Picture::Ready(Arc::new(DecodedPicture {
         image: DynamicImage::ImageRgba8(RgbaImage::new(width, height)),
         natural: (width, height),
     }))
@@ -199,7 +199,7 @@ fn a_large_picture_is_kept_shrunk_with_its_own_size_remembered() {
 }
 
 /// A reader in rich mode with images on whose newest message carries `n` pictures.
-fn reader_with_pictures(n: usize) -> super::Reader {
+pub(super) fn reader_with_pictures(n: usize) -> super::Reader {
     let html: String = (0..n)
         .map(|i| format!(r#"<p>{i}</p><img src="cid:p{i}@x" width="160" height="64">"#))
         .collect();
@@ -233,18 +233,38 @@ fn a_reader_asks_for_a_few_pictures_at_a_time_and_no_more_than_its_cap() {
     assert_eq!(asked, MAX_PICTURES_PER_READER);
 }
 
-#[test]
-fn a_picture_keeps_one_encoding_whatever_sizes_it_is_drawn_at() {
+#[tokio::test]
+async fn a_frame_only_requests_visible_sizes_and_reuses_their_completed_encodings() {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let mut reader = reader_with_pictures(1);
     let decoded = DecodedPicture {
         image: DynamicImage::ImageRgba8(RgbaImage::new(160, 64)),
         natural: (160, 64),
     };
     reader.picture_read(4, Source::Inline("p0@x".into()), Some(decoded));
-    for (cols, rows) in [(20, 4), (10, 2), (40, 8), (20, 4)] {
-        assert!(reader.protocol(3, 0, cols, rows).is_some());
-        assert_eq!(reader.protocols.borrow().len(), 1);
+    reader.begin_picture_frame();
+    assert!(reader.protocol(3, 0, 20, 4).is_none());
+    assert!(reader.protocol(3, 0, 10, 2).is_none());
+    assert!(reader.protocol(3, 0, 20, 4).is_none());
+    let jobs = reader.picture_encodings_in(&SLOTS);
+    assert_eq!(jobs.len(), 2, "two visible sizes of the same source");
+    assert!(
+        reader.picture_encodings_in(&SLOTS).is_empty(),
+        "already in flight"
+    );
+    for job in jobs {
+        reader.picture_encoded(job.encode().await);
     }
+    assert!(reader.protocol(3, 0, 20, 4).is_some());
+    assert!(reader.protocol(3, 0, 10, 2).is_some());
+
+    reader.begin_picture_frame();
+    assert!(reader.protocol(3, 0, 40, 8).is_none());
+    let stale = reader.picture_encodings_in(&SLOTS).pop().unwrap();
+    reader.set_images(Some(Picker::halfblocks()));
+    reader.picture_encoded(stale.encode().await);
+    assert!(reader.protocol(3, 0, 40, 8).is_none());
+    assert_eq!(reader.picture_encodings_in(&SLOTS).len(), 1);
 }
 
 #[test]
@@ -416,6 +436,25 @@ fn the_sender_at_the_cursor_is_its_messages_first_address_in_lower_case() {
         reader.sender_at_cursor().as_deref(),
         Some("david@example.com")
     );
+}
+
+#[test]
+fn an_open_trust_chooser_rechecks_its_original_sender_and_authentication() {
+    let mut detail = four(0);
+    detail.messages[3].vouched_domains = vec!["example.com".into()];
+    let mut reader = reader_of(detail.clone(), ThreadOrder::Oldest);
+    let (address, verified) = reader.ask_trust().unwrap();
+    assert!(verified);
+    detail.messages[3].vouched_domains.clear();
+    reader.refresh(detail.clone());
+    reader.act(crate::tui::keys::Action::ReaderNext);
+    assert_eq!(reader.confirmed_trust(), Some((4, address.clone(), false)));
+
+    reader.act(crate::tui::keys::Action::ReaderTop);
+    assert_eq!(reader.ask_trust(), Some((address, false)));
+    detail.messages[3].from = vec![person(None, "different@example.org")];
+    reader.refresh(detail);
+    assert!(reader.confirmed_trust().is_none());
 }
 
 #[test]

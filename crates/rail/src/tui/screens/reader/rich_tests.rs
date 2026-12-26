@@ -73,6 +73,64 @@ fn wrapping_keeps_each_words_style() {
 }
 
 #[test]
+fn table_siblings_share_a_wide_row_and_stack_in_a_narrow_pane() {
+    let body = from_html(
+        "<table><tr><td>First</td><td><a href='https://example.org'>Next</a></td></tr></table>",
+    );
+    let wide = built(&body, &HashSet::new(), 80);
+    let row = wide.iter().find(|r| r.text().contains("First")).unwrap();
+    assert!(row.text().find("Next[1]").unwrap() >= 20);
+    assert_eq!(row.source(), Some((0, 1)));
+
+    let narrow = built(&body, &HashSet::new(), 17);
+    let rows: Vec<_> = narrow.iter().map(ReaderLine::text).collect();
+    assert_eq!(rows, ["First", "Next[1]"]);
+    assert!(narrow.iter().all(|row| row.source() == Some((0, 1))));
+}
+
+#[test]
+fn a_table_inside_a_cell_keeps_its_single_column_beside_the_outer_caption() {
+    let html = concat!(
+        "<table><tr><td><table><tr><td>Map</td></tr></table></td>",
+        "<td><strong>North loop</strong></td></tr></table>"
+    );
+    let body = from_html(html);
+    let wide = built(&body, &HashSet::new(), 80);
+    assert!(
+        wide.iter()
+            .any(|r| r.text().contains("Map") && r.text().contains("North loop"))
+    );
+    let narrow = built(&body, &HashSet::new(), 16);
+    let words: Vec<_> = narrow
+        .iter()
+        .map(ReaderLine::text)
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert_eq!(words, ["Map", "North loop"]);
+}
+
+#[test]
+fn a_line_break_inside_hidden_inline_content_does_not_split_the_visible_line() {
+    let body = from_html("before<span hidden>preview<br>continued</span>after");
+    let rows = built(&body, &HashSet::new(), 80);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].text(), "beforeafter");
+    assert!(rows[0].draws_source(0));
+    assert!(rows[0].draws_source(1));
+}
+
+#[test]
+fn wrapping_a_long_link_in_a_cell_keeps_its_marker_actionable() {
+    let html = "<table><tr><td>Left</td><td><a href='https://example.org'>abcdefghijklmno</a></td></tr></table>";
+    let narrow_columns = built(&from_html(html), &HashSet::new(), 34);
+    assert!(
+        narrow_columns
+            .iter()
+            .any(|line| line.text().contains("[1]"))
+    );
+}
+
+#[test]
 fn a_long_quote_folds_and_unfolds_like_a_plain_one() {
     // Two lines quoted in HTML and two in text, one run.
     let body = from_html("<p>Reply</p><blockquote>a<br>b</blockquote>&gt; c<br>&gt; d<p>Bye");
@@ -98,6 +156,19 @@ fn a_long_quote_folds_and_unfolds_like_a_plain_one() {
     assert_eq!(segments(quoted[3]), vec![("> d", Tone::Rich(QUOTED))]);
 }
 
+/// Marketing mail pads a hero picture with hundreds of `&zwnj;` between spaces: the reader
+/// draws neither the references nor rows of spaces for them.
+#[test]
+fn padding_of_invisible_references_draws_no_rows() {
+    let html = format!(
+        "<p>Offer</p><div>{}</div><p><a href=\"https://e.com\">Get the card</a></p>",
+        "&zwnj; ".repeat(200)
+    );
+    let out = built(&from_html(&html), &HashSet::new(), 80);
+    let texts: Vec<&str> = out.iter().map(ReaderLine::text).collect();
+    assert_eq!(texts, vec!["Offer", "", "Get the card[1]"]);
+}
+
 #[test]
 fn outside_text_is_escaped() {
     let body = RichBody {
@@ -107,6 +178,7 @@ fn outside_text_is_escaped() {
         }],
         cut: false,
         pictures: Vec::new(),
+        hidden_text_at_eof: false,
     };
     let out = built(&body, &HashSet::new(), 80);
     assert_eq!(
@@ -143,6 +215,73 @@ fn rich_reader(stored: String) -> Reader {
         cut: false,
     };
     reader_of(detail, ThreadOrder::Oldest).with_rich(true)
+}
+
+#[test]
+fn hidden_eof_warns_in_rich_mode_and_keeps_the_stored_text_in_plain_mode() {
+    let hidden = "<span style='display:none'>preview<a href='https://example.org'>link</a>\
+                  <img src='https://example.org/pixel.png'>";
+    for prefix in ["", "<p>Visible</p>"] {
+        let body = from_html(&format!("{prefix}{hidden}"));
+        assert!(body.pictures.is_empty());
+        let mut reader = rich_reader(joined(&body));
+        assert_eq!(reader.rich_wanted(), [4]);
+        reader.rich_read(4, Some(body));
+        for width in [90, 150] {
+            let lines = reader.lines(width);
+            let note = lines
+                .iter()
+                .find(|line| line.text() == "Hidden text omitted");
+            assert_eq!(
+                segments(note.expect("notice for the unclosed span")),
+                [("Hidden text omitted", Tone::Muted)]
+            );
+            assert!(!lines.iter().any(|line| line.text().contains("preview")));
+            assert_eq!(
+                lines.iter().any(|line| line.text() == "Visible"),
+                !prefix.is_empty()
+            );
+        }
+        reader.set_rich(false);
+        let plain = reader.lines(90);
+        assert!(plain.iter().any(|line| line.text() == "previewlink[1]"));
+        assert!(
+            !plain
+                .iter()
+                .any(|line| line.text() == "Hidden text omitted")
+        );
+    }
+}
+
+#[test]
+fn hidden_eof_ignores_closed_previews_and_empty_unclosed_elements() {
+    for (html, visible) in [
+        ("Visible<span hidden>preview</span>", "Visible"),
+        ("<p hidden>preview<p>Visible", "Visible"),
+        ("<p><span hidden>preview</p>Visible", "Visible"),
+        (
+            "Visible<span hidden>preview</span><span hidden>&nbsp;<br>",
+            "Visible",
+        ),
+        (
+            "Visible<span hidden>preview</span><span hidden>\u{200b}",
+            "Visible",
+        ),
+        ("<p hidden>preview<p hidden>", ""),
+    ] {
+        let out = built(&from_html(html), &HashSet::new(), 90);
+        assert!(
+            !out.iter().any(|line| line.text() == "Hidden text omitted"),
+            "{html}"
+        );
+        assert!(
+            !out.iter().any(|line| line.text().contains("preview")),
+            "{html}"
+        );
+        if !visible.is_empty() {
+            assert!(out.iter().any(|line| line.text() == visible), "{html}");
+        }
+    }
 }
 
 #[test]

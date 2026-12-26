@@ -121,6 +121,7 @@ fn entity_floods() {
     );
     both_sizes("huge numbers", "", "&#99999999999", true);
     both_sizes("bare ampersands", "", "&&&&#&#x", true);
+    both_sizes("zwnj spacer", "", "&zwnj; ", true);
 }
 
 #[test]
@@ -170,6 +171,45 @@ fn links_keep_their_text_and_references_decode() {
     assert_eq!(
         html_text(html),
         "See the report[1] & <notes> été é€ \u{a0}… &unknown; &amp"
+    );
+}
+
+#[test]
+fn names_found_in_mail_decode() {
+    let html = "&check; &larr;&uarr;&rarr;&darr; &lsaquo;&rsaquo; &dagger;&Dagger; x&sup1;&sup2;&sup3; \
+                &atilde;&Oslash;&Euml; &AMP; a&ensp;b&emsp;c&thinsp;d&hairsp;e";
+    assert_eq!(
+        html_text(html),
+        "✓ ←↑→↓ ‹› †‡ x¹²³ ãØË & a\u{2002}b\u{2003}c\u{2009}d\u{200a}e"
+    );
+}
+
+/// Marketing mail pads a hero picture with hundreds of `&zwnj;` between spaces. A reference to
+/// a format character writes nothing, so the padding collapses like the white space around it.
+#[test]
+fn invisible_references_write_nothing() {
+    let spacer = "&zwnj; ".repeat(200);
+    let html = format!(
+        "<p>Offer</p><div> {spacer}</div><p><a href=\"https://example.com/\">Apply</a></p>"
+    );
+    assert_eq!(html_text(&html), "Offer\n\nApply[1]");
+    let mixed = "a &zwnj; &zwj; &shy; &lrm; &rlm; &#8204; &#x200C; &#173; b x&shy;y";
+    assert_eq!(html_text(mixed), "a b xy");
+    assert_eq!(html_text("&zwnj; &shy; first"), "first");
+    assert_eq!(
+        html_text("<a href=\"https://example.com/\">&zwnj;</a>"),
+        "[1]"
+    );
+}
+
+/// A browser's URL parser percent-encodes a format character in an address, and so does Rail:
+/// none reaches a stored link.
+#[test]
+fn invisible_characters_in_addresses_are_percent_encoded() {
+    let html = "<a href=\"https://example.com/a&shy;b&#x200F;c?q=&zwnj;\">x</a>";
+    assert_eq!(
+        html_render(html).links,
+        ["https://example.com/a%C2%ADb%E2%80%8Fc?q=%E2%80%8C"]
     );
 }
 

@@ -1,7 +1,7 @@
 //! The combined cursor. Graph's delta is per folder and Rail keeps one `SyncCursor` per
 //! account, so the cursor is a small JSON document of each folder's newest link and where its
 //! walk stands:
-//! `{"v":1,"after":<ms>,"folders":{"<id>":{"link":"<next or delta link>","state":"caught_up"}}}`.
+//! `{"v":2,"after":<ms>,"folders":{"<id>":{"link":"<next or delta link>","state":"caught_up"}}}`.
 //! A folder with no link has not started; `after` is the receive-time cutoff its initial delta
 //! asks for. A round begins when every folder is caught up: all become due, and the calls of
 //! the pass walk them within their page budget. A cursor over `MAX_CURSOR_BYTES`, one that
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::folders::{MAX_FOLDERS, WELL_KNOWN};
 use super::{MAX_GRAPH_ID_BYTES, graph_id};
-use crate::provider::{FolderKind, ProviderError, RemoteFolder, RemoteId, SyncCursor};
+use crate::provider::{Envelope, FolderKind, ProviderError, RemoteFolder, RemoteId, SyncCursor};
 
 /// The longest next or delta link Rail stores for one folder; a longer one starts that folder
 /// over.
@@ -24,7 +24,27 @@ const ENTRY_OVERHEAD_BYTES: usize = 64;
 /// headroom for the version and the cutoff.
 pub const MAX_CURSOR_BYTES: usize =
     MAX_FOLDERS * (MAX_GRAPH_ID_BYTES + MAX_LINK_BYTES + ENTRY_OVERHEAD_BYTES) + 4096;
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// Microsoft Graph returns at most this many entries from a filtered folder delta.
+const FILTERED_FOLDER_LIMIT: usize = 5_000;
+
+/// Only a complete initial inventory can establish that previously cached mail is absent.
+/// A listing remembers counts for filtered folders mid-page, including across a restart.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Inventory {
+    #[default]
+    Incremental,
+    Listing(BTreeMap<RemoteId, usize>),
+    Confirming,
+    Incomplete,
+}
+
+impl Inventory {
+    fn is_incremental(&self) -> bool {
+        matches!(self, Self::Incremental)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,6 +90,8 @@ pub(crate) struct GraphCursor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<i64>,
     pub folders: BTreeMap<RemoteId, Folder>,
+    #[serde(default, skip_serializing_if = "Inventory::is_incremental")]
+    inventory: Inventory,
 }
 
 fn kind_rank(kind: FolderKind) -> usize {
@@ -90,6 +112,7 @@ impl GraphCursor {
             v: VERSION,
             after,
             folders,
+            inventory: Inventory::Listing(BTreeMap::new()),
         }
     }
 
@@ -101,11 +124,19 @@ impl GraphCursor {
             );
             return Err(ProviderError::CursorExpired);
         }
-        let parsed: Self =
+        let mut parsed: Self =
             serde_json::from_str(&cursor.0).map_err(|_| ProviderError::CursorExpired)?;
-        if parsed.v != VERSION || !parsed.folders.keys().all(|id| graph_id(id)) {
+        // A v1 all-history cursor may have advanced past an ambiguous removal. A fresh
+        // all-folder inventory repairs those copies. Keep existing windowed delta links.
+        let compatible = parsed.v == VERSION || parsed.v == 1 && parsed.after.is_some();
+        if !compatible || !parsed.folders.keys().all(|id| graph_id(id)) {
             return Err(ProviderError::CursorExpired);
         }
+        if parsed.v == 1 && parsed.more() {
+            // A windowed v1 walk stored neither its gaps nor its per-folder entry counts.
+            parsed.inventory = Inventory::Incomplete;
+        }
+        parsed.v = VERSION;
         Ok(parsed)
     }
 
@@ -122,6 +153,59 @@ impl GraphCursor {
         Ok(SyncCursor(text))
     }
 
+    pub(super) fn is_incremental(&self) -> bool {
+        self.inventory.is_incremental()
+    }
+
+    pub(super) fn includes(&self, envelope: &Envelope) -> bool {
+        envelope
+            .folders
+            .first()
+            .is_some_and(|id| self.folders.contains_key(id))
+    }
+
+    /// The engine reads the final inventory verdict before asking for the next delta.
+    pub(super) fn resume(&mut self) {
+        if !self.folders.is_empty() && !self.more() {
+            self.inventory = Inventory::Incremental;
+        }
+    }
+
+    pub(super) fn withhold_sweep(&mut self) {
+        if !self.is_incremental() {
+            self.inventory = Inventory::Incomplete;
+        }
+    }
+
+    /// A filtered listing at Graph's cap cannot prove that an unlisted item is gone.
+    pub(super) fn count_page(&mut self, id: &str, entries: usize, has_next: bool) {
+        if self.inventory == Inventory::Confirming && entries > 0 {
+            self.inventory = Inventory::Incomplete;
+        }
+        if self.after.is_none() {
+            return;
+        }
+        if let Inventory::Listing(counts) = &mut self.inventory {
+            let entries = entries.saturating_add(counts.remove(id).unwrap_or_default());
+            if entries >= FILTERED_FOLDER_LIMIT {
+                self.inventory = Inventory::Incomplete;
+            } else if has_next {
+                counts.insert(id.to_owned(), entries);
+            }
+        }
+    }
+
+    /// Folder snapshots have different timestamps. A quiet round from their new delta
+    /// links covers moves that could have happened between two initial folder reads.
+    pub(super) fn confirmation(mut self) -> Result<Option<SyncCursor>, ProviderError> {
+        if !matches!(self.inventory, Inventory::Listing(_)) || self.more() || !self.walked_all() {
+            return Ok(None);
+        }
+        self.inventory = Inventory::Confirming;
+        self.begin_round();
+        self.encode().map(Some)
+    }
+
     /// Follow the folder list: a new folder joins unstarted; a folder that is gone means a
     /// resync, whose sweep removes its mail.
     pub(crate) fn follow(&mut self, folders: &[RemoteFolder]) -> Result<(), ProviderError> {
@@ -132,6 +216,9 @@ impl GraphCursor {
         if gone {
             tracing::info!("a Microsoft 365 folder is gone; resyncing");
             return Err(ProviderError::CursorExpired);
+        }
+        if self.inventory == Inventory::Confirming && folders.len() != self.folders.len() {
+            self.withhold_sweep();
         }
         for folder in folders {
             self.folders
@@ -165,6 +252,9 @@ impl GraphCursor {
         next: Option<String>,
         delta: Option<String>,
     ) -> Result<Step, ProviderError> {
+        if self.inventory == Inventory::Confirming && next.is_none() && delta.is_none() {
+            self.withhold_sweep();
+        }
         let folder = self
             .folders
             .get_mut(id)
@@ -177,6 +267,9 @@ impl GraphCursor {
                 "a Microsoft 365 delta link is over its cap; the folder starts over"
             );
             *folder = Folder::unstarted();
+            if self.inventory == Inventory::Confirming {
+                self.withhold_sweep();
+            }
             return Ok(Step::StartedOver);
         }
         let (link, state, step) = match (next, delta) {
@@ -217,10 +310,12 @@ impl GraphCursor {
     /// this round. A load that ends
     /// on such a cursor must not sweep.
     pub(crate) fn walked_all(&self) -> bool {
-        !self
-            .folders
-            .values()
-            .any(|f| f.state == State::CaughtUp && f.link.is_none())
+        !self.folders.is_empty()
+            && self.inventory != Inventory::Incomplete
+            && !self
+                .folders
+                .values()
+                .any(|f| f.state == State::CaughtUp && f.link.is_none())
     }
 
     /// Set folder `id` aside for this pass: caught up, with no link, so a round that asks it
@@ -375,8 +470,49 @@ mod tests {
 
     #[test]
     fn a_bad_folder_id_expires_the_cursor() {
-        let bad = SyncCursor(r#"{"v":1,"folders":{"../x":{"state":"running"}}}"#.into());
+        let bad = SyncCursor(r#"{"v":2,"folders":{"../x":{"state":"running"}}}"#.into());
         assert_eq!(GraphCursor::decode(&bad), Err(ProviderError::CursorExpired));
+    }
+
+    #[test]
+    fn legacy_windows_keep_their_bookmarks_without_certifying_an_unfinished_inventory() {
+        let mut value = serde_json::json!({"v":1,"after":42,"folders":{"f":{"state":"running"}}});
+        let read = |value: &serde_json::Value| GraphCursor::decode(&SyncCursor(value.to_string()));
+        assert!(!read(&value).unwrap().walked_all());
+        value["folders"]["f"] = serde_json::json!({"state":"caught_up","link":"d1"});
+        assert_eq!(
+            read(&value).unwrap().folders["f"].link.as_deref(),
+            Some("d1")
+        );
+        value.as_object_mut().unwrap().remove("after");
+        assert_eq!(read(&value), Err(ProviderError::CursorExpired));
+    }
+
+    #[test]
+    fn only_a_filtered_folder_at_the_limit_withholds_the_sweep() {
+        let folders = [
+            folder("a", "A", FolderKind::User),
+            folder("b", "B", FolderKind::User),
+        ];
+        let mut cursor = GraphCursor::start(&folders, Some(123));
+        cursor.count_page("a", FILTERED_FOLDER_LIMIT - 1, false);
+        cursor.count_page("b", FILTERED_FOLDER_LIMIT - 1, true);
+        assert!(cursor.walked_all(), "the limit is per folder");
+        let mut resumed = GraphCursor::decode(&cursor.encode().unwrap()).unwrap();
+        resumed.count_page("b", 1, false);
+        assert!(!resumed.walked_all());
+        assert!(
+            !GraphCursor::decode(&resumed.encode().unwrap())
+                .unwrap()
+                .walked_all()
+        );
+
+        let mut all = GraphCursor::start(&folders, None);
+        all.count_page("a", FILTERED_FOLDER_LIMIT, false);
+        assert!(
+            all.walked_all(),
+            "an unfiltered delta has no filtered result cap"
+        );
     }
 
     #[test]
@@ -385,6 +521,7 @@ mod tests {
             v: VERSION,
             after: Some(i64::MAX),
             folders: BTreeMap::new(),
+            inventory: Inventory::Incremental,
         };
         for n in 0..MAX_FOLDERS {
             cursor.folders.insert(

@@ -1,0 +1,53 @@
+name: nix
+
+# Builds the flake's package and development shell when something they depend on changes:
+# the flake itself, the pinned Rust toolchain, or the Cargo manifests and lock. rust-overlay
+# only knows Rust releases up to the date flake.lock pins it at, so a toolchain bump that gets
+# ahead of the lock fails here rather than on someone's `nix develop`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - flake.nix
+      - flake.lock
+      - rust-toolchain.toml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/*/Cargo.toml
+      - .github/workflows/nix.yml
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - rust-toolchain.toml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/*/Cargo.toml
+      - .github/workflows/nix.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake-check:
+    name: nix flake check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      # Builds checks.package (the binary) and the development shell for x86_64-linux and
+      # evaluates the other systems.
+      - run: nix flake check -L --all-systems
+      - name: The development shell has the pinned compiler
+        run: |
+          set -euo pipefail
+          pinned="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          nix develop -c rustc --version | tee /dev/stderr | grep -F "rustc $pinned "

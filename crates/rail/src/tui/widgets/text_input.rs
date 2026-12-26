@@ -179,6 +179,22 @@ impl TextInput {
         self.cursor += 1;
     }
 
+    /// Insert terminal paste literally in a single-line field, bypassing editing commands.
+    pub fn paste(&mut self, text: &str) -> bool {
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        if text.is_empty() {
+            return false;
+        }
+        self.value.insert_str(self.byte_index(self.cursor), &text);
+        self.cursor += text.chars().count();
+        if self.vi != Vi::Insert {
+            // A normal-mode cursor sits on a character; a paste also ends a pending operator.
+            self.cursor -= 1;
+            self.vi = Vi::Normal;
+        }
+        true
+    }
+
     fn backspace(&mut self) -> bool {
         self.remove(self.cursor.saturating_sub(1), self.cursor)
     }
@@ -357,6 +373,24 @@ mod tests {
         assert_eq!(input.cursor(), 2);
         assert!(input.handle_key(key(KeyCode::Backspace)));
         assert_eq!(input.value(), "n");
+    }
+
+    #[test]
+    fn paste_in_a_masked_vi_field_never_runs_a_command() {
+        let mut input = typed("ab");
+        input.set_masked(true);
+        input.set_keys(FieldKeys::Vi);
+        input.handle_key(key(KeyCode::Esc));
+        input.handle_key(key(KeyCode::Char('d')));
+        assert!(!input.paste("\r\t"));
+        assert!(input.paste("éD"));
+        assert_eq!(input.display(), "••••");
+        assert_eq!(input.value(), "aéDb");
+        assert_eq!(input.cursor(), 2);
+        assert!(
+            !input.takes_esc(),
+            "the paste finished the pending vi command"
+        );
     }
 
     #[test]

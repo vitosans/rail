@@ -1,8 +1,7 @@
 //! User configuration: `config.toml`.
 
+mod duration;
 pub mod edit;
-#[cfg(test)]
-mod edit_tests;
 pub mod link;
 pub mod load;
 #[cfg(test)]
@@ -11,8 +10,6 @@ pub mod lock;
 #[cfg(test)]
 mod lock_tests;
 pub mod model;
-#[cfg(test)]
-mod model_tests;
 pub mod saved;
 
 pub use edit::{

@@ -6,7 +6,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 
 [features]
 # Test hooks that hold a daemon's begins and saves part way. For tests of other crates only;
@@ -30,7 +29,6 @@ reqwest.workspace = true
 url.workspace = true
 regex.workspace = true
 percent-encoding.workspace = true
-humantime-serde.workspace = true
 schemars.workspace = true
 fs4.workspace = true
 sha2.workspace = true

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use rail_core::config::Config;
 use rail_core::ops::BrowserEnv;
 use rail_core::paths::Paths;
+use ratatui_image::picker::{Capability, Picker, ProtocolType};
 
 use crate::tui::clock::Clock;
 use crate::tui::data::{DaemonLink, StoreReader};
@@ -58,8 +59,9 @@ pub async fn run(paths: &Paths, text: &str, config: &Config) -> color_eyre::Resu
     )
     .with_panic_on_key(test_hooks::mail_panic());
     // The screen is dropped (it removes the files `o` wrote) before a signal may kill Rail.
-    drop(run_app(screen, keymap, theme).await?);
-    finish_run().await;
+    let (screen, completion) = run_app(screen, keymap, theme).await?;
+    drop(screen);
+    finish_run(completion).await;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -166,20 +168,54 @@ fn hint_for(error: &ThemeError) -> &'static str {
 /// inside tmux with no client attached, where tmux answers queries itself but passes the
 /// picture query through to an outer terminal that is not there (`tmux_has_client`). Each of
 /// those gets half blocks.
-fn picker() -> Option<ratatui_image::picker::Picker> {
-    if test_hooks::no_image_query() {
-        return None;
-    }
-    let halfblocks = ratatui_image::picker::Picker::halfblocks;
+fn picker() -> Option<Picker> {
+    let halfblocks = Picker::halfblocks;
+    let in_zellij = std::env::var_os("ZELLIJ").is_some();
+    let in_kitty = std::env::var_os("KITTY_WINDOW_ID").is_some();
     let in_tmux = std::env::var_os("TMUX").is_some();
+    if test_hooks::no_image_query() || (in_zellij && in_kitty && in_tmux) {
+        return Some(halfblocks());
+    }
     if !asks_terminal(std::env::var("TERM").ok().as_deref())
         || !answers_queries()
         || (in_tmux && !tmux_has_client(tmux_clients_attached().as_deref()))
     {
         return Some(halfblocks());
     }
-    let picker = ratatui_image::picker::Picker::from_query_stdio();
-    Some(picker.unwrap_or_else(|_| halfblocks()))
+    let mut picker = Picker::from_query_stdio().unwrap_or_else(|_| halfblocks());
+    let protocol = reader_picture_protocol(
+        picker.protocol_type(),
+        in_zellij,
+        in_kitty,
+        picker.capabilities(),
+    );
+    picker.set_protocol_type(protocol);
+    Some(picker)
+}
+
+/// Inside Kitty, Zellij must accept classic image placements. Kitty cannot display
+/// Sixel, even if the pane advertises it. Other outer terminals retain their fallback.
+fn reader_picture_protocol(
+    detected: ProtocolType,
+    in_zellij: bool,
+    in_kitty: bool,
+    capabilities: &[Capability],
+) -> ProtocolType {
+    if in_zellij && in_kitty {
+        if capabilities.contains(&Capability::Kitty) {
+            ProtocolType::Kitty
+        } else {
+            ProtocolType::Halfblocks
+        }
+    } else if in_zellij && detected == ProtocolType::Kitty {
+        if capabilities.contains(&Capability::Sixel) {
+            ProtocolType::Sixel
+        } else {
+            ProtocolType::Halfblocks
+        }
+    } else {
+        detected
+    }
 }
 
 /// How many clients tmux says this session has (`#{session_attached}`), as tmux printed it;
@@ -222,6 +258,31 @@ fn asks_terminal(term: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reader_pictures_use_a_visible_protocol_in_zellij() {
+        use ProtocolType::{Halfblocks, Iterm2, Kitty, Sixel};
+
+        let both = [Capability::Kitty, Capability::Sixel];
+        assert_eq!(reader_picture_protocol(Kitty, true, true, &both), Kitty);
+        assert_eq!(
+            reader_picture_protocol(Sixel, true, true, &[Capability::Sixel]),
+            Halfblocks
+        );
+        assert_eq!(reader_picture_protocol(Kitty, true, true, &[]), Halfblocks);
+        assert_eq!(reader_picture_protocol(Kitty, true, false, &both), Sixel);
+        assert_eq!(
+            reader_picture_protocol(Kitty, true, false, &[Capability::Kitty]),
+            Halfblocks
+        );
+        assert_eq!(reader_picture_protocol(Kitty, false, true, &both), Kitty);
+        for detected in [Halfblocks, Iterm2, Sixel] {
+            assert_eq!(
+                reader_picture_protocol(detected, true, false, &both),
+                detected
+            );
+        }
+    }
 
     /// #155: a tmux session with no client passes the picture query to nobody, so it gets half
     /// blocks; an unreadable answer counts as no client.

@@ -30,6 +30,95 @@ Gmail and Microsoft 365, with secure password storage across OS keyring, private
 - **MCP agent guardrails.** MCP tools (`rail_account_add`, etc.) reject pasted passwords and
   disallow configuring IMAP/SMTP accounts from agents to preserve credential security.
 
+### Changed
+
+- **`Ctrl-d` and `Ctrl-u` page in the reader and the composer.** They already paged the list and
+  the sidebar; now they do everywhere, beside `PageDown`/`Space` and `PageUp`. The `emacs` and
+  `mutt` presets get them too. In the `outlook` preset `Ctrl-u` still marks unread, so page up
+  in the reader stays `PageUp`, as in the list.
+- Renovate replaces Dependabot for dependency updates, with the same cooldowns, grouping and
+  auto-merge rules. The release build's container now moves with `rust-toolchain.toml`.
+
+### Fixed
+
+- **Clean terminal shutdown on Unix.** SIGINT, SIGTERM and SIGHUP let the mail or setup screen
+  finish its shutdown. Rail restores the terminal for an external editor and takes it back
+  when the editor exits or fails to start. Ctrl-C in the editor goes to the editor.
+- **Paste into setup fields.** A bracketed paste inserts text at the cursor. Pasted control
+  characters cannot submit the field, switch steps or quit Rail.
+- A late failure from a bulk action respects a selection you cleared, changed or submitted again.
+- The mail screen loads its first inbox page before counting the sidebar. Opening a
+  cached conversation and reading its HTML body can proceed during a background list query.
+- **HTML mail no longer shows `&zwnj;` and other character references as text.** Rail decodes
+  more named references found in real mail (`&zwnj;`, `&shy;`, `&emsp;`, `&check;`, `&rarr;`
+  and others). Invisible padding made of format characters such as `&zwnj;` and `&shy;` now
+  collapses like white space instead of filling the reader. An address that references one
+  keeps it percent-encoded. The reader shows the change for mail already synced. Rail does
+  not rewrite the stored text of that mail, which plain view and search use.
+- **HTML newsletter layouts.** The reader can place a picture beside its caption,
+  display solid banner and button colors, and stack table cells when the pane narrows.
+- **Hidden text in HTML mail.** The rich reader omits text marked with the HTML `hidden`
+  attribute or inline `display: none`. If an unclosed hidden element suppresses the end of the
+  message, the reader shows `Hidden text omitted`. The plain view and search keep the text.
+- **Microsoft 365 actions can recover from stale local copies.** When Outlook reports that a
+  message left a folder and refuses the lookup, Rail checks the synced folders again. A moved
+  message keeps its cached body. A complete listing can clear a missing copy that was still
+  appearing in search or receiving the thread's star action.
+
+### Upgrading
+
+- Microsoft 365 accounts with `history_days = 0` reread their folders once on the first
+  sync from an older bookmark. Accounts with a history window reuse their existing links.
+  An older build that can open the profile but only understands the previous bookmark format
+  rereads the synced folders after a downgrade. If that build saves an older bookmark,
+  returning to this version triggers another folder read for all-history accounts.
+
+## [0.11.0] - 2026-11-28
+
+Pixel pictures in Zellij inside Kitty (#212), a Nix flake (#193) and an AUR package in the
+install instructions. Building from source now needs Rust 1.90.
+
+### Added
+
+- **Arch Linux in the README.** The install section points to the community-maintained
+  [`rail-bin`](https://aur.archlinux.org/packages/rail-bin) AUR package.
+- **A Nix flake.** `nix run github:vitosans/rail` runs Rail without installing it, `nix profile
+  install` puts it on the path, and `nix develop` opens the development shell with the toolchain
+  from `rust-toolchain.toml` plus `cargo-deny` and `cargo-llvm-cov`. `nix build` packages the
+  binary; the flake pins nixpkgs and rust-overlay in `flake.lock`. Contributed by
+  @danielmain (#193).
+
+### Changed
+
+- **Dependencies.** Updated rmcp from 3.9 to 3.12, which no longer depends on the unmaintained
+  `chrono` crate, and `url` to 2.5.9 for RUSTSEC-2026-0592. `oauth2` stays on its 5.0 release
+  from crates.io: `cargo deny` ignores the chrono maintenance advisory (RUSTSEC-2026-0543) that
+  oauth2 5.0 brings in until an oauth2 release replaces chrono with jiff (#215).
+- **CI builds the Nix flake.** A new `nix` workflow runs `nix flake check` when the flake, the
+  pinned toolchain or the Cargo manifests change, and Dependabot now keeps `flake.lock` current.
+  The flake no longer lists Intel Macs, which current nixpkgs has dropped; the release archive
+  and `cargo install` still cover them.
+- **One pinned Rust version.** `rust-toolchain.toml` now names Rust 1.100.0, not the latest
+  stable, and CI, release builds and the development shell all use it, so a new Rust release can
+  no longer break every open pull request overnight. Dependabot proposes each new version as a
+  pull request that a person merges.
+
+### Fixed
+
+- **Pictures in Zellij inside Kitty.** The reader uses classic Kitty image placements
+  when the pane supports them, so pictures display at pixel resolution, follow the
+  message as you scroll and are placed again after the pane is resized (#213). Contributed by
+  @armangurkan (#212).
+- **CI checks the minimum Rust version again.** `rust-toolchain.toml` outranked the toolchain the
+  `msrv` job installed, so the job had been checking with the latest stable Rust instead of the
+  minimum. The job is now just `msrv`, so raising the minimum no longer renames a required check.
+
+### Upgrading
+
+- Building Rail from source needs Rust 1.90 or newer (was 1.89). It already did in practice:
+  `quantette`, which inline pictures use since 0.10.0, requires 1.90, and the unchecked job
+  hid that. The release binaries are unaffected.
+
 ## [0.10.3] - 2026-11-11
 
 Trusting your own company's domain now works on Microsoft 365 (#190).

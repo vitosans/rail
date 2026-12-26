@@ -91,6 +91,70 @@ async fn the_pickers_refuse_a_selection_across_accounts() {
 }
 
 #[tokio::test]
+async fn closing_the_reader_discards_its_delayed_pickers_and_preserves_list_marks() {
+    for shortcut in ['l', 'm', 'h'] {
+        for reopen in [false, true] {
+            let mut f = fixture(3).await;
+            press_n(&mut f, KeyCode::Char(' '), 2).await;
+            press(&mut f, KeyCode::Char('k')).await;
+            let marks = f.screen.actions.selection.targets();
+            assert_eq!(marks.len(), 2);
+            press(&mut f, KeyCode::Enter).await;
+            let reader = f.screen.reader().unwrap().thread_id();
+            assert!(marks.iter().any(|(id, _)| *id == reader));
+
+            let pending = f.screen.update(Msg::Key(key(KeyCode::Char(shortcut))));
+            assert_eq!(pending.len(), 1);
+            press(&mut f, KeyCode::Esc).await;
+            assert!(f.screen.reader().is_none());
+            if reopen {
+                press(&mut f, KeyCode::Enter).await;
+                assert_eq!(f.screen.reader().unwrap().thread_id(), reader);
+            }
+            let calls = applies(&f);
+            settle(&mut f.screen, pending).await;
+            assert!(f.screen.modal.is_none(), "stale {shortcut} picker");
+            assert_eq!(f.screen.actions.selection.targets(), marks);
+            assert_eq!(applies(&f), calls);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_delayed_list_picker_cannot_open_over_the_reader() {
+    let mut f = fixture(3).await;
+    let pending = f.screen.update(Msg::Key(key(KeyCode::Char('m'))));
+    assert_eq!(pending.len(), 1);
+    press(&mut f, KeyCode::Enter).await;
+    assert!(f.screen.reader().is_some());
+    settle(&mut f.screen, pending).await;
+    assert!(f.screen.modal.is_none());
+}
+
+#[tokio::test]
+async fn opening_a_reader_closes_a_list_picker_whose_reply_arrived_first() {
+    let mut f = fixture(3).await;
+    let opening = f.screen.update(Msg::Key(key(KeyCode::Enter)));
+    press(&mut f, KeyCode::Char('m')).await;
+    assert!(matches!(f.screen.modal, Some(Modal::Picker(_))));
+    settle(&mut f.screen, opening).await;
+    assert!(f.screen.reader().is_some());
+    assert!(f.screen.modal.is_none());
+}
+
+#[tokio::test]
+async fn refreshing_the_same_reader_keeps_its_pending_picker() {
+    let mut f = fixture(3).await;
+    press(&mut f, KeyCode::Enter).await;
+    let thread_id = f.screen.reader().unwrap().thread_id();
+    let pending = f.screen.update(Msg::Key(key(KeyCode::Char('m'))));
+    let refresh = f.screen.read_thread(thread_id);
+    settle(&mut f.screen, vec![refresh]).await;
+    settle(&mut f.screen, pending).await;
+    assert!(matches!(f.screen.modal, Some(Modal::Picker(_))));
+}
+
+#[tokio::test]
 async fn the_pickers_at_90_and_150_columns() {
     for (key, name) in [('l', "labels"), ('m', "move")] {
         for width in [90, 150] {

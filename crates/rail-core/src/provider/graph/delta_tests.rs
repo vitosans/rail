@@ -39,7 +39,7 @@ fn cursor(g: &Graph, folders: &[(&str, Option<&str>, &str)]) -> SyncCursor {
         };
         map.insert((*id).to_string(), entry);
     }
-    SyncCursor(json!({"v": 1, "folders": map}).to_string())
+    SyncCursor(json!({"v": 2, "folders": map}).to_string())
 }
 
 /// Every folder of the usual mailbox caught up at its link `d-<id>`.
@@ -341,11 +341,11 @@ async fn a_corrupt_oversized_or_foreign_cursor_expires() {
     mailbox(&g).await;
     let provider = g.provider();
     let pad = "x".repeat(MAX_CURSOR_BYTES);
-    let oversized = SyncCursor(format!("{{\"v\":1,\"folders\":{{}},\"pad\":\"{pad}\"}}"));
+    let oversized = SyncCursor(format!("{{\"v\":2,\"folders\":{{}},\"pad\":\"{pad}\"}}"));
     for bad in [
         SyncCursor("{not json".into()),
         oversized,
-        SyncCursor(json!({"v": 2, "folders": {}}).to_string()),
+        SyncCursor(json!({"v": 3, "folders": {}}).to_string()),
         SyncCursor("12345".into()),
     ] {
         assert_eq!(
@@ -486,20 +486,38 @@ async fn a_partial_update_after_a_full_one_in_the_same_call_keeps_its_flag() {
     );
 }
 
-#[tokio::test]
-async fn a_removal_whose_check_is_refused_is_kept_and_the_cursor_advances() {
-    let g = Graph::start().await;
-    mailbox(&g).await;
+async fn refused_tombstone(g: &Graph, code: &str) {
+    mailbox(g).await;
     g.mount_link(
         "d-f-inbox",
         g.page(vec![removed("m1")], None, Some("d2-f-inbox")),
     )
     .await;
-    quiet(&g, &["f-arch", "f-proj"]).await;
-    let denied = json!({"error": {"code": "ErrorAccessDenied", "message": "no"}});
+    quiet(g, &["f-arch", "f-proj"]).await;
+    let denied = json!({"error": {"code": code, "message": "Access is denied."}});
     g.batch.answer("GET", "/me/messages/m1", 403, denied);
+}
+
+#[tokio::test]
+async fn a_message_access_denial_on_a_tombstone_requests_a_new_inventory() {
+    for code in ["ErrorAccessDenied", "AccessDenied"] {
+        let g = Graph::start().await;
+        refused_tombstone(&g, code).await;
+        assert_eq!(
+            g.provider().changes(&caught_up(&g)).await.unwrap_err(),
+            ProviderError::CursorExpired,
+            "{code}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_removal_whose_check_is_refused_is_kept_and_the_cursor_advances() {
+    let g = Graph::start().await;
+    refused_tombstone(&g, "ErrorQuotaExceeded").await;
     let set = g.provider().changes(&caught_up(&g)).await.unwrap();
-    assert!(set.deleted.is_empty(), "kept, not deleted");
+    assert!(set.deleted.is_empty());
+    assert_eq!(set.skipped, ["m1"]);
     assert!(set.added.is_empty() && !set.more);
     let after = GraphCursor::decode(&set.cursor).unwrap();
     assert_eq!(after.folders["f-inbox"].link, Some(g.link_to("d2-f-inbox")));

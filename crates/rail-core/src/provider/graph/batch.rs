@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, Value, json};
 
-use super::errors::{Refusal, refusal};
+use super::errors::{Refusal, for_one_message, refusal, refused_message};
 use super::wire::{BatchAnswers, BatchItem};
 use super::{COST_REQUEST, GraphProvider};
 use crate::provider::ProviderError;
@@ -68,11 +68,9 @@ impl BatchRequest {
 
 /// One request's answer.
 pub(crate) struct BatchAnswer {
-    /// The HTTP status; 0 for a resend refused for good, whose reading is in `refused`.
+    /// The HTTP status; 0 for a resend refused for good without a status in its error.
     pub status: u16,
-    pub body: Option<Value>,
-    /// A resend alone that Graph refused for good, already read as Rail's error.
-    pub refused: Option<ProviderError>,
+    body: Result<Value, ProviderError>,
 }
 
 /// The body is message JSON: only the status is shown.
@@ -85,31 +83,49 @@ impl std::fmt::Debug for BatchAnswer {
 }
 
 impl BatchAnswer {
-    /// The body when the request succeeded, `None` when what it asked for is gone (404), else
-    /// the refusal as Rail reads it (a 401 inside a batch means a new login).
+    fn from_item(item: BatchItem) -> Self {
+        let status = item.status;
+        let body = if (200..=299).contains(&status) {
+            Ok(item.body.unwrap_or(Value::Null))
+        } else {
+            let json = item.body.map(|body| body.to_string()).unwrap_or_default();
+            Err(match refusal(status, None, json.as_bytes()) {
+                Refusal::Unauthorized(detail) => ProviderError::NeedsAuth { detail },
+                Refusal::Failed(error) => error,
+            })
+        };
+        Self { status, body }
+    }
+
+    /// The body of a successful message request, or `None` for a missing item. Both the inline
+    /// answer and a resend have already gone through the Graph refusal classifier.
     pub(crate) fn into_body(self) -> Result<Option<Value>, ProviderError> {
-        if let Some(error) = self.refused {
-            return Err(error);
-        }
-        match self.status {
-            200..=299 => Ok(Some(self.body.unwrap_or(Value::Null))),
-            404 => Ok(None),
-            status => {
-                let bytes = self
-                    .body
-                    .map(|body| body.to_string().into_bytes())
-                    .unwrap_or_default();
-                Err(match refusal(status, None, &bytes) {
-                    Refusal::Unauthorized(detail) => ProviderError::NeedsAuth { detail },
-                    Refusal::Failed(error) => error,
-                })
-            }
+        match self.body {
+            Ok(body) => Ok(Some(body)),
+            Err(ProviderError::NotFound) => Ok(None),
+            Err(error) => Err(for_one_message(error)),
         }
     }
 }
 
 fn unreadable() -> ProviderError {
     ProviderError::permanent("Microsoft 365's batch answer was unreadable")
+}
+
+/// Require one response for each posted id before interpreting any item or retrying it.
+fn ordered_items(bytes: &[u8], count: usize) -> Result<Vec<BatchItem>, ProviderError> {
+    let batch: BatchAnswers = serde_json::from_slice(bytes).map_err(|_| unreadable())?;
+    if batch.responses.len() != count {
+        return Err(unreadable());
+    }
+    let mut by_id: HashMap<String, BatchItem> = batch
+        .responses
+        .into_iter()
+        .map(|item| (item.id.clone(), item))
+        .collect();
+    (0..count)
+        .map(|index| by_id.remove(&index.to_string()).ok_or_else(unreadable))
+        .collect()
 }
 
 fn sub_request(index: usize, request: &BatchRequest) -> Value {
@@ -149,27 +165,21 @@ impl GraphProvider {
         let posted = self
             .api
             .post_batch(&json!({"requests": items}), cost)
-            .await?;
-        let parsed: BatchAnswers =
-            serde_json::from_slice(&posted.ok_or_else(unreadable)?).map_err(|_| unreadable())?;
-        let mut by_id: HashMap<String, BatchItem> = parsed
-            .responses
-            .into_iter()
-            .map(|item| (item.id.clone(), item))
-            .collect();
+            .await
+            .map_err(|error| match error {
+                // The batch endpoint failed before answering any individual request.
+                ProviderError::NotFound => ProviderError::permanent(&refused_message(404)),
+                other => other,
+            })?;
+        let ordered = ordered_items(&posted.ok_or_else(unreadable)?, chunk.len())?;
         let mut slots = Vec::with_capacity(chunk.len());
         let mut wait = None;
-        for index in 0..chunk.len() {
-            let item = by_id.remove(&index.to_string()).ok_or_else(unreadable)?;
+        for item in ordered {
             if item.status == 429 {
                 wait = wait.max(Some(item_wait(&item.headers)));
                 slots.push(None);
             } else {
-                slots.push(Some(BatchAnswer {
-                    status: item.status,
-                    body: item.body,
-                    refused: None,
-                }));
+                slots.push(Some(BatchAnswer::from_item(item)));
             }
         }
         // One wait for the chunk's throttled items: the longest any asks, never past the cap.
@@ -199,18 +209,17 @@ impl GraphProvider {
         match sent {
             Ok(bytes) => Ok(BatchAnswer {
                 status: 200,
-                body: bytes.and_then(|b| serde_json::from_slice(&b).ok()),
-                refused: None,
+                body: Ok(bytes
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or(Value::Null)),
             }),
             Err(ProviderError::NotFound) => Ok(BatchAnswer {
                 status: 404,
-                body: None,
-                refused: None,
+                body: Err(ProviderError::NotFound),
             }),
             Err(error @ ProviderError::Permanent { .. }) => Ok(BatchAnswer {
                 status: 0,
-                body: None,
-                refused: Some(error),
+                body: Err(error),
             }),
             Err(error) => Err(error),
         }

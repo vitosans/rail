@@ -4,7 +4,7 @@
 //! and both come from the `Clock` alone, so tests fix the time and the zone.
 
 use jiff::civil::{Date, Weekday};
-use jiff::{ToSpan, Zoned};
+use jiff::{ToSpan, ZonedDateTime};
 use rail_core::ops::{MAX_SNOOZE_SECS, MIN_SNOOZE_SECS};
 
 use crate::tui::clock::Clock;
@@ -132,7 +132,7 @@ pub fn ahead(at: i64, now: i64) -> Result<i64, &'static str> {
 fn local(clock: &Clock, day: Date, hour: i8, minute: i8) -> Option<i64> {
     let zoned = day
         .at(hour, minute, 0, 0)
-        .to_zoned(clock.zone().clone())
+        .to_zoned_datetime(clock.zone().clone())
         .ok()?;
     Some(zoned.timestamp().as_second())
 }
@@ -151,7 +151,7 @@ fn first_ahead(clock: &Clock, dates: &[Date], (hour, minute): (i8, i8)) -> Optio
 /// `3 days`, `in 2 hours`, `an hour`, `90 min`, `+3h`, `1 month`: minutes and hours of elapsed
 /// time, or calendar days, weeks and months, which keep the time of day across a daylight-saving
 /// change.
-fn span(words: &[&str], now: &Zoned) -> Option<i64> {
+fn span(words: &[&str], now: &ZonedDateTime) -> Option<i64> {
     let words = match words {
         ["in", rest @ ..] => rest,
         _ => words,

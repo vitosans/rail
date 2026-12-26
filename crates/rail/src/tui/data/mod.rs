@@ -11,6 +11,7 @@ mod rich_read;
 mod saved_link;
 #[cfg(test)]
 mod saved_tests;
+mod scope_choice;
 mod store_reader;
 #[cfg(test)]
 mod tests;
@@ -39,10 +40,9 @@ pub use daemon_link::SaveCall;
 pub use daemon_link::{ApplyCall, DaemonLink};
 #[cfg(test)]
 pub use daemon_link::{FakeCall, FakeDaemon};
+pub use scope_choice::ScopeChoice;
 pub use store_reader::ReplyTarget;
-pub use store_reader::{
-    ListOutcome, ListRequest, ReadError, ScopeChoice, SidebarOutcome, StoreReader,
-};
+pub use store_reader::{ListOutcome, ListRequest, ReadError, SidebarOutcome, StoreReader};
 
 use crate::tui::app::{Effect, TaskResult, TaskSink};
 
@@ -81,6 +81,12 @@ pub enum NotOpened {
     Contents,
 }
 
+/// A picture failure the reader can explain without exposing its address.
+pub enum PictureFailure {
+    TemporaryNetwork,
+    Unavailable,
+}
+
 /// One answer to the mail screen.
 pub enum MailEvent {
     Listed {
@@ -100,12 +106,15 @@ pub enum MailEvent {
         message_id: i64,
         result: Result<Option<HtmlBody>, ReadError>,
     },
-    /// An inline picture fetched and decoded; `None` when it could not be had.
+    /// The outcome of fetching and decoding a picture for the open reader.
     Picture {
         message_id: i64,
         source: crate::tui::screens::reader::PictureSource,
-        image: Option<crate::tui::screens::reader::DecodedPicture>,
+        request: std::sync::Arc<()>,
+        image: Result<crate::tui::screens::reader::DecodedPicture, PictureFailure>,
     },
+    /// An image encoded for the terminal at one visible size.
+    PictureEncoded(Box<crate::tui::screens::reader::EncodedPicture>),
     /// A message's HTML part scanned for rich mode; `None` when it has none.
     RichHtml {
         message_id: i64,
@@ -349,8 +358,9 @@ impl fmt::Debug for MailEvent {
             } => f
                 .debug_struct("Picture")
                 .field("message_id", message_id)
-                .field("ok", &image.is_some())
+                .field("ok", &image.is_ok())
                 .finish(),
+            Self::PictureEncoded(_) => f.write_str("PictureEncoded"),
             Self::RichHtml { message_id, .. } => f
                 .debug_struct("RichHtml")
                 .field("message_id", message_id)

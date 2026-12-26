@@ -414,3 +414,6 @@ pub fn default_account_name(address: &str, config: &Config) -> String {
         .find(|candidate| !taken(candidate))
         .expect("unbounded range always yields a free name")
 }
+
+#[cfg(test)]
+mod tests;

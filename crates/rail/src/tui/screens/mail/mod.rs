@@ -731,16 +731,12 @@ impl Screen for MailScreen {
             self.status.notify(themes::NEEDS_TRUECOLOR, self.tick);
         }
         self.load_last_snooze();
-        vec![
-            self.ctx.link.watch(),
-            self.read_list(PageAt::First, Place::Top),
-            self.read_sidebar(),
-        ]
+        vec![self.ctx.link.watch(), self.initial_inbox()]
     }
 
     fn update(&mut self, msg: Msg) -> Vec<Effect> {
         let focus = self.focus;
-        let effects = match msg {
+        let mut effects = match msg {
             Msg::Key(key) => self.on_key(key),
             Msg::Tick => {
                 self.tick = self.tick.wrapping_add(1);
@@ -748,7 +744,7 @@ impl Screen for MailScreen {
                 self.opened_attachments.expire(self.tick);
                 self.keymap_trial_tick()
             }
-            Msg::Resize(..) => Vec::new(),
+            Msg::Resize(..) | Msg::Paste(_) => Vec::new(),
             Msg::Task(TaskResult::Mail(event)) => self.mail_event(event),
             Msg::Task(TaskResult::EditorDone(result)) => {
                 self.mail_event(MailEvent::EditorDone(result))
@@ -756,6 +752,7 @@ impl Screen for MailScreen {
             Msg::Task(TaskResult::JobPanicked(message)) => self.job_panicked(&message),
             Msg::Task(_) => Vec::new(),
         };
+        effects.extend(self.encode_visible_pictures());
         if self.focus != focus {
             // A chord's first key belongs to the view it was typed in.
             self.chord.clear();
@@ -765,6 +762,14 @@ impl Screen for MailScreen {
 
     fn view(&self, frame: &mut Frame, theme: &Theme) {
         self.render(frame, theme);
+    }
+
+    fn classic_placements(&self) -> Vec<crate::tui::classic_kitty::Placement> {
+        self.reader
+            .as_ref()
+            .filter(|_| self.compose.is_none() && self.modal.is_none())
+            .map(Reader::classic_placements)
+            .unwrap_or_default()
     }
 
     fn captures_text(&self) -> bool {

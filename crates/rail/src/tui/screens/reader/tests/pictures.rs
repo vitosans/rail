@@ -5,19 +5,22 @@
 
 use crossterm::event::KeyCode;
 use image::RgbaImage;
-use rail_core::ops::AttachmentImageResponse;
+use rail_core::error::ErrorClass;
+use rail_core::ops::{AttachmentImageResponse, ErrorCode, OpError};
 use rail_core::store::Store;
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
 
-use super::{Fixture, fixture, keys, open_toms_card, press, store_bodies_on_fetch};
+use super::{Fixture, fixture, keys, open_toms_card, press, store_bodies_on_fetch, write_bodies};
+use crate::tui::app::Msg;
 use crate::tui::data::FakeCall;
 use crate::tui::modals::Modal;
 use crate::tui::screen::Screen;
 use crate::tui::screens::reader::LineKind;
 use crate::tui::screens::reader::pictures::MAX_PICTURES_PER_READER;
+use crate::tui::test_util::{key, settle};
 use crate::tui::theme::Theme;
 
 /// m1 shows a 160 by 64 picture under its first paragraph, whose bytes the fake daemon has.
@@ -76,6 +79,46 @@ async fn run_images(f: &mut Fixture) {
     press(f, KeyCode::Enter).await;
 }
 
+/// A real screen frame measures the available size. The next update dispatches the encoder;
+/// user navigation must still work while its completion is outstanding.
+async fn assert_red_picture(f: &mut Fixture) {
+    let mut terminal = Terminal::new(TestBackend::new(200, 60)).unwrap();
+    terminal
+        .draw(|frame| f.screen.view(frame, &Theme::default()))
+        .unwrap();
+    let work = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let work = f.screen.update(Msg::Tick);
+            if !work.is_empty() {
+                return work;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("a visible image must acquire a background encoding slot");
+    let before = f.screen.reader().unwrap().cursor;
+    let navigation = f.screen.update(Msg::Key(key(KeyCode::Down)));
+    let after = f.screen.reader().unwrap().cursor;
+    assert_ne!(
+        before, after,
+        "the reader processes input before encoding completes"
+    );
+    settle(&mut f.screen, navigation).await;
+    settle(&mut f.screen, work).await;
+    terminal
+        .draw(|frame| f.screen.view(frame, &Theme::default()))
+        .unwrap();
+    let red = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .filter(|cell| cell.bg == Color::Rgb(200, 30, 30))
+        .count();
+    assert!(red >= 40, "{red} cells in the picture's colour");
+}
+
 #[tokio::test]
 async fn an_open_messages_picture_is_asked_for_once_and_drawn_in_its_rows() {
     let (mut f, _dir) = with_a_picture().await;
@@ -91,19 +134,7 @@ async fn an_open_messages_picture_is_asked_for_once_and_drawn_in_its_rows() {
     );
     // 160 by 64 CSS pixels in the half-block picker's 10 by 20 cells: 20 columns, 4 rows.
     assert_eq!(picture_rows(&f), 4);
-    // Half blocks draw a solid picture as cells in its colour.
-    let mut terminal = Terminal::new(TestBackend::new(200, 60)).unwrap();
-    terminal
-        .draw(|frame| f.screen.view(frame, &Theme::default()))
-        .unwrap();
-    let red = terminal
-        .backend()
-        .buffer()
-        .content()
-        .iter()
-        .filter(|cell| cell.bg == Color::Rgb(200, 30, 30))
-        .count();
-    assert!(red >= 20 * 4 / 2, "{red} cells in the picture's colour");
+    assert_red_picture(&mut f).await;
 
     // Closing and opening the card again asks for nothing new.
     press(&mut f, KeyCode::Tab).await;
@@ -153,6 +184,7 @@ async fn a_mail_with_many_pictures_has_only_the_readers_cap_asked_for() {
 }
 
 const SALE: &str = "https://cdn.example.com/sale.png";
+const PRIVATE_BANNER: &str = "https://other.example.test/banner.png";
 
 /// m1 shows a remote 160 by 64 picture, whose bytes the fake daemon has, Tom's domain vouched
 /// for by the receiving server.
@@ -194,6 +226,17 @@ fn remote_calls(f: &Fixture) -> Vec<FakeCall> {
         .collect()
 }
 
+fn time_out_sale(f: &Fixture) -> AttachmentImageResponse {
+    let timeout = OpError::new(ErrorCode::Network, ErrorClass::Transient, "timed out");
+    f.fake
+        .image_answers
+        .lock()
+        .unwrap()
+        .insert(SALE.into(), Err(timeout))
+        .unwrap()
+        .unwrap()
+}
+
 fn has_hint(f: &Fixture) -> bool {
     f.screen.reader().unwrap().lines(80).iter().any(|l| {
         l.text()
@@ -217,6 +260,79 @@ async fn a_remote_picture_waits_for_i_and_is_then_fetched_once_and_drawn() {
 
     press(&mut f, KeyCode::Char('i')).await;
     assert_eq!(remote_calls(&f).len(), 1, "loaded once");
+    assert_red_picture(&mut f).await;
+}
+
+#[tokio::test]
+async fn pressing_i_again_retries_a_failed_remote_picture_and_draws_it() {
+    let (mut f, _dir) = with_a_remote_picture().await;
+    let image = time_out_sale(&f);
+    press(&mut f, KeyCode::Enter).await;
+    open_toms_card(&mut f).await;
+    press(&mut f, KeyCode::Char('i')).await;
+    assert_eq!(picture_rows(&f), 0);
+    assert!(f.screen.status_line().contains("Press i to retry."));
+    assert!(
+        f.screen
+            .reader()
+            .unwrap()
+            .lines(80)
+            .iter()
+            .any(|line| line.text() == "[image unavailable: Sale]")
+    );
+
+    f.fake
+        .image_answers
+        .lock()
+        .unwrap()
+        .insert(SALE.into(), Ok(image));
+    press(&mut f, KeyCode::Char('i')).await;
+    assert_eq!(remote_calls(&f).len(), 2);
+    assert_red_picture(&mut f).await;
+}
+
+#[tokio::test]
+async fn shift_i_reported_as_a_base_letter_requires_the_trust_chooser() {
+    let (mut f, _dir) = with_a_remote_picture().await;
+    press(&mut f, KeyCode::Enter).await;
+    open_toms_card(&mut f).await;
+    let shifted =
+        crossterm::event::KeyEvent::new(KeyCode::Char('i'), crossterm::event::KeyModifiers::SHIFT);
+    let effects = f.screen.update(Msg::Key(shifted));
+    settle(&mut f.screen, effects).await;
+    assert!(chooser_rows(&f)[0].starts_with("tom@example.com"));
+    assert!(remote_calls(&f).is_empty());
+    press(&mut f, KeyCode::Esc).await;
+    assert!(remote_calls(&f).is_empty());
+}
+
+#[tokio::test]
+async fn a_late_failure_from_a_closed_reader_cannot_replace_the_reopens_request() {
+    let (mut f, _dir) = with_a_remote_picture().await;
+    press(&mut f, KeyCode::Enter).await;
+    open_toms_card(&mut f).await;
+    let old_request = f.screen.update(Msg::Key(key(KeyCode::Char('i'))));
+    press(&mut f, KeyCode::Char('q')).await;
+    press(&mut f, KeyCode::Enter).await;
+    open_toms_card(&mut f).await;
+    let current_request = f.screen.update(Msg::Key(key(KeyCode::Char('i'))));
+    let image = f.fake.image_answers.lock().unwrap().remove(SALE).unwrap();
+    settle(&mut f.screen, old_request).await;
+    assert!(
+        !f.screen
+            .reader()
+            .unwrap()
+            .lines(80)
+            .iter()
+            .any(|line| line.text().contains("image unavailable"))
+    );
+    f.fake
+        .image_answers
+        .lock()
+        .unwrap()
+        .insert(SALE.into(), image);
+    settle(&mut f.screen, current_request).await;
+    assert_red_picture(&mut f).await;
 }
 
 #[tokio::test]
@@ -268,6 +384,7 @@ async fn capital_i_trusts_the_sender_for_good_and_again_stops_trusting_them() {
     );
     assert_eq!(remote_calls(&f).len(), 1, "loaded at once");
     assert!(!has_hint(&f));
+    assert_red_picture(&mut f).await;
     let text = std::fs::read_to_string(f.paths.config_file()).unwrap();
     assert!(
         text.contains(r#"remote_images_from = ["tom@example.com"]"#),
@@ -349,6 +466,58 @@ fn chooser_rows(f: &Fixture) -> Vec<String> {
         panic!("no chooser open");
     };
     picker.items().iter().map(|i| i.name.clone()).collect()
+}
+
+fn add_other_senders_picture(f: &Fixture) {
+    write_bodies(&f.paths, &["m3".into()]);
+    Store::open(&f.paths.db_file())
+        .unwrap()
+        .conn()
+        .execute(
+            "UPDATE messages SET body_html=?1 WHERE remote_id='m3'",
+            [format!(
+                r#"<img src="{PRIVATE_BANNER}" width="160" height="64" alt="Private banner">"#
+            )],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn trusting_one_sender_keeps_another_open_messages_picture_held() {
+    let (mut f, _dir) = with_a_remote_picture().await;
+    add_other_senders_picture(&f);
+    press(&mut f, KeyCode::Enter).await;
+    open_toms_card(&mut f).await;
+    press(&mut f, KeyCode::Char('I')).await;
+    press(&mut f, KeyCode::Enter).await;
+    assert_eq!(remote_calls(&f), [FakeCall::RemoteImage(SALE.into())]);
+    assert!(has_hint(&f), "the other sender still needs permission");
+    assert_red_picture(&mut f).await;
+    press(&mut f, KeyCode::Char('i')).await;
+    assert_eq!(
+        remote_calls(&f),
+        [
+            FakeCall::RemoteImage(SALE.into()),
+            FakeCall::RemoteImage(PRIVATE_BANNER.into())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_trusted_senders_timeout_does_not_offer_to_load_the_whole_thread() {
+    let (mut f, _dir) = with_a_remote_picture().await;
+    add_other_senders_picture(&f);
+    time_out_sale(&f);
+    press(&mut f, KeyCode::Enter).await;
+    open_toms_card(&mut f).await;
+    press(&mut f, KeyCode::Char('I')).await;
+    press(&mut f, KeyCode::Enter).await;
+
+    let status = f.screen.status_line();
+    assert!(status.contains("Could not download a picture."), "{status}");
+    assert!(!status.contains("retry"), "{status}");
+    assert!(has_hint(&f), "the other sender still needs permission");
+    assert_eq!(remote_calls(&f), [FakeCall::RemoteImage(SALE.into())]);
 }
 
 #[tokio::test]

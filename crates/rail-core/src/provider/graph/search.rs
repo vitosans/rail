@@ -51,15 +51,18 @@ impl GraphProvider {
         &self,
         ids: &[RemoteId],
     ) -> Result<EnvelopePage, ProviderError> {
-        let (page, refused) = self.envelopes_answered(ids).await?;
-        match refused.into_iter().next() {
-            Some((_, error)) => Err(error),
-            None => Ok(page),
+        let (mut page, refused) = self.envelopes_answered(ids).await?;
+        if let Some((_, error)) = refused.into_iter().next() {
+            return Err(error);
         }
+        for envelope in &mut page.envelopes {
+            envelope.folders.retain(|parent| self.syncs(parent));
+        }
+        Ok(page)
     }
 
-    /// As `envelopes_of`, with the ids Graph refused permanently (and why) set apart; a
-    /// transient refusal, or one asking for a new login, still fails the call.
+    /// Return the parent Graph named so a delta can check its own folder inventory. Permanent
+    /// refusals are returned per id. A transient refusal or a login failure fails the call.
     pub(crate) async fn envelopes_answered(
         &self,
         ids: &[RemoteId],
@@ -87,20 +90,21 @@ impl GraphProvider {
                 Err(error) => return Err(error),
             };
             let wire = serde_json::from_value::<MessageWire>(body).ok();
-            match wire.and_then(|wire| self.located(wire)) {
-                Some(found) if found.remote_id == *id => page.envelopes.push(found),
-                _ => page.skipped.push(id.clone()),
+            match wire.and_then(|wire| located(id, wire)) {
+                Some(found) => page.envelopes.push(found),
+                None => page.skipped.push(id.clone()),
             }
         }
         Ok((page, denied))
     }
+}
 
-    /// `wire`'s envelope, in the folder it names when Rail syncs that folder.
-    fn located(&self, wire: MessageWire) -> Option<Envelope> {
-        let folder = wire
-            .parent_folder_id
-            .clone()
-            .filter(|f| graph_id(f) && self.syncs(f));
-        envelope(wire, folder.as_deref())
+/// A lookup must identify the requested message and its parent before it can show that
+/// the message moved out of a synced folder.
+fn located(requested: &str, mut wire: MessageWire) -> Option<Envelope> {
+    if wire.id.as_deref() != Some(requested) {
+        return None;
     }
+    let parent = wire.parent_folder_id.take().filter(|id| graph_id(id))?;
+    envelope(wire, Some(&parent))
 }

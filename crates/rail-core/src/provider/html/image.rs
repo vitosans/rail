@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use super::{attribute, decode_value};
+use super::{Style, attribute, decode_value};
 use crate::provider::gmail::body::clean;
 
 /// Images listed per message; later ones are left out.
@@ -19,6 +19,10 @@ const MAX_SIDE: u32 = 10_000;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Image {
     pub at: usize,
+    /// The cell containing this image, even when there is no text in the cell.
+    pub cell: Option<(u32, u8)>,
+    pub cell_background: Option<[u8; 3]>,
+    pub column_background: Option<[u8; 3]>,
     /// The address as written, character references decoded: `cid:`, `https:` or any other.
     pub src: String,
     /// Outside text, cleaned of control and format characters, white space collapsed.
@@ -32,6 +36,7 @@ impl fmt::Debug for Image {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Image")
             .field("at", &self.at)
+            .field("cell", &self.cell)
             .field("src_len", &self.src.len())
             .field("alt_len", &self.alt.len())
             .field("width", &self.width)
@@ -42,7 +47,7 @@ impl fmt::Debug for Image {
 
 /// The image of a tag whose attributes are `attributes`; `None` without an address (or with
 /// one too long to be any Rail keeps, such as a large `data:` image).
-pub(super) fn read(attributes: &[u8]) -> Option<Image> {
+pub(super) fn read(attributes: &[u8], container: Style) -> Option<Image> {
     let get = |name: &[u8]| attribute(attributes, name).and_then(decode_value);
     let src = get(b"src").filter(|s| !s.is_empty())?;
     let alt = get(b"alt").map_or_else(String::new, |a| alt_text(&a));
@@ -54,6 +59,9 @@ pub(super) fn read(attributes: &[u8]) -> Option<Image> {
     };
     Some(Image {
         at: 0,
+        cell: container.cell,
+        cell_background: container.cell_background,
+        column_background: container.column_background,
         width: side("width"),
         height: side("height"),
         src,

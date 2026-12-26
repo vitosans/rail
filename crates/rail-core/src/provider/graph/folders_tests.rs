@@ -7,6 +7,7 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::fixtures::{Graph, ROOT, folder};
+use super::folders::{MAX_FOLDER_DEPTH, MAX_FOLDER_PAGES, MAX_FOLDERS};
 use crate::provider::{FolderKind, Provider, ProviderError, RemoteFolder};
 
 fn s(text: &str) -> String {
@@ -92,8 +93,9 @@ async fn search_folders_and_non_mail_roots_are_left_out_with_their_children() {
             .await;
     }
     g.mount_well_known(&[("inbox", "f-inbox")]).await;
-    let found = g.provider().folders().await.unwrap();
-    assert_eq!(ids(&found), ["f-inbox"]);
+    let inventory = g.provider().known_folder_inventory().await.unwrap();
+    assert_eq!(ids(&inventory.folders), ["f-inbox"]);
+    assert!(inventory.complete);
 }
 
 #[tokio::test]
@@ -135,8 +137,9 @@ async fn ids_rail_would_not_put_in_a_path_are_left_out() {
     ]))
     .await;
     g.mount_well_known(&[("inbox", "f-inbox")]).await;
-    let found = g.provider().folders().await.unwrap();
-    assert_eq!(ids(&found), ["f-inbox"]);
+    let inventory = g.provider().known_folder_inventory().await.unwrap();
+    assert_eq!(ids(&inventory.folders), ["f-inbox"]);
+    assert!(!inventory.complete);
 }
 
 #[tokio::test]
@@ -194,6 +197,9 @@ async fn a_child_listing_not_found_skips_that_subtree_only() {
     g.mount_well_known(&[]).await;
     let found = provider.folders().await.unwrap();
     assert_eq!(ids(&found), ["f-gone", "f-old", "f-proj", "f-2026"]);
+    let inventory = provider.known_folder_inventory().await.unwrap();
+    assert!(!inventory.complete);
+    assert!(inventory.skipped.contains("f-old"));
 }
 
 #[tokio::test]
@@ -212,4 +218,165 @@ async fn a_root_listing_not_found_still_fails_the_pass() {
     g.mount_well_known(&[]).await;
     let error = g.provider().folders().await.unwrap_err();
     assert_eq!(error, ProviderError::NotFound);
+}
+
+#[tokio::test]
+async fn a_new_unreadable_subtree_marks_the_cached_inventory_incomplete_until_refresh() {
+    let g = Graph::start().await;
+    let provider = g.provider();
+    g.mount_root(json!([folder("f-inbox", "Inbox", 0)])).await;
+    assert!(provider.known_folder_inventory().await.unwrap().complete);
+
+    g.reset().await;
+    g.mount_root(json!([folder("f-new", "New", 1)])).await;
+    assert_eq!(ids(&provider.folders().await.unwrap()), ["f-new"]);
+    g.reset().await;
+    let partial = provider.known_folder_inventory().await.unwrap();
+    assert!(!partial.complete);
+    assert!(
+        partial.skipped.is_empty(),
+        "no previous descendant was known"
+    );
+    assert!(provider.folders().await.is_err());
+    assert!(!provider.known_folder_inventory().await.unwrap().complete);
+
+    g.mount_root(json!([folder("f-new", "New", 0)])).await;
+    provider.folders().await.unwrap();
+    assert!(provider.known_folder_inventory().await.unwrap().complete);
+}
+
+#[tokio::test]
+async fn the_folder_count_limit_only_marks_an_inventory_incomplete_when_it_omits_work() {
+    let g = Graph::start().await;
+    for (count, children, complete) in [
+        (MAX_FOLDERS, 0, true),
+        (MAX_FOLDERS, 1, false),
+        (MAX_FOLDERS + 1, 0, false),
+    ] {
+        g.reset().await;
+        let rows: Vec<_> = (0..count)
+            .map(|i| {
+                folder(
+                    &format!("f-{i}"),
+                    "Folder",
+                    if i == 0 { children } else { 0 },
+                )
+            })
+            .collect();
+        g.mount_root(json!(rows)).await;
+        let inventory = g.provider().known_folder_inventory().await.unwrap();
+        assert_eq!(inventory.folders.len(), MAX_FOLDERS);
+        assert_eq!(inventory.complete, complete);
+    }
+}
+
+#[tokio::test]
+async fn the_depth_limit_preserves_the_last_folder_and_reports_unvisited_children() {
+    let g = Graph::start().await;
+    for deepest_children in [0, 1] {
+        g.reset().await;
+        g.mount_root(json!([folder("f-0", "Root", 1)])).await;
+        for depth in 1..=MAX_FOLDER_DEPTH {
+            let parent = format!("f-{}", depth - 1);
+            let id = format!("f-{depth}");
+            let children = if depth == MAX_FOLDER_DEPTH {
+                deepest_children
+            } else {
+                1
+            };
+            g.mount_children(&parent, json!([folder(&id, "Child", children)]))
+                .await;
+        }
+        let inventory = g.provider().known_folder_inventory().await.unwrap();
+        assert_eq!(inventory.folders.len(), MAX_FOLDER_DEPTH + 1);
+        assert_eq!(inventory.complete, deepest_children == 0);
+    }
+}
+
+#[tokio::test]
+async fn the_page_limit_requires_another_link_to_mark_the_inventory_incomplete() {
+    let g = Graph::start().await;
+    for more_at_cap in [false, true] {
+        g.reset().await;
+        for number in 1..=MAX_FOLDER_PAGES {
+            let id = format!("f-{number}");
+            let mut page = json!({"value": [folder(&id, "Folder", 0)]});
+            if number < MAX_FOLDER_PAGES || more_at_cap {
+                page["@odata.nextLink"] = json!(g.link_to(&format!("folders-{}", number + 1)));
+            }
+            let at = if number == 1 {
+                format!("{ROOT}/me/mailFolders")
+            } else {
+                format!("{ROOT}/links/folders-{number}")
+            };
+            Mock::given(method("GET"))
+                .and(path(at))
+                .respond_with(ResponseTemplate::new(200).set_body_json(page))
+                .expect(1)
+                .mount(&g.server)
+                .await;
+        }
+        let inventory = g.provider().known_folder_inventory().await.unwrap();
+        assert_eq!(inventory.folders.len(), MAX_FOLDER_PAGES);
+        assert_eq!(inventory.complete, !more_at_cap);
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_child_count_preserves_the_folder_and_withholds_complete_coverage() {
+    let g = Graph::start().await;
+    for count in [json!(null), json!(-1)] {
+        g.reset().await;
+        let mut row = folder("unknown", "Unknown", 0);
+        row["childFolderCount"] = count;
+        g.mount_root(json!([row])).await;
+        let inventory = g.provider().known_folder_inventory().await.unwrap();
+        assert_eq!(ids(&inventory.folders), ["unknown"]);
+        assert!(!inventory.complete);
+    }
+}
+
+#[tokio::test]
+async fn a_missing_collection_fails_without_replacing_the_last_folder_inventory() {
+    let g = Graph::start().await;
+    let provider = g.provider();
+    g.mount_root(json!([folder("f-inbox", "Inbox", 0)])).await;
+    let (folders, complete) = provider.sync_folders().await.unwrap();
+    assert_eq!(ids(&folders), ["f-inbox"]);
+    assert!(complete);
+
+    g.reset().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{ROOT}/me/mailFolders")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&g.server)
+        .await;
+    assert!(provider.sync_folders().await.is_err());
+    let inventory = provider.known_folder_inventory().await.unwrap();
+    assert_eq!(ids(&inventory.folders), ["f-inbox"]);
+    assert!(inventory.complete);
+}
+
+#[tokio::test]
+async fn a_well_known_mail_folder_missing_from_the_hierarchy_withholds_completeness() {
+    let g = Graph::start().await;
+    for rows in [json!([]), json!([folder("f-projects", "Projects", 0)])] {
+        g.reset().await;
+        g.mount_root(rows.clone()).await;
+        g.mount_well_known(&[("inbox", "f-inbox")]).await;
+        let (folders, complete) = g.provider().sync_folders().await.unwrap();
+        assert_eq!(folders.len(), rows.as_array().unwrap().len());
+        assert!(!complete);
+    }
+}
+
+#[tokio::test]
+async fn a_child_listing_shorter_than_its_advertised_count_keeps_its_readable_folders() {
+    let g = Graph::start().await;
+    g.mount_root(json!([folder("f-parent", "Parent", 2)])).await;
+    g.mount_children("f-parent", json!([folder("f-readable", "Readable", 0)]))
+        .await;
+    let (folders, complete) = g.provider().sync_folders().await.unwrap();
+    assert_eq!(ids(&folders), ["f-parent", "f-readable"]);
+    assert!(!complete);
 }

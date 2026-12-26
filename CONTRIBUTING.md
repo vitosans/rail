@@ -89,10 +89,16 @@ crates/rail/             Binary: clap CLI, logging, and the account, daemon, doc
   tests/                 End-to-end tests against the built binary, in a pseudo-terminal, and over MCP
 assets/brand/            Logos and the app icon
 deny.toml                Licence and advisory policy for `cargo deny`
+flake.nix                The Nix package, development shell and formatter; the toolchain comes from `rust-toolchain.toml`
 scripts/                 update-schemes.sh: regenerates the vendored colour-scheme table from a pinned commit of iTerm2-Color-Schemes
 ```
 
 ## Development loop
+
+`rust-toolchain.toml` pins the exact Rust version Rail is developed, tested and released with, so
+rustfmt and clippy agree everywhere. With [rustup](https://rustup.rs), the first `cargo` command
+in the repository installs it, with clippy and rustfmt. A Rust installed another way (Homebrew's
+`rust`, a distribution package) ignores the file and may format or lint differently from CI.
 
     cargo test --workspace
     cargo clippy --workspace --all-targets -- -D warnings
@@ -108,24 +114,45 @@ snapshots. `-p` builds `rail-core` with a different feature set (`rail` turns on
 there locally. `cargo clean` (or `cargo sweep --time 2` from `cargo-sweep`) clears old build
 output, which Cargo never removes on its own.
 
+The same four commands run inside the Nix shell, which uses the toolchain `rust-toolchain.toml`
+pins and brings `cargo-deny` and `cargo-llvm-cov` along:
+
+    nix develop            # or `direnv allow` once, with direnv and nix-direnv
+    nix build              # the packaged binary at ./result/bin/rail
+
+`nix build` does not run the tests: the suite binds loopback sockets and drives the binary in a
+pseudo-terminal, and the Nix sandbox blocks both. Run `cargo test --workspace --locked` from
+`nix develop` instead.
+
+The flake reads the Rust version from `rust-toolchain.toml` through rust-overlay, which only knows
+releases up to the date `flake.lock` pins it at. Renovate updates `flake.lock` weekly, so by the
+time it proposes a new Rust version the lock usually knows it. The `nix` workflow builds the
+package and shell on every pull request that touches the flake, `rust-toolchain.toml` or the Cargo
+manifests; if it fails on a toolchain bump, merge Renovate's pending `flake.lock` update first, or
+run `nix flake update rust-overlay` in the same pull request.
+
 Run tests in the default (debug) profile. Under `cargo test --release` the test URL overrides
 (`with_graph_url`, `with_gmail_url`, `with_token_url`) are compiled out, so tests that rely on them
 cannot work.
 
 All four must pass before a pull request is opened. CI runs them on Linux and macOS, checks the
-minimum supported Rust version (1.89), and reports line coverage.
+minimum supported Rust version (1.90), and reports line coverage.
 
 GitHub also scans Rust and Actions workflows with CodeQL on pull requests, pushes to `main`
 and weekly. Workflows use actions pinned to commit SHAs, read-only default tokens and explicit
-timeouts. Keep action pins current through Dependabot; select Rust toolchains through the
-action's `toolchain` input.
+timeouts. Renovate keeps action pins current. CI and release builds install the
+compiler `rust-toolchain.toml` names; only the `msrv` job overrides it, with `RUSTUP_TOOLCHAIN`.
 
-Dependabot checks Cargo and Actions weekly and opens security updates:
+Renovate (`renovate.json`) checks Cargo, Actions, the Rust toolchain and the Nix flake's inputs
+every Monday, opens security updates at once, and keeps a Dependency Dashboard issue listing
+what is pending:
 
 | Update | What happens |
 |---|---|
 | Patch or minor (Cargo is grouped) | Proposed after a cooldown (3 days for a Cargo patch, 7 otherwise), then merged on its own once every required check passes |
 | Major | Labelled `major update`; a person reviews and merges it |
+| Rust toolchain (`rust-toolchain.toml` and the release build's container) | Proposed together 7 days after a Rust release and labelled `toolchain update`; a person merges it, with any fixes for new rustfmt or clippy rules in the same pull request. If the `nix` check fails, the `flake.lock` update below goes first |
+| Nix flake inputs (`flake.lock`) | Refreshed weekly and labelled `nix`; the refresh has no release dates to wait out, so a person merges it once every check, the `nix` workflow included, passes. A single input Renovate can date waits 3 days and then merges on its own after the same checks |
 | Security | Proposed at once, no cooldown; merged like the rows above |
 
 Auto-merged updates reach users only in the next release, whose pull request lists them.
@@ -218,7 +245,12 @@ that does not by itself mean Rail is broken.
 - Every user operation is an operation in `rail-core::ops` that the daemon runs; the TUI, the flag
   commands and `rail mcp` only send requests. No capability exists only in one front end.
 - Store migrations are embedded and numbered; never edit a shipped migration's statements, add a
-  new one instead.
+  new one instead. The runner turns foreign-key enforcement off around each migration and checks
+  every reference before it commits, so a migration can rebuild a table the SQLite way (create
+  the new shape, copy, drop the old one, rename) without the drop deleting the rows that point
+  at it. Create the new table under a new name and rename it last; renaming the old table away
+  first rewrites the references to follow it. A rebuild drops the table's indexes and triggers,
+  so the migration recreates them.
 - The interface is opinionated, and wherever a choice is cheap it is offered. Rail picks one way
   to draw things (24-hour times, the key hints in the bar, the reader's order of messages) and
   ships that as the default, with a `[general]` key and a palette command for the other way
@@ -237,6 +269,15 @@ Commit messages follow Conventional Commits with an optional scope:
 Keep commits focused. The pull request template asks for a summary and a test plan; fill both in.
 Commit messages and pull request descriptions carry no tool or AI attribution: no `Co-Authored-By`
 trailer, no "Generated with" line and no session links.
+
+Commit with an email address linked to your GitHub account (`git config user.email`). GitHub
+credits commits by address, and merged history isn't rewritten, so a placeholder such as
+`your-email@example.com` credits your work to whoever owns that address. Before merging a pull
+request from outside, a maintainer checks who each commit is credited to:
+
+    gh api repos/vitosans/rail/pulls/<number>/commits --jq '.[]|"\(.commit.author.email) → \(.author.login // "unlinked")"'
+
+Every line should name the contributor's own account; ask them to re-author any that don't.
 
 ## Licence
 

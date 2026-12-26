@@ -1,7 +1,7 @@
 //! Fake Microsoft Graph: JSON in the shapes of the Graph v1.0 reference, with fake data, served
 //! by wiremock under `/v1.0/`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -56,26 +56,49 @@ pub(crate) fn api_untimed(base: &str) -> ApiClient {
 pub(crate) struct Graph {
     pub server: MockServer,
     pub batch: FakeBatch,
+    delta_paths: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Graph {
     pub(crate) async fn start() -> Self {
-        let server = MockServer::start().await;
-        let batch = FakeBatch::default();
-        Mock::given(method("POST"))
-            .and(path(format!("{ROOT}/$batch")))
-            .respond_with(batch.clone())
-            .mount(&server)
-            .await;
-        Self { server, batch }
+        let graph = Self {
+            server: MockServer::start().await,
+            batch: FakeBatch::default(),
+            delta_paths: Arc::default(),
+        };
+        graph.mount_defaults().await;
+        graph
     }
 
-    /// Forget every mock, and serve `$batch` again (its answers are kept).
+    /// Forget the scenario's mocks. The batch answers and issued delta links remain valid.
     pub(crate) async fn reset(&self) {
         self.server.reset().await;
+        self.mount_defaults().await;
+    }
+
+    async fn mount_defaults(&self) {
         Mock::given(method("POST"))
             .and(path(format!("{ROOT}/$batch")))
             .respond_with(self.batch.clone())
+            .mount(&self.server)
+            .await;
+        // A delta link stays quiet until explicitly given changes. Next links have no default.
+        let paths = self.delta_paths.clone();
+        let origin = self.server.uri();
+        Mock::given(method("GET"))
+            .and(headers("Prefer", vec![IMMUTABLE_IDS, PAGE_SIZE]))
+            .and(move |r: &Request| {
+                paths
+                    .lock()
+                    .unwrap()
+                    .contains(&r.url[url::Position::BeforePath..])
+            })
+            .respond_with(move |r: &Request| {
+                let link = format!("{origin}{}", &r.url[url::Position::BeforePath..]);
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"value": [], "@odata.deltaLink": link}))
+            })
+            .with_priority(u8::MAX)
             .mount(&self.server)
             .await;
     }
@@ -122,6 +145,10 @@ impl Graph {
             page["@odata.nextLink"] = json!(self.link_to(next));
         }
         if let Some(delta) = delta {
+            self.delta_paths
+                .lock()
+                .unwrap()
+                .insert(format!("{ROOT}/links/{delta}"));
             page["@odata.deltaLink"] = json!(self.link_to(delta));
         }
         page

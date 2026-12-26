@@ -29,7 +29,6 @@ fi
 
 binary=target/release/rail
 name="rail-v${version}-${target}"
-stage="${out_dir}/${name}"
 
 if [ ! -x "$binary" ]; then
   echo "error: ${binary} is missing; build the release first" >&2
@@ -53,7 +52,7 @@ runtime_requirement() {
       ;;
     *-apple-darwin)
       local minos
-      minos=$(otool -l "$binary" | awk '/LC_BUILD_VERSION/ {found=1} found && $1 == "minos" {print $2; exit}')
+      minos=$(otool -l "$binary" | awk '/LC_BUILD_VERSION/ {found=1} found && $1 == "minos" {print $2; found=0}')
       echo "Minimum macOS: ${minos}"
       ;;
     *)
@@ -62,15 +61,34 @@ runtime_requirement() {
   esac
 }
 
-mkdir -p "$stage"
-cp "$binary" README.md CHANGELOG.md LICENSE-APACHE LICENSE-MIT "$stage/"
-cp -R docs "$stage/"
+working_tree=$(git status --porcelain)
+mkdir -p "$out_dir"
+scratch=$(mktemp -d "${out_dir}/.rail-package.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+stage="${scratch}/${name}"
+mkdir -p "$stage/docs" "$stage/assets/brand" "$stage/assets/screenshots"
+cp "$binary" README.md CONTRIBUTING.md CHANGELOG.md LICENSE-APACHE LICENSE-MIT "$stage/"
+# Ship the reader's guide. The nested design records and test fixtures belong to the checkout.
+cp docs/*.md "$stage/docs/"
+cp assets/brand/rail-{light,dark}.png "$stage/assets/brand/"
+cp assets/screenshots/*.{png,jpg,gif} "$stage/assets/screenshots/"
+if command -v sha256sum >/dev/null 2>&1; then
+  binary_digest=$(sha256sum "$stage/rail" | awk '{print $1}')
+else
+  binary_digest=$(shasum -a 256 "$stage/rail" | awk '{print $1}')
+fi
 
 {
   echo "Rail ${version}"
   echo "Tag: ${tag}"
   echo "Source commit: $(git rev-parse HEAD)"
   echo "Source tree: $(git rev-parse 'HEAD^{tree}')"
+  if [ -n "$working_tree" ]; then
+    echo "Working tree: modified (commit and tree identify the base revision)"
+  else
+    echo "Working tree: clean"
+  fi
+  echo "Executable SHA-256: $binary_digest"
   echo "Target: ${target}"
   echo "Compiler: $(rustc --version)"
   echo "Build environment: ${BUILD_ENVIRONMENT:-local}"
@@ -82,6 +100,6 @@ cp -R docs "$stage/"
   echo "Test features: disabled (normal release workspace build)"
 } > "${stage}/BUILD-INFO.txt"
 
-tar -czf "${out_dir}/${name}.tar.gz" -C "$out_dir" "$name"
-rm -rf "$stage"
+COPYFILE_DISABLE=1 tar -czf "${scratch}/${name}.tar.gz" -C "$scratch" "$name"
+mv -f -- "${scratch}/${name}.tar.gz" "${out_dir}/${name}.tar.gz"
 echo "${out_dir}/${name}.tar.gz"

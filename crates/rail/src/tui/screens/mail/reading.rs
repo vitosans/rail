@@ -64,6 +64,7 @@ impl MailScreen {
                     // A re-read after a store change: the focus stays where it is.
                     Some(reader) => reader.refresh(detail),
                     None => {
+                        self.retire_action_picker();
                         let glyphs = Glyphs::of(self.ctx.icons);
                         let account = self.reader_account(detail.account_id);
                         // Kept before the mark-read, so the cards show what was unread.
@@ -245,7 +246,9 @@ impl MailScreen {
     /// whose effect this returns.
     #[must_use]
     pub(super) fn close_reader(&mut self) -> Vec<Effect> {
-        self.reader = None;
+        if self.reader.take().is_some() {
+            self.retire_action_picker();
+        }
         self.modal = None;
         self.open_files.remove_all();
         self.opened_attachments.close(self.tick);

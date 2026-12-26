@@ -145,6 +145,20 @@ fn unreadable_key_names_are_refused() {
 fn events_are_normalised_like_names() {
     let shifted_o = Key::from_event(with(KeyCode::Char('O'), KeyModifiers::SHIFT));
     assert_eq!(Binding::Single(shifted_o), parse_binding("O").unwrap());
+    let base = with(KeyCode::Char('i'), KeyModifiers::SHIFT);
+    assert_eq!(Key::from_event(base), key(KeyCode::Char('I')));
+    let caps = KeyEvent {
+        state: crossterm::event::KeyEventState::CAPS_LOCK,
+        ..base
+    };
+    assert_eq!(Key::from_event(caps), key(KeyCode::Char('i')));
+    assert_eq!(
+        Key::from_event(with(
+            KeyCode::Char('i'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
+        )),
+        Key::new(KeyCode::Char('i'), KeyModifiers::CONTROL)
+    );
     let backtab = Key::from_event(with(KeyCode::BackTab, KeyModifiers::SHIFT));
     assert_eq!(Binding::Single(backtab), parse_binding("backtab").unwrap());
     let ctrl_r = Key::from_event(with(
@@ -506,4 +520,32 @@ fn the_old_headers_key_h_clashes_with_snooze_in_the_reader() {
     );
     let moved = configured("[keys]\n\"reader.headers\" = \"h\"\n\"list.snooze\" = \"z\"\n");
     assert!(moved.is_ok(), "moving snooze frees h");
+}
+
+/// `Ctrl-d` and `Ctrl-u` page in the reader and the composer by default, as they do in the
+/// list and the sidebar.
+#[test]
+fn ctrl_d_and_ctrl_u_page_in_the_reader_and_the_composer() {
+    let map = Keymap::defaults();
+    let ctrl = |c| with(KeyCode::Char(c), KeyModifiers::CONTROL);
+    for (view, down, up) in [
+        (View::Reader, Action::ReaderPageDown, Action::ReaderPageUp),
+        (
+            View::Compose,
+            Action::ComposePageDown,
+            Action::ComposePageUp,
+        ),
+    ] {
+        let views = [view, View::Global];
+        assert_eq!(
+            resolve(&map, &views, &[ctrl('d')]),
+            [Resolved::Action(down)],
+            "{view:?}"
+        );
+        assert_eq!(
+            resolve(&map, &views, &[ctrl('u')]),
+            [Resolved::Action(up)],
+            "{view:?}"
+        );
+    }
 }

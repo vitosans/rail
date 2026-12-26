@@ -258,6 +258,9 @@ async fn a_capped_select_all_says_more_match() {
         f.screen.actions.selection.is_empty(),
         "the five real matches are cleared"
     );
+    assert!(!f.screen.status_line().contains("5 selected"));
+    // Start a new read after clearing the first selection.
+    assert_eq!(f.screen.act(Action::ListSelectAll).len(), 1);
     // One more than the cap, newest first, as `Store::matching_targets` answers.
     let answer: Vec<(ThreadKey, i64, bool, bool)> = (0..=MAX_SELECTION)
         .map(|i| {

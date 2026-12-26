@@ -517,7 +517,22 @@ async fn refused_threads_stay_left_out_when_the_snooze_took_some_whatever_answer
 }
 
 #[tokio::test]
-async fn an_older_returns_failed_call_gives_its_threads_back() {
+async fn clearing_marks_restored_by_one_failure_keeps_later_chunks_cleared() {
+    let mut f = fixture(2).await;
+    select_all(&mut f).await;
+    let (work, home) = (selected_of(&f, 1), selected_of(&f, 2));
+    snooze_unanswered(&mut f).await;
+    let refused = || Err(OpError::not_found("the daemon said no"));
+    feed(&mut f, answer("work", work.clone(), refused())).await;
+    assert_eq!(selected_of(&f, 1), work);
+    press(&mut f, KeyCode::Esc).await;
+    feed(&mut f, answer("home", home, refused())).await;
+    assert!(f.screen.actions.selection.is_empty());
+    assert!(f.screen.status_line().contains("the daemon said no"));
+}
+
+#[tokio::test]
+async fn an_older_returns_failure_keeps_a_resubmitted_selection_cleared() {
     let mut f = fixture(2).await;
     let ids = snoozed_selection(&mut f, 2);
     press(&mut f, KeyCode::Char('h')).await;
@@ -543,7 +558,10 @@ async fn an_older_returns_failed_call_gives_its_threads_back() {
         line.contains("Could not return to the inbox: the daemon said no"),
         "{line}"
     );
-    assert_eq!(selected_of(&f, 1), ids, "its threads are back");
+    assert!(
+        selected_of(&f, 1).is_empty(),
+        "the newer Return consumed these marks"
+    );
 }
 
 #[tokio::test]

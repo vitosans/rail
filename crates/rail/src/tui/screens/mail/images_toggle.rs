@@ -8,8 +8,8 @@ use std::collections::HashSet;
 use super::MailScreen;
 use super::themes::Saved;
 use crate::tui::app::Effect;
-use crate::tui::data::MailEvent;
-use crate::tui::keys::Action;
+use crate::tui::data::{MailEvent, PictureFailure};
+use crate::tui::keys::{Action, Binding};
 use crate::tui::modals::{Modal, Picker, PickerItem, PickerKind, TrustChoice};
 use crate::tui::screens::reader::{DecodedPicture, PictureSource, Reader, domain_entry};
 use crate::tui::text::escape;
@@ -64,13 +64,13 @@ impl MailScreen {
     /// trusting that entry. Otherwise ask whom to trust: the sender, or everyone at their
     /// domain, which is offered only when the receiving server vouched for it.
     pub(super) fn trust_sender(&mut self) -> Vec<Effect> {
-        let Some(reader) = self.reader.as_ref() else {
+        let Some((address, vouched)) = self.reader.as_mut().and_then(Reader::ask_trust) else {
+            self.status.notify(
+                "Move to a message to choose whose pictures to load.",
+                self.tick,
+            );
             return Vec::new();
         };
-        let Some(address) = reader.sender_at_cursor() else {
-            return Vec::new();
-        };
-        let vouched = reader.sender_vouched_at_cursor();
         let domain = domain_entry(&address);
         let listed = |entry: &str| {
             let list = &self.ctx.remote_images_from;
@@ -102,32 +102,40 @@ impl MailScreen {
     /// The `I` chooser's answer for the cursor message's sender.
     pub(super) fn chose_trust(&mut self, choice: TrustChoice) -> Vec<Effect> {
         self.modal = None;
-        let Some(address) = self.reader.as_ref().and_then(Reader::sender_at_cursor) else {
+        let Some((id, address, vouched)) = self.reader.as_mut().and_then(Reader::confirmed_trust)
+        else {
+            self.status.notify(
+                "The message changed. Choose its picture permissions again.",
+                self.tick,
+            );
             return Vec::new();
         };
-        match choice {
-            TrustChoice::Sender => self.set_trust(address, true),
-            TrustChoice::Domain => match domain_entry(&address) {
-                Some(domain) => self.set_trust(domain, true),
-                None => Vec::new(),
-            },
-            TrustChoice::UnvouchedDomain => {
+        let entry = match choice {
+            TrustChoice::Sender => address,
+            TrustChoice::Domain if vouched => {
+                let Some(domain) = domain_entry(&address) else {
+                    return Vec::new();
+                };
+                domain
+            }
+            TrustChoice::Domain | TrustChoice::UnvouchedDomain => {
                 let domain = domain_entry(&address).unwrap_or_default();
                 let text = format!(
                     "Not trusting {}: the server did not verify that this mail came from it",
                     escape(&domain)
                 );
                 self.status.error(text, self.ctx.clock.now(), self.tick);
-                Vec::new()
+                return Vec::new();
             }
+        };
+        if let Some(reader) = &mut self.reader {
+            reader.release_message_pictures(id);
         }
+        self.set_trust(entry, true)
     }
 
-    /// Always load `entry`'s remote pictures (an address, or `@domain`), fetching this
-    /// thread's now as `i` does, or stop; say so, and add or remove just that entry in
-    /// `remote_images_from` as the file has it, so entries added elsewhere stay (an empty list
-    /// removes the key). Later mail loads by itself only when the receiving server vouched for
-    /// the sender's domain.
+    /// Save this address or domain and fetch pictures from the confirmed message and other
+    /// vouched senders covered by the choice. Unrelated messages keep their own permissions.
     fn set_trust(&mut self, entry: String, trusted: bool) -> Vec<Effect> {
         let list = &mut self.ctx.remote_images_from;
         list.retain(|a| a.to_lowercase() != entry);
@@ -137,9 +145,6 @@ impl MailScreen {
         let senders = self.trusted_senders();
         if let Some(reader) = &mut self.reader {
             reader.set_trusted(senders);
-            if trusted {
-                reader.load_remote();
-            }
         }
         let choice = if trusted { "always" } else { "ask first" };
         let notice = format!("remote pictures from {}: {choice}", escape(&entry));
@@ -193,10 +198,17 @@ impl MailScreen {
             return Vec::new();
         };
         let wanted = reader.pictures_wanted();
-        reader.mark_pictures_asked(&wanted);
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let request = reader.mark_pictures_asked(&wanted);
         wanted
             .into_iter()
-            .map(|(id, remote, source)| self.ctx.link.picture(account.clone(), id, remote, source))
+            .map(|(id, remote, source)| {
+                self.ctx
+                    .link
+                    .picture(account.clone(), id, remote, source, request.clone())
+            })
             .collect()
     }
 
@@ -205,16 +217,34 @@ impl MailScreen {
         &mut self,
         message_id: i64,
         source: PictureSource,
-        image: Option<DecodedPicture>,
+        request: &std::sync::Arc<()>,
+        image: Result<DecodedPicture, PictureFailure>,
     ) -> Vec<Effect> {
         if let Some(reader) = self
             .reader
             .as_mut()
-            .filter(|r| r.detail().messages.iter().any(|m| m.id == message_id))
+            .filter(|r| r.awaiting_picture(message_id, &source, request))
         {
-            reader.picture_read(message_id, source, image);
+            if matches!(source, PictureSource::Remote(_))
+                && matches!(image, Err(PictureFailure::TemporaryNetwork))
+            {
+                let notice = download_failure_notice(
+                    reader.allows_remote_pictures_for_thread(),
+                    self.ctx.keymap.bindings(Action::ReaderLoadImages),
+                );
+                self.status.notify(notice, self.tick);
+            }
+            reader.picture_read(message_id, source, image.ok());
         }
         self.load_pictures()
+    }
+}
+
+fn download_failure_notice(thread_allowed: bool, load_keys: &[Binding]) -> String {
+    let notice = "Could not download a picture.";
+    match (thread_allowed, load_keys) {
+        (true, [key, ..]) => format!("{notice} Press {key} to retry."),
+        _ => notice.to_string(),
     }
 }
 
@@ -225,5 +255,18 @@ fn trust_item(choice: TrustChoice, entry: &str, covers: &str) -> PickerItem {
         name: format!("{entry}  ({covers})"),
         checked: false,
         swatch: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unbound_picture_retry_only_reports_the_failure() {
+        assert_eq!(
+            download_failure_notice(true, &[]),
+            "Could not download a picture."
+        );
     }
 }

@@ -10,7 +10,10 @@ use url::Url;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::errors::{CONSENT_MESSAGE, MAILBOX_MESSAGE, Refusal, on_delta, refusal};
+use super::errors::{
+    CONSENT_MESSAGE, MAILBOX_MESSAGE, MESSAGE_REFUSED, Refusal, for_one_message,
+    is_message_refused, on_delta, refusal,
+};
 use crate::provider::ProviderError;
 use crate::provider::http::{ApiClient, Dialect, Quota, RetryPolicy, api_http_client};
 use crate::provider::tokens::FixedTokens;
@@ -108,6 +111,45 @@ fn a_429_keeps_its_retry_after_and_graph_text_is_only_ever_detail() {
         Some("TooManyRequests: <script>x</script>")
     );
     assert_eq!(retry_after, Some(Duration::from_secs(10)));
+}
+
+#[test]
+fn only_named_ambiguous_denials_change_for_one_message() {
+    for code in ["ErrorAccessDenied", "accessdenied"] {
+        let mailbox = failed(403, code);
+        assert_eq!(mailbox.to_string(), CONSENT_MESSAGE);
+        assert!(!is_message_refused(&mailbox));
+        let single = for_one_message(mailbox);
+        assert!(is_message_refused(&single));
+        assert_eq!(single.to_string(), MESSAGE_REFUSED);
+        assert_eq!(
+            single.detail(),
+            Some(format!("{code}: said Graph").as_str())
+        );
+    }
+    for other in [
+        failed(403, "ConsentRequired"),
+        failed(403, "Authorization_RequestDenied"),
+        failed(403, "ErrorQuotaExceeded"),
+        failed(404, "MailboxNotEnabledForRESTAPI"),
+        failed(400, "ErrorAccessDenied"),
+        failed(503, "ServiceUnavailable"),
+        ProviderError::NotFound,
+        ProviderError::NeedsAuth { detail: None },
+    ] {
+        assert_eq!(for_one_message(other.clone()), other);
+        assert!(!is_message_refused(&other));
+    }
+}
+
+#[test]
+fn a_graph_message_cannot_supply_an_access_code() {
+    let body = json!({"error": {"message": "ErrorAccessDenied: private"}});
+    let Refusal::Failed(error) = refusal(403, None, body.to_string().as_bytes()) else {
+        panic!("a 403 is a refusal");
+    };
+    assert_eq!(for_one_message(error.clone()), error);
+    assert!(!is_message_refused(&error));
 }
 
 #[test]

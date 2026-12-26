@@ -37,8 +37,8 @@ pub(super) struct Returning {
     pending: usize,
     returned: usize,
     selected: Vec<(i64, Picked)>,
-    /// A failed call already gave its threads back.
-    restored: bool,
+    /// Selection revision after the Return consumed its marks.
+    selection_revision: u64,
     /// A call failed: its error stays on the bar while the others answer.
     failed: bool,
 }
@@ -50,7 +50,7 @@ impl fmt::Debug for Returning {
             .field("pending", &self.pending)
             .field("returned", &self.returned)
             .field("selected", &self.selected.len())
-            .field("restored", &self.restored)
+            .field("selection_revision", &self.selection_revision)
             .field("failed", &self.failed)
             .finish()
     }
@@ -165,12 +165,6 @@ impl MailScreen {
     /// "Return to inbox now": `snooze.clear` in calls of up to `MAX_ACTION_THREADS` threads per
     /// account, under one seq. Like any applied action, it uses up the selection it came from.
     pub(super) fn return_snoozed(&mut self, targets: &[(i64, Picked)]) -> Vec<Effect> {
-        let selected = if self.targets_are_selection(targets) {
-            self.actions.selection.clear();
-            targets.to_vec()
-        } else {
-            Vec::new()
-        };
         let seq = self.next_seq();
         self.actions.newest_return = seq;
         let mut effects = Vec::new();
@@ -188,8 +182,8 @@ impl MailScreen {
             let back = Returning {
                 pending: effects.len(),
                 returned: 0,
-                selected,
-                restored: false,
+                selected: self.take_mail_selection(targets),
+                selection_revision: self.actions.selection.revision(),
                 failed: false,
             };
             self.actions.returning.insert(seq, back);
@@ -199,9 +193,8 @@ impl MailScreen {
 
     /// One `snooze.clear` call of the Return with `seq` answered: the notice of the newest Return
     /// sent sums what its calls put back (an older one's answers are not counted there). A failed
-    /// call's error stays while the others answer, and, whichever Return it belongs to, its
-    /// `threads` come back to the selection if nothing was selected since (another Return's
-    /// threads given back count as selected).
+    /// call's error stays while the others answer. Its marks return only while its selection
+    /// revision is current.
     pub(super) fn unsnoozed(
         &mut self,
         seq: u64,
@@ -226,7 +219,7 @@ impl MailScreen {
                 back.pending = back.pending.saturating_sub(1);
                 back.failed = true;
                 let selection = &mut self.actions.selection;
-                put_back_threads(&back.selected, &mut back.restored, selection, threads);
+                put_back_threads(&back.selected, back.selection_revision, selection, threads);
                 done = back.pending == 0;
                 Some(error)
             }

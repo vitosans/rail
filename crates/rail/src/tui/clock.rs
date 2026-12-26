@@ -2,7 +2,7 @@
 //! zone, so nothing on screen depends on when or where a test runs.
 
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
+use jiff::{Timestamp, ZonedDateTime};
 use rail_core::config::TimeFormat;
 
 /// Now, the time zone, and how a time of day is written.
@@ -71,7 +71,7 @@ impl Clock {
     }
 
     /// The time of day: `14:05` in 24h, `2:05 pm` in 12h.
-    fn hhmm(&self, when: &Zoned) -> String {
+    fn hhmm(&self, when: &ZonedDateTime) -> String {
         match self.format {
             TimeFormat::H24 => when.strftime("%H:%M").to_string(),
             TimeFormat::H12 => when.strftime("%-I:%M %P").to_string(),
@@ -94,10 +94,10 @@ impl Clock {
     }
 
     /// `secs` in the clock's zone; `None` for a time out of range.
-    pub fn zoned(&self, secs: i64) -> Option<Zoned> {
+    pub fn zoned(&self, secs: i64) -> Option<ZonedDateTime> {
         Timestamp::from_second(secs)
             .ok()
-            .map(|t| t.to_zoned(self.tz.clone()))
+            .map(|t| t.to_zoned_datetime(self.tz.clone()))
     }
 
     /// The list's date: `10:42` (`10:42 am` in 12h) today, `Yesterday`, a weekday within six
@@ -148,7 +148,7 @@ impl Clock {
 
     /// `secs` and now in the clock's zone, and the calendar days from that day back to today
     /// (0 today, 1 yesterday, negative for a later day); `None` for a time out of range.
-    fn days_back(&self, secs: i64) -> Option<(Zoned, Zoned, i32)> {
+    fn days_back(&self, secs: i64) -> Option<(ZonedDateTime, ZonedDateTime, i32)> {
         let (when, now) = (self.zoned(secs)?, self.zoned(self.now())?);
         let days = now.date().since(when.date()).ok()?.get_days();
         Some((when, now, days))
@@ -186,7 +186,7 @@ impl Clock {
 }
 
 /// `Oct 03` when `when` is in `now`'s year, `2024-10-03` before or after.
-fn date(when: &Zoned, now: &Zoned) -> String {
+fn date(when: &ZonedDateTime, now: &ZonedDateTime) -> String {
     if when.date().year() == now.date().year() {
         when.strftime("%b %d").to_string()
     } else {

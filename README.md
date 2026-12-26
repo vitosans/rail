@@ -10,7 +10,7 @@
 [![CodeQL](https://github.com/vitosans/rail/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/vitosans/rail/actions/workflows/codeql.yml?query=branch%3Amain)
 [![coverage](https://raw.githubusercontent.com/vitosans/rail/badges/coverage.svg)](https://github.com/vitosans/rail/actions/workflows/ci.yml?query=branch%3Amain)
 [![version](https://img.shields.io/github/v/tag/vitosans/rail?sort=semver&filter=v%2A&label=version)](https://github.com/vitosans/rail/tags)
-[![rust](https://img.shields.io/badge/rust-1.89%2B-orange.svg)](Cargo.toml)
+[![rust](https://img.shields.io/badge/rust-1.90%2B-orange.svg)](Cargo.toml)
 [![platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS-blue.svg)](#install)
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
@@ -72,14 +72,22 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
 - **Local first.** A unified inbox and per-account and per-label lists over a local store, kept
   current by a background daemon that can start at login.
 - **A reader built for threads.** Opens on the newest message with the older ones as cards,
-  folded quotes, numbered (clickable) links, and HTML mail drawn with its styles and pictures
-  (remote pictures only when you ask).
+  folded quotes and numbered, clickable links. HTML newsletters can show a picture beside
+  its caption and retain colored banners and buttons. Nested rows keep their own backgrounds
+  when columns stack in narrow panes. The rich reader omits text marked with the HTML `hidden`
+  attribute or inline `display: none`. By default, remote pictures load only when you ask. You can
+  allow them for a trusted sender or domain, or for all mail. Pictures render at pixel resolution
+  in Zellij inside Kitty when the pane supports Kitty graphics.
 - **Fast to drive.** Filter as you type, saved searches, a command palette, selections and bulk
   actions with undo, snooze, and keys you can change (with `vim`, `mutt`, `emacs`, `gmail` and `outlook` presets).
+  Failed bulk requests restore their marks for retry until you edit or resubmit the selection.
+  Leaving the reader dismisses its label, move or snooze picker and keeps the list marks.
 - **Writing in your own editor**, with a ten second undo send and drafts that sync to the
-  account's Drafts.
-- **Gmail, Microsoft 365, and IMAP/SMTP**, including organisation presets, Microsoft admin consent,
-  and standard TLS IMAP/SMTP mail servers.
+  account's Drafts. On Unix, SIGINT, SIGTERM and SIGHUP close the mail or setup screen
+  cleanly. Rail restores the terminal for your editor, which handles Ctrl-C while it is open.
+- **Gmail, Microsoft 365, and IMAP/SMTP**, including organisation presets, Microsoft admin
+  consent, and standard TLS IMAP/SMTP mail servers.
+  In setup fields, bracketed paste inserts text at the cursor and ignores control characters.
 - **Tokens and passwords kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI
   agent.
@@ -104,7 +112,7 @@ archive and attests where it came from; check one with
 
 ### From source
 
-You need Rust 1.89 or newer and a C compiler (SQLite is bundled and compiled in). Supported
+You need Rust 1.90 or newer and a C compiler (SQLite is bundled and compiled in). Supported
 platforms are Linux and macOS.
 
 ```sh
@@ -119,6 +127,57 @@ The first command of the new version replaces any older daemon still running, in
 an earlier build of the same version. When an upgrade changes the store, the new daemon migrates
 it the first time it starts (rebuilding the search index can take a moment on a large mailbox);
 until then the mail screen says the store is not set up.
+
+### Arch Linux
+
+[`rail-bin`](https://aur.archlinux.org/packages/rail-bin) on the AUR packages the release binaries
+for x86_64 and ARM64, with the docs and licences:
+
+```sh
+yay -S rail-bin    # or: paru -S rail-bin
+```
+
+A community member maintains it, not this repository, and it follows each release within a day or
+so. Its checksums are the ones in the release's `SHA256SUMS`. If it falls behind, flag it out of
+date on its AUR page.
+
+### Nix and NixOS
+
+The repository ships a `flake.nix` with the package, a development shell and a formatter:
+
+```sh
+nix run github:vitosans/rail               # run Rail without installing it
+nix profile install github:vitosans/rail   # put `rail` on your PATH
+```
+
+Both build the latest commit on `main`; `nix profile upgrade rail` rebuilds from it again. The flake
+covers Linux (x86_64 and ARM) and Apple Silicon Macs. nixpkgs no longer supports Intel Macs, so
+use the release archive or `cargo install` there.
+
+On NixOS or with home-manager, add the flake as an input and install its package:
+
+```nix
+inputs.rail.url = "github:vitosans/rail";
+
+# NixOS: environment.systemPackages = [ inputs.rail.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+# home-manager: home.packages = [ inputs.rail.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+```
+
+For development, the shell has the Rust version `rust-toolchain.toml` pins, with `clippy`,
+`rustfmt`, `cargo-deny` and `cargo-llvm-cov`, the same set CI uses:
+
+```sh
+nix develop                       # enter the development shell
+nix build                         # the binary at ./result/bin/rail
+cargo test --workspace --locked   # inside `nix develop`
+```
+
+`direnv allow` loads that shell automatically when direnv and nix-direnv are installed. The Nix
+package builds with `doCheck = false`: the test suite binds loopback sockets and drives the binary
+in a pseudo-terminal, and the Nix sandbox allows neither, so run the tests from `nix develop`.
+
+The Nix package links nixpkgs' SQLite rather than the copy Rail bundles, as nixpkgs does for every
+Rust package, so SQLite updates come with nixpkgs.
 
 ## Quick start
 
@@ -136,8 +195,9 @@ rail daemon install        # keep syncing after you log out and back in
 2. **`rail sync`** fills the local store. Newest mail arrives first, but a first sync of a large
    mailbox takes hours; set [`history_days`](docs/configuration.md#sync-settings) to sync only
    recent mail.
-3. **`rail`** opens the mail screen. Press `?` for the keys of the view you are in, or `:` for the
-   command palette. See [Reading mail](docs/reading.md).
+3. **`rail`** opens the mail screen. The first inbox page appears before Rail finishes
+   counting the sidebar. You can open a cached conversation while those counts run.
+   Press `?` for the keys of the current view, or `:` for the command palette. See [Reading mail](docs/reading.md).
 4. **`rail daemon install`** starts the daemon at login. Without it, the daemon starts on demand.
 
 Every command and flag is in [Commands](docs/commands.md).
@@ -146,8 +206,8 @@ Every command and flag is in [Commands](docs/commands.md).
 
 | Page | What it covers |
 |---|---|
-| [Account setup](docs/accounts.md) | The setup wizard, Gmail and Microsoft 365 app registration, IMAP/SMTP setup, admin consent, organisation presets. |
-| [Reading mail](docs/reading.md) | The mail screen, the reader, pictures, links, attachments, filtering, saved searches, the palette, themes. |
+| [Account setup](docs/accounts.md) | The setup wizard, Gmail and Microsoft 365 app registration, IMAP/SMTP setup, admin consent, Microsoft 365 differences, organisation presets. |
+| [Reading mail](docs/reading.md) | The mail screen, trusting a sender's pictures, retrying downloads for an open thread, links, attachments, filtering, saved searches, the palette, themes. |
 | [Doing things to mail](docs/actions.md) | Archive, trash, star, labels, moving, selections, undo, snooze. |
 | [Writing mail](docs/writing.md) | The editor, the review, sending with undo, drafts, limits. |
 | [Keys](docs/keys.md) | Key names, `[keys]`, presets, editing keys in text fields, and every action with its default keys. |

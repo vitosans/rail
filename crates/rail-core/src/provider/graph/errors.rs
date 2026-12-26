@@ -11,6 +11,8 @@ use crate::provider::limits::MAX_ERROR_TEXT;
 
 /// A 403 that names access or consent.
 pub const CONSENT_MESSAGE: &str = "Microsoft 365 refused access: an administrator may need to grant consent (see \"Work or school accounts and admin consent\" in docs/accounts.md)";
+/// A 403 on a particular message may concern the message or the account's permissions.
+pub const MESSAGE_REFUSED: &str = "Microsoft 365 refused access to this message. It may no longer be available, or your account may lack permission for this request (see \"Microsoft 365\" in docs/troubleshooting.md)";
 /// A mailbox Graph cannot serve.
 pub const MAILBOX_MESSAGE: &str =
     "this mailbox cannot be reached through Microsoft Graph (on-premises, unlicensed or inactive)";
@@ -19,12 +21,8 @@ const MAILBOX_CODES: [&str; 2] = [
     "MailboxNotEnabledForRESTAPI",
     "MailboxNotHostedInExchangeOnline",
 ];
-const CONSENT_CODES: [&str; 4] = [
-    "ErrorAccessDenied",
-    "AccessDenied",
-    "Authorization_RequestDenied",
-    "ConsentRequired",
-];
+const ACCESS_DENIED_CODES: [&str; 2] = ["ErrorAccessDenied", "AccessDenied"];
+const CONSENT_CODES: [&str; 2] = ["Authorization_RequestDenied", "ConsentRequired"];
 const EXPIRED_CODES: [&str; 2] = ["syncStateNotFound", "resyncRequired"];
 
 /// How an answer that was not a 2xx reads.
@@ -85,10 +83,12 @@ pub(crate) fn refusal(status: u16, retry_after: Option<Duration>, body: &[u8]) -
             detail,
         },
         401 => return Refusal::Unauthorized(detail),
-        403 if named(code, &CONSENT_CODES) => ProviderError::Permanent {
-            message: CONSENT_MESSAGE.to_string(),
-            detail,
-        },
+        403 if named(code, &ACCESS_DENIED_CODES) || named(code, &CONSENT_CODES) => {
+            ProviderError::Permanent {
+                message: CONSENT_MESSAGE.to_string(),
+                detail,
+            }
+        }
         // A sync-state code on a 404 is no gone message: it stays a refusal for `on_delta`.
         404 if named(code, &EXPIRED_CODES) => ProviderError::Permanent {
             message: refused_message(status),
@@ -126,4 +126,24 @@ pub(crate) fn on_delta(error: ProviderError) -> ProviderError {
 /// attachment).
 pub(crate) fn is_refusal(error: &ProviderError, status: u16) -> bool {
     matches!(error, ProviderError::Permanent { message, .. } if *message == refused_message(status))
+}
+
+/// Interpret a refusal at a single-message endpoint. Only a classified access 403 carries
+/// both Rail's consent wording and an access/consent code at the start of its detail.
+pub(crate) fn for_one_message(mut error: ProviderError) -> ProviderError {
+    if let ProviderError::Permanent {
+        message,
+        detail: Some(detail),
+    } = &mut error
+        && message == CONSENT_MESSAGE
+        && named(detail.split(':').next(), &ACCESS_DENIED_CODES)
+    {
+        MESSAGE_REFUSED.clone_into(message);
+    }
+    error
+}
+
+/// A denial specific to a message request. It leaves the message's existence unknown.
+pub(crate) fn is_message_refused(error: &ProviderError) -> bool {
+    matches!(error, ProviderError::Permanent { message, .. } if message == MESSAGE_REFUSED)
 }

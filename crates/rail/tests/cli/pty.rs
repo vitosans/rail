@@ -613,153 +613,17 @@ fn seed_html_thread(dir: &tempfile::TempDir) {
     store.apply(&batch, 1_760_000_000).unwrap();
 }
 
-/// Closing the terminal window or `kill` ends Rail as `q` does: the file `o` wrote is gone
-/// and the terminal is restored (spec §6: "deleted on close").
+#[path = "pty/signals.rs"]
+mod signals;
+
 #[test]
 fn sigterm_with_a_file_open_removes_it_and_restores_the_terminal() {
-    if !script_available() {
-        eprintln!("skipping: util-linux `script` is not installed");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let _daemon = StopsDaemon(&dir);
-    write_config(&dir, WORK_FILE_BACKEND);
-    seed_html_thread(&dir);
-    let pid_file = dir.path().join("rail.pid");
-    let url_file = dir.path().join("url.txt");
-    // After `exec` the shell's pid is Rail's.
-    let command = format!(
-        "stty cols 100 rows 30; echo $$ > '{}'; exec '{}'",
-        pid_file.display(),
-        env!("CARGO_BIN_EXE_rail")
-    );
-    let mut script = Command::new("script");
-    rail_env(&mut script, &dir)
-        .env("RAIL_TEST_URL_FILE", &url_file)
-        .args(["-q", "-e", "-c", &command, "/dev/null"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = Running(script.spawn().unwrap());
-    let mut keys = child.0.stdin.take().unwrap();
-    let output = collect(child.0.stdout.take().unwrap());
-    let seen = |needle: &'static str| {
-        let output = output.clone();
-        move || text(&output).contains(needle)
-    };
-    wait_until("the thread in the list", &output, seen("Quarterly plan"));
-    keys.write_all(b"\r").unwrap();
-    keys.flush().unwrap();
-    wait_until("the reader", &output, seen("ready."));
-    keys.write_all(b"o").unwrap();
-    keys.flush().unwrap();
-    wait_until("the confirmation", &output, seen("Remote"));
-    keys.write_all(b"y").unwrap();
-    keys.flush().unwrap();
-    wait_until("the browser to be asked", &output, || url_file.exists());
-    let open_dir = dir.path().join("cache").join("open");
-    let files = || std::fs::read_dir(&open_dir).map_or(0, Iterator::count);
-    assert_eq!(files(), 1, "the file `o` wrote");
-
-    let pid = std::fs::read_to_string(&pid_file).unwrap();
-    let killed = Command::new("kill")
-        .args(["-TERM", pid.trim()])
-        .status()
-        .unwrap();
-    assert!(killed.success());
-    let status = wait_for_exit(&mut child, &output);
-    drop(keys);
-    std::thread::sleep(Duration::from_millis(200));
-    let out = text(&output);
-    assert!(status.success(), "{status:?}: {out:?}");
-    assert_eq!(files(), 0, "the file went with Rail");
-    let entered = out
-        .find("\x1b[?1049h")
-        .expect("entered the alternate screen");
-    let left = out.rfind("\x1b[?1049l").expect("left the alternate screen");
-    assert!(entered < left, "{out:?}");
+    signals::check_signal_with_open_file("-TERM");
 }
 
-/// Best effort: kills the process whose pid is in the file, so a failing test never leaves
-/// Rail lingering behind its pty.
-struct KillsRail(Option<std::path::PathBuf>);
-
-impl KillsRail {
-    fn new(pid_file: std::path::PathBuf) -> Self {
-        Self(Some(pid_file))
-    }
-
-    /// Rail exited: leave its (possibly reused) pid alone.
-    fn disarm(&mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for KillsRail {
-    fn drop(&mut self) {
-        let Some(pid_file) = self.0.take() else {
-            return;
-        };
-        if let Ok(pid) = std::fs::read_to_string(pid_file) {
-            let _ = Command::new("kill").args(["-KILL", pid.trim()]).status();
-        }
-    }
-}
-
-/// A signal after the run loop ended (the wizard's settle, the final report) ends Rail as it
-/// ends any program: no run loop is listening any more.
 #[test]
 fn sigterm_after_the_mail_screen_closed_ends_rail() {
-    if !script_available() {
-        eprintln!("skipping: util-linux `script` is not installed");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let _daemon = StopsDaemon(&dir);
-    write_config(&dir, WORK_FILE_BACKEND);
-    let pid_file = dir.path().join("rail.pid");
-    let mut kills_rail = KillsRail::new(pid_file.clone());
-    // After `exec` the shell's pid is Rail's.
-    let command = format!(
-        "stty cols 100 rows 30; echo $$ > '{}'; exec '{}'",
-        pid_file.display(),
-        env!("CARGO_BIN_EXE_rail")
-    );
-    let mut script = Command::new("script");
-    rail_env(&mut script, &dir)
-        // Far longer than LIMIT: only the signal can end Rail in time.
-        .env("RAIL_TEST_LINGER_SECS", "120")
-        .args(["-q", "-e", "-c", &command, "/dev/null"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = Running(script.spawn().unwrap());
-    let mut keys = child.0.stdin.take().unwrap();
-    let output = collect(child.0.stdout.take().unwrap());
-    let shown = output.clone();
-    wait_until("the mail screen", &output, move || {
-        text(&shown).contains("All inboxes")
-    });
-    keys.write_all(b"q").unwrap();
-    keys.flush().unwrap();
-    let restored = output.clone();
-    wait_until("the terminal restored", &output, move || {
-        text(&restored).contains("\x1b[?1049l")
-    });
-    let pid = std::fs::read_to_string(&pid_file).unwrap();
-    let killed = Command::new("kill")
-        .args(["-TERM", pid.trim()])
-        .status()
-        .unwrap();
-    assert!(killed.success());
-    let status = wait_for_exit(&mut child, &output);
-    // Rail has exited: its pid may be reused, so the guard must not kill it now.
-    kills_rail.disarm();
-    drop(keys);
-    assert!(
-        !status.success(),
-        "ended by the signal, not by a clean exit: {status:?}"
-    );
+    signals::check_signal_after_mail_closed("-TERM", 143);
 }
 
 /// #155: a terminal that never answers the picture query (here `script`'s pseudo-terminal, as a

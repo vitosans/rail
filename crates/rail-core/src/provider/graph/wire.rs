@@ -6,7 +6,6 @@ use serde_json::Value;
 /// One page of a collection, and where the next page is.
 #[derive(Deserialize)]
 pub(crate) struct Page<T> {
-    #[serde(default = "Vec::new")]
     pub value: Vec<T>,
     #[serde(rename = "@odata.nextLink")]
     pub next_link: Option<String>,

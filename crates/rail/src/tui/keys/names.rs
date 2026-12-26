@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers};
 
 /// One key as the keymap compares it: Shift folded into the character (and into `BackTab`),
 /// Ctrl and Alt kept, and Shift on Up and Down (Shift-↑/↓ extend the list's selection); on
@@ -36,7 +36,18 @@ impl Key {
     }
 
     pub fn from_event(event: KeyEvent) -> Self {
-        Self::new(event.code, event.modifiers)
+        // CSI-u can carry the base letter plus Shift without an alternate character.
+        // Crossterm removes Shift when the terminal has supplied that character itself.
+        let code = match event.code {
+            KeyCode::Char(c)
+                if event.modifiers.contains(KeyModifiers::SHIFT)
+                    && !event.state.contains(KeyEventState::CAPS_LOCK) =>
+            {
+                KeyCode::Char(c.to_ascii_uppercase())
+            }
+            code => code,
+        };
+        Self::new(code, event.modifiers)
     }
 }
 

@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, params, types::Type};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, types::Type};
 
 use super::{Store, StoreError};
 use crate::config::{AccountConfig, AccountKind, Config, FolderModel};
@@ -35,19 +35,23 @@ impl Store {
 
     /// Insert or update by address. Addresses are stored lowercase.
     pub fn upsert_account(&self, account: &AccountConfig) -> Result<i64, StoreError> {
-        let address = account.address.to_ascii_lowercase();
-        self.conn.execute(
-            "INSERT INTO accounts (name, kind, address, color) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(address) DO UPDATE SET
-               name = excluded.name, kind = excluded.kind, color = excluded.color",
-            params![account.name, account.kind.as_str(), address, account.color],
-        )?;
-        let id = self.conn.query_row(
-            "SELECT id FROM accounts WHERE address = ?1",
-            params![address],
-            |r| r.get(0),
-        )?;
-        Ok(id)
+        upsert(&self.conn, account)
+    }
+
+    /// Synchronize one bounded config page through the daemon's existing writer.
+    pub(crate) fn sync_account_rows(
+        &mut self,
+        accounts: &[AccountConfig],
+    ) -> Result<Vec<i64>, StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut ids = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            ids.push(upsert(&tx, account)?);
+        }
+        tx.commit()?;
+        Ok(ids)
     }
 
     pub fn list_accounts(&self) -> Result<Vec<AccountRow>, StoreError> {
@@ -83,6 +87,22 @@ impl Store {
     }
 }
 
+fn upsert(conn: &Connection, account: &AccountConfig) -> Result<i64, StoreError> {
+    let address = account.address.to_ascii_lowercase();
+    conn.execute(
+        "INSERT INTO accounts (name, kind, address, color) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(address) DO UPDATE SET
+               name = excluded.name, kind = excluded.kind, color = excluded.color",
+        params![account.name, account.kind.as_str(), address, account.color],
+    )?;
+    let id = conn.query_row(
+        "SELECT id FROM accounts WHERE address = ?1",
+        params![address],
+        |r| r.get(0),
+    )?;
+    Ok(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +134,26 @@ mod tests {
         assert_eq!(rows[0].kind, AccountKind::Gmail);
         assert_eq!(rows[0].color.as_deref(), Some("blue"));
         assert_eq!(rows[0].sync_cursor, None);
+    }
+
+    #[test]
+    fn an_error_synchronizing_an_account_rolls_back_the_entire_page() {
+        let mut store = Store::open_in_memory().unwrap();
+        store
+            .conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER reject_address BEFORE INSERT ON accounts
+             WHEN NEW.address = 'rejected@example.com' BEGIN
+             SELECT RAISE(ABORT, 'test rejection'); END;",
+            )
+            .unwrap();
+        let page = [
+            account("first", "first@example.com"),
+            account("second", "rejected@example.com"),
+        ];
+        assert!(store.sync_account_rows(&page).is_err());
+        assert!(store.list_accounts().unwrap().is_empty());
+        assert_eq!(store.sync_account_rows(&page[..1]).unwrap().len(), 1);
     }
 
     #[test]

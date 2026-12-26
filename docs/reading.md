@@ -285,6 +285,11 @@ blocks when the answer is none of those. It does not ask, and uses half blocks, 
 
 Start Rail in an attached tmux session to get full pictures there.
 
+In Zellij inside Kitty, Rail uses pixel images when the pane reports Kitty graphics
+support. Pictures follow the message as you scroll and Rail places them again when you
+resize the pane. If the pane does not advertise Kitty graphics, Rail draws colored
+half blocks. Other Zellij sessions can use Sixel when the pane reports support for it.
+
 ### Remote pictures
 
 **Remote pictures**, the ones an HTML message loads from the web, are held back, because fetching
@@ -293,8 +298,10 @@ one tells its sender you opened the mail.
 - The message starts with
   `Remote pictures are not shown; i loads them, I always for this sender or domain.`
 - A remote picture with alt text shows `[image: …]` in its place.
-- `i` loads the open thread's remote pictures. It loads every remote picture of the thread, a
-  tracking pixel too when the mail does not declare its size.
+- `i` allows remote pictures for the whole open thread. It can fetch a tracking pixel
+  when the mail omits its size. Once you have allowed pictures for the whole thread,
+  press `i` again to retry a failed download. The status bar shows the retry key for
+  a temporary failure when your keymap has one.
 - `remote_images = true` under `[general]`, or `:remote-images`, loads them in every thread.
 
 ### Trusting a sender or a domain
@@ -306,9 +313,9 @@ one tells its sender you opened the mail.
 | `jira@example.com  (this sender)` | That address | `"jira@example.com"` |
 | `@example.com  (everyone at this domain)` | Every address at exactly that domain, not its subdomains | `"@example.com"` |
 
-`Enter` trusts the highlighted row, loads this thread's pictures and says so (`remote pictures
-from @example.com: always`). `Esc` trusts no one. The first row is the sender, so `I` `Enter` is
-what `I` did before.
+`Enter` saves the highlighted choice and loads the selected message's pictures. Other messages
+from verified senders covered by the choice also load their pictures. Use `i` to release the
+whole thread. `Esc` closes the chooser.
 
 The domain row is offered only when the receiving server vouched for this message's domain (see
 below). Otherwise it reads `(not verified for this mail)`, and choosing it trusts nothing.
@@ -354,12 +361,26 @@ remote pictures over IPv4 only.
 
 ## HTML mail
 
-HTML mail is shown as Rail's own rendering of it, the same text Rail stores and searches:
+Rail renders HTML mail in rich mode by default.
 
-- its bold and headings bold, its italics italic, its quotes dimmed and its links underlined
-  (`rich_html = false` under `[general]` or `:rich-html` shows that text without the styles);
-- with its pictures, at the size it asks for;
-- with each link as a numbered marker such as `[1]`.
+- Rail preserves bold and italic text, shows headings in bold, dims quotes and underlines links.
+- Pictures and text sit side by side when they occupy neighboring table cells and the reader
+  has room. Narrow panes show those cells in reading order. In true-color terminals,
+  solid HTML backgrounds and inline colors can distinguish a banner or a linked button.
+  Rail adjusts text contrast when needed.
+- Pictures fit the available space.
+- Each link has a numbered marker such as `[1]`.
+- References to invisible characters that some mail repeats as padding (`&zwnj;`, `&shy;`
+  and other format characters) take no room.
+
+Rich mode omits text inside elements with the HTML `hidden` attribute or an inline
+`display: none` style. Text hidden only by `visibility: hidden`, `font-size: 0`, `mso-hide`
+or a CSS class stays visible. If a hidden element extends to the end of the message without a
+closing tag and text was omitted there, a muted line reads `Hidden text omitted`.
+
+Rail keeps the omitted text in the plain view and in search. To read the plain text, use
+`:rich-html` or set `rich_html = false` under `[general]`. For the sender's full browser
+layout, press `o`.
 
 Pictures in HTML mail:
 

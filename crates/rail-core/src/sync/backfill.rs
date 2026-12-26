@@ -292,6 +292,7 @@ impl Engine {
         }
         let batch = Batch {
             state,
+            begin_delta_inventory: deferred.then_some(run.started),
             sweep: (run.full && !deferred).then_some(Sweep {
                 started_at: run.started,
                 window_start_ms: run.window,

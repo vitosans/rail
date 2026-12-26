@@ -13,6 +13,17 @@ pub struct Style {
     pub emphasis: bool,
     pub link: bool,
     pub quote: bool,
+    /// Layout row (document order, starting at 1) and zero-based column. A singleton
+    /// wrapper inside a wider row shares its enclosing column.
+    pub cell: Option<(u32, u8)>,
+    /// Solid paint of the cell, before any descendant overrides.
+    pub cell_background: Option<[u8; 3]>,
+    /// Solid paint of the enclosing layout column, including below a shorter nested table.
+    pub column_background: Option<[u8; 3]>,
+    pub background: Option<[u8; 3]>,
+    pub foreground: Option<[u8; 3]>,
+    /// Hidden text remains in the stored body and in the link numbering.
+    pub hidden: bool,
 }
 
 impl Style {
@@ -21,7 +32,33 @@ impl Style {
         emphasis: false,
         link: false,
         quote: false,
+        cell: None,
+        cell_background: None,
+        column_background: None,
+        background: None,
+        foreground: None,
+        hidden: false,
     };
+
+    /// A collapsed space shares only the styling that continues across it.
+    pub(super) fn shared(self, next: Self) -> Self {
+        Self {
+            strong: self.strong && next.strong,
+            emphasis: self.emphasis && next.emphasis,
+            link: self.link && next.link,
+            quote: self.quote && next.quote,
+            cell: self.cell.filter(|_| self.cell == next.cell),
+            cell_background: self.cell_background.filter(|_| self.cell == next.cell),
+            column_background: self.column_background.filter(|_| self.cell == next.cell),
+            background: self
+                .background
+                .filter(|_| self.background == next.background),
+            foreground: self
+                .foreground
+                .filter(|_| self.foreground == next.foreground),
+            hidden: self.hidden && next.hidden,
+        }
+    }
 }
 
 /// A stretch of text in one style.
@@ -39,6 +76,8 @@ pub struct Styled {
     pub runs: Vec<Run>,
     pub links: Vec<String>,
     pub images: Vec<Image>,
+    /// An unclosed hidden element suppressed nonblank text through the end of the body.
+    pub hidden_text_at_eof: bool,
 }
 
 /// Its length and style only: the text is mail, which must never reach a log.
@@ -58,6 +97,7 @@ impl fmt::Debug for Styled {
             .field("runs", &self.runs)
             .field("links", &self.links.len())
             .field("images", &self.images)
+            .field("hidden_text_at_eof", &self.hidden_text_at_eof)
             .finish()
     }
 }
@@ -70,6 +110,7 @@ pub fn html_styled(html: &str) -> Styled {
         links,
         starts,
         images,
+        hidden_text_at_eof,
     } = scan(html, true);
     let mut runs: Vec<Run> = Vec::with_capacity(starts.len());
     let mut images = images.into_iter().peekable();
@@ -94,5 +135,6 @@ pub fn html_styled(html: &str) -> Styled {
         runs,
         links,
         images: placed,
+        hidden_text_at_eof,
     }
 }

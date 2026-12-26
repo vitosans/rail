@@ -8,13 +8,12 @@
 //! subtree is set aside for the call (`GraphCursor::set_aside`).
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::PoisonError;
 
 use serde_json::Value;
 
 use super::cursor::{GraphCursor, State};
 use super::dates::iso;
-use super::errors::on_delta;
+use super::errors::{is_message_refused, on_delta};
 use super::message::{Item, item};
 use super::search::MESSAGE_FIELDS;
 use super::stuck::name_of;
@@ -37,6 +36,7 @@ struct Net {
     removed: BTreeMap<RemoteId, RemoteId>,
     relabels: Vec<Relabel>,
     skipped: Vec<RemoteId>,
+    incomplete: bool,
 }
 
 impl Net {
@@ -50,8 +50,14 @@ impl Net {
                     self.relabels.retain(|r| r.remote_id != id);
                     self.added.insert(id, *envelope);
                 }
-                Item::Partial(relabel) => self.relabel(relabel),
-                Item::Unreadable(id) => self.skipped.extend(id),
+                Item::Partial(relabel) => {
+                    self.incomplete |= !self.added.contains_key(&relabel.remote_id);
+                    self.relabel(relabel);
+                }
+                Item::Unreadable(id) => {
+                    self.incomplete = true;
+                    self.skipped.extend(id);
+                }
             }
         }
     }
@@ -100,19 +106,19 @@ impl GraphProvider {
 
     pub(crate) async fn delta(&self, raw: &SyncCursor) -> Result<ChangeSet, ProviderError> {
         let mut cursor = GraphCursor::decode(raw)?;
-        let folders = self.known_folders().await?;
+        let inventory = self.known_folder_inventory().await?;
+        let folders = inventory.folders;
         self.stuck().keep_only(&folders);
+        cursor.resume();
+        if !inventory.complete {
+            cursor.withhold_sweep();
+        }
         cursor.follow(&folders)?;
         cursor.begin_round();
         let mut net = Net::default();
         let mut pages = 0;
-        let skipped = self
-            .skipped
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
         'folders: for id in cursor.order(&folders) {
-            if skipped.contains(&id) {
+            if inventory.skipped.contains(&id) {
                 cursor.set_aside(&id);
                 continue;
             }
@@ -134,6 +140,7 @@ impl GraphProvider {
                     .delta_page(&id, link, cursor.after)
                     .await
                     .map_err(on_delta)?;
+                cursor.count_page(&id, page.value.len(), page.next_link.is_some());
                 net.page(&id, page.value);
                 let step = cursor.advance(&id, page.next_link, page.delta_link)?;
                 if self.stuck().count(&id, step, &name_of(&folders, &id)) {
@@ -141,7 +148,7 @@ impl GraphProvider {
                 }
             }
         }
-        self.finish(net, cursor).await
+        self.finish(net, cursor, inventory.complete).await
     }
 
     /// One page of `folder`'s delta: its link, or (not started) the initial request.
@@ -167,10 +174,24 @@ impl GraphProvider {
             .await
     }
 
-    /// The unpaired removals as Graph has them now. One it refuses for good is skipped, so
-    /// kept and not deleted: one refused message must not stall the account every pass.
-    async fn removals_checked(&self, ids: &[RemoteId]) -> Result<EnvelopePage, ProviderError> {
+    /// An item-level access denial after a folder removal can also mean a move. Ask the
+    /// engine to list the folders again once. If that listing itself is inconclusive, keep
+    /// the cached rows and let the normal incremental rounds continue.
+    async fn removals_checked(
+        &self,
+        ids: &[RemoteId],
+        cursor: &GraphCursor,
+    ) -> Result<EnvelopePage, ProviderError> {
         let (mut page, refused) = self.envelopes_answered(ids).await?;
+        if cursor.is_incremental()
+            && !refused.is_empty()
+            && refused.iter().all(|(_, error)| is_message_refused(error))
+        {
+            tracing::info!(
+                "Microsoft 365 refused a removed message lookup; rechecking the folders"
+            );
+            return Err(ProviderError::CursorExpired);
+        }
         if !refused.is_empty() {
             tracing::warn!(
                 count = refused.len(),
@@ -183,23 +204,32 @@ impl GraphProvider {
     }
 
     /// Check the unpaired removals, and assemble the set.
-    async fn finish(&self, net: Net, cursor: GraphCursor) -> Result<ChangeSet, ProviderError> {
+    async fn finish(
+        &self,
+        net: Net,
+        mut cursor: GraphCursor,
+        folders_complete: bool,
+    ) -> Result<ChangeSet, ProviderError> {
         let removed: Vec<RemoteId> = net.removed.into_keys().collect();
         let checked = if removed.is_empty() {
             EnvelopePage::default()
         } else {
-            self.removals_checked(&removed).await?
+            self.removals_checked(&removed, &cursor).await?
         };
+        if net.incomplete || !checked.skipped.is_empty() {
+            cursor.withhold_sweep();
+        }
+        let folders_complete = self
+            .confirm_coverage(&mut cursor, &checked, folders_complete)
+            .await?;
         let mut added: Vec<Envelope> = net.added.into_values().collect();
         let mut kept: HashSet<RemoteId> = checked.skipped.iter().cloned().collect();
         for envelope in checked.envelopes {
-            let synced = envelope
-                .folders
-                .first()
-                .is_some_and(|f| cursor.folders.contains_key(f));
-            if synced {
+            if cursor.includes(&envelope) {
                 kept.insert(envelope.remote_id.clone());
                 added.push(envelope);
+            } else if !folders_complete {
+                kept.insert(envelope.remote_id);
             }
         }
         let fresh: HashSet<RemoteId> = added.iter().map(|e| e.remote_id.clone()).collect();
@@ -219,5 +249,34 @@ impl GraphProvider {
             more: cursor.more(),
             cursor: cursor.encode()?,
         })
+    }
+
+    /// Check the hierarchy again when a destination is unknown or a sweep is about to run.
+    /// A user may have created a folder and moved the message there during the listing.
+    async fn confirm_coverage(
+        &self,
+        cursor: &mut GraphCursor,
+        checked: &EnvelopePage,
+        complete: bool,
+    ) -> Result<bool, ProviderError> {
+        let unknown = checked.envelopes.iter().any(|item| !cursor.includes(item));
+        let sweep = !cursor.is_incremental() && !cursor.more() && cursor.walked_all();
+        if !complete || !(unknown || sweep) {
+            return Ok(complete);
+        }
+        let fresh = self.list_folders().await?;
+        let matches = fresh.complete
+            && fresh.folders.len() == cursor.folders.len()
+            && fresh
+                .folders
+                .iter()
+                .all(|f| cursor.folders.contains_key(&f.remote_id));
+        if !matches {
+            if cursor.is_incremental() {
+                return Err(ProviderError::CursorExpired);
+            }
+            cursor.withhold_sweep();
+        }
+        Ok(matches)
     }
 }

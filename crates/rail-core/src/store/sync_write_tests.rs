@@ -103,6 +103,29 @@ fn upserts_create_threads_messages_folders_and_rollups() {
 }
 
 #[test]
+fn a_failed_thread_rollup_can_be_retried_on_the_same_connection() {
+    let mut store = store();
+    let batch = upserts(vec![
+        envelope("m1", "t1", DAY_MS),
+        envelope("m2", "t2", DAY_MS),
+    ]);
+    let refuse_second_rollup = "CREATE TEMP TRIGGER refuse_rollup
+        BEFORE UPDATE OF message_count ON threads WHEN NEW.remote_id = 't2'
+        BEGIN SELECT RAISE(ABORT, 'refused rollup'); END;";
+    store.conn().execute_batch(refuse_second_rollup).unwrap();
+    assert!(store.apply(&batch, NOW).is_err());
+    assert!(ids(&store).is_empty());
+    store
+        .conn()
+        .execute_batch("DROP TRIGGER refuse_rollup")
+        .unwrap();
+    store.apply(&batch, NOW).unwrap();
+    for id in ["t1", "t2"] {
+        assert_eq!(thread(&store, id).unwrap().0, 1);
+    }
+}
+
+#[test]
 fn relabels_and_deletes_keep_rollups_right_and_drop_empty_threads() {
     let mut store = store();
     store
@@ -772,60 +795,5 @@ fn reply_to_is_stored_as_json_and_replaced_by_the_next_upsert() {
     assert_eq!(stored(&store), "[]", "no Reply-To any more");
 }
 
-fn parent_of(store: &Store, folder: &str) -> Option<String> {
-    store
-        .conn()
-        .query_row(
-            "SELECT p.remote_id FROM folders f LEFT JOIN folders p ON p.id = f.parent_id
-             WHERE f.remote_id = ?1",
-            params![folder],
-            |r| r.get(0),
-        )
-        .unwrap()
-}
-
-#[test]
-fn a_nested_folder_keeps_its_parent_even_when_listed_first() {
-    let mut store = store();
-    let folder = |id: &str, parent: Option<&str>| RemoteFolder {
-        remote_id: id.into(),
-        name: id.into(),
-        kind: FolderKind::User,
-        parent: parent.map(Into::into),
-    };
-    let nested = Batch {
-        folders: Some(vec![folder("child", Some("top")), folder("top", None)]),
-        ..Batch::new(1)
-    };
-    store.apply(&nested, NOW).unwrap();
-    assert_eq!(parent_of(&store, "child").as_deref(), Some("top"));
-    assert_eq!(parent_of(&store, "top"), None);
-    let flat = Batch {
-        folders: Some(vec![folder("child", None), folder("top", None)]),
-        ..Batch::new(1)
-    };
-    store.apply(&flat, NOW).unwrap();
-    assert_eq!(parent_of(&store, "child"), None, "moved to the top");
-}
-
-#[test]
-fn a_move_records_the_messages_new_provider_id() {
-    let mut store = store();
-    store
-        .apply(
-            &upserts(vec![envelope("INBOX:100:42", "t1", 10 * DAY_MS)]),
-            NOW,
-        )
-        .unwrap();
-    store
-        .apply(
-            &Batch {
-                moves: vec![("INBOX:100:42".into(), "Archive:777:99".into())],
-                ..Batch::new(1)
-            },
-            NOW,
-        )
-        .unwrap();
-    assert_eq!(ids(&store), vec!["Archive:777:99".to_string()]);
-    assert!(thread(&store, "t1").is_some());
-}
+mod folders;
+mod moves;

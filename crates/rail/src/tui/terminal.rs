@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, ThreadId};
 
 use crossterm::cursor::Show;
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -16,10 +17,14 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
+use super::classic_kitty::{Layer, Placement};
+use super::handover::Handover;
+
 /// The terminal the shell draws on, plus the guard that puts the user's terminal back.
 pub struct Tui {
     /// Declared first so it drops before the guard restores the terminal.
     pub terminal: Terminal<CrosstermBackend<Stdout>>,
+    pub(super) handover: Handover,
     _guard: TerminalGuard<Stdout>,
 }
 
@@ -41,7 +46,23 @@ pub fn suspend() -> io::Result<()> {
 /// frame repaints in full.
 pub fn resume() -> io::Result<()> {
     enable_raw_mode()?;
-    execute!(io::stdout(), EnterAlternateScreen)
+    enter_screen(&mut io::stdout())
+}
+
+fn enter_screen(out: &mut impl Write) -> io::Result<()> {
+    execute!(out, DisableBracketedPaste, EnterAlternateScreen)
+}
+
+pub fn set_bracketed_paste(enabled: bool) -> io::Result<()> {
+    write_paste_mode(&mut io::stdout(), enabled)
+}
+
+fn write_paste_mode(out: &mut impl Write, enabled: bool) -> io::Result<()> {
+    if enabled {
+        execute!(out, EnableBracketedPaste)
+    } else {
+        execute!(out, DisableBracketedPaste)
+    }
 }
 
 /// Enter raw mode and the alternate screen. The guard exists before the alternate screen
@@ -51,11 +72,12 @@ pub fn enter() -> io::Result<Tui> {
     let restored = Restored::default();
     activate_after(hook_state(), restored.clone(), move || {
         enable_raw_mode()?;
-        let guard = TerminalGuard::new(io::stdout(), restored);
-        execute!(io::stdout(), EnterAlternateScreen)?;
+        let guard = TerminalGuard::new(io::stdout(), restored.clone());
+        enter_screen(&mut io::stdout())?;
         let terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
         Ok(Tui {
             terminal,
+            handover: Handover::for_terminal(restored, io::stdout()),
             _guard: guard,
         })
     })
@@ -80,12 +102,35 @@ fn activate_after<T>(
 /// One terminal session's restore. Whichever of the panic hook and the guard's drop gets
 /// there first restores the terminal; the other writes nothing.
 #[derive(Clone, Default)]
-pub struct Restored(Arc<AtomicBool>);
+pub struct Restored {
+    claimed: Arc<AtomicBool>,
+    images: Arc<Mutex<Layer>>,
+}
 
 impl Restored {
     /// True for the first caller only.
     fn claim(&self) -> bool {
-        !self.0.swap(true, Ordering::SeqCst)
+        !self.claimed.swap(true, Ordering::SeqCst)
+    }
+
+    pub(super) fn draw_classic(
+        &self,
+        out: &mut impl Write,
+        placements: &[Placement],
+    ) -> io::Result<()> {
+        let mut layer = self
+            .images
+            .lock()
+            .map_err(|_| io::Error::other("image layer poisoned"))?;
+        layer.draw(out, placements)
+    }
+
+    /// The screen was cleared under the images: place them all again on the next draw.
+    pub(super) fn invalidate_classic(&self) {
+        // A poisoned layer fails the next draw anyway.
+        if let Ok(mut layer) = self.images.lock() {
+            layer.invalidate();
+        }
     }
 }
 
@@ -107,7 +152,7 @@ impl<W: Write> TerminalGuard<W> {
 impl<W: Write> Drop for TerminalGuard<W> {
     fn drop(&mut self) {
         if self.restored.claim() {
-            restore(&mut self.out);
+            restore(&mut self.out, &self.restored);
         }
     }
 }
@@ -115,7 +160,12 @@ impl<W: Write> Drop for TerminalGuard<W> {
 /// Best effort by design: this runs while dropping or panicking, where an error has nowhere
 /// to go, and each step is attempted even if an earlier one failed. Disabling raw mode is a
 /// no-op when this process never enabled it.
-fn restore(out: &mut impl Write) {
+fn restore(out: &mut impl Write, restored: &Restored) {
+    // A panic hook can run while the renderer itself holds the lock.
+    if let Ok(mut images) = restored.images.try_lock() {
+        let _ = images.draw(out, &[]);
+    }
+    let _ = write_paste_mode(out, false);
     let _ = disable_raw_mode();
     let _ = execute!(out, LeaveAlternateScreen, Show);
 }
@@ -130,7 +180,7 @@ struct Active {
 /// What the panic hook reads: the active session, and how to restore the terminal.
 struct HookState {
     active: Mutex<Option<Active>>,
-    restore: Box<dyn Fn() + Send + Sync>,
+    restore: Box<dyn Fn(&Restored) + Send + Sync>,
 }
 
 impl HookState {
@@ -161,8 +211,8 @@ impl HookState {
             .lock()
             .ok()
             .and_then(|slot| slot.as_ref().map(|active| active.restored.clone()));
-        if restored.is_some_and(|restored| restored.claim()) {
-            (self.restore)();
+        if let Some(restored) = restored.filter(|restored| restored.claim()) {
+            (self.restore)(&restored);
         }
     }
 }
@@ -217,7 +267,7 @@ fn hook_state() -> &'static Arc<HookState> {
     STATE.get_or_init(|| {
         Arc::new(HookState {
             active: Mutex::new(None),
-            restore: Box::new(|| restore(&mut io::stdout())),
+            restore: Box::new(|restored| restore(&mut io::stdout(), restored)),
         })
     })
 }
@@ -273,10 +323,47 @@ mod tests {
     }
 
     #[test]
+    fn paste_entry_resets_inherited_mode_before_entering_screen() {
+        let mut buf = SharedBuf::default();
+        enter_screen(&mut buf).unwrap();
+        assert_eq!(written(&buf), "\x1b[?2004l\x1b[?1049h");
+    }
+
+    #[test]
+    fn paste_mode_writes_enable_and_disable_sequences() {
+        let mut buf = SharedBuf::default();
+        write_paste_mode(&mut buf, true).unwrap();
+        write_paste_mode(&mut buf, false).unwrap();
+        assert_eq!(written(&buf), "\x1b[?2004h\x1b[?2004l");
+    }
+
+    #[test]
+    fn paste_panic_restore_disables_mode_before_leaving_screen() {
+        let buf = SharedBuf::default();
+        let output = buf.clone();
+        let state = HookState {
+            active: Mutex::new(Some(Active {
+                thread: thread::current().id(),
+                restored: Restored::default(),
+            })),
+            restore: Box::new(move |restored| restore(&mut output.clone(), restored)),
+        };
+        state.restore_once();
+        state.restore_once();
+        let out = written(&buf);
+        assert_eq!(out.matches("\x1b[?2004l").count(), 1);
+        assert!(out.find("\x1b[?2004l").unwrap() < out.find("\x1b[?1049l").unwrap());
+    }
+
+    #[test]
     fn guard_leaves_the_alternate_screen_and_shows_the_cursor_on_drop() {
         let buf = SharedBuf::default();
         drop(TerminalGuard::new(buf.clone(), Restored::default()));
         let out = written(&buf);
+        assert!(
+            out.contains("\x1b[?2004l"),
+            "bracketed paste disabled on every restore"
+        );
         assert!(out.contains("\x1b[?1049l"), "{out:?}");
         assert!(out.contains("\x1b[?25h"), "{out:?}");
     }
@@ -295,7 +382,7 @@ mod tests {
             })),
             restore: {
                 let restored = restored.clone();
-                Box::new(move || restored.store(true, Ordering::SeqCst))
+                Box::new(move |_| restored.store(true, Ordering::SeqCst))
             },
         });
         let previous = {
@@ -342,7 +429,7 @@ mod tests {
     fn fresh_state() -> HookState {
         HookState {
             active: Mutex::new(None),
-            restore: Box::new(|| {}),
+            restore: Box::new(|_| {}),
         }
     }
 
@@ -383,7 +470,7 @@ mod tests {
             })),
             restore: {
                 let restores = restores.clone();
-                Box::new(move || {
+                Box::new(move |_| {
                     restores.fetch_add(1, Ordering::SeqCst);
                 })
             },
@@ -413,7 +500,7 @@ mod tests {
                 thread: thread::current().id(),
                 restored: Restored::default(),
             })),
-            restore: Box::new(|| {}),
+            restore: Box::new(|_| {}),
         });
         let original = std::panic::take_hook();
         std::panic::set_hook(panic_hook(state, Box::new(|_: &PanicHookInfo<'_>| {})));

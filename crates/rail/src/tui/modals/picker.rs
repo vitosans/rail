@@ -190,6 +190,10 @@ impl SnoozeParts {
 }
 
 impl Picker {
+    pub(crate) fn kind(&self) -> PickerKind {
+        self.kind
+    }
+
     /// The editing keys of the line, handed over before each key.
     pub(crate) fn use_field_keys(&mut self, keys: FieldKeys) {
         self.input.set_keys(keys);

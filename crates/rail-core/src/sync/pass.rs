@@ -81,11 +81,12 @@ impl Engine {
 
     async fn labels(&self) -> Result<(), SyncError> {
         self.phase(SyncPhase::Labels);
-        let folders = self
-            .call(SyncPhase::Labels, self.provider.folders())
+        let (folders, complete) = self
+            .call(SyncPhase::Labels, self.provider.sync_folders())
             .await?;
         let batch = Batch {
             folders: Some(folders),
+            partial_folders: !complete,
             state: StateUpdate {
                 needs_auth: Some(false),
                 ..StateUpdate::default()
@@ -100,9 +101,9 @@ impl Engine {
     /// Catch up from `cursor`, one batch per answer, while the provider says more waits; at
     /// most `MAX_DELTA_ROUNDS` answers a pass (the saved cursor lets the next pass go on).
     /// During a delta-first provider's first load the phase is `Backfill` and its count grows
-    /// with what each answer adds; the answer that catches up carries the sweep the backfill
-    /// left to it (`end_load`).
-    async fn delta(&self, mut cursor: String, window: Option<i64>) -> Result<(), SyncError> {
+    /// with what each answer adds until the inventory and any sweep confirmation finish.
+    async fn delta(&self, cursor: String, window: Option<i64>) -> Result<(), SyncError> {
+        let mut cursor = SyncCursor(cursor);
         let load = self.first_load().await?;
         let phase = match load {
             Some(_) => SyncPhase::Backfill,
@@ -110,23 +111,25 @@ impl Engine {
         };
         self.phase(phase);
         for _ in 0..MAX_DELTA_ROUNDS {
-            let asked = SyncCursor(cursor.clone());
-            let set = self.call(phase, self.provider.changes(&asked)).await?;
+            let set = self.call(phase, self.provider.changes(&cursor)).await?;
             log_skipped(&self.account.name, &set.skipped);
-            let (more, next, fetched) = (set.more, set.cursor.0.clone(), set.added.len() as u64);
+            let (mut more, mut next, fetched) = (set.more, set.cursor, set.added.len() as u64);
             let mut batch = Batch {
                 upserts: set.added,
                 deletes: set.deleted,
                 relabels: set.relabeled,
-                state: StateUpdate {
-                    cursor: Some(Some(next.clone())),
-                    ..StateUpdate::default()
-                },
+                // A clock correction during an inventory must not age a fresh observation
+                // behind that inventory's sweep marker.
+                at: load.map(|start| start.max((self.clock)())),
                 ..Batch::new(self.account_id)
             };
-            if let (Some(started_at), false) = (load, more) {
-                self.end_load(&mut batch, started_at, window, &set.cursor);
+            if let (Some(started_at), false) = (load, more)
+                && let Some(confirm) = self.end_load(&mut batch, started_at, window, &next).await?
+            {
+                next = confirm;
+                more = true;
             }
+            batch.state.cursor = Some(Some(next.0.clone()));
             self.write(batch).await?;
             if load.is_some() {
                 self.status(|s| s.backfill_fetched += fetched);
@@ -144,19 +147,36 @@ impl Engine {
         Ok(())
     }
 
-    /// The answer that caught a load up ends it, with the sweep when the provider walked every
-    /// folder. Else the sweep would delete the mail of the folders it left, so the load ends
-    /// without one: mail deleted at the provider meanwhile stays until a later full load.
-    fn end_load(&self, batch: &mut Batch, started_at: i64, window: Option<i64>, at: &SyncCursor) {
-        batch.state.backfill_started_at = Some(None);
-        if !self.provider.walked_everything(at) {
-            tracing::warn!(account = %self.account.name, "the provider left folders unwalked; the load ended without a sweep");
-            return;
-        }
-        batch.sweep = Some(Sweep {
+    /// Keep the load open while a provider confirms unseen mail, then sweep only an
+    /// inventory the provider considers complete.
+    async fn end_load(
+        &self,
+        batch: &mut Batch,
+        started_at: i64,
+        window: Option<i64>,
+        at: &SyncCursor,
+    ) -> Result<Option<SyncCursor>, SyncError> {
+        let sweep = Sweep {
             started_at,
             window_start_ms: window,
-        });
+        };
+        if let Some(confirm) = self.provider.confirm_sweep(at)? {
+            let account = self.account_id;
+            if self
+                .read(move |store| store.has_sweep_candidates(account, sweep))
+                .await?
+            {
+                return Ok(Some(confirm));
+            }
+            // The read found nothing to delete. A concurrent change may make a previously
+            // protected row eligible before this batch commits, so leave the sweep empty.
+        } else if self.provider.walked_everything(at) {
+            batch.sweep = Some(sweep);
+        } else {
+            tracing::warn!(account = %self.account.name, "the provider could not confirm the inventory; the load ended without a sweep");
+        }
+        batch.state.backfill_started_at = Some(None);
+        Ok(None)
     }
 
     /// While a delta-first provider's first load runs: when it began, which its sweep keeps.
@@ -171,6 +191,10 @@ impl Engine {
     /// once more.
     async fn resync(&self, window: Option<i64>, why: &str) -> Result<(), SyncError> {
         tracing::info!(account = %self.account.name, "{why}; resyncing in full");
+        if self.provider.backfills_by_delta() {
+            // A removed message may have moved to a folder created since the pass began.
+            self.labels().await?;
+        }
         let clear = StateUpdate {
             cursor: Some(None),
             backfill_before: Some(None),
