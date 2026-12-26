@@ -1,14 +1,20 @@
 //! Server-side draft storage, retrieval, and deletion in the IMAP Drafts mailbox.
 
 use async_imap::Session;
-use futures_util::StreamExt;
 
 use super::client::{ImapCapabilities, ImapStream, classify_imap_error};
 use super::identity::ImapMessageId;
 use crate::provider::gmail::mime::build;
 use crate::provider::{DraftIds, OutgoingMail, ProviderError, RemoteId, SavedDraft};
 
-/// Appends or updates an RFC 5322 draft message in the configured Drafts mailbox.
+/// Why a draft, or a moved message's old copy, cannot be removed on this server.
+pub(super) const NEEDS_UIDPLUS: &str =
+    "this IMAP server does not support UIDPLUS, so Rail cannot safely expunge one message";
+
+/// Appends or updates an RFC 5322 draft message in the configured Drafts mailbox. An update
+/// removes the old copy first and appends only once that is done: if the old copy cannot be
+/// removed (no UIDPLUS, or the server refused), the error is returned and nothing is appended,
+/// so repeated saves never pile up drafts. An old copy that is already gone is no obstacle.
 pub async fn save_draft(
     session: &mut Session<ImapStream>,
     caps: &ImapCapabilities,
@@ -16,7 +22,13 @@ pub async fn save_draft(
     mail: &OutgoingMail,
 ) -> Result<SavedDraft, ProviderError> {
     if let Some(existing) = &mail.remote {
-        let _ = delete_draft(session, caps, &existing.draft_id).await;
+        if !caps.uidplus_support {
+            return Err(ProviderError::permanent(NEEDS_UIDPLUS));
+        }
+        match delete_draft(session, caps, &existing.draft_id).await {
+            Ok(()) | Err(ProviderError::NotFound) => {}
+            Err(error) => return Err(error),
+        }
     }
 
     let raw_bytes = build(&mail.outgoing)?;
@@ -55,40 +67,28 @@ pub async fn delete_draft(
         return Err(ProviderError::NotFound);
     }
     if !caps.uidplus_support {
-        return Err(ProviderError::permanent(
-            "this IMAP server does not support UIDPLUS, so Rail cannot safely expunge one message",
-        ));
+        return Err(ProviderError::permanent(NEEDS_UIDPLUS));
     }
 
-    let uids_str = parsed.uid.to_string();
-
-    {
-        let store_stream = session
-            .uid_store(&uids_str, "+FLAGS (\\Deleted)")
+    // async-imap's STORE and EXPUNGE streams end at the tagged reply without reading its
+    // status, so a `NO` would pass for success. The existence check and the two checked
+    // commands below report each outcome.
+    let present = session
+        .uid_search(format!("UID {}", parsed.uid))
+        .await
+        .map_err(|e| classify_imap_error(&e))?;
+    if !present.contains(&parsed.uid) {
+        return Err(ProviderError::NotFound);
+    }
+    for command in [
+        format!("UID STORE {} +FLAGS.SILENT (\\Deleted)", parsed.uid),
+        format!("UID EXPUNGE {}", parsed.uid),
+    ] {
+        session
+            .run_command_and_check_ok(&command)
             .await
             .map_err(|e| classify_imap_error(&e))?;
-        tokio::pin!(store_stream);
-        let mut found = false;
-        while let Some(res) = store_stream.next().await {
-            let _ = res.map_err(|e| classify_imap_error(&e))?;
-            found = true;
-        }
-        if !found {
-            return Err(ProviderError::NotFound);
-        }
     }
-
-    {
-        let expunge_stream = session
-            .uid_expunge(&uids_str)
-            .await
-            .map_err(|e| classify_imap_error(&e))?;
-        tokio::pin!(expunge_stream);
-        while let Some(res) = expunge_stream.next().await {
-            let _ = res.map_err(|e| classify_imap_error(&e))?;
-        }
-    }
-
     Ok(())
 }
 

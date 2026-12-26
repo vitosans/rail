@@ -444,6 +444,9 @@ flags include `--imap-port`, `--imap-user`, `--smtp-port`, `--smtp-user`, `--nam
   - If the server has `MOVE`, Rail uses it. Without `MOVE`, Rail copies and deletes with `UID
     EXPUNGE`, which needs `UIDPLUS`; without both it refuses the move rather than remove mail
     unsafely.
+  - Saving a draft again replaces the copy in Drafts: Rail removes the old one, then adds the new
+    one. Removing one message needs `UIDPLUS`; without it, or when the server refuses, the save
+    fails and nothing is added, so saves never pile up copies. The first save needs neither.
   - Without `IDLE`, Rail uses bounded polling to check for new mail.
 
 ### Outbox delivery: two-phase send
