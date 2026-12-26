@@ -6,8 +6,11 @@ use std::path::PathBuf;
 
 use super::onepassword::ItemIdCache;
 
-use super::secrets::{SecretStore, open_secret_store};
-use crate::config::{Config, OnePasswordConfig, SecretsBackend, load_text_or_empty, set_secrets};
+use super::secrets::{SecretStore, open_secret_store, password_key};
+use crate::config::{
+    AccountConfig, AccountKind, Config, OnePasswordConfig, SecretsBackend, load_text_or_empty,
+    set_secrets,
+};
 use crate::error::ErrorClass;
 use crate::ops::write_config_text;
 use crate::ops::{
@@ -278,7 +281,7 @@ pub fn switch_backend(
     }
     write_config_text(&plan.path, &new_text)?;
     if moving && request.migrate {
-        let retired = retire_old_copies(old.as_ref(), new.as_ref(), &response.moved);
+        let retired = retire_old_copies(&plan.config, old.as_ref(), new.as_ref(), &response.moved);
         response.moved.retain(|a| !retired.in_place.contains(a));
         response.old_copies_kept = retired.kept;
         response.already_in_place = retired.in_place;
@@ -288,25 +291,35 @@ pub fn switch_backend(
     Ok(response)
 }
 
+/// The secret-store keys an account's passwords live under: the shared one, then `imap` and
+/// `smtp`. Only an IMAP/SMTP account has any. Never the bare address, which on the keyring and
+/// in 1Password names the entry that holds an account's OAuth tokens.
+fn password_keys(account: &AccountConfig) -> Vec<String> {
+    if account.kind != AccountKind::ImapSmtp {
+        return Vec::new();
+    }
+    [None, Some("imap"), Some("smtp")]
+        .into_iter()
+        .map(|service| password_key(&account.address, service))
+        .collect()
+}
+
 /// The accounts that have tokens or passwords in `store`. One it cannot read counts as holding
 /// them: an old copy that might exist is reported rather than assumed gone.
 fn present_accounts(config: &Config, store: &dyn SecretStore) -> Vec<String> {
-    config
-        .accounts
-        .iter()
-        .filter(|a| {
-            store
-                .has_tokens(&a.address)
-                .inspect_err(|e| tracing::warn!(error = %e, "could not check an account's tokens"))
-                .unwrap_or(true)
-                || store.has_password(&a.address).unwrap_or(false)
-                || store
-                    .has_password(&format!("{}:imap", a.address))
-                    .unwrap_or(false)
-                || store
-                    .has_password(&format!("{}:smtp", a.address))
-                    .unwrap_or(false)
-        })
+    let unreadable = |error| {
+        tracing::warn!(%error, "could not check an account's secrets");
+        true
+    };
+    let holds = |account: &AccountConfig| {
+        store
+            .has_tokens(&account.address)
+            .unwrap_or_else(unreadable)
+            || password_keys(account)
+                .iter()
+                .any(|key| store.has_password(key).unwrap_or_else(unreadable))
+    };
+    (config.accounts.iter().filter(|a| holds(a)))
         .map(|a| a.address.clone())
         .collect()
 }
@@ -348,9 +361,9 @@ fn onepassword_config(
     })
 }
 
-/// Copy each account's tokens and check they read back. The first failure stops the move and
-/// says which accounts had been copied: their old copies are untouched and config still points
-/// at the old backend.
+/// Copy each account's tokens and passwords and check they read back. The first failure stops
+/// the move and says which accounts had been copied: their old copies are untouched and config
+/// still points at the old backend.
 fn copy_tokens(
     config: &Config,
     old: &dyn SecretStore,
@@ -358,44 +371,42 @@ fn copy_tokens(
 ) -> Result<Vec<String>, OpError> {
     let mut moved = Vec::new();
     for account in &config.accounts {
-        let address = account.address.as_str();
-        copy_one(address, old, new).map_err(|e| partial_failure(e, &moved, config))?;
-        moved.push(address.to_string());
+        copy_one(account, old, new).map_err(|e| partial_failure(e, &moved, config))?;
+        moved.push(account.address.clone());
     }
     Ok(moved)
 }
 
-/// Copy one account's tokens, if it has any, and read them back from `new`.
-fn copy_one(address: &str, old: &dyn SecretStore, new: &dyn SecretStore) -> Result<(), OpError> {
+fn did_not_read_back(what: &str, address: &str, new: &dyn SecretStore) -> OpError {
+    OpError::new(
+        ErrorCode::Secrets,
+        ErrorClass::Permanent,
+        format!(
+            "the {what} for {address} did not read back from the {} backend",
+            new.backend_name()
+        ),
+    )
+}
+
+/// Copy one account's tokens and, for an IMAP/SMTP account, its passwords, whichever it has,
+/// and read each back from `new`.
+fn copy_one(
+    account: &AccountConfig,
+    old: &dyn SecretStore,
+    new: &dyn SecretStore,
+) -> Result<(), OpError> {
+    let address = account.address.as_str();
     if let Some(tokens) = old.get_tokens(address)? {
         new.set_tokens(address, &tokens)?;
         if new.get_tokens(address)?.as_ref() != Some(&tokens) {
-            return Err(OpError::new(
-                ErrorCode::Secrets,
-                ErrorClass::Permanent,
-                format!(
-                    "the tokens for {address} did not read back from the {} backend",
-                    new.backend_name()
-                ),
-            ));
+            return Err(did_not_read_back("tokens", address, new));
         }
     }
-    for key in [
-        address,
-        &format!("{address}:imap"),
-        &format!("{address}:smtp"),
-    ] {
-        if let Some(pass) = old.get_password(key)? {
-            new.set_password(key, &pass)?;
-            if new.get_password(key)?.as_ref() != Some(&pass) {
-                return Err(OpError::new(
-                    ErrorCode::Secrets,
-                    ErrorClass::Permanent,
-                    format!(
-                        "the password for {key} did not read back from the {} backend",
-                        new.backend_name()
-                    ),
-                ));
+    for key in password_keys(account) {
+        if let Some(password) = old.get_password(&key)? {
+            new.set_password(&key, &password)?;
+            if new.get_password(&key)?.as_ref() != Some(&password) {
+                return Err(did_not_read_back("password", address, new));
             }
         }
     }
@@ -431,13 +442,22 @@ struct Retired {
 /// Delete what was moved, once it is sure that it is a different item from the new copy.
 /// A copy that will not delete is reported, not fatal: the new backend already holds the
 /// tokens and config points at it.
-fn retire_old_copies(old: &dyn SecretStore, new: &dyn SecretStore, moved: &[String]) -> Retired {
+fn retire_old_copies(
+    config: &Config,
+    old: &dyn SecretStore,
+    new: &dyn SecretStore,
+    moved: &[String],
+) -> Retired {
     let mut retired = Retired {
         kept: Vec::new(),
         in_place: Vec::new(),
     };
     for address in moved {
-        match retire_one(old, new, address) {
+        let keys = (config.accounts.iter())
+            .find(|a| &a.address == address)
+            .map(password_keys)
+            .unwrap_or_default();
+        match retire_one(old, new, address, &keys) {
             Outcome::Deleted => {}
             Outcome::Kept => retired.kept.push(address.clone()),
             Outcome::InPlace => retired.in_place.push(address.clone()),
@@ -514,18 +534,19 @@ fn retire_password_copy(old: &dyn SecretStore, new: &dyn SecretStore, key: &str)
 /// Item stores are checked with uncached lookups (nothing revealed): the old copy is the
 /// new one when the ids match, and "no such item" on delete only counts when a fresh lookup
 /// agrees the item is gone.
-fn retire_one(old: &dyn SecretStore, new: &dyn SecretStore, address: &str) -> Outcome {
+fn retire_one(
+    old: &dyn SecretStore,
+    new: &dyn SecretStore,
+    address: &str,
+    password_keys: &[String],
+) -> Outcome {
     let mut outcome = Outcome::Deleted;
     match retire_token_copy(old, new, address) {
         Outcome::Kept => return Outcome::Kept,
         Outcome::InPlace => outcome = Outcome::InPlace,
         Outcome::Deleted => {}
     }
-    for key in [
-        address,
-        &format!("{address}:imap"),
-        &format!("{address}:smtp"),
-    ] {
+    for key in password_keys {
         match retire_password_copy(old, new, key) {
             Outcome::Kept => return Outcome::Kept,
             Outcome::InPlace => outcome = Outcome::InPlace,

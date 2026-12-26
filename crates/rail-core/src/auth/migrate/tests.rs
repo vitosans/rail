@@ -16,7 +16,8 @@ fn switch(
     }
     switch_backend(paths, ids, &request)
 }
-use crate::auth::{FileSecretStore, OnePasswordSecretStore, TokenSet};
+use crate::auth::secrets::SecretError;
+use crate::auth::{FileSecretStore, OnePasswordSecretStore, TokenSet, password_key};
 use crate::config::load;
 use crate::ops::Secret;
 use crate::test_support::FakeOp;
@@ -84,40 +85,134 @@ fn switching_to_1password_moves_tokens_and_deletes_the_old_copies() {
     assert_eq!(onepassword.get_tokens("b@x.com").unwrap(), Some(tokens(2)));
 }
 
+const IMAP_ACCOUNT: &str = "\n[[accounts]]\nname = \"i\"\nkind = \"imapsmtp\"\naddress = \"i@x.com\"\nimap_host = \"imap.x.com\"\nsmtp_host = \"smtp.x.com\"\n";
+
+fn exposed(store: &dyn SecretStore, key: &str) -> Option<String> {
+    let found = store.get_password(key).unwrap();
+    found.as_ref().map(|s| s.expose().to_string())
+}
+
 #[test]
-fn switching_to_1password_moves_passwords_and_deletes_old_copies() {
+fn switching_to_1password_moves_an_imap_accounts_passwords_under_their_own_keys() {
     let tmp = tempfile::tempdir().unwrap();
-    let (paths, fake, file, _text) = setup(&tmp);
+    let (paths, fake, file, text) = setup(&tmp);
+    std::fs::write(paths.config_file(), format!("{text}{IMAP_ACCOUNT}")).unwrap();
     let ids = ItemIdCache::default();
-    file.set_password("a@x.com", &Secret::new("pass-a"))
-        .unwrap();
-    file.set_password("a@x.com:smtp", &Secret::new("smtp-a"))
-        .unwrap();
+    let (shared, smtp) = (
+        password_key("i@x.com", None),
+        password_key("i@x.com", Some("smtp")),
+    );
+    file.set_password(&shared, &Secret::new("pass-i")).unwrap();
+    file.set_password(&smtp, &Secret::new("smtp-i")).unwrap();
 
     let done = switch(&paths, &ids, &to_onepassword()).unwrap();
-    assert_eq!(done.previous, SecretsBackend::File);
-    assert_eq!(done.moved, ["a@x.com", "b@x.com"]);
-    assert!(done.changed);
-    assert!(done.old_copies_kept.is_empty());
-    assert_eq!(file.get_password("a@x.com").unwrap(), None);
-    assert_eq!(file.get_password("a@x.com:smtp").unwrap(), None);
 
+    assert_eq!(done.moved, ["a@x.com", "b@x.com", "i@x.com"]);
+    assert!(done.old_copies_kept.is_empty());
+    assert_eq!(exposed(&file, &shared), None);
+    assert_eq!(exposed(&file, &smtp), None);
     let onepassword = OnePasswordSecretStore::new(fake.cli(), "Rail".into(), ids);
-    assert_eq!(
-        onepassword
-            .get_password("a@x.com")
-            .unwrap()
-            .as_ref()
-            .map(|s| s.expose()),
-        Some("pass-a")
+    assert_eq!(exposed(&onepassword, &shared).as_deref(), Some("pass-i"));
+    assert_eq!(exposed(&onepassword, &smtp).as_deref(), Some("smtp-i"));
+    assert_eq!(onepassword.get_tokens("a@x.com").unwrap(), Some(tokens(1)));
+}
+
+#[test]
+fn an_imap_account_with_only_a_password_counts_as_moving() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, _fake, file, text) = setup(&tmp);
+    std::fs::write(paths.config_file(), format!("{text}{IMAP_ACCOUNT}")).unwrap();
+    file.set_password(&password_key("i@x.com", Some("imap")), &Secret::new("p"))
+        .unwrap();
+    let summary = describe_switch(&paths, &ItemIdCache::default(), &to_onepassword()).unwrap();
+    assert_eq!(summary.moving, ["a@x.com", "b@x.com", "i@x.com"]);
+}
+
+/// A store with one namespace for tokens and passwords, as the OS keyring has: the entry
+/// named by the bare address holds the account's token JSON, and `get_password` on that name
+/// returns it.
+#[derive(Default)]
+struct OneNamespace(std::sync::Mutex<std::collections::BTreeMap<String, String>>);
+
+impl OneNamespace {
+    fn entries(&self) -> Vec<String> {
+        self.0.lock().unwrap().keys().cloned().collect()
+    }
+}
+
+impl SecretStore for OneNamespace {
+    fn get_tokens(&self, address: &str) -> Result<Option<TokenSet>, SecretError> {
+        let found = self.0.lock().unwrap().get(address).cloned();
+        Ok(found.map(|json| serde_json::from_str(&json).unwrap()))
+    }
+    fn set_tokens(&self, address: &str, tokens: &TokenSet) -> Result<(), SecretError> {
+        let json = serde_json::to_string(tokens).unwrap();
+        self.0.lock().unwrap().insert(address.into(), json);
+        Ok(())
+    }
+    fn delete_tokens(&self, address: &str) -> Result<(), SecretError> {
+        self.0.lock().unwrap().remove(address);
+        Ok(())
+    }
+    fn get_password(&self, key: &str) -> Result<Option<Secret<String>>, SecretError> {
+        Ok(self.0.lock().unwrap().get(key).cloned().map(Secret::new))
+    }
+    fn set_password(&self, key: &str, password: &Secret<String>) -> Result<(), SecretError> {
+        let value = password.expose().to_string();
+        self.0.lock().unwrap().insert(key.into(), value);
+        Ok(())
+    }
+    fn delete_password(&self, key: &str) -> Result<(), SecretError> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+    fn backend_name(&self) -> &'static str {
+        "keyring"
+    }
+}
+
+/// Second-review must fix 1: from the keyring to 1Password with one Gmail and one IMAP
+/// account. The Gmail account's tokens must arrive as tokens, and the IMAP passwords must
+/// arrive at all.
+#[test]
+fn a_keyring_to_1password_move_keeps_tokens_and_passwords_apart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = FakeOp::install(tmp.path());
+    let config_text =
+        "[[accounts]]\nname = \"a\"\nkind = \"gmail\"\naddress = \"a@x.com\"\nclient_id = \"c\"\n";
+    let config = crate::config::parse(
+        &format!("{config_text}{IMAP_ACCOUNT}"),
+        std::path::Path::new("c.toml"),
+    )
+    .unwrap();
+    let keyring = OneNamespace::default();
+    keyring.set_tokens("a@x.com", &tokens(1)).unwrap();
+    let (imap, smtp) = (
+        password_key("i@x.com", Some("imap")),
+        password_key("i@x.com", Some("smtp")),
     );
+    keyring.set_password(&imap, &Secret::new("imap-i")).unwrap();
+    keyring.set_password(&smtp, &Secret::new("smtp-i")).unwrap();
+    let onepassword =
+        OnePasswordSecretStore::new(fake.cli(), "Rail".into(), ItemIdCache::default());
+
+    let moved = copy_tokens(&config, &keyring, &onepassword).unwrap();
+    let retired = retire_old_copies(&config, &keyring, &onepassword, &moved);
+
+    assert_eq!(moved, ["a@x.com", "i@x.com"]);
+    assert_eq!(onepassword.get_tokens("a@x.com").unwrap(), Some(tokens(1)));
     assert_eq!(
-        onepassword
-            .get_password("a@x.com:smtp")
-            .unwrap()
-            .as_ref()
-            .map(|s| s.expose()),
-        Some("smtp-a")
+        exposed(&onepassword, "a@x.com"),
+        None,
+        "tokens are not a password"
+    );
+    assert_eq!(exposed(&onepassword, &imap).as_deref(), Some("imap-i"));
+    assert_eq!(exposed(&onepassword, &smtp).as_deref(), Some("smtp-i"));
+    assert!(retired.kept.is_empty() && retired.in_place.is_empty());
+    assert_eq!(
+        keyring.entries(),
+        Vec::<String>::new(),
+        "old copies deleted"
     );
 }
 
