@@ -591,7 +591,11 @@ fn plaintext_passwords_are_rejected_with_line_number_and_credential_command() {
         } => {
             assert_eq!(*line, 7, "{err}");
             assert_eq!(*col, 1, "{err}");
-            assert!(message.contains("rail secrets set"), "{message}");
+            assert!(
+                message.contains("`rail secrets password <account>`"),
+                "{message}"
+            );
+            assert!(!message.contains("rail secrets set"), "{message}");
             assert!(
                 message.contains("passwords must not be stored in config.toml"),
                 "{message}"
@@ -609,7 +613,11 @@ fn plaintext_passwords_are_rejected_with_line_number_and_credential_command() {
     match &err2 {
         ConfigError::Parse { line, message, .. } => {
             assert_eq!(*line, 7, "{err2}");
-            assert!(message.contains("rail secrets set"), "{message}");
+            assert!(
+                message.contains("`rail secrets password <account>`"),
+                "{message}"
+            );
+            assert!(!message.contains("rail secrets set"), "{message}");
             assert!(
                 !message.contains("secret2"),
                 "credential must not be leaked: {message}"

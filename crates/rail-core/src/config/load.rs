@@ -101,6 +101,10 @@ fn check_no_passwords(text: &str, path: &Path) -> Result<(), ConfigError> {
     check_table_no_passwords(doc.as_table(), text, path)
 }
 
+/// The refusal of a password written in `config.toml`. It names the command that stores one
+/// (`rail secrets set` is another command: it changes where secrets are kept).
+const PLAINTEXT_PASSWORD: &str = "passwords must not be stored in config.toml; remove this line and run `rail secrets password <account>` to store the password securely";
+
 fn check_table_no_passwords(
     table: &toml_edit::Table,
     text: &str,
@@ -113,7 +117,7 @@ fn check_table_no_passwords(
                 path: path.to_path_buf(),
                 line,
                 col,
-                message: "passwords must not be stored in config.toml; run `rail secrets set` to store credentials securely".to_string(),
+                message: PLAINTEXT_PASSWORD.to_string(),
             });
         }
         match item {
@@ -131,7 +135,7 @@ fn check_table_no_passwords(
                             path: path.to_path_buf(),
                             line,
                             col,
-                            message: "passwords must not be stored in config.toml; run `rail secrets set` to store credentials securely".to_string(),
+                            message: PLAINTEXT_PASSWORD.to_string(),
                         });
                     }
                 }
