@@ -128,3 +128,72 @@ async fn test_account_validate_wire_failure_reported() {
     // Verify error was returned over wire
     assert!(!err.message.is_empty());
 }
+
+fn password(account: &str, service: Option<&str>) -> AccountPasswordCheckRequest {
+    AccountPasswordCheckRequest {
+        account: account.into(),
+        service: service.map(str::to_string),
+    }
+}
+
+fn delete(account: &str, service: Option<&str>) -> AccountPasswordDeleteRequest {
+    AccountPasswordDeleteRequest {
+        account: account.into(),
+        service: service.map(str::to_string),
+    }
+}
+
+/// Second review, should fix: `deleted` says whether something was removed, not merely that
+/// the call went through.
+#[tokio::test]
+async fn deleting_a_password_that_is_not_stored_says_nothing_was_deleted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_paths, client) = test_daemon(&tmp, IMAP_CONFIG).await;
+    let nothing = client
+        .call::<AccountPasswordDelete>(&delete("mail", Some("smtp")))
+        .await
+        .unwrap();
+    assert!(!nothing.deleted);
+}
+
+/// Second review, should fix: a secret store that cannot be read is an error. Answering "no
+/// password" would send the person to set one that is already there, and answering
+/// "deleted" would leave one they believe is gone.
+#[tokio::test]
+async fn a_secret_store_that_cannot_be_read_is_an_error_for_check_and_delete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, client) = test_daemon(&tmp, IMAP_CONFIG).await;
+    std::fs::create_dir_all(paths.secrets_file()).unwrap();
+
+    let checked = client
+        .call::<AccountPasswordCheck>(&password("mail", None))
+        .await;
+    assert_eq!(
+        checked.unwrap_err().code,
+        crate::ops::ErrorCode::Secrets,
+        "check"
+    );
+    let deleted = client
+        .call::<AccountPasswordDelete>(&delete("mail", None))
+        .await;
+    assert_eq!(
+        deleted.unwrap_err().code,
+        crate::ops::ErrorCode::Secrets,
+        "delete"
+    );
+    let set = client
+        .call::<AccountPasswordSet>(&AccountPasswordSetRequest {
+            account: "mail".into(),
+            password: Secret::new("pw"),
+            service: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(set.code, crate::ops::ErrorCode::Secrets, "set");
+    assert!(
+        !set.message.to_lowercase().contains("directory"),
+        "the system's words stay in detail: {}",
+        set.message
+    );
+    assert!(set.detail.is_some(), "{set:?}");
+}
