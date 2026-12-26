@@ -409,6 +409,11 @@ rail account add imapsmtp --address you@example.com \
 The command prompts for your password securely before validating the connection. Additional
 flags include `--imap-port`, `--imap-user`, `--smtp-port`, `--smtp-user`, `--name`, and `--color`.
 
+The wizard and the command both write the account first and store its password second. If the
+password cannot be stored (a locked keyring, for example), the account is taken out of
+`config.toml` again and nothing is left half-added: fix the problem and add it again. Should
+that clean-up fail too, the error names the command to run, `rail account remove <name>`.
+
 ### Storing passwords securely
 
 - Passwords are **never stored in `config.toml`**. Plaintext passwords in `config.toml` are

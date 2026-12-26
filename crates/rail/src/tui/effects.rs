@@ -417,6 +417,9 @@ async fn validate_imapsmtp(
     send(&sink, Event::ImapSmtpValidated(result));
 }
 
+/// Write the account, then its password (`add_imap_account`). The account goes first because
+/// the password operation resolves it by name; if a password cannot be stored, the account is
+/// taken back, so a retry does not hit a duplicate name.
 async fn persist_imapsmtp(
     ctx: EffectContext,
     account: AccountConfig,
@@ -424,129 +427,18 @@ async fn persist_imapsmtp(
     smtp_password: Option<rail_core::ops::Secret<String>>,
     sink: TaskSink,
 ) {
-    // The account must be in config before its password is set: the password operation
-    // resolves the account by name, and refuses one that is not there yet.
-    let name = account.name.clone();
-    let paths = ctx.daemon.paths().clone();
-    let save_res = tokio::task::spawn_blocking(move || {
-        let config_path = paths.config_file();
-        let store_path = paths.db_file();
-        let (text, _) = rail_core::config::load_text_or_empty(&config_path)
-            .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
-        let new_text = rail_core::config::append_account(&text, &config_path, &account)
-            .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
-        // A removed account keeps its row, so the address may already have one. Looked up
-        // before config changes: once the entry is written the daemon may insert the row
-        // itself. Only a row this add brought about may be taken back if the password fails.
-        let store = rail_core::store::Store::open(&store_path)
-            .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
-        let before = store
-            .account_id_for_address(&account.address)
-            .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
-        if let Some(dir) = config_path
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty() && !d.is_dir())
-        {
-            rail_core::paths::create_private_dir(dir)
-                .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
-        }
-        rail_core::paths::replace_private_atomic(&config_path, new_text.as_bytes())
-            .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
-        let created = store
-            .upsert_account(&account)
-            .map(|id| before.is_none().then_some(id))
-            .map_err(|e| Failure::new(e.to_string(), ErrorClass::Permanent))?;
-        let report = DoneReport {
-            config_path,
+    let added =
+        rail_core::accounts::add_imap_account(&ctx.daemon, account, password, smtp_password).await;
+    let persisted = match added {
+        Ok(added) => Ok(DoneReport {
+            config_path: added.saved.config_path,
             token_backend: "secrets".to_string(),
             token_location: "secret store".to_string(),
-            store_path,
-        };
-        Ok((report, created))
-    })
-    .await
-    .unwrap_or_else(|e| Err(Failure::new(e.to_string(), ErrorClass::Permanent)));
-
-    let (saved, created) = match save_res {
-        Ok(saved) => saved,
-        Err(e) => {
-            send(&sink, Event::Persisted(Err(e)));
-            return;
-        }
+            store_path: added.saved.store_path,
+        }),
+        Err(error) => Err(failure(&error)),
     };
-
-    let set_pw = rail_core::ops::AccountPasswordSetRequest {
-        account: name.clone(),
-        password,
-        service: None,
-    };
-    if let Err(e) = ctx
-        .daemon
-        .call::<rail_core::ops::op::AccountPasswordSet>(&set_pw)
-        .await
-    {
-        let e = rollback_failed_account(&ctx, name, created, e).await;
-        send(&sink, Event::Persisted(Err(e)));
-        return;
-    }
-    if let Some(smtp_pw) = smtp_password {
-        let set_smtp = rail_core::ops::AccountPasswordSetRequest {
-            account: name.clone(),
-            password: smtp_pw,
-            service: Some("smtp".to_string()),
-        };
-        if let Err(e) = ctx
-            .daemon
-            .call::<rail_core::ops::op::AccountPasswordSet>(&set_smtp)
-            .await
-        {
-            let e = rollback_failed_account(&ctx, name, created, e).await;
-            send(&sink, Event::Persisted(Err(e)));
-            return;
-        }
-    }
-
-    send(&sink, Event::Persisted(Ok(saved)));
-}
-
-/// The account was written before its password; if the password cannot be stored, remove the
-/// half-created entry so a retry does not hit a duplicate name. `created` is the store row the
-/// add inserted, if it inserted one: that row goes, by id. A row the address already had, and
-/// every other account's row, stays, whatever its name.
-async fn rollback_failed_account(
-    ctx: &EffectContext,
-    name: String,
-    created: Option<i64>,
-    error: OpError,
-) -> Failure {
-    let paths = ctx.daemon.paths().clone();
-    let rollback_name = name.clone();
-    let removed = tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let config_path = paths.config_file();
-        let store_path = paths.db_file();
-        let (text, _) =
-            rail_core::config::load_text_or_empty(&config_path).map_err(|e| e.to_string())?;
-        let new_text = rail_core::config::remove_account(&text, &config_path, &rollback_name)
-            .map_err(|e| e.to_string())?;
-        rail_core::paths::replace_private_atomic(&config_path, new_text.as_bytes())
-            .map_err(|e| e.to_string())?;
-        let Some(id) = created else {
-            return Ok(());
-        };
-        let store = rail_core::store::Store::open(&store_path).map_err(|e| e.to_string())?;
-        store.remove_new_account(id).map_err(|e| e.to_string())?;
-        Ok(())
-    })
-    .await
-    .unwrap_or_else(|e| Err(e.to_string()));
-
-    let mut failure = failure(&error);
-    if let Err(reason) = removed {
-        failure.message.push_str(&format!(
-            "\nThe account entry could not be rolled back ({reason}); run `rail account remove {name}` before retrying."
-        ));
-    }
-    failure
+    send(&sink, Event::Persisted(persisted));
 }
 
 #[cfg(test)]

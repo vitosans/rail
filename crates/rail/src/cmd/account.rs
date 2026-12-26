@@ -284,101 +284,79 @@ async fn add_oauth(paths: &Paths, request: AccountAddRequest) -> color_eyre::Res
     Ok(())
 }
 
-async fn add_imapsmtp(paths: &Paths, args: ImapSmtpAddArgs) -> color_eyre::Result<()> {
-    let client = client(paths).await?;
-    let pass =
-        crate::cmd::password_prompt::read_password(&format!("Password for {}: ", args.address))?;
-
-    let validate_req = rail_core::ops::AccountValidateRequest {
-        account: None,
-        imap_host: Some(args.imap_host.clone()),
+/// The connection `rail account add imapsmtp` uses: TLS required on both servers, the
+/// implicit-TLS ports unless a flag names another, and the address as the username unless a
+/// flag names another.
+fn imapsmtp_account(args: ImapSmtpAddArgs) -> rail_core::config::AccountConfig {
+    use rail_core::config::model::TlsMode;
+    let address = args.address.trim().to_ascii_lowercase();
+    let name = args.name.unwrap_or_else(|| {
+        let (local, _) = address.split_once('@').unwrap_or((&address, ""));
+        local.to_string()
+    });
+    rail_core::config::AccountConfig {
+        name,
+        kind: AccountKind::ImapSmtp,
+        address,
+        color: args.color,
+        imap_host: Some(args.imap_host),
         imap_port: args.imap_port.or(Some(993)),
-        imap_tls: Some(rail_core::config::model::TlsMode::Required),
-        username: args
-            .imap_user
-            .clone()
-            .or_else(|| Some(args.address.clone())),
-        password: Some(rail_core::ops::Secret::new(pass.clone())),
-        smtp_host: Some(args.smtp_host.clone()),
+        imap_tls: Some(TlsMode::Required),
+        imap_user: args.imap_user,
+        smtp_host: Some(args.smtp_host),
         smtp_port: args.smtp_port.or(Some(465)),
-        smtp_tls: Some(rail_core::config::model::TlsMode::Required),
-        smtp_username: args
-            .smtp_user
-            .clone()
-            .or_else(|| Some(args.address.clone())),
+        smtp_tls: Some(TlsMode::Required),
+        smtp_user: args.smtp_user,
+        ..Default::default()
+    }
+}
+
+/// What `account.validate` is asked before the account is written: the same connection the
+/// account will use, with the password just typed.
+fn imapsmtp_validation(
+    account: &rail_core::config::AccountConfig,
+    password: &str,
+) -> rail_core::ops::AccountValidateRequest {
+    rail_core::ops::AccountValidateRequest {
+        account: None,
+        imap_host: account.imap_host.clone(),
+        imap_port: account.imap_port,
+        imap_tls: account.imap_tls,
+        username: Some(account.imap_user().to_string()),
+        password: Some(rail_core::ops::Secret::new(password)),
+        smtp_host: account.smtp_host.clone(),
+        smtp_port: account.smtp_port,
+        smtp_tls: account.smtp_tls,
+        smtp_username: Some(account.smtp_user().to_string()),
         smtp_password: None,
-    };
-    let validated = client
-        .call::<rail_core::ops::op::AccountValidate>(&validate_req)
+    }
+}
+
+/// `rail account add imapsmtp`: ask for the password, test both servers with it, then write
+/// the account and store the password. If the password cannot be stored the account is taken
+/// back (`add_imap_account`), so the command can be run again as it is.
+async fn add_imapsmtp(paths: &Paths, args: ImapSmtpAddArgs) -> color_eyre::Result<()> {
+    let daemon = daemon_link::connector(paths);
+    let account = imapsmtp_account(args);
+    let pass =
+        crate::cmd::password_prompt::read_password(&format!("Password for {}: ", account.address))?;
+
+    let validated = daemon
+        .call::<rail_core::ops::op::AccountValidate>(&imapsmtp_validation(&account, &pass))
         .await
         .map_err(report)?;
     for warning in &validated.warnings {
         eprintln!("warning: {warning}");
     }
 
-    let name = args.name.unwrap_or_else(|| {
-        let (name, _) = args.address.split_once('@').unwrap_or((&args.address, ""));
-        name.to_string()
-    });
-    let account = rail_core::config::AccountConfig {
-        name: name.clone(),
-        kind: rail_core::config::AccountKind::ImapSmtp,
-        address: args.address.trim().to_ascii_lowercase(),
-        color: args.color,
-        label: None,
-        client_id: String::new(),
-        client_secret: None,
-        tenant: None,
-        signature: None,
-        from_name: None,
-        ai_send: None,
-        history_days: None,
-        body_cache_days: None,
-        imap_host: Some(args.imap_host),
-        imap_port: args.imap_port.or(Some(993)),
-        imap_tls: Some(rail_core::config::model::TlsMode::Required),
-        imap_user: args.imap_user,
-        smtp_host: Some(args.smtp_host),
-        smtp_port: args.smtp_port.or(Some(465)),
-        smtp_tls: Some(rail_core::config::model::TlsMode::Required),
-        smtp_user: args.smtp_user,
-        sent_folder: None,
-        append_to_sent: None,
-    };
-
-    // Write the account before its password: the password operation resolves the account by
-    // name against the config, and refuses one that is not there yet.
-    let config_path = paths.config_file();
-    let store_path = paths.db_file();
-    let account_clone = account.clone();
-    tokio::task::spawn_blocking(move || -> color_eyre::Result<()> {
-        let (text, _) = rail_core::config::load_text_or_empty(&config_path)?;
-        let new_text = rail_core::config::append_account(&text, &config_path, &account_clone)?;
-        if let Some(dir) = config_path
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty() && !d.is_dir())
-        {
-            rail_core::paths::create_private_dir(dir)?;
-        }
-        rail_core::paths::replace_private_atomic(&config_path, new_text.as_bytes())?;
-        rail_core::store::Store::open(&store_path)?.upsert_account(&account_clone)?;
-        Ok(())
-    })
-    .await??;
-
-    let set_pw = rail_core::ops::AccountPasswordSetRequest {
-        account: account.name.clone(),
-        password: rail_core::ops::Secret::new(pass),
-        service: None,
-    };
-    let pw_res = client
-        .call::<rail_core::ops::op::AccountPasswordSet>(&set_pw)
+    let (address, name) = (account.address.clone(), account.name.clone());
+    let password = rail_core::ops::Secret::new(pass);
+    let added = rail_core::accounts::add_imap_account(&daemon, account, password, None)
         .await
         .map_err(report)?;
-
     println!(
-        "Added {} (imapsmtp) as \"{}\". Password stored in the {}.",
-        account.address, account.name, pw_res.backend
+        "Added {address} (imapsmtp) as \"{name}\". Password stored in the {}.",
+        added.backend
     );
     Ok(())
 }

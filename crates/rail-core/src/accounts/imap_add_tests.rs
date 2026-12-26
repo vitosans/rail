@@ -1,0 +1,204 @@
+//! Adding an IMAP/SMTP account against a test daemon: the happy path, and the rollback when
+//! the password cannot be stored (second review, must fix 2 and 9).
+
+use std::sync::Arc;
+
+use super::*;
+use crate::auth::{FileSecretStore, SecretStore, password_key};
+use crate::config::AccountKind;
+use crate::daemon::ServeConfig;
+use crate::test_support::{daemon_context, start_daemon};
+
+const FILE_BACKEND: &str = "[general]\nsecrets = \"file\"\n";
+
+async fn daemon(tmp: &tempfile::TempDir) -> (Paths, Connector) {
+    let paths = Paths::all_in(tmp.path());
+    crate::paths::create_private_dir(&paths.config_dir).unwrap();
+    std::fs::write(paths.config_file(), FILE_BACKEND).unwrap();
+    let (ctx, _) = daemon_context(&paths);
+    let _daemon = start_daemon(ctx, ServeConfig::default()).await;
+    (paths.clone(), Connector::new(paths, Arc::new(|| Ok(()))))
+}
+
+fn account(name: &str, address: &str) -> AccountConfig {
+    AccountConfig {
+        name: name.into(),
+        kind: AccountKind::ImapSmtp,
+        address: address.into(),
+        imap_host: Some("imap.example.com".into()),
+        smtp_host: Some("smtp.example.com".into()),
+        ..Default::default()
+    }
+}
+
+fn config_text(paths: &Paths) -> String {
+    std::fs::read_to_string(paths.config_file()).unwrap()
+}
+
+fn count(paths: &Paths, sql: &str) -> i64 {
+    let store = Store::open(&paths.db_file()).unwrap();
+    store.conn().query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+/// A row for an account that was removed from config (its rows stay), with a thread and a
+/// message.
+fn removed_account_with_mail(paths: &Paths, name: &str, address: &str) {
+    let store = Store::open(&paths.db_file()).unwrap();
+    store
+        .conn()
+        .execute(
+            "INSERT INTO accounts (id, name, kind, address) VALUES (7, ?1, 'gmail', ?2)",
+            [name, address],
+        )
+        .unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "INSERT INTO threads (id, account_id, remote_id) VALUES (1, 7, 't1');
+             INSERT INTO messages (account_id, thread_id, remote_id) VALUES (7, 1, 'm1');",
+        )
+        .unwrap();
+}
+
+/// The secrets file cannot be written while a directory sits where it goes.
+fn break_the_secret_store(paths: &Paths) {
+    std::fs::create_dir_all(paths.secrets_file()).unwrap();
+}
+
+#[tokio::test]
+async fn an_add_writes_the_account_then_both_passwords() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, daemon) = daemon(&tmp).await;
+
+    let added = add_imap_account(
+        &daemon,
+        account("work", "me@example.com"),
+        Secret::new("shared-pw"),
+        Some(Secret::new("smtp-pw")),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(added.backend, "file");
+    assert_eq!(added.saved.config_path, paths.config_file());
+    assert!(config_text(&paths).contains("kind = \"imapsmtp\""));
+    assert_eq!(count(&paths, "SELECT count(*) FROM accounts"), 1);
+    let secrets = FileSecretStore::new(paths.secrets_file());
+    let stored = |service| {
+        let found = secrets
+            .get_password(&password_key("me@example.com", service))
+            .unwrap();
+        found.map(|p| p.expose().to_string())
+    };
+    assert_eq!(stored(None).as_deref(), Some("shared-pw"));
+    assert_eq!(stored(Some("smtp")).as_deref(), Some("smtp-pw"));
+}
+
+/// Second review, must fix 9: a failed password leaves no account behind, in config or in
+/// the store, so the same command can simply be run again.
+#[tokio::test]
+async fn a_password_that_cannot_be_stored_leaves_no_account_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, daemon) = daemon(&tmp).await;
+    break_the_secret_store(&paths);
+
+    let error = add_imap_account(
+        &daemon,
+        account("work", "me@example.com"),
+        Secret::new("pw"),
+        None,
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        config_text(&paths),
+        FILE_BACKEND,
+        "the entry was taken back"
+    );
+    assert_eq!(count(&paths, "SELECT count(*) FROM accounts"), 0);
+    assert!(
+        !error
+            .hint
+            .as_deref()
+            .unwrap_or("")
+            .contains("account remove"),
+        "nothing is left to remove: {error:?}"
+    );
+}
+
+/// Second review, must fix 2: names are not unique in the store. Taking back a new "work"
+/// leaves an older, removed "work" and its mail alone, and so does re-adding its address.
+#[tokio::test]
+async fn taking_an_account_back_never_touches_rows_that_were_there_before() {
+    for new_address in ["new@example.com", "old@example.com"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (paths, daemon) = daemon(&tmp).await;
+        removed_account_with_mail(&paths, "work", "old@example.com");
+        break_the_secret_store(&paths);
+
+        let added = add_imap_account(
+            &daemon,
+            account("work", new_address),
+            Secret::new("pw"),
+            None,
+        )
+        .await;
+
+        assert!(added.is_err());
+        assert_eq!(
+            count(&paths, "SELECT count(*) FROM messages"),
+            1,
+            "{new_address}"
+        );
+        assert_eq!(
+            count(&paths, "SELECT count(*) FROM accounts"),
+            1,
+            "only the old row is left: {new_address}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_duplicate_name_is_refused_before_anything_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, daemon) = daemon(&tmp).await;
+    let first = account("work", "me@example.com");
+    add_imap_account(&daemon, first, Secret::new("pw"), None)
+        .await
+        .unwrap();
+    let before = config_text(&paths);
+
+    let second = account("work", "other@example.com");
+    let refused = add_imap_account(&daemon, second, Secret::new("pw"), None).await;
+
+    assert!(refused.is_err());
+    assert_eq!(config_text(&paths), before);
+    assert_eq!(count(&paths, "SELECT count(*) FROM accounts"), 1);
+}
+
+/// When the half-added account cannot be removed either, the person is told the exact command.
+#[test]
+fn a_rollback_that_fails_names_the_command_to_run() {
+    let stopped = OpError::internal("the password could not be stored");
+    let cleanup = Err(OpError::internal("config.toml could not be written"));
+    let shown = not_added(stopped.clone(), cleanup, "work");
+    let hint = shown.hint.as_deref().unwrap();
+    assert!(hint.contains("`rail account remove work`"), "{hint}");
+    assert!(hint.contains("config.toml could not be written"), "{hint}");
+    assert_eq!(shown.message, stopped.message);
+    assert_eq!(not_added(stopped.clone(), Ok(()), "work"), stopped);
+}
+
+#[test]
+fn take_back_is_fine_when_the_entry_is_already_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    crate::paths::create_private_dir(&paths.config_dir).unwrap();
+    std::fs::write(paths.config_file(), FILE_BACKEND).unwrap();
+    let saved = save(&paths, &account("work", "me@example.com")).unwrap();
+    take_back(&saved).unwrap();
+    take_back(&saved).unwrap();
+    assert_eq!(config_text(&paths), FILE_BACKEND);
+    assert_eq!(count(&paths, "SELECT count(*) FROM accounts"), 0);
+}
