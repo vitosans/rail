@@ -1,5 +1,5 @@
-//! Every provider failure, classified. `message` is Rail's own text; `detail` is text from
-//! outside Rail (Gmail's error message, a transport error stripped of its URL).
+//! Every provider failure, classified. `message` and `hint` are Rail's own text; `detail` is
+//! text from outside Rail (Gmail's error message, a transport error stripped of its URL).
 
 use std::time::Duration;
 
@@ -14,12 +14,14 @@ pub enum ProviderError {
         message: String,
         detail: Option<String>,
         retry_after: Option<Duration>,
+        hint: Option<&'static str>,
     },
     /// Any other refusal, or an answer Rail could not read.
     #[error("{message}")]
     Permanent {
         message: String,
         detail: Option<String>,
+        hint: Option<&'static str>,
     },
     /// The message, or what was asked for, is gone (Gmail: HTTP 404).
     #[error("the mail provider no longer has it")]
@@ -43,6 +45,7 @@ impl ProviderError {
             message: message.to_string(),
             detail: None,
             retry_after: None,
+            hint: None,
         }
     }
 
@@ -50,6 +53,22 @@ impl ProviderError {
         Self::Permanent {
             message: message.to_string(),
             detail: None,
+            hint: None,
+        }
+    }
+
+    /// Attach Rail's own advice on what to change. A no-op for the variants that carry none.
+    pub fn with_hint(mut self, advice: &'static str) -> Self {
+        if let Self::Transient { hint, .. } | Self::Permanent { hint, .. } = &mut self {
+            *hint = Some(advice);
+        }
+        self
+    }
+
+    pub fn hint(&self) -> Option<&'static str> {
+        match self {
+            Self::Transient { hint, .. } | Self::Permanent { hint, .. } => *hint,
+            _ => None,
         }
     }
 
@@ -107,6 +126,9 @@ impl From<ProviderError> for OpError {
         if let Some(detail) = error.detail() {
             op = op.with_detail(detail);
         }
+        if let Some(hint) = error.hint() {
+            op = op.with_hint(hint);
+        }
         if matches!(error, ProviderError::NeedsAuth { .. }) {
             op = op.with_hint(
                 "log in again with `rail account login <name>` or the rail_account_login tool",
@@ -119,6 +141,18 @@ impl From<ProviderError> for OpError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hint is Rail's own advice and reaches the operation error as its hint.
+    #[test]
+    fn a_hint_reaches_the_operation_error() {
+        for error in [ProviderError::transient("x"), ProviderError::permanent("x")] {
+            let hinted = error.with_hint("try y").with_detail("outside".into());
+            assert_eq!(hinted.hint(), Some("try y"));
+            let op: OpError = hinted.into();
+            assert_eq!(op.hint.as_deref(), Some("try y"));
+        }
+        assert_eq!(ProviderError::NotFound.with_hint("y").hint(), None);
+    }
 
     #[test]
     fn every_variant_is_classified_and_coded() {

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::link::LinkAction;
 use super::saved::SavedSearch;
+pub use super::tls::{TlsMode, TlsStart};
 use crate::provider::FolderKind;
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -376,26 +377,6 @@ impl SecretsBackend {
     }
 }
 
-/// TLS configuration mode for IMAP and SMTP connections.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum TlsMode {
-    #[default]
-    Required,
-    Opportunistic,
-    Off,
-}
-
-impl TlsMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Required => "required",
-            Self::Opportunistic => "opportunistic",
-            Self::Off => "off",
-        }
-    }
-}
-
 #[derive(Clone, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct AccountConfig {
@@ -436,7 +417,7 @@ pub struct AccountConfig {
     /// IMAP port for `imapsmtp` accounts. Defaults to 993 (required TLS) or 143.
     #[serde(default)]
     pub imap_port: Option<u16>,
-    /// IMAP TLS mode (required, opportunistic, off). Defaults to required.
+    /// IMAP TLS mode (required, implicit, starttls, opportunistic, off). Defaults to required.
     #[serde(default)]
     pub imap_tls: Option<TlsMode>,
     /// IMAP username override when different from `address`.
@@ -448,7 +429,7 @@ pub struct AccountConfig {
     /// SMTP port for `imapsmtp` accounts. Defaults to 465 (required TLS) or 587.
     #[serde(default)]
     pub smtp_port: Option<u16>,
-    /// SMTP TLS mode (required, opportunistic, off). Defaults to required.
+    /// SMTP TLS mode (required, implicit, starttls, opportunistic, off). Defaults to required.
     #[serde(default)]
     pub smtp_tls: Option<TlsMode>,
     /// SMTP username override when different from `address`.
@@ -561,10 +542,8 @@ impl AccountConfig {
     }
 
     pub fn imap_port(&self) -> u16 {
-        self.imap_port.unwrap_or_else(|| match self.imap_tls() {
-            TlsMode::Required => 993,
-            TlsMode::Opportunistic | TlsMode::Off => 143,
-        })
+        let implicit = self.imap_tls().defaults_to_implicit_port();
+        self.imap_port.unwrap_or(if implicit { 993 } else { 143 })
     }
 
     pub fn imap_tls(&self) -> TlsMode {
@@ -576,10 +555,8 @@ impl AccountConfig {
     }
 
     pub fn smtp_port(&self) -> u16 {
-        self.smtp_port.unwrap_or_else(|| match self.smtp_tls() {
-            TlsMode::Required => 465,
-            TlsMode::Opportunistic | TlsMode::Off => 587,
-        })
+        let implicit = self.smtp_tls().defaults_to_implicit_port();
+        self.smtp_port.unwrap_or(if implicit { 465 } else { 587 })
     }
 
     pub fn smtp_tls(&self) -> TlsMode {

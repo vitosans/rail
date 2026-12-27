@@ -6,7 +6,21 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `rail account add imapsmtp` takes `--imap-tls <mode>` and `--smtp-tls <mode>`; until now the
+  flags always meant `required`. Without a port flag the account gets the port its mode
+  defaults to (#291).
+
 ### Fixed
+
+- An IMAP or SMTP server with implicit TLS on a port other than 993 or 465 can be used.
+  `imap_tls` and `smtp_tls` take two more values: `"implicit"` (TLS from the first byte, on any
+  port) and `"starttls"` (connect in clear and upgrade, on any port, never going on without
+  TLS). `"required"` stays the default and still lets the port decide. When Rail has seen
+  that the mode and the port disagree, the error names the setting to change: an IMAP
+  connection made in clear that gets no greeting, and a TLS handshake (IMAP or SMTP) answered
+  in clear text (#288).
 
 - An IMAP/SMTP account whose password could not be stored is taken back completely. Before, the
   daemon could write the account's store row again just after `rail account add imapsmtp` had

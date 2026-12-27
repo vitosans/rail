@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use rail_core::config::model::TlsMode;
 
 mod search_args;
 
@@ -210,18 +211,28 @@ pub struct AddArgs {
     /// IMAP server hostname for imapsmtp accounts.
     #[arg(long)]
     pub imap_host: Option<String>,
-    /// IMAP server port for imapsmtp accounts (default: 993).
+    /// IMAP server port for imapsmtp accounts (default: 993, or 143 with a --imap-tls of
+    /// starttls, opportunistic or off).
     #[arg(long)]
     pub imap_port: Option<u16>,
+    /// How the IMAP connection uses TLS: required (default; implicit TLS on port 993,
+    /// STARTTLS on any other), implicit, starttls, opportunistic or off.
+    #[arg(long, value_name = "MODE", value_parser = TlsMode::parse)]
+    pub imap_tls: Option<TlsMode>,
     /// IMAP username override when different from address.
     #[arg(long)]
     pub imap_user: Option<String>,
     /// SMTP server hostname for imapsmtp accounts.
     #[arg(long)]
     pub smtp_host: Option<String>,
-    /// SMTP server port for imapsmtp accounts (default: 465).
+    /// SMTP server port for imapsmtp accounts (default: 465, or 587 with a --smtp-tls of
+    /// starttls, opportunistic or off).
     #[arg(long)]
     pub smtp_port: Option<u16>,
+    /// How the SMTP connection uses TLS: required (default; implicit TLS on port 465,
+    /// STARTTLS on any other), implicit, starttls, opportunistic or off.
+    #[arg(long, value_name = "MODE", value_parser = TlsMode::parse)]
+    pub smtp_tls: Option<TlsMode>,
     /// SMTP username override when different from address.
     #[arg(long)]
     pub smtp_user: Option<String>,

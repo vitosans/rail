@@ -3,6 +3,7 @@
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -17,7 +18,8 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
-use crate::config::model::TlsMode;
+use super::tls_errors::answered_in_clear;
+use crate::config::model::{TlsMode, TlsStart};
 use crate::ops::Secret;
 use crate::provider::ProviderError;
 
@@ -29,6 +31,13 @@ pub const LOGIN_DISABLED: &str = "the IMAP server refuses passwords on an unencr
 
 /// What Rail says when TLS is off and the server would not say what it supports.
 pub const NO_CAPABILITIES: &str = "the IMAP server did not list its capabilities";
+
+/// Rail's advice when a connection made in clear waits for a greeting and gets none, or gets
+/// something that is no IMAP greeting. Rail has sent nothing on the connection by then.
+pub const IMAP_TRY_IMPLICIT: &str = "the server may use implicit TLS on this port; if it does, set imap_tls = \"implicit\" for this account";
+
+/// Rail's advice when TLS from the first byte is answered with bytes that are not TLS.
+pub const IMAP_TRY_STARTTLS: &str = "the server may speak clear text first on this port; if it does, set imap_tls = \"starttls\" for this account";
 
 /// Stream abstraction supporting plain TCP, TLS, and mock streams for testing.
 pub enum ImapStream {
@@ -157,22 +166,32 @@ pub async fn connect_imap(
     port: u16,
     tls_mode: TlsMode,
 ) -> Result<Client<ImapStream>, ProviderError> {
-    tokio::time::timeout(IMAP_TIMEOUT, connect_imap_timed(host, port, tls_mode))
-        .await
-        .map_err(|_| ProviderError::transient("IMAP connection timed out"))?
+    let awaits_clear_greeting = AtomicBool::new(false);
+    let connecting = async {
+        match tls_mode.start(port, 993) {
+            TlsStart::Implicit => connect_direct_tls(host, port).await,
+            start => connect_plain_and_upgrade(host, port, start, &awaits_clear_greeting).await,
+        }
+    };
+    timed(&awaits_clear_greeting, connecting).await
 }
 
-async fn connect_imap_timed(
-    host: &str,
-    port: u16,
-    tls_mode: TlsMode,
-) -> Result<Client<ImapStream>, ProviderError> {
-    let direct_tls = port == 993 && tls_mode != TlsMode::Off;
-    if direct_tls {
-        connect_direct_tls(host, port).await
-    } else {
-        connect_plain_and_upgrade(host, port, tls_mode).await
-    }
+/// Run a connection attempt within `IMAP_TIMEOUT`. A wait that ends while the attempt
+/// `awaits_clear_greeting` is what a server with implicit TLS looks like, and says so.
+pub(super) async fn timed<T>(
+    awaits_clear_greeting: &AtomicBool,
+    connecting: impl Future<Output = Result<T, ProviderError>>,
+) -> Result<T, ProviderError> {
+    let timed_out = |_| {
+        let error = ProviderError::transient("IMAP connection timed out");
+        match awaits_clear_greeting.load(Ordering::Relaxed) {
+            true => error.with_hint(IMAP_TRY_IMPLICIT),
+            false => error,
+        }
+    };
+    tokio::time::timeout(IMAP_TIMEOUT, connecting)
+        .await
+        .map_err(timed_out)?
 }
 
 async fn connect_direct_tls(host: &str, port: u16) -> Result<Client<ImapStream>, ProviderError> {
@@ -182,7 +201,12 @@ async fn connect_direct_tls(host: &str, port: u16) -> Result<Client<ImapStream>,
         ProviderError::transient("failed to connect to the IMAP server").with_detail(e.to_string())
     })?;
     let tls = connector.connect(server_name, tcp).await.map_err(|e| {
-        ProviderError::transient("the IMAP TLS handshake failed").with_detail(e.to_string())
+        let error =
+            ProviderError::transient("the IMAP TLS handshake failed").with_detail(e.to_string());
+        match answered_in_clear(&e) {
+            true => error.with_hint(IMAP_TRY_STARTTLS),
+            false => error,
+        }
     })?;
     let mut client = Client::new(ImapStream::Tls(Box::new(tls)));
     read_greeting(&mut client).await?;
@@ -192,31 +216,35 @@ async fn connect_direct_tls(host: &str, port: u16) -> Result<Client<ImapStream>,
 async fn connect_plain_and_upgrade(
     host: &str,
     port: u16,
-    tls_mode: TlsMode,
+    start: TlsStart,
+    awaits_clear_greeting: &AtomicBool,
 ) -> Result<Client<ImapStream>, ProviderError> {
     let tcp = TcpStream::connect((host, port)).await.map_err(|e| {
         ProviderError::transient("failed to connect to the IMAP server").with_detail(e.to_string())
     })?;
-    open_plain(ImapStream::Plain(tcp), host, tls_mode).await
+    open_plain(ImapStream::Plain(tcp), host, start, awaits_clear_greeting).await
 }
 
-/// Read the greeting of a connection that is not encrypted yet, then do what `tls_mode` says
-/// before any login.
+/// Read the greeting of a connection that is not encrypted yet, then do what `start` says
+/// before any login. `awaits_clear_greeting` is set for as long as the greeting is awaited.
 pub(super) async fn open_plain(
     stream: ImapStream,
     host: &str,
-    tls_mode: TlsMode,
+    start: TlsStart,
+    awaits_clear_greeting: &AtomicBool,
 ) -> Result<Client<ImapStream>, ProviderError> {
     let mut client = Client::new(stream);
-    let greeting_says = read_greeting(&mut client).await?;
+    awaits_clear_greeting.store(true, Ordering::Relaxed);
+    let greeting_says =
+        (read_greeting(&mut client).await).map_err(|e| e.with_hint(IMAP_TRY_IMPLICIT))?;
+    awaits_clear_greeting.store(false, Ordering::Relaxed);
 
-    match tls_mode {
-        // Opportunistic means "use STARTTLS when the server offers it" only in the sense
-        // that the port may be 143; credentials are never sent over a connection that is not
-        // TLS unless the user explicitly chose Off. A failed STARTTLS is final, never a
-        // reason to reconnect in clear.
-        TlsMode::Required | TlsMode::Opportunistic => upgrade_starttls(client, host).await,
-        TlsMode::Off => {
+    match start {
+        // Credentials are never sent over a connection that is not TLS unless the user
+        // explicitly chose `off`. A failed STARTTLS is final, never a reason to reconnect in
+        // clear.
+        TlsStart::Implicit | TlsStart::StartTls => upgrade_starttls(client, host).await,
+        TlsStart::Clear => {
             refuse_disabled_login(&mut client, greeting_says).await?;
             Ok(client)
         }

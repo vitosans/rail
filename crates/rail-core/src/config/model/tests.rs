@@ -230,4 +230,64 @@ fn tls_mode_strings_roundtrip() {
     assert_eq!(TlsMode::Required.as_str(), "required");
     assert_eq!(TlsMode::Opportunistic.as_str(), "opportunistic");
     assert_eq!(TlsMode::Off.as_str(), "off");
+    assert_eq!(TlsMode::Implicit.as_str(), "implicit");
+    assert_eq!(TlsMode::StartTls.as_str(), "starttls");
+    for mode in TlsMode::ALL {
+        assert_eq!(TlsMode::parse(mode.as_str()), Ok(mode));
+        let wire = serde_json::to_value(mode).unwrap();
+        assert_eq!(wire, serde_json::json!(mode.as_str()));
+    }
+}
+
+/// Issue #288: an unknown value is refused with every valid one named.
+#[test]
+fn an_unknown_tls_mode_is_refused_with_the_valid_ones() {
+    let refused = TlsMode::parse("tls").unwrap_err();
+    for mode in TlsMode::ALL {
+        assert!(refused.contains(mode.as_str()), "{refused}");
+    }
+}
+
+/// Issue #288: `required` lets the port decide, as it always did; `implicit` and `starttls`
+/// say it whatever the port.
+#[test]
+fn only_required_lets_the_port_decide_how_tls_starts() {
+    use TlsStart::{Clear, Implicit, StartTls};
+    for (mode, port, start) in [
+        (TlsMode::Required, 993, Implicit),
+        (TlsMode::Required, 143, StartTls),
+        (TlsMode::Required, 1993, StartTls),
+        (TlsMode::Opportunistic, 993, Implicit),
+        (TlsMode::Opportunistic, 143, StartTls),
+        (TlsMode::Implicit, 1993, Implicit),
+        (TlsMode::Implicit, 143, Implicit),
+        (TlsMode::StartTls, 993, StartTls),
+        (TlsMode::StartTls, 1143, StartTls),
+        (TlsMode::Off, 993, Clear),
+        (TlsMode::Off, 143, Clear),
+    ] {
+        assert_eq!(mode.start(port, 993), start, "{mode:?} on {port}");
+    }
+    assert_eq!(TlsMode::Required.start(465, 465), Implicit);
+    assert_eq!(TlsMode::Required.start(587, 465), StartTls);
+    assert_eq!(TlsMode::StartTls.start(465, 465), StartTls);
+    assert_eq!(TlsMode::Implicit.start(2465, 465), Implicit);
+}
+
+#[test]
+fn the_default_ports_follow_the_tls_mode() {
+    for (mode, imap, smtp) in [
+        (TlsMode::Required, 993, 465),
+        (TlsMode::Implicit, 993, 465),
+        (TlsMode::StartTls, 143, 587),
+        (TlsMode::Opportunistic, 143, 587),
+        (TlsMode::Off, 143, 587),
+    ] {
+        let account = AccountConfig {
+            imap_tls: Some(mode),
+            smtp_tls: Some(mode),
+            ..Default::default()
+        };
+        assert_eq!((account.imap_port(), account.smtp_port()), (imap, smtp));
+    }
 }

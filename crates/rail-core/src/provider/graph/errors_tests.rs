@@ -42,6 +42,7 @@ fn each_status_and_code_reads_as_the_spec_says() {
         ProviderError::Permanent {
             message: CONSENT_MESSAGE.into(),
             detail: Some("ErrorAccessDenied: said Graph".into()),
+            hint: None,
         }
     );
     assert_eq!(
@@ -62,6 +63,7 @@ fn each_status_and_code_reads_as_the_spec_says() {
         ProviderError::Permanent {
             message: "Microsoft 365 refused the request (HTTP 410)".into(),
             detail: Some("Gone: said Graph".into()),
+            hint: None,
         },
         "a 410 outside a delta is a refusal (#31)"
     );
@@ -82,6 +84,7 @@ fn each_status_and_code_reads_as_the_spec_says() {
         ProviderError::Permanent {
             message: "Microsoft 365 refused the request (HTTP 400)".into(),
             detail: Some("ErrorInvalidRequest: said Graph".into()),
+            hint: None,
         }
     );
     assert_eq!(
@@ -101,6 +104,7 @@ fn a_429_keeps_its_retry_after_and_graph_text_is_only_ever_detail() {
         message,
         detail,
         retry_after,
+        hint: None,
     }) = answer
     else {
         panic!("a 429 is transient");

@@ -735,6 +735,7 @@ fn google_refusal(status: StatusCode, retry_after: Option<Duration>, body: &[u8]
         _ => ProviderError::Permanent {
             message: refused_message(code),
             detail: message,
+            hint: None,
         },
     };
     Attempt::Failed(error)
@@ -755,6 +756,7 @@ fn busy(code: u16, retry_after: Option<Duration>, detail: Option<String>) -> Pro
         message: format!("Gmail is busy or rate limiting (HTTP {code})"),
         detail,
         retry_after,
+        hint: None,
     }
 }
 

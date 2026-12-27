@@ -81,28 +81,33 @@ pub(crate) fn refusal(status: u16, retry_after: Option<Duration>, body: &[u8]) -
         _ if named(code, &MAILBOX_CODES) => ProviderError::Permanent {
             message: MAILBOX_MESSAGE.to_string(),
             detail,
+            hint: None,
         },
         401 => return Refusal::Unauthorized(detail),
         403 if named(code, &ACCESS_DENIED_CODES) || named(code, &CONSENT_CODES) => {
             ProviderError::Permanent {
                 message: CONSENT_MESSAGE.to_string(),
                 detail,
+                hint: None,
             }
         }
         // A sync-state code on a 404 is no gone message: it stays a refusal for `on_delta`.
         404 if named(code, &EXPIRED_CODES) => ProviderError::Permanent {
             message: refused_message(status),
             detail,
+            hint: None,
         },
         404 => ProviderError::NotFound,
         429 | 500..=599 => ProviderError::Transient {
             message: format!("Microsoft 365 is busy or unavailable (HTTP {status})"),
             detail,
             retry_after,
+            hint: None,
         },
         _ => ProviderError::Permanent {
             message: refused_message(status),
             detail,
+            hint: None,
         },
     };
     Refusal::Failed(error)
@@ -134,6 +139,7 @@ pub(crate) fn for_one_message(mut error: ProviderError) -> ProviderError {
     if let ProviderError::Permanent {
         message,
         detail: Some(detail),
+        hint: None,
     } = &mut error
         && message == CONSENT_MESSAGE
         && named(detail.split(':').next(), &ACCESS_DENIED_CODES)

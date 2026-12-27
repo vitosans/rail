@@ -170,23 +170,45 @@ fn resolve_from_inline(
         .clone()
         .unwrap_or_else(|| imap_pass.clone());
 
+    let (imap_port, imap_tls) = inline_port_and_tls(req.imap_port, req.imap_tls, 993, 143);
     let imap = EndpointParams {
         host: imap_host,
-        port: req.imap_port.unwrap_or(993),
-        tls: req.imap_tls.unwrap_or(TlsMode::Required),
+        port: imap_port,
+        tls: imap_tls,
         username: imap_user,
         password: imap_pass,
     };
 
+    let (smtp_port, smtp_tls) = inline_port_and_tls(req.smtp_port, req.smtp_tls, 465, 587);
     let smtp = EndpointParams {
         host: smtp_host,
-        port: req.smtp_port.unwrap_or(465),
-        tls: req.smtp_tls.unwrap_or(TlsMode::Required),
+        port: smtp_port,
+        tls: smtp_tls,
         username: smtp_user,
         password: smtp_pass,
     };
 
     Ok((imap, smtp))
+}
+
+/// The port and TLS mode of an inline request, which may name neither. With no port,
+/// `starttls` gets the port the config gives it. Every mode this operation had before
+/// `starttls` existed keeps the implicit port it always got here, `opportunistic` and `off`
+/// included, though the config gives those two the STARTTLS port.
+fn inline_port_and_tls(
+    port: Option<u16>,
+    tls: Option<TlsMode>,
+    implicit_port: u16,
+    starttls_port: u16,
+) -> (u16, TlsMode) {
+    let tls = tls.unwrap_or(TlsMode::Required);
+    let default_port = match tls {
+        TlsMode::StartTls => starttls_port,
+        TlsMode::Required | TlsMode::Implicit | TlsMode::Opportunistic | TlsMode::Off => {
+            implicit_port
+        }
+    };
+    (port.unwrap_or(default_port), tls)
 }
 
 #[cfg(test)]
@@ -217,5 +239,34 @@ mod tests {
         assert_eq!(both.len(), 2);
         assert!(both[0].starts_with("IMAP TLS is off: your password and mail travel in clear"));
         assert!(both[1].starts_with("SMTP TLS is off"));
+    }
+
+    /// Review round 1, F3: with no port, `starttls` gets the ports the config gives it; the
+    /// modes that existed before keep the defaults the operation always had.
+    #[test]
+    fn an_inline_request_without_ports_gets_the_default_port_of_its_mode() {
+        let ports = |tls: Option<TlsMode>| {
+            let request = AccountValidateRequest {
+                imap_host: Some("imap.example.com".into()),
+                username: Some("me@example.com".into()),
+                password: Some(crate::ops::Secret::new("pw".to_string())),
+                smtp_host: Some("smtp.example.com".into()),
+                imap_tls: tls,
+                smtp_tls: tls,
+                ..Default::default()
+            };
+            let (imap, smtp) = resolve_from_inline(&request).unwrap();
+            (imap.port, smtp.port)
+        };
+        assert_eq!(ports(Some(TlsMode::StartTls)), (143, 587));
+        assert_eq!(ports(Some(TlsMode::Implicit)), (993, 465));
+        for unchanged in [
+            None,
+            Some(TlsMode::Required),
+            Some(TlsMode::Opportunistic),
+            Some(TlsMode::Off),
+        ] {
+            assert_eq!(ports(unchanged), (993, 465), "{unchanged:?}");
+        }
     }
 }

@@ -706,3 +706,25 @@ fn field_keys_default_to_readline_and_report_invalid_values_at_their_line() {
         assert!(err.contains(":2:"), "{err}");
     }
 }
+
+/// Issue #288: `config.toml` takes the two explicit TLS values and refuses an unknown one
+/// with the valid ones named.
+#[test]
+fn imapsmtp_account_takes_the_explicit_tls_values_and_refuses_an_unknown_one() {
+    use crate::config::model::TlsMode;
+    let account = |imap_tls: &str| {
+        format!(
+            "[[accounts]]\nname = \"custom\"\nkind = \"imapsmtp\"\naddress = \"me@example.org\"\n\
+             imap_host = \"mail.example.org\"\nimap_port = 1993\nimap_tls = \"{imap_tls}\"\n\
+             smtp_host = \"mail.example.org\"\nsmtp_port = 465\nsmtp_tls = \"starttls\"\n"
+        )
+    };
+    let config = p(&account("implicit")).unwrap();
+    assert_eq!(config.accounts[0].imap_tls, Some(TlsMode::Implicit));
+    assert_eq!(config.accounts[0].smtp_tls, Some(TlsMode::StartTls));
+
+    let refused = format!("{:?}", p(&account("tls")).unwrap_err());
+    for mode in TlsMode::ALL {
+        assert!(refused.contains(mode.as_str()), "{refused}");
+    }
+}

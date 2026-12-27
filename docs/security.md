@@ -28,8 +28,8 @@ OAuth tokens and account passwords are never written to `config.toml`. They live
 - IMAP/SMTP passwords live under their own `pw:` secret-store keys, separate from OAuth tokens.
 - A password stored for IMAP only (`--service imap`) is never sent to the SMTP server, which may
   be another company's relay.
-- TLS is required by default. `opportunistic` still refuses to authenticate without TLS; a failed
-  STARTTLS handshake is final. `off` sends the password and mail in clear text, logs a warning
+- TLS is required by default. `required`, `implicit`, `starttls` and `opportunistic` all refuse
+  to authenticate without TLS, on any port; a failed STARTTLS handshake is final. `off` sends the password and mail in clear text, logs a warning
   when the config is loaded, and is meant only for a trusted local server. Even then, an IMAP
   server that advertises `LOGINDISABLED` is never sent the password.
 - Files that hold mail or credentials are created owner-only (0600 files, 0700 directories) and

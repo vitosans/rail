@@ -53,6 +53,16 @@ More on the daemon: [The background daemon](configuration.md#the-background-daem
 
 See [Sync settings](configuration.md#sync-settings).
 
+## IMAP and SMTP connections
+
+| Symptom | Fix |
+|---|---|
+| `IMAP connection timed out`, `failed to read the IMAP server greeting` or `unexpected EOF waiting for IMAP greeting`, with the hint `the server may use implicit TLS on this port` | Rail connected in clear and was waiting for the IMAP greeting: it never came, or what came was not a greeting. A server with implicit TLS on a port other than 993 does that. Set `imap_tls = "implicit"` for the account, or pass `--imap-tls implicit` to `rail account add imapsmtp`. Rail gives this hint only while it waits for the greeting, so nothing was sent on that connection, no password included. A sync failure shows the message without the hint; `rail account add` and the wizard show both. |
+| `SMTP connection test timed out`, with no hint | Rail cannot tell how far an SMTP connection made in clear got, so it gives no advice here. The causes include a firewall, a server that stopped answering, and a server with implicit TLS on a port other than 465, which never greets a connection made in clear: for that one set `smtp_tls = "implicit"`, or pass `--smtp-tls implicit`. With `smtp_tls = "off"` the password may already have been sent unencrypted when the wait ended; the other modes send it only once TLS is up. |
+| `the IMAP TLS handshake failed`, or `SMTP network error`, with the hint `the server may speak clear text first on this port` | Rail started TLS at once and the server answered with bytes that are not TLS, such as a clear-text greeting. If the server expects STARTTLS on that port, set `imap_tls = "starttls"` or `smtp_tls = "starttls"`. The same messages without the hint have another cause, named in the detail: a certificate that is expired or not trusted, a connection that was refused or closed, a name that does not resolve. Changing the TLS mode does not fix those. |
+
+See [TLS modes](accounts.md#tls-modes).
+
 ## Microsoft 365
 
 | Symptom | Fix |
