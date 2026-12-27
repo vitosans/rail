@@ -1,0 +1,162 @@
+//! Reads whose tagged reply is checked. async-imap 0.12's `uid_search`, `uid_fetch` and `list`
+//! stop at the tagged reply without reading its status, so a `NO` or `BAD` there looks like an
+//! empty answer: nothing new, no such message, no mailboxes. Every read of this provider goes
+//! through `read_checked` instead (`SELECT`, `EXAMINE` and `APPEND` check their own reply).
+
+use async_imap::Session;
+use async_imap::error::Error as ImapError;
+use async_imap::imap_proto::{
+    AttributeValue, MailboxDatum, MessageSection, NameAttribute, Response, SectionPath, Status,
+};
+use async_imap::types::Flag;
+
+use super::client::{ImapStream, classify_imap_error};
+use crate::provider::ProviderError;
+
+/// Send `command`, hand each untagged response to `each`, and read the tagged reply: `NO`
+/// and `BAD` are the errors `run_checked` gives, and a connection that ends first is an
+/// error too. Nothing `each` saw counts unless this returns `Ok`.
+async fn read_checked(
+    session: &mut Session<ImapStream>,
+    command: &str,
+    mut each: impl FnMut(&Response<'_>) + Send,
+) -> Result<(), ProviderError> {
+    let sent = session.run_command(command).await;
+    let tag = sent.map_err(|e| classify_imap_error(&e))?;
+    loop {
+        let response = (session.read_response().await)
+            .map_err(|e| classify_imap_error(&ImapError::Io(e)))?
+            .ok_or_else(|| classify_imap_error(&ImapError::ConnectionLost))?;
+        match response.parsed() {
+            Response::Done {
+                tag: done,
+                status,
+                outcome,
+            } if *done == tag => {
+                let said = format!("code: {:?}, info: {:?}", outcome.code, outcome.information);
+                return match status {
+                    Status::Ok => Ok(()),
+                    Status::Bad => Err(classify_imap_error(&ImapError::Bad(said))),
+                    _ => Err(classify_imap_error(&ImapError::No(said))),
+                };
+            }
+            untagged => each(untagged),
+        }
+    }
+}
+
+/// `UID SEARCH criteria`: the UIDs found, in no order.
+pub(super) async fn uid_search(
+    session: &mut Session<ImapStream>,
+    criteria: &str,
+) -> Result<Vec<u32>, ProviderError> {
+    let mut uids = Vec::new();
+    let command = format!("UID SEARCH {criteria}");
+    read_checked(session, &command, |response| {
+        if let Response::MailboxData(MailboxDatum::Search(found)) = response {
+            uids.extend(found.iter().copied());
+        }
+    })
+    .await?;
+    Ok(uids)
+}
+
+/// `UID FETCH uid_set items`: `each` gets every record the server sent.
+pub(super) async fn uid_fetch(
+    session: &mut Session<ImapStream>,
+    uid_set: &str,
+    items: &str,
+    mut each: impl FnMut(Record<'_>) + Send,
+) -> Result<(), ProviderError> {
+    let command = format!("UID FETCH {uid_set} {items}");
+    read_checked(session, &command, |response| {
+        if let Response::Fetch(_, attributes) = response {
+            each(Record(attributes));
+        }
+    })
+    .await
+}
+
+/// `LIST "" "*"`: `each` gets every mailbox's name, attributes and hierarchy delimiter.
+pub(super) async fn list_all(
+    session: &mut Session<ImapStream>,
+    mut each: impl FnMut(&str, &[NameAttribute<'_>], Option<&str>) + Send,
+) -> Result<(), ProviderError> {
+    read_checked(session, "LIST \"\" \"*\"", |response| {
+        if let Response::MailboxData(MailboxDatum::List(listed)) = response {
+            let delimiter = listed.delimiter.as_deref();
+            each(&listed.name, &listed.name_attributes, delimiter);
+        }
+    })
+    .await
+}
+
+/// One `FETCH` record: the items the server sent for one message.
+pub(super) struct Record<'a>(&'a [AttributeValue<'a>]);
+
+impl<'a> Record<'a> {
+    fn first<T>(&self, pick: impl Fn(&'a AttributeValue<'a>) -> Option<T>) -> Option<T> {
+        self.0.iter().find_map(pick)
+    }
+
+    pub(super) fn uid(&self) -> Option<u32> {
+        self.first(|item| match item {
+            AttributeValue::Uid(uid) => Some(*uid),
+            _ => None,
+        })
+    }
+
+    /// `RFC822.SIZE`.
+    pub(super) fn size(&self) -> Option<u32> {
+        self.first(|item| match item {
+            AttributeValue::Rfc822Size(size) => Some(*size),
+            _ => None,
+        })
+    }
+
+    pub(super) fn flags(&self) -> impl Iterator<Item = Flag<'a>> {
+        let lists = self.0.iter().filter_map(|item| match item {
+            AttributeValue::Flags(flags) => Some(flags.iter()),
+            _ => None,
+        });
+        lists.flatten().map(|flag| Flag::from(flag.as_ref()))
+    }
+
+    /// `INTERNALDATE` (`01-Jan-2026 10:00:00 +0000`) in Unix milliseconds.
+    pub(super) fn internal_date_ms(&self) -> Option<i64> {
+        let raw = self.first(|item| match item {
+            AttributeValue::InternalDate(date) => Some(date.as_ref()),
+            _ => None,
+        })?;
+        let mut parts = raw.trim().splitn(3, '-');
+        let spaced = format!("{} {} {}", parts.next()?, parts.next()?, parts.next()?);
+        let parsed = mail_parser::DateTime::parse_rfc822(&spaced)?;
+        Some(parsed.to_timestamp().saturating_mul(1000))
+    }
+
+    /// The bytes of `BODY[HEADER]`.
+    pub(super) fn header(&self) -> Option<&'a [u8]> {
+        self.first(|item| match item {
+            AttributeValue::BodySection {
+                section: Some(SectionPath::Full(MessageSection::Header)),
+                data: Some(header),
+                ..
+            }
+            | AttributeValue::Rfc822Header(Some(header)) => Some(header.as_ref()),
+            _ => None,
+        })
+    }
+
+    /// The bytes of `BODY[]`, the whole message.
+    pub(super) fn body(&self) -> Option<&'a [u8]> {
+        self.first(|item| match item {
+            AttributeValue::BodySection {
+                section: None,
+                data: Some(body),
+                ..
+            }
+            | AttributeValue::Rfc822(Some(body)) => Some(body.as_ref()),
+            _ => None,
+        })
+    }
+}

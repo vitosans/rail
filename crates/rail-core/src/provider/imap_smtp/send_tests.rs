@@ -169,7 +169,9 @@ mod sent_lookup {
     //! `check_sent_already` against the scripted server.
 
     use super::super::send::check_sent_already;
-    use super::super::test_server::{found, no, selected, serve, session, within};
+    use super::super::test_server::{
+        REFUSALS, found, is_refusal, no, refused, selected, serve, session, within,
+    };
     use crate::provider::ProviderError;
 
     async fn lookup(
@@ -216,6 +218,24 @@ mod sent_lookup {
             matches!(sent, Err(ProviderError::Permanent { .. })),
             "{sent:?}"
         );
+    }
+
+    /// #289: the Sent mailbox opens and the search is refused. That is an error, so the
+    /// outbox neither submits the message again nor files a second Sent copy. Before, it
+    /// read as `Ok(false)`, "not in Sent", which lets a send of unknown outcome go out twice.
+    #[tokio::test]
+    async fn a_refused_sent_search_is_an_error_not_a_no() {
+        for refusal in REFUSALS {
+            let (sent, seen) = refused("UID SEARCH", refusal, sent_mailbox(&[]), async |s| {
+                check_sent_already(s, "Sent", "<m1@example.com>").await
+            })
+            .await;
+            assert!(is_refusal(&sent), "{sent:?}");
+            assert_eq!(seen.len(), 2, "{seen:?}");
+            let confirmed =
+                super::confirmed_in_sent(async { sent }, super::SENT_LOOKUP_TIMEOUT).await;
+            assert!(!confirmed, "a refused lookup confirms nothing either");
+        }
     }
 }
 

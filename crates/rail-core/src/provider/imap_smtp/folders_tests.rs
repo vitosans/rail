@@ -160,3 +160,19 @@ async fn the_configured_sent_folder_wins_over_a_special_use_one() {
         "a configured mailbox the listing does not show is still the one named"
     );
 }
+
+/// #289: a refused `LIST` is an error. Before, it read as an account with no mailboxes.
+#[tokio::test]
+async fn a_refused_listing_is_an_error_not_an_account_without_mailboxes() {
+    use super::test_server::{REFUSALS, is_refusal, ok, refused};
+    for refusal in REFUSALS {
+        let (discovered, _) = refused(
+            "LIST",
+            refusal,
+            |_| ok(),
+            async |session| super::folders::discover_folders(session, None).await,
+        )
+        .await;
+        assert!(is_refusal(&discovered), "{discovered:?}");
+    }
+}

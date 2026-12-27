@@ -288,3 +288,72 @@ async fn deleting_a_draft_from_another_uidvalidity_is_not_found() {
     assert_eq!(deleted, Err(ProviderError::NotFound));
     assert_eq!(server.await.unwrap(), ["SELECT"]);
 }
+
+/// A Drafts mailbox at UIDVALIDITY 999 that holds UID 50 and takes every command.
+fn drafts_mailbox(command: &str) -> String {
+    use super::test_server::{found, ok, selected};
+    if command.starts_with("SELECT") || command.starts_with("EXAMINE") {
+        selected(999)
+    } else if command.starts_with("UID SEARCH") {
+        found(&[50])
+    } else {
+        ok()
+    }
+}
+
+/// #289: a refused search is an error for a draft lookup and for the existence check before
+/// a delete. Before, the lookup read as "no such draft" and the check as "already gone", so
+/// an update appended a second copy beside the old one it never removed.
+#[tokio::test]
+async fn a_refused_draft_search_is_an_error_and_an_update_appends_nothing() {
+    use super::test_server::{REFUSALS, is_refusal, refused};
+    let caps = ImapCapabilities {
+        uidplus_support: true,
+        ..Default::default()
+    };
+    let mut mail = sample_outgoing_mail("<draft001@example.com>");
+    mail.remote = Some(crate::provider::DraftIds {
+        draft_id: "Drafts:999:50".into(),
+        message_id: "Drafts:999:50".into(),
+    });
+    for refusal in REFUSALS {
+        let (found, _) = refused("UID SEARCH", refusal, drafts_mailbox, async |s| {
+            find_draft(s, "Drafts", "<draft001@example.com>").await
+        })
+        .await;
+        assert!(is_refusal(&found), "{found:?}");
+        let (deleted, seen) = refused("UID SEARCH", refusal, drafts_mailbox, async |s| {
+            delete_draft(s, &caps, "Drafts:999:50").await
+        })
+        .await;
+        assert!(is_refusal(&deleted), "{deleted:?}");
+        assert!(!seen.iter().any(|c| c.contains("STORE")), "{seen:?}");
+        let (saved, seen) = refused("UID SEARCH", refusal, drafts_mailbox, async |s| {
+            save_draft(s, &caps, "Drafts", &mail).await
+        })
+        .await;
+        assert!(is_refusal(&saved), "{saved:?}");
+        assert!(!seen.iter().any(|c| c.starts_with("APPEND")), "{seen:?}");
+    }
+}
+
+/// A new draft was appended and only the search for its UID is refused: the draft is saved
+/// (failing here would make the next attempt append it again) under the placeholder id it
+/// also gets when the search finds nothing.
+#[tokio::test]
+async fn a_new_draft_whose_uid_lookup_is_refused_is_still_saved_once() {
+    use super::test_server::{REFUSALS, refused};
+    let caps = ImapCapabilities::default();
+    let mail = sample_outgoing_mail("<draft001@example.com>");
+    for refusal in REFUSALS {
+        let (saved, seen) = refused("UID SEARCH", refusal, drafts_mailbox, async |s| {
+            save_draft(s, &caps, "Drafts", &mail).await
+        })
+        .await;
+        assert_eq!(
+            saved.unwrap().ids.draft_id,
+            "Drafts:0:<draft001@example.com>"
+        );
+        assert_eq!(seen.iter().filter(|c| c.starts_with("APPEND")).count(), 1);
+    }
+}

@@ -1,5 +1,7 @@
 use super::sync::*;
-use super::test_server::{envelope_record, found, no, ok, selected, serve, session, within};
+use super::test_server::{
+    REFUSALS, envelope_record, found, is_refusal, no, ok, refused, selected, serve, session, within,
+};
 use crate::provider::{ChangeSet, SyncCursor};
 
 #[test]
@@ -144,4 +146,74 @@ async fn a_message_below_the_cursor_is_not_fetched_again() {
     assert!(changes.added.is_empty());
     assert_eq!(changes.cursor.0, "INBOX:100:42");
     assert!(!seen.iter().any(|c| c.contains("BODY.PEEK")), "{seen:?}");
+}
+
+/// A mailbox at UIDVALIDITY 100 where UID 5 is new and UID 4, already synced, is read.
+fn inbox(command: &str) -> String {
+    if command.starts_with("EXAMINE") {
+        selected(100)
+    } else if command.starts_with("UID SEARCH") {
+        found(&[5])
+    } else if command.contains("BODY.PEEK[HEADER]") {
+        format!("{}{}", envelope_record(5), ok())
+    } else {
+        format!("* 4 FETCH (UID 4 FLAGS (\\Seen))\r\n{}", ok())
+    }
+}
+
+#[tokio::test]
+async fn a_delta_pass_reads_new_mail_and_the_flags_below_the_cursor() {
+    let cursor = SyncCursor("INBOX:100:4".into());
+    let (changes, seen) = refused("nothing", no, inbox, async |session| {
+        sync_changes(session, &cursor, 10).await.unwrap()
+    })
+    .await;
+    assert_eq!(changes.cursor.0, "INBOX:100:5");
+    let new = &changes.added[0];
+    assert_eq!(new.remote_id, "INBOX:100:5");
+    assert_eq!(new.internal_date, 1_767_261_600_000, "01-Jan-2026 10:00");
+    assert!(new.is_read);
+    assert_eq!(changes.relabeled[0].remote_id, "INBOX:100:4");
+    assert_eq!(changes.relabeled[0].read, Some(true));
+    assert_eq!(changes.relabeled[0].starred, Some(false));
+    assert_eq!(seen.last().unwrap(), "UID FETCH 1:4 (FLAGS)");
+}
+
+/// #289: a `NO` or `BAD` to any read of a delta pass fails the pass. No change set comes
+/// back, so the cursor stays where it was and nothing reaches the store. Before, a refused
+/// search read as "nothing new" and a refused fetch as "no such messages".
+#[tokio::test]
+async fn a_refused_read_fails_the_delta_pass() {
+    let cursor = SyncCursor("INBOX:100:4".into());
+    for what in ["UID SEARCH", "BODY.PEEK[HEADER]", "(FLAGS)"] {
+        for refusal in REFUSALS {
+            let (pass, _) = refused(what, refusal, inbox, async |session| {
+                sync_changes(session, &cursor, 10).await
+            })
+            .await;
+            assert!(is_refusal(&pass), "{what}: {pass:?}");
+        }
+    }
+}
+
+/// A server that hangs up in the middle of an answer is an error too, not a short answer.
+#[tokio::test]
+async fn a_connection_lost_before_the_tagged_reply_fails_the_pass() {
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, |command| {
+        if command.starts_with("EXAMINE") {
+            selected(100)
+        } else {
+            "* SEARCH 5\r\n".to_string()
+        }
+    }));
+    let cursor = SyncCursor("INBOX:100:4".into());
+    let pass = tokio::spawn(async move { sync_changes(&mut session, &cursor, 10).await });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    server.abort();
+    let pass = within(pass).await.unwrap();
+    assert!(
+        matches!(pass, Err(crate::provider::ProviderError::Transient { .. })),
+        "{pass:?}"
+    );
 }

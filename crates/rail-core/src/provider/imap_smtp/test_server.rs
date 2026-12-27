@@ -71,6 +71,45 @@ pub(super) fn no() -> String {
     "{tag} NO refused\r\n".to_string()
 }
 
+/// A tagged `BAD`.
+pub(super) fn bad() -> String {
+    "{tag} BAD refused\r\n".to_string()
+}
+
+/// What `work` makes of a server that answers `refusal` to every command containing `what`
+/// and `otherwise` to the rest; and the commands the server saw.
+pub(super) async fn refused<T>(
+    what: &'static str,
+    refusal: fn() -> String,
+    mut otherwise: impl FnMut(&str) -> String + Send + 'static,
+    work: impl AsyncFnOnce(&mut async_imap::Session<ImapStream>) -> T,
+) -> (T, Vec<String>) {
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, move |command| {
+        if command.contains(what) {
+            refusal()
+        } else {
+            otherwise(command)
+        }
+    }));
+    let result = within(work(&mut session)).await;
+    drop(session);
+    (result, server.await.unwrap())
+}
+
+/// True for the error a tagged `NO` or `BAD` gives: Rail's words in the message, the
+/// server's only in the detail.
+pub(super) fn is_refusal<T>(result: &Result<T, crate::provider::ProviderError>) -> bool {
+    let Err(error @ crate::provider::ProviderError::Permanent { .. }) = result else {
+        return false;
+    };
+    error.to_string() == "the IMAP server refused the command"
+        && error.detail().is_some_and(|d| d.contains("refused"))
+}
+
+/// `NO` and `BAD`, the two ways a server refuses a command.
+pub(super) const REFUSALS: [fn() -> String; 2] = [no, bad];
+
 /// A `UID SEARCH` reply naming `uids`.
 pub(super) fn found(uids: &[u32]) -> String {
     let list: String = uids.iter().map(|uid| format!(" {uid}")).collect();

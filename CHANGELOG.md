@@ -8,6 +8,11 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- IMAP: when the server refuses a search, a fetch or the mailbox listing (`NO` or `BAD`), Rail
+  reports the refusal instead of reading it as an empty answer. Before, a refused search meant
+  "no new mail", a refused fetch "this message is gone", and a refused look in Sent "not sent",
+  which could let a message whose first submission was never confirmed go out a second time
+  (#289).
 - `rail search` takes its flags before or after the query: `rail search plain --account alice`
   searched for the words `--account alice`. Only `--account`, `--limit` and `-h`/`--help` are
   flags; every other argument is part of the query, so `rail search invoice -has:attachment`

@@ -1,9 +1,9 @@
 //! Mailbox discovery, RFC 6154 special-use mapping, and user overrides.
 
-use async_imap::types::{Name, NameAttribute};
-use futures_util::TryStreamExt;
+use async_imap::types::NameAttribute;
 
-use super::client::{ImapStream, classify_imap_error};
+use super::checked;
+use super::client::ImapStream;
 use crate::provider::{FolderKind, ProviderError, RemoteFolder, RemoteId};
 
 /// Mailboxes discovered from an IMAP server, mapped to Rail semantics.
@@ -84,21 +84,14 @@ pub async fn discover_folders(
     session: &mut async_imap::Session<ImapStream>,
     sent_folder_override: Option<&str>,
 ) -> Result<DiscoveredFolders, ProviderError> {
-    let mut stream = session
-        .list(Some(""), Some("*"))
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-
     let mut folders = Vec::new();
-    while let Some(name) = stream
-        .try_next()
-        .await
-        .map_err(|e| classify_imap_error(&e))?
-    {
-        if is_selectable(&name) {
-            folders.push(map_imap_mailbox(&name, sent_folder_override));
+    checked::list_all(session, |name, attributes, delimiter| {
+        if is_selectable(attributes) {
+            let mapped = map_imap_mailbox(name, attributes, delimiter, sent_folder_override);
+            folders.push(mapped);
         }
-    }
+    })
+    .await?;
 
     Ok(DiscoveredFolders::with_sent_folder(
         folders,
@@ -107,18 +100,19 @@ pub async fn discover_folders(
 }
 
 /// Check if a mailbox is selectable (does not have \Noselect).
-pub fn is_selectable(name: &Name) -> bool {
-    !name
-        .attributes()
-        .iter()
-        .any(|attr| matches!(attr, NameAttribute::NoSelect))
+pub fn is_selectable(attributes: &[NameAttribute<'_>]) -> bool {
+    !(attributes.iter()).any(|attr| matches!(attr, NameAttribute::NoSelect))
 }
 
-/// Map an IMAP mailbox `Name` to Rail's `RemoteFolder`.
-pub fn map_imap_mailbox(name: &Name, sent_folder_override: Option<&str>) -> RemoteFolder {
-    let mailbox_name = name.name();
-    let kind = resolve_folder_kind(mailbox_name, name.attributes(), sent_folder_override);
-    let parent = resolve_parent(mailbox_name, name.delimiter());
+/// Map one listed IMAP mailbox to Rail's `RemoteFolder`.
+pub fn map_imap_mailbox(
+    mailbox_name: &str,
+    attributes: &[NameAttribute<'_>],
+    delimiter: Option<&str>,
+    sent_folder_override: Option<&str>,
+) -> RemoteFolder {
+    let kind = resolve_folder_kind(mailbox_name, attributes, sent_folder_override);
+    let parent = resolve_parent(mailbox_name, delimiter);
 
     RemoteFolder {
         remote_id: RemoteId::from(mailbox_name),

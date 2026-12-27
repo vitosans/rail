@@ -2,6 +2,7 @@
 
 use async_imap::Session;
 
+use super::checked;
 use super::client::{ImapCapabilities, ImapStream, classify_imap_error, delete_uids};
 use super::identity::ImapMessageId;
 use crate::provider::gmail::mime::build;
@@ -38,7 +39,14 @@ pub async fn save_draft(
         .await
         .map_err(|e| classify_imap_error(&e))?;
 
-    let found_id = find_draft(session, drafts_mailbox, &mail.outgoing.message_id).await?;
+    // The draft is saved by now. A lookup that fails must not fail the save (the next attempt
+    // would append the draft again), so the draft keeps the placeholder id of one not found.
+    let found_id = find_draft(session, drafts_mailbox, &mail.outgoing.message_id)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "the saved draft could not be looked up on the IMAP server");
+            None
+        });
     let id_str =
         found_id.unwrap_or_else(|| format!("{drafts_mailbox}:0:{}", mail.outgoing.message_id));
 
@@ -71,10 +79,7 @@ pub async fn delete_draft(
     }
 
     // The existence check tells "gone" from "refused"; `delete_uids` reports a refusal.
-    let present = session
-        .uid_search(format!("UID {}", parsed.uid))
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
+    let present = checked::uid_search(session, &format!("UID {}", parsed.uid)).await?;
     if !present.contains(&parsed.uid) {
         return Err(ProviderError::NotFound);
     }
@@ -101,18 +106,7 @@ pub async fn find_draft(
         .replace(['\\', '"', '\r', '\n'], "");
 
     let criteria = format!("HEADER Message-ID \"{clean_msg_id}\"");
-    let uids_set = session
-        .uid_search(&criteria)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-
-    let mut uids: Vec<u32> = uids_set.into_iter().collect();
-    uids.sort_unstable_by(|a, b| b.cmp(a));
-
-    if let Some(&uid) = uids.first() {
-        let remote = ImapMessageId::new(drafts_mailbox, uidvalidity, uid).to_remote_id();
-        Ok(Some(remote))
-    } else {
-        Ok(None)
-    }
+    let uids = checked::uid_search(session, &criteria).await?;
+    let newest = uids.into_iter().max();
+    Ok(newest.map(|uid| ImapMessageId::new(drafts_mailbox, uidvalidity, uid).to_remote_id()))
 }

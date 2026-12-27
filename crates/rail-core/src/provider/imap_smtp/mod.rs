@@ -5,6 +5,7 @@ use async_imap::Session;
 pub mod actions;
 #[cfg(test)]
 mod actions_tests;
+mod checked;
 pub mod client;
 #[cfg(test)]
 mod client_tests;
