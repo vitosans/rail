@@ -586,3 +586,29 @@ fn a_path_entry_others_can_redirect_gives_way_to_the_canonical_path() {
         );
     }
 }
+
+/// A group-writable directory above the binary covers a shared `bin` only when the group's
+/// other members can get to it: not below a home closed to them.
+#[test]
+fn a_group_writable_directory_in_a_closed_home_does_not_cover_a_shared_path_entry() {
+    // Below `/tmp`, and 0755: everyone can traverse every directory above `home`.
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(dir.path(), 0o755);
+    let home = dir.path().join("home");
+    let running = versioned_binary(&home, "0.12.0");
+    mode(&home.join("Cellar"), 0o775);
+    let shared = dir_linking_to(dir.path(), "shared", &running);
+    mode(&shared, 0o775);
+    let path = path_of(&[&shared]);
+
+    mode(&home, 0o700);
+    assert_eq!(exe_to_record(&running, Some(&path), current_uid()), running);
+    mode(&home, 0o755);
+    assert_eq!(
+        exe_to_record(&running, Some(&path), current_uid()),
+        shared.join("rail")
+    );
+}

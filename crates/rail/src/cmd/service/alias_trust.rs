@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 const MAX_LINKS: usize = 40;
 const GROUP_WRITE: u32 = 0o020;
 const OTHER_WRITE: u32 = 0o002;
+const OTHER_EXECUTE: u32 = 0o001;
 const STICKY: u32 = 0o1000;
 const ROOT_UID: u32 = 0;
 
@@ -23,10 +24,23 @@ enum Writer {
     Everyone,
 }
 
+/// Which path a walk is for. The two are counted differently so that a mistake refuses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// Every writer counts.
+    Alias,
+    /// A writer counts only where people outside a directory's owner and group can get to it:
+    /// a group-writable `~/bin` in a 0700 home lets no other member of the group in.
+    Canonical,
+}
+
 /// Whether everyone who can redirect `alias` can already redirect `canonical`, for the
 /// installing user `uid`. Refused as well when either path cannot be walked (a loop, an error).
 pub(super) fn adds_no_writer(alias: &Path, canonical: &Path, uid: u32) -> bool {
-    match (writers(alias, uid), writers(canonical, uid)) {
+    match (
+        writers(alias, uid, Side::Alias),
+        writers(canonical, uid, Side::Canonical),
+    ) {
         (Some(of_alias), Some(of_canonical)) => of_alias.is_subset(&of_canonical),
         _ => false,
     }
@@ -34,9 +48,10 @@ pub(super) fn adds_no_writer(alias: &Path, canonical: &Path, uid: u32) -> bool {
 
 /// The writers of every directory walked when resolving `path`: each ancestor, and for each
 /// symlink met in any component its owner and the ancestors of where it points, hop by hop
-/// (see `add_directory` for a sticky directory).
+/// (see `add_directory` for a sticky directory). On `Side::Canonical` a directory or a link
+/// adds its writers only when `open_to_others` holds for it.
 /// `None` for a relative path, more than `MAX_LINKS` links, or a file-system error.
-fn writers(path: &Path, uid: u32) -> Option<BTreeSet<Writer>> {
+fn writers(path: &Path, uid: u32, side: Side) -> Option<BTreeSet<Writer>> {
     if !path.is_absolute() {
         return None;
     }
@@ -52,7 +67,9 @@ fn writers(path: &Path, uid: u32) -> Option<BTreeSet<Writer>> {
         }
         let entry = dir.join(&name);
         let meta = std::fs::symlink_metadata(&entry).ok()?;
-        add_directory(&mut found, &std::fs::metadata(&dir).ok()?, &meta, uid);
+        if side == Side::Alias || open_to_others(&dir)? {
+            add_directory(&mut found, &std::fs::metadata(&dir).ok()?, &meta, uid);
+        }
         if !meta.file_type().is_symlink() {
             dir = entry;
             continue;
@@ -61,7 +78,9 @@ fn writers(path: &Path, uid: u32) -> Option<BTreeSet<Writer>> {
         if links > MAX_LINKS {
             return None;
         }
-        add_owner(&mut found, &meta, uid);
+        if side == Side::Alias || open_to_others(&entry)? {
+            add_owner(&mut found, &meta, uid);
+        }
         let target = std::fs::read_link(&entry).ok()?;
         if target.is_absolute() {
             dir = PathBuf::from("/");
@@ -69,6 +88,18 @@ fn writers(path: &Path, uid: u32) -> Option<BTreeSet<Writer>> {
         pending.extend(names_reversed(&target));
     }
     Some(found)
+}
+
+/// Whether every directory above `path` (fully resolved), from `/` down, has the
+/// other-execute bit: people outside those directories' owners and groups can get to `path`.
+/// `None` for a file-system error.
+fn open_to_others(path: &Path) -> Option<bool> {
+    for above in path.ancestors().skip(1) {
+        if std::fs::metadata(above).ok()?.mode() & OTHER_EXECUTE == 0 {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 /// The names in `path`, last first, with `..` kept and `/` and `.` dropped.
@@ -114,6 +145,8 @@ mod tests {
     use super::*;
 
     /// `<root>/Cellar/rail/1/bin/rail` reached through `<root>/<alias_dir>/rail`, all private.
+    /// `root` is 0755 below `/tmp`, so other people can traverse every directory above it
+    /// (unlike `tempfile`'s own 0700 directory, or macOS's 0700 `$TMPDIR`).
     struct Layout {
         _dir: tempfile::TempDir,
         root: PathBuf,
@@ -122,13 +155,13 @@ mod tests {
     }
 
     fn layout() -> Layout {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let bin = root.join("Cellar/rail/1/bin");
         let alias_dir = root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(&alias_dir).unwrap();
-        for private in [&root.join("Cellar"), &alias_dir] {
+        for private in [&root, &root.join("Cellar"), &alias_dir] {
             chmod(private, 0o755);
         }
         let canonical = bin.join("rail");
@@ -174,6 +207,31 @@ mod tests {
         chmod(&l.alias_dir, 0o775);
         chmod(&l.root.join("Cellar"), 0o775);
         assert!(accepted(&l, &l.alias_dir.join("rail")));
+    }
+
+    /// A group-writable `~/bin` in a 0700 home: no one else in the group can get there, so the
+    /// group does not cover a shared directory its members can reach. With the home open to
+    /// others (the Homebrew shape again) it does.
+    #[test]
+    fn a_group_that_cannot_reach_the_canonical_path_does_not_cover_the_alias() {
+        let l = layout();
+        let home = l.root.join("home");
+        let own_bin = home.join("bin");
+        std::fs::create_dir_all(&own_bin).unwrap();
+        chmod(&own_bin, 0o775);
+        let canonical = own_bin.join("rail");
+        std::fs::write(&canonical, "#!/bin/sh\n").unwrap();
+        let shared = l.root.join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        chmod(&shared, 0o775);
+        let alias = shared.join("rail");
+        symlink(&canonical, &alias).unwrap();
+        let uid = std::fs::metadata(&l.root).unwrap().uid();
+
+        chmod(&home, 0o700);
+        assert!(!adds_no_writer(&alias, &canonical, uid));
+        chmod(&home, 0o755);
+        assert!(adds_no_writer(&alias, &canonical, uid));
     }
 
     /// The system temp directory above both paths is sticky where it is world-writable, so it

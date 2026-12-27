@@ -435,7 +435,9 @@ The login unit written by `rail daemon install`:
   already replace the binary: a directory on the way to it, or to where a symlink on that way
   leads, that is owned by another user, or writable by a group or by everyone, while no
   directory above the binary itself is (a shared `bin` early on `PATH`, for example). A sticky
-  directory such as `/tmp` counts only for its owner and the owner of the entry in it;
+  directory such as `/tmp` counts only for its owner and the owner of the entry in it, and a
+  directory above the binary counts only when everyone can traverse every directory above it
+  (a group-writable `~/bin` in a home closed to others covers nothing);
 - pins the `RAIL_*` directories your shell resolved at install time;
 - restarts the daemon if it fails, at most five times in five minutes, and not after a clean
   `rail daemon stop`;
