@@ -231,15 +231,19 @@ fn optional_paragraph_and_list_end_tags_do_not_hide_visible_siblings() {
     assert!(!visible.contains("nested"));
 }
 
-fn assert_paragraph_visibility(html: &str) {
-    let rich = html_styled(html);
-    let visible: String = rich
+fn visible_text(html: &str) -> String {
+    html_styled(html)
         .runs
         .iter()
         .filter(|r| !r.style.hidden)
         .map(|r| r.text.as_str())
-        .collect();
-    assert_eq!(visible.trim(), "Visible");
+        .collect()
+}
+
+fn assert_paragraph_visibility(html: &str) {
+    let rich = html_styled(html);
+    let visible = visible_text(html);
+    assert_eq!(visible.trim(), "Visible", "{html}");
     let plain = html_text(html);
     let joined: String = rich.runs.iter().map(|r| r.text.as_str()).collect();
     assert_eq!(joined, plain);
@@ -259,6 +263,52 @@ fn paragraph_start_closes_hidden_descendants_of_its_sibling() {
 #[test]
 fn paragraph_end_preserves_a_hidden_ancestor() {
     assert_paragraph_visibility("<div hidden><p>preview</p><p>more</p></div><p>Visible</p>");
+}
+
+#[test]
+fn an_unstyled_ancestors_end_tag_closes_hidden_descendants() {
+    assert_paragraph_visibility("<div><span hidden>preview</div>Visible");
+    assert_paragraph_visibility("<b><span hidden>preview</b>Visible");
+    assert_paragraph_visibility(
+        "<html><body><center><i style='display:none'>preview</center>Visible",
+    );
+    for html in [
+        "<div><span hidden>preview</div>Visible",
+        "<b><span hidden>preview</b>Visible",
+    ] {
+        assert!(!html_styled(html).hidden_text_at_eof, "{html}");
+    }
+}
+
+#[test]
+fn an_unstyled_ancestors_end_tag_closes_nested_unclosed_hidden_descendants() {
+    assert_paragraph_visibility(
+        "<div><div><span hidden>preview<em><span style='display:none'>deeper</div>Visible</div>",
+    );
+    // The inner end tag closes only what the inner element holds.
+    let html = "<div><span hidden>preview<div><u>inner</div>still</div>Visible";
+    assert_paragraph_visibility(html);
+    assert!(!visible_text(html).contains("still"));
+}
+
+#[test]
+fn a_cell_end_closes_hidden_descendants_of_the_cell() {
+    assert_paragraph_visibility(
+        "<table><tr><td><span hidden>preview</td><td>Visible</td></tr></table>",
+    );
+    assert_paragraph_visibility(
+        "<div><table><tr><td><font><span hidden>preview</font></td></tr></table></div>Visible",
+    );
+}
+
+#[test]
+fn an_end_tag_without_an_open_element_closes_nothing() {
+    let html = "<div><span hidden>preview</section></b></td></p>more</div>Visible";
+    assert_paragraph_visibility(html);
+    assert!(!visible_text(html).contains("more"));
+    let unclosed = html_styled("<span hidden>preview</div></b>more");
+    assert!(unclosed.runs.iter().all(|r| r.style.hidden));
+    assert!(unclosed.hidden_text_at_eof);
 }
 
 #[test]

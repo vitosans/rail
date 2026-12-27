@@ -380,8 +380,10 @@ Rail renders HTML mail in rich mode by default.
 
 Rich mode omits text inside elements with the HTML `hidden` attribute or an inline
 `display: none` style. Text hidden only by `visibility: hidden`, `font-size: 0`, `mso-hide`
-or a CSS class stays visible. If a hidden element extends to the end of the message without a
-closing tag and text was omitted there, a muted line reads `Hidden text omitted`.
+or a CSS class stays visible. A hidden element without its own closing tag ends, as in a
+browser, where the element around it ends: after `<div><span hidden>…</div>` the text is shown
+again. If a hidden element extends to the end of the message without a closing tag and text
+was omitted there, a muted line reads `Hidden text omitted`.
 
 Rail keeps the omitted text in the plain view and in search. To read the plain text, use
 `:rich-html` or set `rich_html = false` under `[general]`. For the sender's full browser

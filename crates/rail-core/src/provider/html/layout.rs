@@ -88,11 +88,8 @@ impl Layout {
 
     pub(super) fn tag(&mut self, name: &Name, closing: bool, attrs: &[u8], offset: usize) {
         let Some(tag) = name.get() else { return };
-        // An unstyled paragraph still bounds the presentation of any unclosed descendants.
-        let structural = matches!(tag, b"p" | b"table" | b"tr" | b"td" | b"th");
-        if !closing && self.scopes.is_empty() && attrs == b">" && !structural {
-            return;
-        }
+        // Every open element is tracked, styled or not: its end tag bounds the presentation
+        // of any unclosed descendants, as in `<div><span hidden>x</div>shown`.
         if !closing && self.excess == 0 && !self.scopes.is_empty() {
             self.close_sibling(tag);
         }
@@ -117,9 +114,6 @@ impl Layout {
             if hidden {
                 self.excess_hidden_from.get_or_insert(self.excess);
             }
-            return;
-        }
-        if self.scopes.is_empty() && bg.is_none() && fg.is_none() && !hidden && !structural {
             return;
         }
         let style = Style {

@@ -8,6 +8,10 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- The rich reader no longer hides the rest of a message after a hidden element that is closed
+  only by the end of the unstyled element around it, as in `<div><span hidden>…</div>` or
+  `<b><span hidden>…</b>`: the text after it is shown, as in a browser, and the
+  `Hidden text omitted` line no longer appears there (#249).
 - `rail search` takes its flags before or after the query: `rail search plain --account alice`
   searched for the words `--account alice`. Only `--account`, `--limit` and `-h`/`--help` are
   flags; every other argument is part of the query, so `rail search invoice -has:attachment`
