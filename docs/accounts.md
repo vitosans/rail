@@ -448,7 +448,8 @@ that clean-up fail too, the error names the command to run, `rail account remove
 - Flag updates cover the newest 500 UIDs on each pass.
 - New mail is fetched in UID order. If the server does not return a message Rail asked for,
   Rail stops there and asks again on the next pass; it never moves past a message it has not
-  received.
+  received. The first sync holds to the same rule: a page of older mail is stored only when
+  every message listed in it arrived or has been deleted on the server since.
 - Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
   automatically using RFC 6154 special-use attributes.
 - You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`.

@@ -270,4 +270,54 @@ mod wire {
         let seen = server.await.unwrap();
         assert!(seen.iter().all(|c| c.starts_with("EXAMINE")), "{seen:?}");
     }
+
+    /// A backfill page: the listing named 103, 102 and 101, the fetch returns 103 and 101,
+    /// and a fresh look says whether 102 is `still_there`.
+    async fn backfill_page(still_there: bool) -> (Result<Vec<String>, ProviderError>, Vec<String>) {
+        use super::super::read::fetch_listed_envelopes;
+        use super::super::test_server::envelope_record;
+        let (mut session, io) = session().await;
+        let server = tokio::spawn(serve(io, move |command| {
+            if command.starts_with("EXAMINE") {
+                selected(100)
+            } else if command.starts_with("UID SEARCH") {
+                found(if still_there { &[102] } else { &[] })
+            } else {
+                format!("{}{}{}", envelope_record(101), envelope_record(103), ok())
+            }
+        }));
+        let ids: Vec<String> = [103, 102, 101].map(|uid| format!("INBOX:100:{uid}")).into();
+        let page = within(fetch_listed_envelopes(&mut session, &ids)).await;
+        drop(session);
+        let mut got = page.map(|p| {
+            p.envelopes
+                .into_iter()
+                .map(|e| e.remote_id)
+                .collect::<Vec<_>>()
+        });
+        if let Ok(got) = &mut got {
+            got.sort();
+        }
+        (got, server.await.unwrap())
+    }
+
+    /// Brief 2, F6: the backfill commits a page and moves its listing on, and the delta
+    /// starts above every UID listed. A message the fetch left out while the mailbox still
+    /// has it would never be fetched again, so the page is an error, not a short page.
+    #[tokio::test]
+    async fn a_listed_message_the_fetch_left_out_fails_the_page() {
+        let (page, seen) = backfill_page(true).await;
+        assert!(
+            matches!(page, Err(ProviderError::Transient { .. })),
+            "{page:?}"
+        );
+        assert_eq!(seen.last().map(String::as_str), Some("UID SEARCH UID 102"));
+    }
+
+    /// A message expunged between the listing and the fetch is simply gone.
+    #[tokio::test]
+    async fn a_listed_message_expunged_before_the_fetch_is_left_out() {
+        let (page, _) = backfill_page(false).await;
+        assert_eq!(page.unwrap(), ["INBOX:100:101", "INBOX:100:103"]);
+    }
 }

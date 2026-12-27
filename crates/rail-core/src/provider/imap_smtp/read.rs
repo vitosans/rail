@@ -1,6 +1,6 @@
 //! IMAP message listing, envelope parsing, and body/attachment reading.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use async_imap::Session;
 use async_imap::types::{Fetch, Flag};
@@ -328,6 +328,45 @@ pub async fn fetch_envelopes(
         skipped,
         next: None,
     })
+}
+
+/// `fetch_envelopes` for a caller that commits the page as complete: the backfill stores a
+/// page, moves its listing on, and the delta later starts above every UID listed, so a
+/// message left out here would never be fetched again. Each id that did not arrive is looked
+/// up once more. Gone from the mailbox: it was expunged since the listing, and is rightly
+/// left out. Still there: the fetch lost it, and the whole page is an error to ask again.
+pub async fn fetch_listed_envelopes(
+    session: &mut Session<ImapStream>,
+    ids: &[RemoteId],
+) -> Result<EnvelopePage, ProviderError> {
+    let page = fetch_envelopes(session, ids).await?;
+    let mut missing: BTreeMap<(String, u32), Vec<u32>> = BTreeMap::new();
+    {
+        let arrived: HashSet<&str> = (page.envelopes.iter())
+            .map(|e| e.remote_id.as_str())
+            .collect();
+        let lost = ids.iter().filter(|id| !arrived.contains(id.as_str()));
+        for id in lost.filter_map(|id| ImapMessageId::parse(id.as_str())) {
+            let mailbox = (id.mailbox, id.uidvalidity);
+            missing.entry(mailbox).or_default().push(id.uid);
+        }
+    }
+    for ((mailbox, uidvalidity), uids) in missing {
+        if examine_uidvalidity(session, &mailbox).await? != uidvalidity {
+            return Err(ProviderError::CursorExpired);
+        }
+        let set = (uids.iter().map(u32::to_string).collect::<Vec<_>>()).join(",");
+        let still_there = session
+            .uid_search(format!("UID {set}"))
+            .await
+            .map_err(|e| classify_imap_error(&e))?;
+        if uids.iter().any(|uid| still_there.contains(uid)) {
+            return Err(ProviderError::transient(
+                "the IMAP server did not return every message it lists; Rail will ask again",
+            ));
+        }
+    }
+    Ok(page)
 }
 
 /// UIDs per `UID FETCH`: IMAP command lines and server answers stay bounded.

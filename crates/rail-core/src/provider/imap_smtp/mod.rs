@@ -239,7 +239,7 @@ impl Provider for ImapSmtpProvider {
 
     async fn envelopes(&self, ids: &[RemoteId]) -> Result<EnvelopePage, ProviderError> {
         let (mut session, _) = self.connect_imap().await?;
-        read::fetch_envelopes(&mut session, ids).await
+        read::fetch_listed_envelopes(&mut session, ids).await
     }
 
     async fn apply(&self, threads: &[ThreadTarget], change: &Change) -> Result<(), ProviderError> {
