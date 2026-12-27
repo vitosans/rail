@@ -180,3 +180,108 @@ async fn a_cursor_with_a_bad_or_oversized_held_list_expires() {
         );
     }
 }
+
+/// One quiet round from the links the first round left.
+async fn quiet_round(g: &Graph) {
+    for id in ["f-inbox", "f-arch"] {
+        let link = format!("d2-{id}");
+        g.mount_link(&link, g.page(vec![], None, Some(&link))).await;
+    }
+}
+
+async fn inbox_drops(g: &Graph, id: &str) {
+    let gone = g.page(vec![removed(id)], None, Some("d2-f-inbox"));
+    g.mount_link("d-f-inbox", gone).await;
+    archive_answers(g, vec![]).await;
+}
+
+#[tokio::test]
+async fn a_removal_kept_for_a_refused_lookup_is_looked_up_again_when_the_next_round_ends() {
+    let g = Graph::start().await;
+    mailbox(&g).await;
+    inbox_drops(&g, "m1").await;
+    let refused = json!({"error": {"code": "ErrorQuotaExceeded", "message": "refused"}});
+    g.batch.answer("GET", "/me/messages/m1", 403, refused);
+    let provider = g.provider();
+    let one = provider
+        .changes(&cursor(&g, "due", json!({})))
+        .await
+        .unwrap();
+    assert!(one.deleted.is_empty());
+    assert_eq!(one.skipped, ["m1"]);
+    assert_eq!(set_of(&one.cursor, "unresolved"), ["m1"]);
+    // Outlook answers again: the message is in Archive.
+    quiet_round(&g).await;
+    let found = message("m1", "c1", "f-arch", AT);
+    g.batch.answer("GET", "/me/messages/m1", 200, found);
+    let two = provider.changes(&one.cursor).await.unwrap();
+    assert_eq!(added(&two), [("m1", "f-arch")]);
+    assert!(set_of(&two.cursor, "unresolved").is_empty());
+}
+
+#[tokio::test]
+async fn a_removal_kept_under_a_folder_listing_with_gaps_is_settled_once_the_listing_is_whole() {
+    let g = Graph::start().await;
+    // Archive says it has a child folder and lists none: the message may be in it.
+    g.mount_root(json!([
+        folder("f-inbox", "Inbox", 0),
+        folder("f-arch", "Archive", 1)
+    ]))
+    .await;
+    g.mount_children("f-arch", json!([])).await;
+    g.mount_well_known(&[("inbox", "f-inbox"), ("archive", "f-arch")])
+        .await;
+    inbox_drops(&g, "m1").await;
+    let elsewhere = message("m1", "c1", "f-unlisted", AT);
+    g.batch.answer("GET", "/me/messages/m1", 200, elsewhere);
+    let one = g
+        .provider()
+        .changes(&cursor(&g, "due", json!({})))
+        .await
+        .unwrap();
+    assert!(one.deleted.is_empty() && one.added.is_empty());
+    assert_eq!(set_of(&one.cursor, "unresolved"), ["m1"]);
+    // The next listing is whole and has no such folder: the message left the synced folders.
+    g.reset().await;
+    mailbox(&g).await;
+    quiet_round(&g).await;
+    let two = g.provider().changes(&one.cursor).await.unwrap();
+    assert_eq!(two.deleted, ["m1"]);
+    assert!(set_of(&two.cursor, "unresolved").is_empty());
+}
+
+#[tokio::test]
+async fn unresolved_removals_wait_for_the_end_of_the_round_and_stop_at_their_cap() {
+    let g = Graph::start().await;
+    mailbox(&g).await;
+    long_inbox(&g, vec![]).await;
+    let start = cursor(&g, "due", json!({"unresolved": ["m1"]}));
+    let set = g.provider().changes(&start).await.unwrap();
+    assert!(set.more);
+    assert_eq!(lookups(&g), 0, "no lookup while folders wait");
+    assert_eq!(set_of(&set.cursor, "unresolved"), ["m1"]);
+
+    let g = Graph::start().await;
+    mailbox(&g).await;
+    let count = super::MAX_UNRESOLVED_REMOVALS + 5;
+    let gone: Vec<Value> = (0..count).map(|n| removed(&format!("m{n:03}"))).collect();
+    g.mount_link("d-f-inbox", g.page(gone, None, Some("d2-f-inbox")))
+        .await;
+    archive_answers(&g, vec![]).await;
+    let refused = json!({"error": {"code": "ErrorQuotaExceeded", "message": "refused"}});
+    for n in 0..count {
+        let at = format!("/me/messages/m{n:03}");
+        g.batch.answer("GET", &at, 403, refused.clone());
+    }
+    let set = g
+        .provider()
+        .changes(&cursor(&g, "due", json!({})))
+        .await
+        .unwrap();
+    assert!(set.deleted.is_empty(), "all kept");
+    assert_eq!(
+        set_of(&set.cursor, "unresolved").len(),
+        super::MAX_UNRESOLVED_REMOVALS,
+        "the rest are kept and not looked up again, as before"
+    );
+}

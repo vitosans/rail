@@ -13,6 +13,12 @@ All notable changes to Rail are recorded here. The format follows
   found" before Rail had read the folder it moved to, Rail deleted its copy and added it again
   without the body. Rail now waits until it has asked every synced folder before it treats
   "not found" as deleted. A message that really was deleted still goes in the same sync (#227).
+- **Microsoft 365: a copy Rail kept because Outlook could not say where the message went is
+  checked again.** Before, Rail kept the copy and never asked again, so it stayed until a full
+  resync. Rail now asks at each sync, for up to 100 such messages an account, and moves or
+  removes the copy once Outlook answers (#228).
+- Microsoft 365: the full check that follows a refused lookup of a removed message lists the
+  folders three times instead of four (#228).
 
 ## [0.12.1] - 2026-12-27
 

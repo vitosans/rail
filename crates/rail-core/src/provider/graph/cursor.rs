@@ -6,7 +6,9 @@
 //! asks for. A round begins when every folder is caught up: all become due, and the calls of
 //! the pass walk them within their page budget. `held` lists removals whose lookup answered
 //! "not found" while folders of the round still waited: an add in one of those folders pairs
-//! with it, and it is deleted only when the round has asked every folder. A cursor over
+//! with it, and it is deleted only when the round has asked every folder. `unresolved` lists
+//! removals kept because the lookup could not say where the message is (a refusal, or a folder
+//! listing with gaps); they are looked up again when a round ends. A cursor over
 //! `MAX_CURSOR_BYTES`, one that does not parse, or one of another version is expired: the
 //! engine resyncs in full.
 
@@ -27,11 +29,14 @@ const ENTRY_OVERHEAD_BYTES: usize = 64;
 /// headroom for the version and the cutoff.
 pub const MAX_CURSOR_BYTES: usize = MAX_FOLDERS
     * (MAX_GRAPH_ID_BYTES + MAX_LINK_BYTES + ENTRY_OVERHEAD_BYTES)
-    + MAX_HELD_REMOVALS * (MAX_GRAPH_ID_BYTES + HELD_OVERHEAD_BYTES)
+    + (MAX_HELD_REMOVALS + MAX_UNRESOLVED_REMOVALS) * (MAX_GRAPH_ID_BYTES + HELD_OVERHEAD_BYTES)
     + 4096;
 /// The most removals a cursor holds until its round ends; more of them expire the cursor, and
 /// the full inventory that follows settles them.
 pub const MAX_HELD_REMOVALS: usize = 1_000;
+/// The most kept removals a cursor looks up again when a round ends (five `$batch` posts);
+/// the ones beyond stay kept and are not looked up again.
+pub const MAX_UNRESOLVED_REMOVALS: usize = 100;
 /// What one held id adds beyond its bytes: quotes and a comma.
 const HELD_OVERHEAD_BYTES: usize = 3;
 const VERSION: u32 = 2;
@@ -105,6 +110,18 @@ pub(crate) struct GraphCursor {
     /// Removals not found while folders of the round still waited (see the module's words).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     held: BTreeSet<RemoteId>,
+    /// Removals kept without knowing where the message is, looked up again when a round ends.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    unresolved: BTreeSet<RemoteId>,
+}
+
+/// The removals a call leaves for a later one.
+#[derive(Debug, Default)]
+pub(super) struct Waiting {
+    /// Not found while folders of the round still waited.
+    pub not_found: BTreeSet<RemoteId>,
+    /// Kept: the lookup could not say where the message is.
+    pub unresolved: BTreeSet<RemoteId>,
 }
 
 fn kind_rank(kind: FolderKind) -> usize {
@@ -127,6 +144,7 @@ impl GraphCursor {
             folders,
             inventory: Inventory::Listing(BTreeMap::new()),
             held: BTreeSet::new(),
+            unresolved: BTreeSet::new(),
         }
     }
 
@@ -143,12 +161,11 @@ impl GraphCursor {
         // A v1 all-history cursor may have advanced past an ambiguous removal. A fresh
         // all-folder inventory repairs those copies. Keep existing windowed delta links.
         let compatible = parsed.v == VERSION || parsed.v == 1 && parsed.after.is_some();
-        let ids_fit = parsed
-            .folders
-            .keys()
-            .chain(&parsed.held)
-            .all(|id| graph_id(id));
-        if !compatible || !ids_fit || parsed.held.len() > MAX_HELD_REMOVALS {
+        let waiting = parsed.held.iter().chain(&parsed.unresolved);
+        let ids_fit = parsed.folders.keys().chain(waiting).all(|id| graph_id(id));
+        let lists_fit = parsed.held.len() <= MAX_HELD_REMOVALS
+            && parsed.unresolved.len() <= MAX_UNRESOLVED_REMOVALS;
+        if !compatible || !ids_fit || !lists_fit {
             return Err(ProviderError::CursorExpired);
         }
         if parsed.v == 1 && parsed.more() {
@@ -176,21 +193,25 @@ impl GraphCursor {
         self.inventory.is_incremental()
     }
 
-    /// The removals a call settles now, sorted, and the held ones that wait on. `fresh` are the
-    /// call's own unpaired removals; a held one `added` in this call is paired and forgotten;
-    /// the rest of the held ones are settled once no folder of the round waits.
+    /// The removals a call settles now, sorted, and the ones that wait on. `fresh` are the
+    /// call's own unpaired removals; a waiting one `added` in this call is paired and
+    /// forgotten; the other waiting ones are settled once no folder of the round waits.
     pub(super) fn due_removals(
         &mut self,
         fresh: impl Iterator<Item = RemoteId>,
         added: &BTreeMap<RemoteId, Envelope>,
-    ) -> (Vec<RemoteId>, BTreeSet<RemoteId>) {
-        let mut waiting = std::mem::take(&mut self.held);
-        waiting.retain(|id| !added.contains_key(id));
+    ) -> (Vec<RemoteId>, Waiting) {
         let mut due: BTreeSet<RemoteId> = fresh.collect();
-        if !self.more() {
-            due.append(&mut waiting);
+        let mut waiting = Waiting {
+            not_found: std::mem::take(&mut self.held),
+            unresolved: std::mem::take(&mut self.unresolved),
+        };
+        for list in [&mut waiting.not_found, &mut waiting.unresolved] {
+            list.retain(|id| !added.contains_key(id) && !due.contains(id));
+            if !self.more() {
+                due.append(list);
+            }
         }
-        waiting.retain(|id| !due.contains(id));
         (due.into_iter().collect(), waiting)
     }
 
@@ -200,18 +221,45 @@ impl GraphCursor {
         self.is_incremental() && self.more()
     }
 
-    /// Carry `ids` to the next call. More than the cursor can carry expire it: the inventory
-    /// that follows lists every folder before it removes anything.
-    pub(super) fn hold(&mut self, ids: BTreeSet<RemoteId>) -> Result<(), ProviderError> {
-        if ids.len() > MAX_HELD_REMOVALS {
+    /// Carry `waiting` to the next call. More not-found removals than the cursor can carry
+    /// expire it: the inventory that follows lists every folder before it removes anything.
+    /// Kept removals beyond their cap stay kept and are not looked up again; an inventory
+    /// carries none (its sweep, or the next full one, settles them).
+    pub(super) fn hold(&mut self, waiting: Waiting) -> Result<(), ProviderError> {
+        let Waiting {
+            not_found,
+            mut unresolved,
+        } = waiting;
+        if not_found.len() > MAX_HELD_REMOVALS {
             tracing::info!(
-                count = ids.len(),
+                count = not_found.len(),
                 "more removed Microsoft 365 messages wait than the cursor holds; resyncing"
             );
             return Err(ProviderError::CursorExpired);
         }
-        self.held = ids;
+        if !self.is_incremental() {
+            unresolved.clear();
+        }
+        if let Some(first_over) = unresolved.iter().nth(MAX_UNRESOLVED_REMOVALS).cloned() {
+            let over = unresolved.split_off(&first_over);
+            tracing::warn!(
+                count = over.len(),
+                "too many removed Microsoft 365 messages to check again; keeping them as they are"
+            );
+        }
+        self.held = not_found;
+        self.unresolved = unresolved;
         Ok(())
+    }
+
+    /// Whether the end of this walk can be followed by a sweep with no round in between: an
+    /// inventory past its listing. A listing that ends is confirmed first (`confirmation`), or
+    /// ends without a sweep.
+    pub(super) fn may_sweep_next(&self) -> bool {
+        !matches!(
+            self.inventory,
+            Inventory::Incremental | Inventory::Listing(_)
+        )
     }
 
     pub(super) fn includes(&self, envelope: &Envelope) -> bool {
@@ -580,6 +628,7 @@ mod tests {
             folders: BTreeMap::new(),
             inventory: Inventory::Incremental,
             held: BTreeSet::new(),
+            unresolved: BTreeSet::new(),
         };
         for n in 0..MAX_FOLDERS {
             cursor.folders.insert(

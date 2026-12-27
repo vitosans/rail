@@ -244,7 +244,8 @@ one folder.
 - If a star or another action keeps targeting a message that disappeared in Outlook, press
   `Ctrl-r` to sync. Rail checks whether the message moved to another folder. If a fresh
   listing of the synced folders confirms it is gone, Rail removes its local copy. A moved
-  message keeps its cached body. [Microsoft 365 troubleshooting](troubleshooting.md#microsoft-365)
+  message keeps its cached body. When Outlook cannot say where the message is, Rail keeps its
+  copy and asks again at each sync. [Microsoft 365 troubleshooting](troubleshooting.md#microsoft-365)
 - Opening an unread thread marks it read in Outlook (the status bar shows `1 queued` meanwhile).
 
 More on Microsoft 365 accounts: [Microsoft 365 mail](accounts.md#microsoft-365-mail).

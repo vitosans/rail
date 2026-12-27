@@ -581,3 +581,65 @@ async fn a_refused_removal_before_archive_is_asked_still_lists_the_folders_again
     assert_eq!(stored(&cached.h), ["m1", "m2"]);
     cached.assert_kept(ARCHIVE, 0);
 }
+
+/// What the pass asked fake Graph, by kind of request.
+async fn asked(g: &Graph) -> std::collections::BTreeMap<&'static str, usize> {
+    let mut counts = std::collections::BTreeMap::new();
+    for request in g.server.received_requests().await.unwrap() {
+        let at = request.url.path();
+        let kind = if at.ends_with("/$batch") {
+            "lookup batches"
+        } else if at.ends_with("/messages/delta") {
+            "initial folder deltas"
+        } else if at.contains("/links/") {
+            "delta links"
+        } else if at.ends_with("/me/mailFolders") || at.ends_with("/childFolders") {
+            "folder listings"
+        } else if at.contains("/me/mailFolders/") {
+            "well-known folders"
+        } else {
+            // A body Rail still wants: asked for by either pass, not part of the measure.
+            continue;
+        };
+        *counts.entry(kind).or_default() += 1;
+    }
+    counts
+}
+
+/// The measure behind #228: with two folders a quiet pass is 9 requests and a pass with one
+/// refused removal is 28. The folders are listed three times (the pass, the resync, and before
+/// the sweep), each a listing and six well-known lookups; every folder is read from its first
+/// page, on a real mailbox one request per hundred messages.
+#[tokio::test]
+async fn one_refused_removal_costs_three_folder_listings_and_a_read_of_every_folder() {
+    let cached = Cached::start(0).await;
+    links(&cached.graph, "old", "old", vec![], vec![]).await;
+    cached.engine(0).pass().await.unwrap();
+    let quiet = asked(&cached.graph).await;
+    let expected = [
+        ("delta links", 2),
+        ("folder listings", 1),
+        ("well-known folders", 6),
+    ];
+    assert_eq!(quiet, expected.into());
+
+    cached.reset().await;
+    cached
+        .refused("ErrorAccessDenied", vec![removed("m1")])
+        .await;
+    inventory(&cached.graph, "fresh", vec![mail("m2", INBOX)], vec![]).await;
+    for folder in [INBOX, ARCHIVE] {
+        confirmation(&cached.graph, folder, vec![]).await;
+    }
+    cached.engine(60).pass().await.unwrap();
+    assert_eq!(stored(&cached.h), ["m2"]);
+    let refused = asked(&cached.graph).await;
+    let expected = [
+        ("delta links", 4),
+        ("folder listings", 3),
+        ("initial folder deltas", 2),
+        ("lookup batches", 1),
+        ("well-known folders", 18),
+    ];
+    assert_eq!(refused, expected.into());
+}

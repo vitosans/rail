@@ -58,7 +58,7 @@ See [Sync settings](configuration.md#sync-settings).
 | Symptom | Fix |
 |---|---|
 | `Microsoft 365 refused access: an administrator may need to grant consent (see "Work or school accounts and admin consent" in docs/accounts.md)` | An administrator grants consent, as in [Work or school accounts and admin consent](accounts.md#work-or-school-accounts-and-admin-consent), then run `rail account login <name>` if the login also fails. |
-| `Microsoft 365 refused access to this message.` | Press `Ctrl-r` to sync. If Outlook reported that the message left its folder, Rail looks for it in the synced folders. A permission error alone keeps the cached copy. If actions fail across the account, check [administrator consent](accounts.md#work-or-school-accounts-and-admin-consent). |
+| `Microsoft 365 refused access to this message.` | Press `Ctrl-r` to sync. If Outlook reported that the message left its folder, Rail looks for it in the synced folders. When Outlook could not say where it is, Rail keeps the copy and asks again at each sync (for up to 100 such messages an account). A permission error alone keeps the cached copy. If actions fail across the account, check [administrator consent](accounts.md#work-or-school-accounts-and-admin-consent). |
 | `this mailbox cannot be reached through Microsoft Graph (on-premises, unlicensed or inactive)` | The mailbox must be an Exchange Online mailbox with a licence. |
 | `Outlook uses folders, not labels: press m to move.` | Expected: Outlook has folders, not labels. Press `m` to move the thread to a folder. |
 | `This mailbox has no Archive folder; press m to move.` | The mailbox has no Archive folder and Rail never makes one. Press `m` to move the thread to a folder. |
