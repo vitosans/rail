@@ -699,6 +699,9 @@ mod attachments;
 #[path = "cli/bulk.rs"]
 mod bulk;
 
+#[path = "cli/closed_pipe.rs"]
+mod closed_pipe;
+
 #[path = "cli/daemon.rs"]
 mod daemon;
 
