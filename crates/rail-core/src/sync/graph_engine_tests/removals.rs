@@ -7,6 +7,7 @@ use wiremock::{Mock, ResponseTemplate};
 
 use super::{Engine, Harness, body_of, engine, harness, state, stored};
 use crate::ops::Action;
+use crate::provider::graph::GRAPH_PAGES_PER_CALL;
 use crate::provider::graph::fixtures::{Graph, ROOT, folder, message, recent, removed};
 use crate::store::Store;
 use crate::store::outbox::{Failure, NewAction, OutboxOutcome, OutboxWrite};
@@ -506,4 +507,77 @@ async fn a_windowed_tombstone_rechecks_each_folder_with_its_receive_time_filter(
     cached.assert_links("fresh");
     assert_eq!(stored(&cached.h), ["m2"]);
     assert!(cached.store().failed_rows(1).unwrap().is_empty());
+}
+
+/// Inbox answers its round in a whole call's page budget, `changes` on its first page, so the
+/// call that reads them ends before Archive is asked.
+async fn inbox_fills_one_call(g: &Graph, changes: Vec<Value>) {
+    let mut changes = Some(changes);
+    for n in 0..GRAPH_PAGES_PER_CALL {
+        let from = match n {
+            0 => format!("old-{INBOX}"),
+            n => format!("inbox-page-{n}"),
+        };
+        let items = changes.take().unwrap_or_default();
+        let page = if n + 1 == GRAPH_PAGES_PER_CALL {
+            g.page(items, None, Some(&format!("next-{INBOX}")))
+        } else {
+            g.page(items, Some(&format!("inbox-page-{}", n + 1)), None)
+        };
+        g.mount_link(&from, page).await;
+    }
+}
+
+#[tokio::test]
+async fn a_removal_not_found_before_archive_is_asked_keeps_the_body_and_its_thread() {
+    let cached = Cached::start(0).await;
+    let g = &cached.graph;
+    // Call 1 reads Inbox's removal and the lookup answers 404; call 2 reads Archive's add.
+    inbox_fills_one_call(g, vec![removed("m1")]).await;
+    let arrived = g.page(vec![mail("m1", ARCHIVE)], None, Some("next-f-arch"));
+    g.mount_link("old-f-arch", arrived).await;
+    cached.engine(60).pass().await.unwrap();
+    cached.assert_links("next");
+    assert_eq!(stored(&cached.h), ["m1", "m2"]);
+    // The same row, so the same local thread; fresh server state settles the failed star,
+    // as for any move.
+    cached.assert_kept(ARCHIVE, 0);
+    assert!(
+        cached.cursor().get("held").is_none(),
+        "nothing left to hold"
+    );
+}
+
+#[tokio::test]
+async fn a_removal_not_found_anywhere_is_deleted_once_every_folder_was_asked() {
+    let cached = Cached::start(0).await;
+    let g = &cached.graph;
+    inbox_fills_one_call(g, vec![removed("m1")]).await;
+    g.mount_link("old-f-arch", g.page(vec![], None, Some("next-f-arch")))
+        .await;
+    cached.engine(60).pass().await.unwrap();
+    cached.assert_links("next");
+    assert_eq!(stored(&cached.h), ["m2"]);
+    assert!(cached.store().failed_rows(1).unwrap().is_empty());
+    assert!(cached.cursor().get("held").is_none());
+}
+
+#[tokio::test]
+async fn a_refused_removal_before_archive_is_asked_still_lists_the_folders_again() {
+    let cached = Cached::start(0).await;
+    let g = &cached.graph;
+    inbox_fills_one_call(g, vec![removed("m1")]).await;
+    let denied = json!({"error": {"code": "ErrorAccessDenied", "message": "Access is denied."}});
+    g.batch.answer("GET", "/me/messages/m1", 403, denied);
+    inventory(
+        g,
+        "fresh",
+        vec![mail("m2", INBOX)],
+        vec![mail("m1", ARCHIVE)],
+    )
+    .await;
+    cached.engine(60).pass().await.unwrap();
+    cached.assert_links("fresh");
+    assert_eq!(stored(&cached.h), ["m1", "m2"]);
+    cached.assert_kept(ARCHIVE, 0);
 }

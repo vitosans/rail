@@ -6,6 +6,14 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Microsoft 365: a moved message no longer loses its cached body when its new folder is read
+  later.** When Outlook reported that a message left a folder and the lookup answered "not
+  found" before Rail had read the folder it moved to, Rail deleted its copy and added it again
+  without the body. Rail now waits until it has asked every synced folder before it treats
+  "not found" as deleted. A message that really was deleted still goes in the same sync (#227).
+
 ## [0.12.1] - 2026-12-27
 
 The login daemon keeps starting after a Homebrew or Nix profile upgrade (#295, reported by

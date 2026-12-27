@@ -3,7 +3,9 @@
 //! folders is a removal in one and an add in the other, in this call or another: an add wins
 //! over a removal of the same id, and a removal left unpaired is checked (`envelopes_of`)
 //! before it is reported deleted, so a message Graph still has, in a folder Rail syncs, is
-//! upserted where it is now. Bodies never come through the delta. A folder whose link stays over
+//! upserted where it is now. On an incremental cursor "not found" deletes only once the round
+//! has asked every folder: until then the cursor holds the removal (`GraphCursor::hold`), so
+//! an add a later call reads pairs with it. Bodies never come through the delta. A folder whose link stays over
 //! the cap is given up on after three start-overs in a row (`stuck`); a folder of a skipped
 //! subtree is set aside for the call (`GraphCursor::set_aside`).
 
@@ -210,7 +212,7 @@ impl GraphProvider {
         mut cursor: GraphCursor,
         folders_complete: bool,
     ) -> Result<ChangeSet, ProviderError> {
-        let removed: Vec<RemoteId> = net.removed.into_keys().collect();
+        let (removed, mut waiting) = cursor.due_removals(net.removed.into_keys(), &net.added);
         let checked = if removed.is_empty() {
             EnvelopePage::default()
         } else {
@@ -224,7 +226,9 @@ impl GraphProvider {
             .await?;
         let mut added: Vec<Envelope> = net.added.into_values().collect();
         let mut kept: HashSet<RemoteId> = checked.skipped.iter().cloned().collect();
+        let mut answered = kept.clone();
         for envelope in checked.envelopes {
+            answered.insert(envelope.remote_id.clone());
             if cursor.includes(&envelope) {
                 kept.insert(envelope.remote_id.clone());
                 added.push(envelope);
@@ -232,6 +236,12 @@ impl GraphProvider {
                 kept.insert(envelope.remote_id);
             }
         }
+        if cursor.waits_for_adds() {
+            let not_found = removed.iter().filter(|id| !answered.contains(*id));
+            waiting.extend(not_found.cloned());
+        }
+        kept.extend(waiting.iter().cloned());
+        cursor.hold(waiting)?;
         let fresh: HashSet<RemoteId> = added.iter().map(|e| e.remote_id.clone()).collect();
         let relabeled = net
             .relabels
