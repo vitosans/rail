@@ -591,3 +591,72 @@ async fn a_numeric_draft_delete_does_not_depend_on_list() {
         );
     }
 }
+
+/// A delete, then an update, of the placeholder draft `<draft001@example.com>` in a Drafts
+/// mailbox whose search names `uids` and whose header fetch answers `headers` (an empty header
+/// is `NIL`): each result, and whether the server was asked to change anything.
+async fn placeholder_against(
+    uids: &'static [u32],
+    headers: &'static [(u32, &str)],
+) -> [(Result<(), ProviderError>, bool); 2] {
+    use super::test_server::{found, ok, refused, selected};
+    const PLACEHOLDER: &str = "Drafts:0:<draft001@example.com>";
+    let caps = ImapCapabilities::from_strs(["UIDPLUS"]);
+    let mut mail = sample_outgoing_mail("<draft001@example.com>");
+    mail.remote = Some(crate::provider::DraftIds {
+        draft_id: PLACEHOLDER.into(),
+        message_id: PLACEHOLDER.into(),
+    });
+    let mut results = Vec::new();
+    for update in [false, true] {
+        let answer = move |command: &str| match command.split(' ').nth(1).unwrap_or_default() {
+            "SEARCH" => found(uids),
+            "FETCH" => {
+                let records = headers.iter().map(|(uid, header)| {
+                    let literal = format!("{{{}}}\r\n{header}", header.len());
+                    let data = if header.is_empty() { "NIL" } else { &literal };
+                    format!("* {uid} FETCH (UID {uid} BODY[HEADER.FIELDS (MESSAGE-ID)] {data})\r\n")
+                });
+                records.chain([ok()]).collect()
+            }
+            _ if command.starts_with("UID") || command.starts_with("APPEND") => ok(),
+            _ => selected(999),
+        };
+        let (result, seen) = refused("nothing", ok, answer, async |s| match update {
+            true => save_draft(s, &caps, "Drafts", &mail).await.map(|_| ()),
+            false => delete_draft(s, &caps, "Drafts", PLACEHOLDER).await,
+        })
+        .await;
+        let changes = ["UID STORE", "UID EXPUNGE", "APPEND"];
+        let changed = seen
+            .iter()
+            .any(|c| changes.iter().any(|v| c.starts_with(v)));
+        results.push((result, changed));
+    }
+    [results.remove(0), results.remove(0)]
+}
+
+/// J2: a tagged `OK` does not prove every candidate's header arrived. A candidate that sent
+/// none (or `NIL`) may be the draft, or a second copy of it: nothing is changed on the server
+/// and the error is one to retry. Before, UID 7 was expunged, or the update appended a copy.
+#[tokio::test]
+async fn a_candidate_draft_without_a_header_stops_the_delete_and_the_update() {
+    const OURS: &str = "Message-ID: <draft001@example.com>\r\n\r\n";
+    let partial = placeholder_against(&[7, 8], &[(7, OURS)]).await;
+    let none = placeholder_against(&[7], &[]).await;
+    let nil = placeholder_against(&[7], &[(7, "")]).await;
+    let no_field = placeholder_against(&[7], &[(7, "\r\n")]).await;
+    for (result, changed) in [partial, none, nil, no_field].into_iter().flatten() {
+        let error = result.unwrap_err();
+        assert!(
+            matches!(error, ProviderError::Transient { .. }),
+            "{error:?}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("header of every candidate draft")
+        );
+        assert!(!changed, "nothing is flagged, expunged or appended");
+    }
+}

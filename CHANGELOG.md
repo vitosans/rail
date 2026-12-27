@@ -21,7 +21,9 @@ All notable changes to Rail are recorded here. The format follows
 - IMAP: a draft whose place on the server Rail could not read back after saving it is now found
   by its `Message-ID` when it is saved again or discarded. Before, the next save added a second
   copy to Drafts and a discard left the copy there. Only the draft with exactly that
-  `Message-ID` is removed, and when several drafts carry it Rail removes none and says so (#289).
+  `Message-ID` is removed, and when several drafts carry it Rail removes none and says so. When
+  the server does not show the `Message-ID` of every draft that may be the one, nothing is
+  removed or added and Rail tries again later (#289).
 - `rail search` takes its flags before or after the query: `rail search plain --account alice`
   searched for the words `--account alice`. Only `--account`, `--limit` and `-h`/`--help` are
   flags; every other argument is part of the query, so `rail search invoice -has:attachment`

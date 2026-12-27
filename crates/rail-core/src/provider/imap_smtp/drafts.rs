@@ -62,8 +62,9 @@ pub async fn save_draft(
 
 /// Deletes one draft from the server. A real id (`Drafts:999:50`) names its UID. A draft
 /// saved under a placeholder id is the one message in the Drafts mailbox whose Message-ID is
-/// exactly the placeholder's: none is `NotFound` (only after the server answered), and of
-/// several none is removed (`SEVERAL_COPIES`). A lookup that fails is the error.
+/// exactly the placeholder's: none is `NotFound` (only after every candidate's header came),
+/// and of several none is removed (`SEVERAL_COPIES`). A lookup that fails, and a candidate
+/// whose header did not come, are errors: nothing is removed.
 pub async fn delete_draft(
     session: &mut Session<ImapStream>,
     caps: &ImapCapabilities,
@@ -153,7 +154,8 @@ fn placeholder_message_id<'a>(mailbox: &str, draft_id: &'a str) -> Result<&'a st
 
 /// The UIDs in the selected mailbox whose Message-ID is exactly `message_id`. The server's
 /// `HEADER` search matches any part of a header in any letter case, so it only names
-/// candidates; the header of each one decides.
+/// candidates; the header of each one decides, and every one must answer: a candidate whose
+/// header did not come could be the draft, or a second copy of it.
 async fn exact_matches(
     session: &mut Session<ImapStream>,
     message_id: &str,
@@ -164,23 +166,31 @@ async fn exact_matches(
     }
     let set: Vec<String> = candidates.iter().map(u32::to_string).collect();
     let items = "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])";
-    let mut exact = Vec::new();
+    let mut exact = std::collections::BTreeMap::new();
     checked::uid_fetch(session, &set.join(","), items, |record| {
-        if let (Some(uid), Some(header)) = (record.uid(), record.header())
+        let carries = record
+            .header()
+            .and_then(|h| carries_message_id(h, message_id));
+        if let (Some(uid), Some(carries)) = (record.uid(), carries)
             && candidates.contains(&uid)
-            && !exact.contains(&uid)
-            && carries_message_id(header, message_id)
         {
-            exact.push(uid);
+            *exact.entry(uid).or_insert(false) |= carries;
         }
     })
     .await?;
-    Ok(exact)
+    if candidates.iter().any(|uid| !exact.contains_key(uid)) {
+        return Err(ProviderError::transient(
+            "the IMAP server did not return the header of every candidate draft",
+        ));
+    }
+    exact.retain(|_, carries| *carries);
+    Ok(exact.into_keys().collect())
 }
 
-/// True when a header block has a `Message-ID` field (its name in any letter case, its value
-/// folded or not) whose value is `message_id`, letter for letter.
-fn carries_message_id(header: &[u8], message_id: &str) -> bool {
+/// Whether a header block's `Message-ID` field (its name in any letter case, its value folded
+/// or not) has the value `message_id`, letter for letter. `None` when the block has no such
+/// field: it settles nothing.
+fn carries_message_id(header: &[u8], message_id: &str) -> Option<bool> {
     let text = String::from_utf8_lossy(header);
     let mut values: Vec<String> = Vec::new();
     let mut in_field = false;
@@ -196,7 +206,8 @@ fn carries_message_id(header: &[u8], message_id: &str) -> bool {
         in_field = value.is_some();
         values.extend(value.map(|(_, value)| value.to_string()));
     }
-    values.iter().any(|value| value.trim() == message_id.trim())
+    let any = values.iter().any(|value| value.trim() == message_id.trim());
+    (!values.is_empty()).then_some(any)
 }
 
 /// The search for a message by its Message-ID header.
