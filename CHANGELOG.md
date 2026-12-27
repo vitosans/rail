@@ -6,6 +6,39 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+Any mail server that speaks IMAP and SMTP can now be an account, beside Gmail and Microsoft 365.
+Its password is kept in the OS keyring, a private file or 1Password, never in `config.toml`.
+
+### Added
+
+- **IMAP and SMTP accounts** (`kind = "imapsmtp"`). Rail finds the Sent, Drafts, Trash and Archive
+  mailboxes by their RFC 6154 special-use attributes and syncs the inbox, checking for new mail
+  every `poll_interval` (it does not use `IDLE` yet). This first version syncs **INBOX only**: other mailboxes are listed and can be
+  the target of a move, but their mail is not synced. Contributed by @danielmain (#192).
+- **Adding one.** The setup wizard (`rail setup`) and `rail account add imapsmtp` ask for the
+  password without echo and test both servers before anything is saved. If the password then
+  cannot be stored, the account is taken out of `config.toml` again.
+- **Passwords.** `rail secrets password <account> [--service <imap|smtp>]` stores or replaces a
+  password; a new one takes effect at once. A password in `config.toml` is refused on load, with
+  its line. The SMTP server is given the `smtp` password or the shared one, never the one stored
+  for IMAP only. Switching the secret backend (`rail secrets set`) moves passwords with tokens.
+- **Moves that are safe.** Rail moves mail with `MOVE`, or with `UID COPY` and `UID EXPUNGE`
+  (`UIDPLUS`) where the server has no `MOVE`; with neither it refuses. It never runs a plain
+  `EXPUNGE`, which would remove mail another client had flagged. Trash without a Trash mailbox
+  and Archive without an Archive mailbox are refused, not turned into a permanent delete.
+- **Sending in two phases.** A message is submitted over SMTP, then filed in Sent over IMAP. The
+  relay's acceptance is stored before the Sent copy is attempted, so a retry or a restart never
+  submits the message again. Servers that file their own Sent copy (Gmail, iCloud) take
+  `append_to_sent = false`.
+- **TLS.** `required` is the default. `opportunistic` behaves like `required` on the STARTTLS
+  port: Rail never falls back to clear text after a failed handshake and never sends a password
+  without TLS. `off` is for a local test server and is warned about loudly.
+- **Logs.** The IMAP and SMTP libraries are capped at `warn` whatever `RUST_LOG` says, including
+  a specific target such as `RUST_LOG=async_imap::client=trace`: at trace level they would log
+  the password.
+- **Agents.** The MCP tools refuse pasted passwords and cannot add or log in to an IMAP/SMTP
+  account; an agent can list one, see its status and start a sync.
+
 ### Changed
 
 - **`Ctrl-d` and `Ctrl-u` page in the reader and the composer.** They already paged the list and
@@ -43,6 +76,15 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Upgrading
 
+- **The store moves to schema 14 and does not go back.** Migration 13 rebuilds the `accounts`
+  table to allow the new account kind and migration 14 adds a column to the outbox; your mail
+  and accounts are kept. An older Rail refuses a store at schema 14, and refuses a `config.toml`
+  that holds an account with `kind = "imapsmtp"`. Keep a copy of the store if you may need to
+  go back.
+- **A send cut off at the wrong moment can go out twice.** If Rail stops between the SMTP
+  server's acceptance and the write that records it (a crash, or the power going), nothing says
+  the message went out: it is not in Sent yet, and the next start submits it again. The window
+  is a single write wide and cannot be closed entirely over SMTP.
 - Microsoft 365 accounts with `history_days = 0` reread their folders once on the first
   sync from an older bookmark. Accounts with a history window reuse their existing links.
   An older build that can open the profile but only understands the previous bookmark format

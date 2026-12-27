@@ -114,6 +114,9 @@ pub(crate) struct Mailbox {
     pub trashed: Vec<RemoteId>,
     /// Every `apply` call: its targets and its change, in order (failed ones too).
     pub applied: Vec<(Vec<ThreadTarget>, super::Change)>,
+    /// Scripted answers for the next `apply_with_moves` calls, first in first out: what a
+    /// provider whose ids change (IMAP) would report. With none left, a call is an `apply`.
+    pub move_answers: std::collections::VecDeque<super::Applied>,
     /// How long each modify or trash call takes.
     pub action_delay: Duration,
     /// Every `send` call, in order.
@@ -138,15 +141,20 @@ pub(crate) struct Mailbox {
     pub standing_error: Option<ProviderError>,
 }
 
+/// The one folder a new mock mailbox has.
+fn inbox_folder() -> RemoteFolder {
+    RemoteFolder {
+        parent: None,
+        remote_id: "INBOX".into(),
+        name: "Inbox".into(),
+        kind: FolderKind::Inbox,
+    }
+}
+
 impl Default for Mailbox {
     fn default() -> Self {
         Self {
-            folders: vec![RemoteFolder {
-                parent: None,
-                remote_id: "INBOX".into(),
-                name: "Inbox".into(),
-                kind: FolderKind::Inbox,
-            }],
+            folders: vec![inbox_folder()],
             messages: BTreeMap::new(),
             bodies: HashMap::new(),
             history: Vec::new(),
@@ -176,6 +184,7 @@ impl Default for Mailbox {
             modify_targets: Vec::new(),
             trashed: Vec::new(),
             applied: Vec::new(),
+            move_answers: std::collections::VecDeque::new(),
             action_delay: Duration::ZERO,
             sent: Vec::new(),
             known_header_ids: HashSet::new(),
@@ -623,6 +632,21 @@ impl Provider for MockProvider {
             GmailCall::Trash => self.trash(threads).await,
             GmailCall::Modify { add, remove } => self.modify(threads, &add, &remove).await,
             GmailCall::Return { messages } => self.return_to_inbox(&messages).await,
+        }
+    }
+
+    async fn apply_with_moves(
+        &self,
+        threads: &[ThreadTarget],
+        change: &super::Change,
+    ) -> super::Applied {
+        let scripted = self.lock().move_answers.pop_front();
+        match scripted {
+            Some(answer) => {
+                self.lock().applied.push((threads.to_vec(), change.clone()));
+                answer
+            }
+            None => super::Applied::unmoved(self.apply(threads, change).await),
         }
     }
 

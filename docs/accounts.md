@@ -1,7 +1,7 @@
 # Account setup
 
-How to register an OAuth app with Google or Microsoft, add the account to Rail, and what a
-Microsoft 365 account does differently from Gmail.
+How to register an OAuth app with Google or Microsoft, configure an IMAP/SMTP account,
+add the account to Rail, and provider differences.
 
 - [Before you start](#before-you-start)
 - [The setup wizard](#the-setup-wizard)
@@ -9,6 +9,7 @@ Microsoft 365 account does differently from Gmail.
 - [Microsoft 365 / Outlook](#microsoft-365--outlook)
 - [Work or school accounts and admin consent](#work-or-school-accounts-and-admin-consent)
 - [Microsoft 365 mail](#microsoft-365-mail)
+- [IMAP / SMTP](#imap--smtp)
 - [Presets for your organisation](#presets-for-your-organisation)
 
 ## Before you start
@@ -380,6 +381,143 @@ See [Doing things to mail](actions.md#microsoft-365) for the details.
 Before any later attempt (a retry, or a start after the daemon stopped mid-send), Rail asks
 Outlook for a sent message with the draft's `Message-ID`, and about the draft it saved, and counts
 a sent one as sent.
+
+## IMAP / SMTP
+
+Rail supports generic IMAP and SMTP accounts with standard TLS, such as self-hosted mail servers,
+Fastmail, or other standard-compliant providers.
+
+### Setting up an IMAP / SMTP account
+
+Run `rail setup` (or `rail` if no accounts are configured) and choose **Generic IMAP / SMTP**.
+The wizard guides you through:
+
+1. **Account Name & Email Address**: short identifier for the account and your email address.
+2. **IMAP settings**: hostname (required), port (default 993), TLS mode (`required`,
+   `opportunistic` or `off`), username (defaults to your email address), and password.
+3. **SMTP settings**: hostname (required), port (default 465), TLS mode, username (defaults to
+   your email address), and an optional separate password.
+4. Rail tests the IMAP and SMTP connections and credentials immediately.
+
+Alternatively, add the account with flags from your terminal:
+
+```sh
+rail account add imapsmtp --address you@example.com \
+  --imap-host imap.example.com --smtp-host smtp.example.com
+```
+
+The command prompts for your password securely before validating the connection. Additional
+flags include `--imap-port`, `--imap-user`, `--smtp-port`, `--smtp-user`, `--name`, and `--color`.
+
+Before a new account is written, any password still stored for its address (from an account
+removed earlier) is deleted, so the new account only ever uses what you typed for it. If the
+secret store cannot be reached for that, nothing is added.
+
+The wizard and the command both write the account first and store its password second. If the
+password cannot be stored (a locked keyring, for example), the account is taken out of
+`config.toml` again and nothing is left half-added: fix the problem and add it again. Should
+that clean-up fail too, the error names the command to run, `rail account remove <name>`.
+
+### Storing passwords securely
+
+- Passwords are **never stored in `config.toml`**. Plaintext passwords in `config.toml` are
+  refused on load with a line-numbered error.
+- Passwords are saved in the configured secret store: OS keyring (default), private file, or
+  1Password.
+- To set or update a password later:
+
+  ```sh
+  rail secrets password <account>
+  ```
+
+- If your IMAP and SMTP services use different passwords, specify the service:
+
+  ```sh
+  rail secrets password <account> --service imap
+  rail secrets password <account> --service smtp
+  ```
+
+  Each server gets its own password if one is stored, otherwise the one stored without
+  `--service`. The password stored with `--service imap` is never sent to the SMTP server, so an
+  account with only that one reads mail but refuses to send until an SMTP password is stored.
+- When the IMAP server refuses the login, Rail sends the password once and then stops: the
+  account shows as needing a login, and sync waits until you store a new password (above) or run
+  `rail account login <account>`. It is not sent again on every poll. A server that says the
+  trouble is its own (the response codes `UNAVAILABLE`, `INUSE`, `LIMIT` and `SERVERBUG`) is
+  tried again on the next poll instead.
+
+### Mailbox discovery and capabilities
+
+- Rail syncs the **INBOX only** in this version. Other folders are discovered and can be
+  targeted by moves, but their mail is not synced, and `deleted` is always empty.
+- Flag updates cover the newest 500 UIDs on each pass.
+- New mail is fetched in UID order. If the server does not return a message Rail asked for,
+  Rail stops there and asks again on the next pass; it never moves past a message it has not
+  received. The first sync holds to the same rule: a page of older mail is stored only when
+  every message listed in it arrived or has been deleted on the server since.
+- Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
+  automatically using RFC 6154 special-use attributes.
+- You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`.
+- Rail detects server capabilities dynamically:
+  - If the server has `MOVE`, Rail uses it. Without `MOVE`, Rail copies and deletes with `UID
+    EXPUNGE`, which needs `UIDPLUS`; without both it refuses the move rather than remove mail
+    unsafely.
+  - Copy-then-delete is two steps, not one. If the copy is made and the original cannot be
+    removed, the action fails, Rail keeps track of the copy, and a retry does not copy again.
+    Rail then follows the copy and no longer sees the original: it stays in its old mailbox
+    on the server, where other mail clients still show it, and Rail does not remove it later
+    or show it again. Delete it there with another client if you do not want both.
+  - Mail that is already in the mailbox it is moved to is left alone.
+  - Saving a draft again replaces the copy in Drafts: Rail removes the old one, then adds the new
+    one. Removing one message needs `UIDPLUS`; without it, or when the server refuses, the save
+    fails and nothing is added, so saves never pile up copies. The first save needs neither.
+  - Rail checks for new mail every `poll_interval`. It does not use `IDLE` yet, whether or not
+    the server has it.
+
+### Outbox delivery: two-phase send
+
+Outgoing mail is delivered in two phases:
+1. Rail submits the message to the SMTP relay.
+2. Once the SMTP relay accepts the message, Rail appends a copy to your IMAP Sent folder.
+
+Relay acceptance is recorded in the store before the Sent copy is attempted, so a retry or a
+daemon restart never submits the message again. An append failure is logged; the recipient
+already has the message.
+
+If the connection breaks, or the server stops answering, once the message is on its way, Rail
+cannot know whether it was accepted. It then looks in Sent (which settles it on a server that
+files its own copy). If the message is not there, or the mail server does not answer that
+lookup within 30 seconds, Rail does not send it again by itself: the send fails with
+`the SMTP server did not confirm this message…`, the draft comes back, and you decide after a
+look at your Sent folder or a word with the recipient.
+
+Rail retries by itself only after a temporary failure where the message was definitely not
+submitted: the server could not be reached, or it answered with a temporary refusal (a 4xx
+reply). A server that refuses the message for good (a 5xx reply) fails the send at once, and
+the draft comes back. So does a server that offers no login on the connection, as most do
+before STARTTLS when `smtp_tls = "off"`: the send fails with *the SMTP server offers no login
+on this connection…* and the advice to set `smtp_tls = "required"`. No password is sent.
+
+One gap cannot be closed over SMTP. If Rail stops between the server's acceptance and the write
+that records it (a crash, or the power going), nothing says the message went out: it is not in
+Sent yet, so the next start submits it again and the recipient gets it twice. The gap is a
+single write wide.
+
+Some servers, including Gmail and iCloud, file their own copy of mail submitted over SMTP. On
+those set:
+
+```toml
+append_to_sent = false
+```
+
+Rail then submits the message but does not append a second copy.
+
+**TLS.** `required` is the default. `opportunistic` still refuses to send a password without
+TLS; it only chooses the usual STARTTLS port. `off` sends the password and mail in clear text
+and is meant only for a local test server. A server that says it takes no password without TLS
+(`LOGINDISABLED`) is not sent one: the sync, or adding the account, fails with *the IMAP server
+refuses passwords on an unencrypted connection; set imap_tls = "required" for this account*.
+A server that does not list its capabilities at all is not sent one either.
 
 ## Presets for your organisation
 

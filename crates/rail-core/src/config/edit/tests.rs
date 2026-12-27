@@ -43,6 +43,89 @@ fn append_to_empty_text_creates_valid_config() {
 }
 
 #[test]
+fn append_imapsmtp_account_writes_all_connection_fields_and_omits_client_id() {
+    use crate::config::model::TlsMode;
+    let acc = AccountConfig {
+        name: "personal".into(),
+        kind: AccountKind::ImapSmtp,
+        address: "self@example.com".into(),
+        imap_host: Some("imap.example.com".into()),
+        imap_port: Some(993),
+        imap_tls: Some(TlsMode::Required),
+        imap_user: Some("self".into()),
+        smtp_host: Some("smtp.example.com".into()),
+        smtp_port: Some(465),
+        smtp_tls: Some(TlsMode::Required),
+        smtp_user: Some("self@example.com".into()),
+        sent_folder: Some("Sent".into()),
+        ..AccountConfig::default()
+    };
+    let out = append_account("", Path::new("c.toml"), &acc).unwrap();
+    assert!(
+        !out.contains("client_id"),
+        "client_id should be omitted: {out}"
+    );
+    assert!(out.contains("imap_host = \"imap.example.com\""), "{out}");
+    assert!(out.contains("imap_port = 993"), "{out}");
+    assert!(out.contains("imap_tls = \"required\""), "{out}");
+    assert!(out.contains("imap_user = \"self\""), "{out}");
+    assert!(out.contains("smtp_host = \"smtp.example.com\""), "{out}");
+    assert!(out.contains("smtp_port = 465"), "{out}");
+    assert!(out.contains("smtp_tls = \"required\""), "{out}");
+    assert!(out.contains("smtp_user = \"self@example.com\""), "{out}");
+    assert!(out.contains("sent_folder = \"Sent\""), "{out}");
+
+    let parsed = parse(&out, Path::new("c.toml")).unwrap();
+    assert_eq!(parsed.accounts.len(), 1);
+    let p = &parsed.accounts[0];
+    assert_eq!(p.name, "personal");
+    assert_eq!(p.kind, AccountKind::ImapSmtp);
+    assert_eq!(p.imap_port, Some(993));
+    assert_eq!(p.smtp_tls, Some(TlsMode::Required));
+}
+
+#[test]
+fn update_imapsmtp_account_modifies_fields_in_place_and_keeps_comments() {
+    use crate::config::model::TlsMode;
+    let initial = r#"# top comment
+[[accounts]]
+# my imap account
+name = "personal"
+kind = "imapsmtp"
+address = "user@example.org"
+imap_host = "old.example.org"
+smtp_host = "old.example.org"
+"#;
+    let updated_acc = AccountConfig {
+        name: "personal".into(),
+        kind: AccountKind::ImapSmtp,
+        address: "user@example.org".into(),
+        imap_host: Some("imap.example.org".into()),
+        imap_port: Some(993),
+        imap_tls: Some(TlsMode::Required),
+        smtp_host: Some("smtp.example.org".into()),
+        smtp_port: Some(587),
+        smtp_tls: Some(TlsMode::Opportunistic),
+        sent_folder: Some("Sent Messages".into()),
+        ..AccountConfig::default()
+    };
+    let out = update_account(initial, Path::new("c.toml"), &updated_acc).unwrap();
+    assert!(out.contains("# top comment"), "{out}");
+    assert!(out.contains("imap_host = \"imap.example.org\""), "{out}");
+    assert!(out.contains("sent_folder = \"Sent Messages\""), "{out}");
+
+    let parsed = parse(&out, Path::new("c.toml")).unwrap();
+    assert_eq!(
+        parsed.accounts[0].imap_host.as_deref(),
+        Some("imap.example.org")
+    );
+    assert_eq!(
+        parsed.accounts[0].sent_folder.as_deref(),
+        Some("Sent Messages")
+    );
+}
+
+#[test]
 fn append_rejects_unparseable_text() {
     let err =
         append_account("[[accounts", Path::new("c.toml"), &account("a", "a@b.c")).unwrap_err();

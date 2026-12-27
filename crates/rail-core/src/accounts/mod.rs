@@ -5,11 +5,13 @@
 pub mod add;
 pub mod client_secret;
 pub(crate) mod identity;
+pub mod imap_add;
 pub mod login;
 pub mod remove;
 
 pub use add::{PreparedAdd, persist_new, prepare_add, prepare_and_probe, probe_secrets};
 pub use client_secret::{MAX_CLIENT_FILE_BYTES, ResolvedSecret, resolve_client_secret};
+pub use imap_add::{AddedImapAccount, SavedImapAccount, add_imap_account};
 pub use login::{
     account_for_login, endpoints_for_login, find_account, login_secret, persist_login,
     saved_account,

@@ -118,7 +118,17 @@ pub fn to_effect(action: Action, ctx: &EffectContext) -> Effect {
             job(move |sink| admin_consent(ctx, client_id, tenant, sink))
         }
         Action::RunLogin(account) => job(move |sink| login(ctx, account, sink)),
+        Action::ValidateImapSmtp {
+            account,
+            password,
+            smtp_password,
+        } => job(move |sink| validate_imapsmtp(ctx, account, password, smtp_password, sink)),
         Action::Persist { .. } => job(move |sink| async move { persisted(&ctx, &sink) }),
+        Action::PersistImapSmtp {
+            account,
+            password,
+            smtp_password,
+        } => job(move |sink| persist_imapsmtp(ctx, account, password, smtp_password, sink)),
         Action::SaveKeymap {
             preset,
             config_path,
@@ -376,6 +386,59 @@ async fn run_consent(
         PendingState::Failed { error } => Err(failure(&error)),
         other => Err(ended_without(&other, "the consent ended without an answer")),
     }
+}
+
+async fn validate_imapsmtp(
+    ctx: EffectContext,
+    account: AccountConfig,
+    password: rail_core::ops::Secret<String>,
+    smtp_password: Option<rail_core::ops::Secret<String>>,
+    sink: TaskSink,
+) {
+    let req = rail_core::ops::AccountValidateRequest {
+        account: None,
+        imap_host: account.imap_host,
+        imap_port: account.imap_port,
+        imap_tls: account.imap_tls,
+        username: account.imap_user.or_else(|| Some(account.address.clone())),
+        password: Some(password),
+        smtp_host: account.smtp_host,
+        smtp_port: account.smtp_port,
+        smtp_tls: account.smtp_tls,
+        smtp_username: account.smtp_user.or_else(|| Some(account.address.clone())),
+        smtp_password,
+    };
+    let result = ctx
+        .daemon
+        .call::<rail_core::ops::op::AccountValidate>(&req)
+        .await
+        .map(|_| ())
+        .map_err(|e| failure(&e));
+    send(&sink, Event::ImapSmtpValidated(result));
+}
+
+/// Write the account, then its password (`add_imap_account`). The account goes first because
+/// the password operation resolves it by name; if a password cannot be stored, the account is
+/// taken back, so a retry does not hit a duplicate name.
+async fn persist_imapsmtp(
+    ctx: EffectContext,
+    account: AccountConfig,
+    password: rail_core::ops::Secret<String>,
+    smtp_password: Option<rail_core::ops::Secret<String>>,
+    sink: TaskSink,
+) {
+    let added =
+        rail_core::accounts::add_imap_account(&ctx.daemon, account, password, smtp_password).await;
+    let persisted = match added {
+        Ok(added) => Ok(DoneReport {
+            config_path: added.saved.config_path,
+            token_backend: "secrets".to_string(),
+            token_location: "secret store".to_string(),
+            store_path: added.saved.store_path,
+        }),
+        Err(error) => Err(failure(&error)),
+    };
+    send(&sink, Event::Persisted(persisted));
 }
 
 #[cfg(test)]

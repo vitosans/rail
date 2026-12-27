@@ -28,6 +28,10 @@ fn each_kind_has_its_folder_model_and_its_move_kinds() {
     assert_eq!(AccountKind::Gmail.folder_model(), FolderModel::Labels);
     assert_eq!(AccountKind::M365.folder_model(), FolderModel::SingleFolder);
     assert_eq!(
+        AccountKind::ImapSmtp.folder_model(),
+        FolderModel::SingleFolder
+    );
+    assert_eq!(
         FolderModel::Labels.move_kinds(),
         [FolderKind::Label, FolderKind::User]
     );
@@ -204,10 +208,26 @@ fn the_trash_prompt_names_each_providers_trash() {
         "Gmail keeps trashed mail in its Trash for 30 days."
     );
     assert_eq!(AccountKind::M365.trash_note(), "Moves to Deleted Items.");
+    assert_eq!(AccountKind::ImapSmtp.trash_note(), "Moves to Trash.");
 }
 
 #[test]
 fn each_kind_names_its_drafts_folder() {
     assert_eq!(AccountKind::Gmail.drafts_name(), "Gmail's Drafts");
     assert_eq!(AccountKind::M365.drafts_name(), "Outlook's Drafts");
+    assert_eq!(AccountKind::ImapSmtp.drafts_name(), "Drafts");
+}
+
+#[test]
+fn imap_smtp_kind_parses_and_reports_provider_name() {
+    assert_eq!(AccountKind::ImapSmtp.provider_name(), "IMAP/SMTP");
+    assert_eq!(AccountKind::ImapSmtp.as_str(), "imapsmtp");
+    assert_eq!(AccountKind::parse("imapsmtp"), Some(AccountKind::ImapSmtp));
+}
+
+#[test]
+fn tls_mode_strings_roundtrip() {
+    assert_eq!(TlsMode::Required.as_str(), "required");
+    assert_eq!(TlsMode::Opportunistic.as_str(), "opportunistic");
+    assert_eq!(TlsMode::Off.as_str(), "off");
 }

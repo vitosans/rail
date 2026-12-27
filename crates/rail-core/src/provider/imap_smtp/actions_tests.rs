@@ -1,0 +1,496 @@
+use super::actions::*;
+use super::client::{ImapCapabilities, ImapStream, classify_imap_error};
+use super::folders::DiscoveredFolders;
+use crate::error::ErrorClass;
+use crate::provider::ProviderError;
+use crate::provider::{Change, FolderKind, RemoteFolder, TargetMessage, ThreadTarget};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+async fn setup_mock_session() -> (async_imap::Session<ImapStream>, tokio::io::DuplexStream) {
+    let (client_io, mut server_io) = tokio::io::duplex(4096);
+    let mut client = async_imap::Client::new(ImapStream::Mock(client_io));
+
+    // Handle greeting
+    server_io
+        .write_all(b"* OK Mock IMAP Server Ready\r\n")
+        .await
+        .unwrap();
+    client.read_response().await.unwrap();
+
+    // Spawn task to answer login
+    let login_task = tokio::spawn(async move {
+        let mut buf = vec![0u8; 1024];
+        let n = server_io.read(&mut buf).await.unwrap();
+        let cmd = String::from_utf8_lossy(&buf[..n]);
+        let tag = cmd.split_whitespace().next().unwrap_or("a0000");
+        let resp = format!("{tag} OK LOGIN completed\r\n");
+        server_io.write_all(resp.as_bytes()).await.unwrap();
+        server_io
+    });
+
+    let (session, _) = client
+        .login_with_capabilities("user", "pass")
+        .await
+        .map_err(|(e, _)| classify_imap_error(&e))
+        .unwrap();
+
+    let server_io = login_task.await.unwrap();
+    (session, server_io)
+}
+
+/// A server that answers whatever an action sends and records each command (without its tag),
+/// until the client hangs up. Every mailbox has UIDVALIDITY 100. A copy or a move answers with
+/// `COPYUID 777`, each new UID being the old one plus 1000. A command that contains one of
+/// `refuse` gets a tagged `NO`; with `copyuid_first`, a refused move still sends its untagged
+/// `COPYUID` line before the `NO`.
+struct Script {
+    refuse: &'static [&'static str],
+    copyuid_first: bool,
+}
+
+const ANSWER_ALL: Script = Script {
+    refuse: &[],
+    copyuid_first: false,
+};
+
+fn refusing(refuse: &'static [&'static str]) -> Script {
+    Script {
+        refuse,
+        copyuid_first: false,
+    }
+}
+
+fn copyuid(command: &str) -> String {
+    let uids = command.split_whitespace().nth(2).unwrap_or("");
+    let new: Vec<String> = uids
+        .split(',')
+        .map(|uid| (uid.parse::<u32>().unwrap() + 1000).to_string())
+        .collect();
+    format!("[COPYUID 777 {uids} {}]", new.join(","))
+}
+
+async fn scripted_server(mut io: tokio::io::DuplexStream, script: Script) -> Vec<String> {
+    let mut seen = Vec::new();
+    let mut buf = vec![0u8; 4096];
+    loop {
+        let n = io.read(&mut buf).await.unwrap_or(0);
+        if n == 0 {
+            return seen;
+        }
+        let raw = String::from_utf8_lossy(&buf[..n]).trim().to_string();
+        let (tag, command) = raw.split_once(' ').unwrap();
+        let moves = command.starts_with("UID COPY") || command.starts_with("UID MOVE");
+        let refused = script.refuse.iter().any(|r| command.contains(r));
+        let answer = match (refused, moves) {
+            (true, true) if script.copyuid_first => {
+                format!("* OK {} done\r\n{tag} NO refused\r\n", copyuid(command))
+            }
+            (true, _) => format!("{tag} NO refused\r\n"),
+            (false, true) if script.copyuid_first => {
+                format!("* OK {} done\r\n{tag} OK done\r\n", copyuid(command))
+            }
+            (false, true) => format!("{tag} OK {} done\r\n", copyuid(command)),
+            (false, false) if command.starts_with("SELECT") => {
+                format!("* 1 EXISTS\r\n* OK [UIDVALIDITY 100] valid\r\n{tag} OK done\r\n")
+            }
+            (false, false) => format!("{tag} OK done\r\n"),
+        };
+        seen.push(command.to_string());
+        io.write_all(answer.as_bytes()).await.unwrap();
+    }
+}
+
+fn folder(name: &str, kind: FolderKind) -> RemoteFolder {
+    RemoteFolder {
+        remote_id: name.to_string(),
+        name: name.to_string(),
+        kind,
+        parent: None,
+    }
+}
+
+fn standard_folders() -> DiscoveredFolders {
+    DiscoveredFolders::new(vec![
+        folder("Trash", FolderKind::Trash),
+        folder("Archive", FolderKind::Archive),
+    ])
+}
+
+/// One thread per id; each message sits in the mailbox its id names.
+fn threads(ids: &[(&str, FolderKind)]) -> Vec<ThreadTarget> {
+    ids.iter()
+        .map(|(id, kind)| ThreadTarget {
+            thread_id: format!("thread:{id}"),
+            messages: vec![TargetMessage {
+                id: id.to_string(),
+                folder: Some(*kind),
+                folder_remote: id.split(':').next().map(str::to_string),
+                unread: true,
+                ..Default::default()
+            }],
+        })
+        .collect()
+}
+
+const WITH_MOVE: ImapCapabilities = ImapCapabilities {
+    move_support: true,
+    uidplus_support: true,
+    idle_support: false,
+    starttls_support: false,
+};
+const COPY_ONLY: ImapCapabilities = ImapCapabilities {
+    move_support: false,
+    uidplus_support: true,
+    idle_support: false,
+    starttls_support: false,
+};
+
+/// Run `change` on `targets` against a scripted server: what it reported and what it sent.
+async fn run(
+    caps: ImapCapabilities,
+    folders: DiscoveredFolders,
+    script: Script,
+    targets: &[(&str, FolderKind)],
+    change: Change,
+) -> (crate::provider::Applied, Vec<String>) {
+    let (mut session, server_io) = setup_mock_session().await;
+    let server = tokio::spawn(scripted_server(server_io, script));
+    let applied = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        apply_change(&mut session, &caps, &folders, &threads(targets), &change),
+    )
+    .await
+    .expect("the action answers");
+    drop(session);
+    (applied, server.await.unwrap())
+}
+
+fn pair(old: &str, new: &str) -> (String, String) {
+    (old.to_string(), new.to_string())
+}
+
+const INBOX_42: &[(&str, FolderKind)] = &[("INBOX:100:42", FolderKind::Inbox)];
+
+#[tokio::test]
+async fn labels_are_refused_before_any_command() {
+    let change = Change::Labels {
+        add: vec!["label1".to_string()],
+        remove: vec![],
+    };
+    let (applied, seen) = run(WITH_MOVE, standard_folders(), ANSWER_ALL, INBOX_42, change).await;
+    assert_eq!(applied.result.unwrap_err().class(), ErrorClass::Permanent);
+    assert!(applied.moves.is_empty() && seen.is_empty(), "{seen:?}");
+}
+
+#[tokio::test]
+async fn marking_read_stores_the_seen_flag_on_the_uid() {
+    let change = Change::Read { on: true };
+    let (applied, seen) = run(WITH_MOVE, standard_folders(), ANSWER_ALL, INBOX_42, change).await;
+    assert_eq!(applied, crate::provider::Applied::moved(Vec::new()));
+    assert_eq!(
+        seen,
+        ["SELECT \"INBOX\"", "UID STORE 42 +FLAGS.SILENT (\\Seen)"]
+    );
+}
+
+/// A tagged `NO` to a flag change is an error, not a quiet success.
+#[tokio::test]
+async fn a_refused_flag_change_is_reported() {
+    let change = Change::Star { on: true };
+    let (applied, _) = run(
+        WITH_MOVE,
+        standard_folders(),
+        refusing(&["UID STORE"]),
+        INBOX_42,
+        change,
+    )
+    .await;
+    assert!(
+        matches!(applied.result, Err(ProviderError::Permanent { .. })),
+        "{applied:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_move_with_the_extension_reports_the_new_uid_from_copyuid() {
+    for copyuid_first in [false, true] {
+        let script = Script {
+            refuse: &[],
+            copyuid_first,
+        };
+        let (applied, seen) = run(
+            WITH_MOVE,
+            standard_folders(),
+            script,
+            INBOX_42,
+            Change::Archive,
+        )
+        .await;
+        assert_eq!(applied.result, Ok(()));
+        assert_eq!(applied.moves, [pair("INBOX:100:42", "Archive:777:1042")]);
+        assert_eq!(seen, ["SELECT \"INBOX\"", "UID MOVE 42 \"Archive\""]);
+    }
+}
+
+#[tokio::test]
+async fn a_move_without_the_extension_copies_flags_and_expunges_only_its_uids() {
+    let (applied, seen) = run(
+        COPY_ONLY,
+        standard_folders(),
+        ANSWER_ALL,
+        INBOX_42,
+        Change::Trash,
+    )
+    .await;
+    assert_eq!(applied.result, Ok(()));
+    assert_eq!(applied.moves, [pair("INBOX:100:42", "Trash:777:1042")]);
+    assert_eq!(
+        seen,
+        [
+            "SELECT \"INBOX\"",
+            "UID COPY 42 \"Trash\"",
+            "UID STORE 42 +FLAGS.SILENT (\\Deleted)",
+            "UID EXPUNGE 42"
+        ]
+    );
+}
+
+/// Second review, must fix 6: the copy was made, so its new id is reported with the error.
+/// Without it the store keeps the old UID and a retry copies the message again.
+#[tokio::test]
+async fn a_copy_whose_delete_is_refused_still_reports_the_copy() {
+    for (refused, expunged) in [("UID STORE", false), ("UID EXPUNGE", true)] {
+        let script = Script {
+            refuse: if expunged {
+                &["UID EXPUNGE"]
+            } else {
+                &["UID STORE"]
+            },
+            copyuid_first: false,
+        };
+        let (applied, seen) = run(
+            COPY_ONLY,
+            standard_folders(),
+            script,
+            INBOX_42,
+            Change::Trash,
+        )
+        .await;
+        assert!(applied.result.is_err(), "{refused}: {applied:?}");
+        assert_eq!(
+            applied.moves,
+            [pair("INBOX:100:42", "Trash:777:1042")],
+            "{refused}"
+        );
+        assert_eq!(
+            seen.iter().any(|c| c.starts_with("UID EXPUNGE")),
+            expunged,
+            "{refused}: {seen:?}"
+        );
+    }
+}
+
+/// Second review, must fix 6: a later mailbox failing does not drop the moves already made.
+#[tokio::test]
+async fn moves_made_before_a_later_mailbox_fails_are_reported() {
+    let targets = [
+        ("Alpha:100:1", FolderKind::User),
+        ("Beta:100:2", FolderKind::User),
+        ("Gamma:100:3", FolderKind::User),
+    ];
+    let change = Change::Move {
+        to: "Dest".to_string(),
+    };
+    let (applied, seen) = run(
+        WITH_MOVE,
+        standard_folders(),
+        refusing(&["SELECT \"Beta\""]),
+        &targets,
+        change,
+    )
+    .await;
+    assert!(applied.result.is_err(), "{applied:?}");
+    assert_eq!(applied.moves, [pair("Alpha:100:1", "Dest:777:1001")]);
+    assert_eq!(
+        seen,
+        ["SELECT \"Alpha\"", "UID MOVE 1 \"Dest\"", "SELECT \"Beta\""],
+        "mailboxes in name order, stopping at the failure"
+    );
+}
+
+/// The server's `NO` comes after its untagged `COPYUID` line: the move did not happen.
+#[tokio::test]
+async fn a_move_refused_after_its_copyuid_line_is_an_error_with_no_moves() {
+    let script = Script {
+        refuse: &["UID MOVE"],
+        copyuid_first: true,
+    };
+    let (applied, _) = run(
+        WITH_MOVE,
+        standard_folders(),
+        script,
+        INBOX_42,
+        Change::Archive,
+    )
+    .await;
+    assert!(
+        matches!(applied.result, Err(ProviderError::Permanent { .. })),
+        "{applied:?}"
+    );
+    assert!(applied.moves.is_empty(), "{applied:?}");
+}
+
+/// A retry after a recorded copy finds the mail already where it was going: nothing to do,
+/// and above all no copy of it beside itself.
+#[tokio::test]
+async fn mail_already_in_its_destination_is_left_alone() {
+    let in_trash = [("Trash:100:5", FolderKind::User)];
+    let to_trash = Change::Move {
+        to: "Trash".to_string(),
+    };
+    let mut target = threads(&in_trash);
+    target[0].messages[0].folder_remote = None;
+    let (mut session, server_io) = setup_mock_session().await;
+    let server = tokio::spawn(scripted_server(server_io, ANSWER_ALL));
+    let applied = apply_change(
+        &mut session,
+        &COPY_ONLY,
+        &standard_folders(),
+        &target,
+        &to_trash,
+    )
+    .await;
+    drop(session);
+    assert_eq!(applied, crate::provider::Applied::moved(Vec::new()));
+    let seen = server.await.unwrap();
+    assert!(!seen.iter().any(|c| c.starts_with("UID")), "{seen:?}");
+
+    let in_archive = [("Archive:100:5", FolderKind::Inbox)];
+    let (applied, seen) = run(
+        WITH_MOVE,
+        standard_folders(),
+        ANSWER_ALL,
+        &in_archive,
+        Change::Archive,
+    )
+    .await;
+    assert_eq!(applied, crate::provider::Applied::moved(Vec::new()));
+    assert!(!seen.iter().any(|c| c.starts_with("UID")), "{seen:?}");
+}
+
+#[tokio::test]
+async fn a_move_with_neither_extension_is_refused_before_it_copies() {
+    let neither = ImapCapabilities::default();
+    let (applied, seen) = run(
+        neither,
+        standard_folders(),
+        ANSWER_ALL,
+        INBOX_42,
+        Change::Trash,
+    )
+    .await;
+    assert!(
+        matches!(applied.result, Err(ProviderError::Permanent { .. })),
+        "{applied:?}"
+    );
+    assert_eq!(seen, ["SELECT \"INBOX\""]);
+}
+
+#[tokio::test]
+async fn a_mailbox_name_is_quoted_and_escaped_in_every_command() {
+    let targets = [("My \"Old\" Mail:100:7", FolderKind::User)];
+    let change = Change::Move {
+        to: "Sent Items\\2025".to_string(),
+    };
+    let (applied, seen) = run(COPY_ONLY, standard_folders(), ANSWER_ALL, &targets, change).await;
+    assert_eq!(applied.result, Ok(()));
+    assert_eq!(seen[1], "UID COPY 7 \"Sent Items\\\\2025\"");
+}
+
+/// A server may answer with any range it likes; one far larger than what Rail asked to move
+/// is not expanded (4 billion ids), and the move reports no ids.
+#[tokio::test]
+async fn a_copyuid_range_larger_than_the_request_is_not_expanded() {
+    let (mut session, mut io) = setup_mock_session().await;
+    let server = tokio::spawn(async move {
+        let mut buf = vec![0u8; 1024];
+        for answer in [
+            "* OK [UIDVALIDITY 100] valid\r\n{tag} OK done\r\n",
+            "{tag} OK [COPYUID 777 1:4294967295 1:4294967295] done\r\n",
+        ] {
+            let n = io.read(&mut buf).await.unwrap();
+            let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+            let tag = raw.split_whitespace().next().unwrap();
+            let answer = answer.replace("{tag}", tag);
+            io.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    let applied = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        apply_change(
+            &mut session,
+            &WITH_MOVE,
+            &standard_folders(),
+            &threads(INBOX_42),
+            &Change::Archive,
+        ),
+    )
+    .await
+    .expect("answers at once");
+    assert_eq!(applied, crate::provider::Applied::moved(Vec::new()));
+    server.await.unwrap();
+}
+
+/// First review, must fix 4: the stored id is from before a UIDVALIDITY reset. Its UID now
+/// names some other message, so nothing is done to it.
+#[tokio::test]
+async fn an_id_from_another_uidvalidity_is_acted_on_by_no_command() {
+    let stale = [("INBOX:99:42", FolderKind::Inbox)];
+    for change in [
+        Change::Trash,
+        Change::Archive,
+        Change::Read { on: true },
+        Change::Move {
+            to: "Archive".to_string(),
+        },
+    ] {
+        let (applied, seen) = run(
+            WITH_MOVE,
+            standard_folders(),
+            ANSWER_ALL,
+            &stale,
+            change.clone(),
+        )
+        .await;
+        assert_eq!(
+            applied,
+            crate::provider::Applied::failed(ProviderError::CursorExpired),
+            "{change:?}"
+        );
+        assert_eq!(seen, ["SELECT \"INBOX\""], "{change:?}");
+    }
+}
+
+/// First review, must fix 5: with no Trash folder the mail would have to be deleted for
+/// good, and with no Archive folder nothing would happen while the store recorded a change.
+/// Both are refused, and nothing is sent after the mailbox is opened.
+#[tokio::test]
+async fn trash_and_archive_without_their_folder_are_refused() {
+    let no_folders = || DiscoveredFolders::new(Vec::new());
+    for change in [Change::Trash, Change::Archive] {
+        let (applied, seen) = run(
+            WITH_MOVE,
+            no_folders(),
+            ANSWER_ALL,
+            INBOX_42,
+            change.clone(),
+        )
+        .await;
+        assert!(
+            matches!(applied.result, Err(ProviderError::Permanent { .. })),
+            "{change:?}: {applied:?}"
+        );
+        assert!(applied.moves.is_empty());
+        assert_eq!(seen, ["SELECT \"INBOX\""], "{change:?}");
+    }
+}

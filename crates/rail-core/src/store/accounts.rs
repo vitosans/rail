@@ -38,6 +38,32 @@ impl Store {
         upsert(&self.conn, account)
     }
 
+    /// The id of the row for `address`, if the store has one. A removed account keeps its
+    /// row, so a row can be there with no config entry.
+    pub fn account_id_for_address(&self, address: &str) -> Result<Option<i64>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM accounts WHERE address = ?1",
+                params![address.to_ascii_lowercase()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Take back the row an add created moments ago, when the add is rolled back. Only by id,
+    /// never by name: names are not unique here. A row that already holds mail is left alone,
+    /// because deleting it would cascade to that mail. Returns whether a row went.
+    pub fn remove_new_account(&self, id: i64) -> Result<bool, StoreError> {
+        let removed = self.conn.execute(
+            "DELETE FROM accounts WHERE id = ?1
+               AND NOT EXISTS (SELECT 1 FROM threads WHERE account_id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM messages WHERE account_id = ?1)",
+            params![id],
+        )?;
+        Ok(removed > 0)
+    }
+
     /// Synchronize one bounded config page through the daemon's existing writer.
     pub(crate) fn sync_account_rows(
         &mut self,
@@ -223,5 +249,30 @@ mod tests {
                 ("work".to_string(), "b@example.com".to_string())
             ]
         );
+    }
+
+    #[test]
+    fn a_new_account_row_can_be_taken_back_but_never_one_with_mail() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("rail.db")).unwrap();
+        let empty = store.upsert_account(&account("a", "A@x.com")).unwrap();
+        let full = store.upsert_account(&account("a", "b@x.com")).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO threads (account_id, remote_id) VALUES (?1, 't')",
+                [full],
+            )
+            .unwrap();
+
+        assert_eq!(
+            store.account_id_for_address("a@X.com").unwrap(),
+            Some(empty)
+        );
+        assert_eq!(store.account_id_for_address("nobody@x.com").unwrap(), None);
+        assert!(store.remove_new_account(empty).unwrap());
+        assert!(!store.remove_new_account(full).unwrap(), "it holds mail");
+        assert_eq!(store.account_id_for_address("a@x.com").unwrap(), None);
+        assert_eq!(store.account_id_for_address("b@x.com").unwrap(), Some(full));
     }
 }

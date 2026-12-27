@@ -55,6 +55,7 @@ fn account(address: &str, secret: &str) -> AccountConfig {
         ai_send: None,
         history_days: None,
         body_cache_days: None,
+        ..Default::default()
     }
 }
 
@@ -567,4 +568,139 @@ fn save_keymap_refuses_a_preset_keys_clash_with() {
     let error = super::save_keymap(&path, rail_core::config::KeymapPreset::Vim).unwrap_err();
     assert!(error.contains("list.star"), "{error}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+}
+
+/// The account is written to config before its password is set: the password operation
+/// resolves the account by name, so doing it the other way round fails with "not found".
+#[tokio::test]
+async fn persisting_an_imapsmtp_account_writes_it_before_its_password() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = tmp_paths(&tmp, FILE_BACKEND);
+    let (ctx, _urls) = daemon_ctx(&paths, None).await;
+    let account = AccountConfig {
+        name: "personal".into(),
+        kind: AccountKind::ImapSmtp,
+        address: "user@example.com".into(),
+        imap_host: Some("imap.example.com".into()),
+        imap_port: Some(993),
+        imap_user: Some("user@example.com".into()),
+        smtp_host: Some("smtp.example.com".into()),
+        smtp_port: Some(465),
+        smtp_user: Some("user@example.com".into()),
+        ..Default::default()
+    };
+    let action = Action::PersistImapSmtp {
+        account,
+        password: rail_core::ops::Secret::new("secret123"),
+        smtp_password: None,
+    };
+
+    let events = run(to_effect(action, &ctx)).await;
+    let [Event::Persisted(Ok(_))] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+
+    let text = std::fs::read_to_string(paths.config_file()).unwrap();
+    assert!(text.contains("name = \"personal\""), "{text}");
+    let secrets = FileSecretStore::new(paths.secrets_file());
+    assert!(
+        secrets
+            .get_password(&rail_core::auth::password_key("user@example.com", None))
+            .unwrap()
+            .is_some()
+    );
+}
+
+fn imap_action(name: &str, address: &str) -> Action {
+    Action::PersistImapSmtp {
+        account: AccountConfig {
+            name: name.into(),
+            kind: AccountKind::ImapSmtp,
+            address: address.into(),
+            imap_host: Some("imap.example.com".into()),
+            smtp_host: Some("smtp.example.com".into()),
+            ..Default::default()
+        },
+        password: rail_core::ops::Secret::new("secret123"),
+        smtp_password: None,
+    }
+}
+
+/// A store row for an account that was removed from config (its rows stay), with one
+/// thread and one message.
+fn removed_account_with_mail(paths: &Paths, name: &str, address: &str) {
+    let store = rail_core::store::Store::open(&paths.db_file()).unwrap();
+    store
+        .conn()
+        .execute(
+            "INSERT INTO accounts (id, name, kind, address) VALUES (7, ?1, 'gmail', ?2)",
+            [name, address],
+        )
+        .unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "INSERT INTO threads (id, account_id, remote_id) VALUES (1, 7, 't1');
+             INSERT INTO messages (account_id, thread_id, remote_id) VALUES (7, 1, 'm1');",
+        )
+        .unwrap();
+}
+
+fn stored(paths: &Paths, sql: &str) -> i64 {
+    let store = rail_core::store::Store::open(&paths.db_file()).unwrap();
+    store.conn().query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+/// The password step fails when the secrets file cannot be written: a directory sits there.
+async fn persist_with_a_failing_password(paths: &Paths, action: Action) {
+    std::fs::create_dir_all(paths.secrets_file()).unwrap();
+    let (ctx, _urls) = daemon_ctx(paths, None).await;
+    let events = run(to_effect(action, &ctx)).await;
+    let [Event::Persisted(Err(_))] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    let text = std::fs::read_to_string(paths.config_file()).unwrap();
+    assert!(!text.contains("kind = \"imapsmtp\""), "rolled back: {text}");
+}
+
+/// Second review, must fix 2: account names are not unique in the store, because a removed
+/// account keeps its rows. Rolling back a new "work" must not delete the old "work"'s mail.
+#[tokio::test]
+async fn a_rollback_leaves_a_removed_account_of_the_same_name_and_its_mail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = tmp_paths(&tmp, FILE_BACKEND);
+    removed_account_with_mail(&paths, "work", "old@example.com");
+
+    persist_with_a_failing_password(&paths, imap_action("work", "new@example.com")).await;
+
+    assert_eq!(stored(&paths, "SELECT count(*) FROM messages"), 1);
+    assert_eq!(
+        stored(
+            &paths,
+            "SELECT count(*) FROM accounts WHERE address = 'old@example.com'"
+        ),
+        1
+    );
+    assert_eq!(
+        stored(
+            &paths,
+            "SELECT count(*) FROM accounts WHERE address = 'new@example.com'"
+        ),
+        0,
+        "the row the failed add created is gone"
+    );
+}
+
+/// An address that was removed and is added again reuses its row. That row and its mail
+/// were there before the add, so a rollback leaves them.
+#[tokio::test]
+async fn a_rollback_leaves_a_row_that_was_there_before_the_add() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = tmp_paths(&tmp, FILE_BACKEND);
+    removed_account_with_mail(&paths, "work", "same@example.com");
+
+    persist_with_a_failing_password(&paths, imap_action("work", "same@example.com")).await;
+
+    assert_eq!(stored(&paths, "SELECT count(*) FROM messages"), 1);
+    assert_eq!(stored(&paths, "SELECT count(*) FROM accounts"), 1);
 }

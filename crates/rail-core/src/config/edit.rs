@@ -160,39 +160,113 @@ pub fn append_account(
         })?;
 
     let mut table = Table::new();
-    table["name"] = value(account.name.as_str());
-    table["kind"] = value(account.kind.as_str());
-    table["address"] = value(account.address.as_str());
-    if let Some(color) = &account.color {
-        table["color"] = value(color.as_str());
-    }
-    table["client_id"] = value(account.client_id.as_str());
-    if let Some(secret) = &account.client_secret {
-        table["client_secret"] = value(secret.as_str());
-    }
-    if let Some(tenant) = &account.tenant {
-        table["tenant"] = value(tenant.as_str());
-    }
-    if let Some(signature) = &account.signature {
-        table["signature"] = value(signature.to_string_lossy().into_owned());
-    }
-    if let Some(name) = &account.from_name {
-        table["from_name"] = value(name.as_str());
-    }
-    if let Some(ai_send) = account.ai_send {
-        table["ai_send"] = value(ai_send.as_str());
-    }
-    if let Some(days) = account.history_days {
-        table["history_days"] = value(i64::from(days));
-    }
-    if let Some(days) = account.body_cache_days {
-        table["body_cache_days"] = value(i64::from(days));
-    }
+    write_account_fields(&mut table, account);
     accounts.push(table);
 
     let out = doc.to_string();
     parse(&out, path)?;
     Ok(out)
+}
+
+/// Return `text` with the `[[accounts]]` table named `account.name` updated. Validates the result.
+pub fn update_account(
+    text: &str,
+    path: &Path,
+    account: &AccountConfig,
+) -> Result<String, ConfigError> {
+    let mut doc = document(text, path)?;
+    let accounts = doc
+        .get_mut("accounts")
+        .and_then(Item::as_array_of_tables_mut)
+        .ok_or_else(|| no_such_account(path, &account.name))?;
+    let index = accounts
+        .iter()
+        .position(|t| {
+            t.get("name")
+                .and_then(Item::as_str)
+                .is_some_and(|n| n.eq_ignore_ascii_case(&account.name))
+        })
+        .ok_or_else(|| no_such_account(path, &account.name))?;
+    let table = accounts
+        .get_mut(index)
+        .ok_or_else(|| no_such_account(path, &account.name))?;
+    write_account_fields(table, account);
+    let out = doc.to_string();
+    parse(&out, path)?;
+    Ok(out)
+}
+
+fn write_account_fields(table: &mut Table, account: &AccountConfig) {
+    table["name"] = value(account.name.as_str());
+    table["kind"] = value(account.kind.as_str());
+    table["address"] = value(account.address.as_str());
+    set_opt_str(table, "color", account.color.as_deref());
+    set_opt_str(table, "label", account.label.as_deref());
+    if account.kind != crate::config::AccountKind::ImapSmtp || !account.client_id.is_empty() {
+        table["client_id"] = value(account.client_id.as_str());
+    } else {
+        table.remove("client_id");
+    }
+    set_opt_str(table, "client_secret", account.client_secret.as_deref());
+    set_opt_str(table, "tenant", account.tenant.as_deref());
+    if let Some(signature) = &account.signature {
+        table["signature"] = value(signature.to_string_lossy().into_owned());
+    } else {
+        table.remove("signature");
+    }
+    set_opt_str(table, "from_name", account.from_name.as_deref());
+    if let Some(ai_send) = account.ai_send {
+        table["ai_send"] = value(ai_send.as_str());
+    } else {
+        table.remove("ai_send");
+    }
+    set_opt_i64(table, "history_days", account.history_days.map(i64::from));
+    set_opt_i64(
+        table,
+        "body_cache_days",
+        account.body_cache_days.map(i64::from),
+    );
+    write_imapsmtp_fields(table, account);
+}
+
+fn write_imapsmtp_fields(table: &mut Table, account: &AccountConfig) {
+    set_opt_str(table, "imap_host", account.imap_host.as_deref());
+    set_opt_i64(table, "imap_port", account.imap_port.map(i64::from));
+    set_opt_str(table, "imap_tls", account.imap_tls.map(|t| t.as_str()));
+    set_opt_str(table, "imap_user", account.imap_user.as_deref());
+    set_opt_str(table, "smtp_host", account.smtp_host.as_deref());
+    set_opt_i64(table, "smtp_port", account.smtp_port.map(i64::from));
+    set_opt_str(table, "smtp_tls", account.smtp_tls.map(|t| t.as_str()));
+    set_opt_str(table, "smtp_user", account.smtp_user.as_deref());
+    set_opt_str(table, "sent_folder", account.sent_folder.as_deref());
+    set_opt_bool(table, "append_to_sent", account.append_to_sent);
+}
+
+fn set_opt_bool(table: &mut Table, key: &str, val: Option<bool>) {
+    match val {
+        Some(v) => table[key] = value(v),
+        None => {
+            table.remove(key);
+        }
+    }
+}
+
+fn set_opt_str(table: &mut Table, key: &str, val: Option<&str>) {
+    match val {
+        Some(s) => table[key] = value(s),
+        None => {
+            table.remove(key);
+        }
+    }
+}
+
+fn set_opt_i64(table: &mut Table, key: &str, val: Option<i64>) {
+    match val {
+        Some(n) => table[key] = value(n),
+        None => {
+            table.remove(key);
+        }
+    }
 }
 
 /// Return `text` without the `[[accounts]]` table named `name`. Other accounts, other tables

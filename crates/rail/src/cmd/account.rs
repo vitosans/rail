@@ -27,6 +27,7 @@ impl From<KindArg> for AccountKind {
         match kind {
             KindArg::Gmail => AccountKind::Gmail,
             KindArg::M365 => AccountKind::M365,
+            KindArg::ImapSmtp => AccountKind::ImapSmtp,
         }
     }
 }
@@ -83,36 +84,45 @@ pub(crate) fn quoted(text: &str) -> String {
     format!("{text:?}")
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum NewAccount {
+    OAuth(AccountAddRequest),
+    ImapSmtp(ImapSmtpAddArgs),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ImapSmtpAddArgs {
+    pub address: String,
+    pub name: Option<String>,
+    pub color: Option<String>,
+    pub imap_host: String,
+    pub imap_port: Option<u16>,
+    pub imap_user: Option<String>,
+    pub smtp_host: String,
+    pub smtp_port: Option<u16>,
+    pub smtp_user: Option<String>,
+}
+
 /// The flag form of `rail account add`, or `None` when no flag asks for it and the wizard
 /// should open (no arguments, or only a provider). A partial set of flags is an error that
 /// names the missing one. `--client-secret op://...` is a 1Password reference.
-pub(crate) fn new_account_from_args(
-    args: AddArgs,
-) -> color_eyre::Result<Option<AccountAddRequest>> {
-    let Some(address) = args.address else {
-        let others = [
-            ("--client-id", args.client_id.is_some()),
-            ("--client-secret", args.client_secret.is_some()),
-            ("--tenant", args.tenant.is_some()),
-            ("--name", args.name.is_some()),
-            ("--color", args.color.is_some()),
-            (
-                "--store-secret-in-1password",
-                args.store_secret_in_1password,
-            ),
-        ];
-        if let Some((flag, _)) = others.iter().find(|(_, given)| *given) {
+pub(crate) fn new_account_from_args(args: AddArgs) -> color_eyre::Result<Option<NewAccount>> {
+    let Some(address) = args.address.clone() else {
+        if let Some(flag) = flag_given_without_address(&args) {
             bail!("{flag} needs --address");
         }
         return Ok(None);
     };
     let Some(kind) = args.kind else {
-        bail!("--address needs a provider: `rail account add <gmail|m365> --address ...`");
+        bail!("--address needs a provider: `rail account add <gmail|m365|imapsmtp> --address ...`");
     };
+    if kind == crate::cli::KindArg::ImapSmtp {
+        return imapsmtp_args(address, args).map(|a| Some(NewAccount::ImapSmtp(a)));
+    }
     let Some(client_id) = args.client_id else {
         bail!("--address needs --client-id");
     };
-    Ok(Some(AccountAddRequest {
+    Ok(Some(NewAccount::OAuth(AccountAddRequest {
         kind: kind.into(),
         address,
         client_id: Some(client_id),
@@ -122,7 +132,48 @@ pub(crate) fn new_account_from_args(
         color: args.color,
         store_secret_in_1password: args.store_secret_in_1password,
         open_browser: true,
-    }))
+    })))
+}
+
+/// The first flag that only makes sense with `--address`, when `--address` is missing.
+fn flag_given_without_address(args: &AddArgs) -> Option<&'static str> {
+    [
+        ("--client-id", args.client_id.is_some()),
+        ("--client-secret", args.client_secret.is_some()),
+        ("--tenant", args.tenant.is_some()),
+        ("--name", args.name.is_some()),
+        ("--color", args.color.is_some()),
+        (
+            "--store-secret-in-1password",
+            args.store_secret_in_1password,
+        ),
+        ("--imap-host", args.imap_host.is_some()),
+        ("--smtp-host", args.smtp_host.is_some()),
+    ]
+    .into_iter()
+    .find(|(_, given)| *given)
+    .map(|(flag, _)| flag)
+}
+
+/// The flags of `rail account add imapsmtp`; both hosts are required.
+fn imapsmtp_args(address: String, args: AddArgs) -> color_eyre::Result<ImapSmtpAddArgs> {
+    let Some(imap_host) = args.imap_host else {
+        bail!("imapsmtp accounts need --imap-host");
+    };
+    let Some(smtp_host) = args.smtp_host else {
+        bail!("imapsmtp accounts need --smtp-host");
+    };
+    Ok(ImapSmtpAddArgs {
+        address,
+        name: args.name,
+        color: args.color,
+        imap_host,
+        imap_port: args.imap_port,
+        imap_user: args.imap_user,
+        smtp_host,
+        smtp_port: args.smtp_port,
+        smtp_user: args.smtp_user,
+    })
 }
 
 async fn client(paths: &Paths) -> color_eyre::Result<DaemonClient> {
@@ -218,7 +269,14 @@ fn warn_if_file_backend(paths: &Paths, account: &SavedAccount) {
 }
 
 /// `rail account add` with flags: the daemon validates, logs in and saves.
-pub async fn add(paths: &Paths, request: AccountAddRequest) -> color_eyre::Result<()> {
+pub async fn add(paths: &Paths, new: NewAccount) -> color_eyre::Result<()> {
+    match new {
+        NewAccount::OAuth(request) => add_oauth(paths, request).await,
+        NewAccount::ImapSmtp(args) => add_imapsmtp(paths, args).await,
+    }
+}
+
+async fn add_oauth(paths: &Paths, request: AccountAddRequest) -> color_eyre::Result<()> {
     let client = client(paths).await?;
     let mut interrupt = interrupts()?;
     let begun = client
@@ -238,10 +296,173 @@ pub async fn add(paths: &Paths, request: AccountAddRequest) -> color_eyre::Resul
     Ok(())
 }
 
+/// The connection `rail account add imapsmtp` uses: TLS required on both servers, the
+/// implicit-TLS ports unless a flag names another, and the address as the username unless a
+/// flag names another.
+fn imapsmtp_account(args: ImapSmtpAddArgs) -> rail_core::config::AccountConfig {
+    use rail_core::config::model::TlsMode;
+    let address = args.address.trim().to_ascii_lowercase();
+    let name = args.name.unwrap_or_else(|| {
+        let (local, _) = address.split_once('@').unwrap_or((&address, ""));
+        local.to_string()
+    });
+    rail_core::config::AccountConfig {
+        name,
+        kind: AccountKind::ImapSmtp,
+        address,
+        color: args.color,
+        imap_host: Some(args.imap_host),
+        imap_port: args.imap_port.or(Some(993)),
+        imap_tls: Some(TlsMode::Required),
+        imap_user: args.imap_user,
+        smtp_host: Some(args.smtp_host),
+        smtp_port: args.smtp_port.or(Some(465)),
+        smtp_tls: Some(TlsMode::Required),
+        smtp_user: args.smtp_user,
+        ..Default::default()
+    }
+}
+
+/// What `account.validate` is asked before the account is written: the same connection the
+/// account will use, with the password just typed.
+fn imapsmtp_validation(
+    account: &rail_core::config::AccountConfig,
+    password: &str,
+) -> rail_core::ops::AccountValidateRequest {
+    rail_core::ops::AccountValidateRequest {
+        account: None,
+        imap_host: account.imap_host.clone(),
+        imap_port: account.imap_port,
+        imap_tls: account.imap_tls,
+        username: Some(account.imap_user().to_string()),
+        password: Some(rail_core::ops::Secret::new(password)),
+        smtp_host: account.smtp_host.clone(),
+        smtp_port: account.smtp_port,
+        smtp_tls: account.smtp_tls,
+        smtp_username: Some(account.smtp_user().to_string()),
+        smtp_password: None,
+    }
+}
+
+/// `rail account add imapsmtp`: ask for the password, test both servers with it, then write
+/// the account and store the password. If the password cannot be stored the account is taken
+/// back (`add_imap_account`), so the command can be run again as it is.
+async fn add_imapsmtp(paths: &Paths, args: ImapSmtpAddArgs) -> color_eyre::Result<()> {
+    let daemon = daemon_link::connector(paths);
+    let account = imapsmtp_account(args);
+    let pass =
+        crate::cmd::password_prompt::read_password(&format!("Password for {}: ", account.address))?;
+
+    let validated = daemon
+        .call::<rail_core::ops::op::AccountValidate>(&imapsmtp_validation(&account, &pass))
+        .await
+        .map_err(report)?;
+    for warning in &validated.warnings {
+        eprintln!("warning: {warning}");
+    }
+
+    let (address, name) = (account.address.clone(), account.name.clone());
+    let password = rail_core::ops::Secret::new(pass);
+    let added = rail_core::accounts::add_imap_account(&daemon, account, password, None)
+        .await
+        .map_err(report)?;
+    println!(
+        "Added {address} (imapsmtp) as \"{name}\". Password stored in the {}.",
+        added.backend
+    );
+    Ok(())
+}
+
+/// Why `rail account login` will not replace this account's password: it stores the shared
+/// one, and a mailbox with a password of its own (`imap` in `services`) would go on using
+/// that, so "updated" would not be true. The commands that do change them are named. A
+/// password for `smtp` alone does not refuse: the shared one is then the mailbox's, a login
+/// replaces it, and the relay keeps its own.
+pub(crate) fn service_password_refusal(name: &str, services: &[&str]) -> Option<String> {
+    if !services.contains(&"imap") {
+        return None;
+    }
+    let commands: Vec<String> = services
+        .iter()
+        .map(|service| format!("`rail secrets password {name} --service {service}`"))
+        .collect();
+    Some(format!(
+        "this account has a separate password for {}, which a login would not change; run {}",
+        services.join(" and "),
+        commands.join(" and ")
+    ))
+}
+
+/// "Logging in" to an IMAP/SMTP account: ask for its password, test both servers with it,
+/// then store it as the account's shared password.
+async fn replace_password(
+    client: &DaemonClient,
+    name: &str,
+    address: &str,
+) -> color_eyre::Result<()> {
+    let mut own = Vec::new();
+    for service in ["imap", "smtp"] {
+        let request = rail_core::ops::AccountPasswordCheckRequest {
+            account: name.to_string(),
+            service: Some(service.to_string()),
+        };
+        let checked = client
+            .call::<rail_core::ops::op::AccountPasswordCheck>(&request)
+            .await
+            .map_err(report)?;
+        if checked.has_password {
+            own.push(service);
+        }
+    }
+    if let Some(refusal) = service_password_refusal(name, &own) {
+        bail!(refusal);
+    }
+    let pass = crate::cmd::password_prompt::read_password(&format!("Password for {address}: "))?;
+    let validate = rail_core::ops::AccountValidateRequest {
+        account: Some(name.to_string()),
+        password: Some(rail_core::ops::Secret::new(pass.clone())),
+        ..Default::default()
+    };
+    let validated = client
+        .call::<rail_core::ops::op::AccountValidate>(&validate)
+        .await
+        .map_err(report)?;
+    for warning in &validated.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let set = rail_core::ops::AccountPasswordSetRequest {
+        account: name.to_string(),
+        password: rail_core::ops::Secret::new(pass),
+        service: None,
+    };
+    let stored = client
+        .call::<rail_core::ops::op::AccountPasswordSet>(&set)
+        .await
+        .map_err(report)?;
+    println!(
+        "Updated password for {address} (imapsmtp) as \"{name}\". Password stored in the {}.",
+        stored.backend
+    );
+    Ok(())
+}
+
 /// `rail account login <name-or-address>`: log in again and replace the stored tokens.
 /// An unknown account fails before the browser opens.
 pub async fn relogin(paths: &Paths, who: &str) -> color_eyre::Result<()> {
     let client = client(paths).await?;
+    let listed = client
+        .call::<AccountsList>(&AccountsListRequest {})
+        .await
+        .map_err(report)?;
+    if let Some(acc) = listed
+        .accounts
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(who) || a.address.eq_ignore_ascii_case(who))
+        && acc.kind == rail_core::config::AccountKind::ImapSmtp
+    {
+        return replace_password(&client, &acc.name, &acc.address).await;
+    }
+
     let mut interrupt = interrupts()?;
     let request = LoginBeginRequest {
         account: who.to_string(),
@@ -360,228 +581,5 @@ pub(crate) fn table(accounts: &[AccountSummary]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rail_core::config::AiSend;
-    use rail_core::ops::Secret;
-
-    fn parse_add(args: &[&str]) -> AddArgs {
-        use crate::cli::{AccountCommand, Cli, Command};
-        use clap::Parser;
-        match Cli::try_parse_from(args).unwrap().command {
-            Some(Command::Account {
-                command: AccountCommand::Add(add),
-            }) => add,
-            other => panic!("{other:?}"),
-        }
-    }
-
-    fn from_args(args: &[&str]) -> color_eyre::Result<Option<AccountAddRequest>> {
-        let mut all = vec!["rail", "account", "add"];
-        all.extend_from_slice(args);
-        new_account_from_args(parse_add(&all))
-    }
-
-    fn message(args: &[&str]) -> String {
-        from_args(args)
-            .expect_err("partial set refused")
-            .to_string()
-    }
-
-    #[test]
-    fn no_provider_and_no_flags_opens_the_wizard() {
-        assert!(from_args(&[]).unwrap().is_none());
-    }
-
-    #[test]
-    fn a_provider_alone_opens_the_wizard() {
-        assert!(from_args(&["gmail"]).unwrap().is_none());
-    }
-
-    #[test]
-    fn address_and_client_id_with_a_provider_build_the_account() {
-        let flags = [
-            "m365",
-            "--address",
-            "a@b.c",
-            "--client-id",
-            "x",
-            "--tenant",
-            "t",
-        ];
-        let new = from_args(&flags).unwrap().unwrap();
-        assert_eq!(new.kind, AccountKind::M365);
-        assert_eq!(new.address, "a@b.c");
-        assert_eq!(new.client_id.as_deref(), Some("x"));
-        assert_eq!(new.tenant.as_deref(), Some("t"));
-        assert_eq!(new.name, None);
-        assert!(new.open_browser);
-    }
-
-    #[test]
-    fn a_client_secret_flag_may_be_a_1password_reference() {
-        let base = [
-            "gmail",
-            "--address",
-            "a@b.c",
-            "--client-id",
-            "x",
-            "--client-secret",
-        ];
-        let mut reference = base.to_vec();
-        reference.push("op://Rail/google/client_secret");
-        assert_eq!(
-            from_args(&reference).unwrap().unwrap().client_secret,
-            Some(ClientSecretInput::Reference(
-                "op://Rail/google/client_secret".into()
-            ))
-        );
-        let mut value = base.to_vec();
-        value.push("GOCSPX-x");
-        assert_eq!(
-            from_args(&value).unwrap().unwrap().client_secret,
-            Some(ClientSecretInput::Value(Secret::new("GOCSPX-x")))
-        );
-    }
-
-    /// Final review F4: the flag reaches the request; without it the request stays false. On
-    /// its own (no --address) it names the missing flag like every other.
-    #[test]
-    fn store_secret_in_1password_maps_to_the_request() {
-        let base = [
-            "gmail",
-            "--address",
-            "a@b.c",
-            "--client-id",
-            "x",
-            "--client-secret",
-            "GOCSPX-x",
-        ];
-        assert!(!from_args(&base).unwrap().unwrap().store_secret_in_1password);
-        let mut flagged = base.to_vec();
-        flagged.push("--store-secret-in-1password");
-        assert!(
-            from_args(&flagged)
-                .unwrap()
-                .unwrap()
-                .store_secret_in_1password
-        );
-        let msg = message(&["gmail", "--store-secret-in-1password"]);
-        assert!(
-            msg.contains("--store-secret-in-1password needs --address"),
-            "{msg}"
-        );
-    }
-
-    #[test]
-    fn address_without_a_provider_names_the_provider() {
-        let msg = message(&["--address", "a@b.c", "--client-id", "x"]);
-        assert!(msg.contains("provider"), "{msg}");
-    }
-
-    #[test]
-    fn address_without_a_client_id_names_the_flag() {
-        let msg = message(&["gmail", "--address", "a@b.c"]);
-        assert!(msg.contains("--client-id"), "{msg}");
-    }
-
-    #[test]
-    fn any_other_flag_without_an_address_names_the_address_flag() {
-        for flag in [
-            ["--client-id", "x"],
-            ["--client-secret", "x"],
-            ["--tenant", "x"],
-            ["--name", "x"],
-            ["--color", "x"],
-        ] {
-            let msg = message(&["gmail", flag[0], flag[1]]);
-            assert!(msg.contains("--address"), "{flag:?}: {msg}");
-        }
-    }
-
-    #[test]
-    fn a_report_carries_the_hint() {
-        let error = OpError::invalid_input("bad").with_hint("do this");
-        assert_eq!(report(error).to_string(), "bad\nhint: do this");
-    }
-    /// Parked item 1: Rail's own message and hint are escaped too, as defence in depth.
-    #[test]
-    fn control_characters_in_message_and_hint_are_escaped() {
-        let error = OpError::invalid_input("bad \u{1b}[2J message").with_hint("run\n\u{7}this");
-        let text = error_text(&error);
-        assert!(
-            !text.contains('\u{1b}') && !text.contains('\u{7}'),
-            "{text:?}"
-        );
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines, ["bad \\u{1b}[2J message", "hint: run\\n\\u{7}this"]);
-    }
-
-    #[test]
-    fn outside_detail_is_quoted_escaped_and_on_its_own_line() {
-        let error = OpError::invalid_input("the provider refused")
-            .with_detail("bad\nline \u{1b}[2J \"quoted\"")
-            .with_hint("try again");
-        let text = error_text(&error);
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 3, "{text}");
-        assert_eq!(lines[0], "the provider refused");
-        assert_eq!(
-            lines[1],
-            r#"from outside Rail (the provider or the system): "bad\nline \u{1b}[2J \"quoted\"""#
-        );
-        assert_eq!(lines[2], "hint: try again");
-        assert!(!text.contains('\u{1b}'), "{text:?}");
-    }
-
-    fn summary(name: &str, address: &str, tokens: TokenState) -> AccountSummary {
-        AccountSummary {
-            name: name.into(),
-            kind: AccountKind::Gmail,
-            address: address.into(),
-            color: None,
-            tokens,
-            ai_send: AiSend::Confirm,
-        }
-    }
-
-    #[test]
-    fn long_names_and_addresses_keep_the_columns_aligned() {
-        let text = table(&[
-            summary(
-                "a-very-long-account-name",
-                "someone.with.a.long.address@example.com",
-                TokenState::Present,
-            ),
-            summary("w", "w@x.io", TokenState::Present),
-        ]);
-        let lines: Vec<&str> = text.lines().collect();
-        let column = |line: &str, word: &str| line.find(word).unwrap();
-        assert_eq!(column(lines[0], "KIND"), column(lines[1], "gmail"));
-        assert_eq!(column(lines[1], "gmail"), column(lines[2], "gmail"));
-        assert_eq!(column(lines[0], "TOKENS"), column(lines[2], "yes"));
-        assert!(lines[2].starts_with("w "), "{text}");
-    }
-
-    #[test]
-    fn a_token_store_error_in_the_table_is_quoted() {
-        let message = "locked\n\u{1b}[31m".to_string().into();
-        let text = table(&[summary("w", "w@x.io", TokenState::Error { message })]);
-        assert_eq!(text.lines().count(), 2, "{text:?}");
-        assert!(
-            text.contains(
-                r#"error from outside Rail (the provider or the system): "locked\n\u{1b}[31m""#
-            ),
-            "{text:?}"
-        );
-        assert!(!text.contains('\u{1b}'), "{text:?}");
-    }
-
-    #[test]
-    fn an_unanswered_cancel_says_the_login_may_still_be_pending() {
-        let text = cancel_unanswered(CANCEL_TIMEOUT).to_string();
-        assert!(text.starts_with("the daemon did not answer the cancel within 5 seconds"));
-        assert!(text.contains("the login may still be pending"), "{text}");
-        assert!(text.contains("\nhint: run `rail daemon status`"), "{text}");
-    }
-}
+#[path = "account_tests.rs"]
+mod tests;

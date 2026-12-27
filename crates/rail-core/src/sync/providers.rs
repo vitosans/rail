@@ -24,7 +24,10 @@ pub const GRAPH_QUOTA_BURST: u32 = 100;
 /// Whether Rail syncs accounts of `kind`: every kind has a provider in this version
 /// (`SyncPhase::Unsupported` stays for a kind without one).
 pub fn syncs(kind: AccountKind) -> bool {
-    matches!(kind, AccountKind::Gmail | AccountKind::M365)
+    matches!(
+        kind,
+        AccountKind::Gmail | AccountKind::M365 | AccountKind::ImapSmtp
+    )
 }
 
 /// The account's provider, by its kind.
@@ -32,6 +35,7 @@ pub fn provider_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpErr
     match request.account.kind {
         AccountKind::Gmail => gmail_for(request),
         AccountKind::M365 => graph_for(request),
+        AccountKind::ImapSmtp => imap_smtp_for(request),
     }
 }
 
@@ -65,6 +69,71 @@ pub fn graph_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpError>
             .with_history_days(window_days(&request))
             .with_own_address(&request.account.address),
     ))
+}
+
+/// An IMAP/SMTP provider for the account.
+pub fn imap_smtp_for(request: ProviderRequest) -> Result<Arc<dyn Provider>, OpError> {
+    Ok(Arc::new(imap_smtp_provider(&request)?))
+}
+
+fn imap_smtp_provider(
+    request: &ProviderRequest,
+) -> Result<crate::provider::imap_smtp::ImapSmtpProvider, OpError> {
+    use crate::provider::imap_smtp::ImapSmtpProvider;
+    let account = &request.account;
+    if account.kind != AccountKind::ImapSmtp {
+        return Err(OpError::invalid_input(
+            "this account is not an IMAP/SMTP account",
+        ));
+    }
+    let host = |host: &Option<String>, key: &str| {
+        (host.clone().filter(|h| !h.trim().is_empty()))
+            .ok_or_else(|| OpError::invalid_input(format!("missing {key} for IMAP/SMTP account")))
+    };
+    let (imap_password, smtp_password) = stored_passwords(request)?;
+    // Ports and TLS modes through the account's accessors, as `account.validate` reads
+    // them: a validated account must sync and send on the ports that were tested.
+    let provider = ImapSmtpProvider::new(
+        host(&account.imap_host, "imap_host")?,
+        account.imap_port(),
+        account.imap_tls(),
+        account.imap_user().to_string(),
+        imap_password,
+        host(&account.smtp_host, "smtp_host")?,
+        Some(account.smtp_port()),
+        account.smtp_tls(),
+        Some(account.smtp_user().to_string()),
+        smtp_password,
+        account.sent_folder.clone(),
+    );
+    Ok(ImapSmtpProvider {
+        append_to_sent: account.append_to_sent.unwrap_or(true),
+        ..provider
+    })
+}
+
+/// The account's IMAP password and, if it may be given one, its SMTP password. Without an
+/// SMTP password the account still reads mail; a send is refused (`smtp_transport`).
+fn stored_passwords(
+    request: &ProviderRequest,
+) -> Result<
+    (
+        crate::ops::Secret<String>,
+        Option<crate::ops::Secret<String>>,
+    ),
+    OpError,
+> {
+    let secrets = open_secret_store(&request.config, &request.paths, &request.ids);
+    let passwords =
+        crate::auth::AccountPasswords::read(secrets.as_ref(), &request.account.address)?;
+    let imap = passwords.for_imap().cloned().ok_or_else(|| {
+        OpError::new(
+            crate::ops::ErrorCode::Auth,
+            crate::error::ErrorClass::Permanent,
+            "no IMAP password stored for this account; run `rail secrets password <account>`",
+        )
+    })?;
+    Ok((imap, passwords.for_smtp().cloned()))
 }
 
 /// The account's `history_days` as its engine gets it: `SyncSettings` from the same config
@@ -162,6 +231,114 @@ mod tests {
         let mut bad = request(m365, paths());
         bad.graph_url = Some("not a url".into());
         assert!(graph_for(bad).is_err());
-        assert!(syncs(AccountKind::Gmail) && syncs(AccountKind::M365));
+        assert!(
+            syncs(AccountKind::Gmail) && syncs(AccountKind::M365) && syncs(AccountKind::ImapSmtp)
+        );
+    }
+
+    #[test]
+    fn imap_smtp_provider_building() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::all_in(tmp.path());
+        let mut account = sample_account();
+        account.kind = AccountKind::ImapSmtp;
+        account.imap_host = Some("imap.example.com".into());
+        account.smtp_host = Some("smtp.example.com".into());
+
+        // Password not stored yet -> ErrorCode::Auth
+        let req = request(account.clone(), paths.clone());
+        let err = imap_smtp_for(req).err().expect("auth required");
+        assert_eq!(err.code, crate::ops::ErrorCode::Auth);
+
+        // Store password
+        let secrets = open_secret_store(
+            &Config {
+                general: General {
+                    secrets: SecretsBackend::File,
+                    ..General::default()
+                },
+                ..Config::default()
+            },
+            &paths,
+            &ItemIdCache::default(),
+        );
+        secrets
+            .set_password(
+                &crate::auth::password_key(&account.address, None),
+                &crate::ops::Secret::new("testpass".to_string()),
+            )
+            .unwrap();
+
+        // Now provider_for and imap_smtp_for succeed
+        let built = imap_smtp_for(request(account.clone(), paths.clone()));
+        assert!(built.is_ok());
+        let provider = provider_for(request(account, paths));
+        assert!(provider.is_ok());
+    }
+
+    /// Second review, must fix 4: the SMTP server gets the `smtp` entry, else the shared
+    /// one, and never the entry stored for IMAP only.
+    #[test]
+    fn the_smtp_server_is_never_given_the_imap_only_password() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::all_in(tmp.path());
+        let account = AccountConfig {
+            kind: AccountKind::ImapSmtp,
+            imap_host: Some("imap.example.com".into()),
+            smtp_host: Some("relay.example.net".into()),
+            ..sample_account()
+        };
+        let request = request(account.clone(), paths.clone());
+        let secrets = open_secret_store(&request.config, &paths, &request.ids);
+        let store = |service, password: &str| {
+            let key = crate::auth::password_key(&account.address, service);
+            secrets
+                .set_password(&key, &crate::ops::Secret::new(password))
+                .unwrap();
+        };
+        let smtp_password = |request: &ProviderRequest| {
+            let provider = imap_smtp_provider(request).unwrap();
+            assert_eq!(provider.password.expose(), "imap-only");
+            provider.smtp_password.map(|p| p.expose().to_string())
+        };
+
+        store(Some("imap"), "imap-only");
+        assert_eq!(smtp_password(&request), None);
+        store(None, "shared");
+        assert_eq!(smtp_password(&request).as_deref(), Some("shared"));
+        store(Some("smtp"), "smtp-only");
+        assert_eq!(smtp_password(&request).as_deref(), Some("smtp-only"));
+    }
+
+    /// `account.validate` reads ports and TLS modes through `AccountConfig`'s accessors. The
+    /// provider must read them the same way, or a validated account syncs on another port.
+    #[test]
+    fn the_provider_uses_the_ports_and_tls_modes_validation_uses() {
+        use crate::config::model::TlsMode;
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::all_in(tmp.path());
+        for tls in [None, Some(TlsMode::Opportunistic), Some(TlsMode::Off)] {
+            let account = AccountConfig {
+                kind: AccountKind::ImapSmtp,
+                imap_host: Some("imap.example.com".into()),
+                smtp_host: Some("smtp.example.com".into()),
+                imap_tls: tls,
+                smtp_tls: tls,
+                ..sample_account()
+            };
+            let request = request(account.clone(), paths.clone());
+            let secrets = open_secret_store(&request.config, &paths, &request.ids);
+            let key = crate::auth::password_key(&account.address, None);
+            secrets
+                .set_password(&key, &crate::ops::Secret::new("pw"))
+                .unwrap();
+
+            let provider = imap_smtp_provider(&request).unwrap();
+
+            assert_eq!(provider.imap_port, account.imap_port(), "{tls:?}");
+            assert_eq!(provider.imap_tls_mode, account.imap_tls(), "{tls:?}");
+            assert_eq!(provider.smtp_port, Some(account.smtp_port()), "{tls:?}");
+            assert_eq!(provider.smtp_tls_mode, account.smtp_tls(), "{tls:?}");
+        }
     }
 }

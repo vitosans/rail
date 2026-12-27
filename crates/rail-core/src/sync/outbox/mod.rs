@@ -19,6 +19,8 @@ mod compose_tests;
 mod gmail_send_tests;
 #[cfg(test)]
 mod graph_send_tests;
+#[cfg(test)]
+mod imap_send_tests;
 mod plan;
 #[cfg(test)]
 mod plan_tests;
@@ -385,17 +387,47 @@ impl Worker {
 
     /// One provider call per thread, stopping at the first error: a failure part-way fails the
     /// whole row (threads the provider already changed come back through the next sync).
+    /// Provider ids that changed (an IMAP move) are written before the row settles, on the
+    /// error path too: the moves made before a failure happened, and without them the store
+    /// would keep ids the mailbox no longer has.
     async fn call_each(
         &self,
         threads: &[ThreadTarget],
         change: &Change,
     ) -> Result<(), ProviderError> {
+        let mut moves = Vec::new();
+        let mut result = Ok(());
         for thread in threads {
-            self.provider
-                .apply(std::slice::from_ref(thread), change)
-                .await?;
+            let applied = self
+                .provider
+                .apply_with_moves(std::slice::from_ref(thread), change)
+                .await;
+            moves.extend(applied.moves);
+            if applied.result.is_err() {
+                result = applied.result;
+                break;
+            }
         }
-        Ok(())
+        self.record_moves(moves).await;
+        result
+    }
+
+    /// Record moved provider ids in the store. The provider already moved them, so this is
+    /// best effort: the row keeps going, and a failure is logged by id only.
+    async fn record_moves(
+        &self,
+        moves: Vec<(crate::provider::RemoteId, crate::provider::RemoteId)>,
+    ) {
+        if moves.is_empty() {
+            return;
+        }
+        let batch = Batch {
+            moves,
+            ..Batch::new(self.account_id)
+        };
+        if let Err(error) = self.writer.write(batch).await {
+            tracing::warn!(error = %error.message, "could not record moved message ids");
+        }
     }
 
     /// The write that records `result` for `row`.

@@ -6,6 +6,7 @@ pub mod flow;
 pub mod loopback;
 pub mod migrate;
 pub mod onepassword;
+pub mod passwords;
 pub mod secrets;
 pub mod token_source;
 
@@ -20,9 +21,10 @@ pub use flow::{
 };
 pub use loopback::Redirect;
 pub use onepassword::{ItemIdCache, OnePasswordSecretStore, OpCli, store_client_secret};
+pub use passwords::AccountPasswords;
 pub use secrets::{
     FileSecretStore, KeyringSecretStore, MemorySecretStore, PROBE_ADDRESS, SecretError,
-    SecretStore, TokenSet, open_secret_store, token_location,
+    SecretStore, TokenSet, open_secret_store, password_key, token_location,
 };
 
 pub use token_source::{TokenSource, unix_now};

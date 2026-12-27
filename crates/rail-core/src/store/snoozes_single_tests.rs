@@ -257,3 +257,40 @@ fn a_refused_return_survives_the_next_sync_and_a_retry_moves_it_back_to_the_inbo
     assert_eq!(place("m-in", "f-inbox"), places(&store)[0]);
     assert_eq!(place("m-in2", "f-inbox"), places(&store)[1]);
 }
+
+/// Brief 3, G1: the provider reports the archived message under a new id while the snooze's
+/// archive is in flight (an IMAP move). The row still knows the message left the inbox, so the
+/// snooze records it, under its new id, and can put it back.
+#[test]
+fn a_snooze_records_a_message_the_provider_moved_under_its_new_id() {
+    let mut store = seeded();
+    let c1 = thread(&store, "c1");
+    let snooze = OutboxWrite::Snooze(SnoozeNew {
+        account_id: 1,
+        threads: vec![c1],
+        until: NOW + HOUR,
+        not_before: NOW + 10,
+        client_token: "a".into(),
+    });
+    write(&mut store, &snooze, NOW);
+    let OutboxOutcome::Claimed(Some(row)) =
+        write(&mut store, &OutboxWrite::Claim { account_id: 1 }, NOW + 10)
+    else {
+        panic!("no row to send");
+    };
+    let moved = Batch {
+        moves: vec![("m-in".into(), "m-in-moved".into())],
+        ..Batch::new(1)
+    };
+    store.apply(&moved, NOW + 11).unwrap();
+    let done = OutboxWrite::Complete {
+        id: row.id,
+        draft_consumed: false,
+    };
+    write(&mut store, &done, NOW + 12);
+
+    assert_eq!(
+        store.snoozes(1).unwrap()[0].messages,
+        vec!["m-in-moved".to_string(), "m-in2".to_string()]
+    );
+}

@@ -107,6 +107,8 @@ pub struct SyncManager {
     checking: AtomicBool,
     /// Set first thing at shutdown: nothing starts after it.
     stopping: AtomicBool,
+    /// Password changes per account; part of each engine's key.
+    passwords: parts::PasswordChanges,
     /// Reconciles that failed as a whole (each logged a warning).
     #[cfg(test)]
     failed_reconciles: AtomicUsize,
@@ -130,6 +132,7 @@ impl SyncManager {
             writer_failure: Mutex::new(None),
             checking: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
+            passwords: parts::PasswordChanges::default(),
             #[cfg(test)]
             failed_reconciles: AtomicUsize::new(0),
         }
@@ -186,6 +189,18 @@ impl SyncManager {
     /// reconciles that follow one another never run `op read` for it twice.
     pub async fn reconcile(&self, ctx: &DaemonContext) {
         self.reconcile_with(ctx, false, None).await;
+    }
+
+    /// A stored password of the account at `address` was set or removed: its engine is
+    /// stopped and started again, so the provider it runs is built with the passwords as
+    /// they are now. One left running would keep using the old ones.
+    pub async fn password_changed(&self, ctx: &DaemonContext, address: &str) {
+        self.passwords.record(address);
+        self.reconcile_now(ctx, address).await;
+    }
+
+    fn key(&self, config: &Config, account: &AccountConfig) -> parts::EngineKey {
+        key(config, account, self.passwords.of(&account.address))
     }
 
     /// `reconcile`, trying the account `who` names again now even if its backoff has not
@@ -278,7 +293,7 @@ impl SyncManager {
                 continue;
             }
             if super::providers::syncs(account.kind) {
-                let key = key(config, account);
+                let key = self.key(config, account);
                 let asked = now.is_some_and(|who| {
                     account.name.eq_ignore_ascii_case(who)
                         || account.address.eq_ignore_ascii_case(who)
@@ -307,7 +322,7 @@ impl SyncManager {
         let keep: std::collections::HashMap<String, parts::EngineKey> = config
             .accounts
             .iter()
-            .map(|a| (a.address.to_ascii_lowercase(), key(config, a)))
+            .map(|a| (a.address.to_ascii_lowercase(), self.key(config, a)))
             .collect();
         let changed: Vec<String> = engines
             .running
@@ -420,7 +435,7 @@ impl SyncManager {
             .accounts
             .iter()
             .find(|a| a.address.eq_ignore_ascii_case(address))
-            .is_some_and(|a| key(&config, a) == planned.key)
+            .is_some_and(|a| self.key(&config, a) == planned.key)
     }
 
     /// The account's provider, built on the blocking pool (an `op read` may wait on the user).
@@ -750,6 +765,8 @@ impl SyncManager {
 
 #[cfg(test)]
 mod outbox_tests;
+#[cfg(test)]
+mod password_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

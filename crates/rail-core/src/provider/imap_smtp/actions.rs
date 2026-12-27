@@ -1,0 +1,291 @@
+//! Mail actions for generic IMAP accounts.
+//!
+//! Applies `Change` (Read, Star, Archive, Trash, Move, Unsnooze) to messages
+//! selected by the single-folder scope rule (`actions::scope::touched`).
+//! Flag changes execute via `UID STORE`. Moves use the IMAP `MOVE` extension when available;
+//! without it they use `UID COPY` followed by `UID STORE +FLAGS (\Deleted)` and `UID EXPUNGE`,
+//! which needs UIDPLUS. A plain EXPUNGE could remove another client's deleted mail.
+//!
+//! Every function here answers with an `Applied`: the ids that changed and whether the change
+//! finished. A move that was made is reported even when a later step fails.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use async_imap::Session;
+use async_imap::imap_proto::rfc4315::UidSetMember;
+use async_imap::imap_proto::{Response, ResponseCode, Status};
+
+use super::client::{
+    ImapCapabilities, ImapStream, classify_imap_error, delete_uids, quoted, run_checked,
+};
+use super::folders::DiscoveredFolders;
+use super::identity::ImapMessageId;
+use crate::actions::scope::touched;
+use crate::provider::{Applied, Change, FolderKind, ProviderError, RemoteId, ThreadTarget};
+
+type MoveMap = Vec<(RemoteId, RemoteId)>;
+
+/// The messages one command acts on: UIDs of one mailbox, selected and checked.
+struct Source<'a> {
+    mailbox: &'a str,
+    uidvalidity: u32,
+    /// The UIDs as a sequence set (`4,7,9`), and how many there are.
+    uids: String,
+    count: usize,
+}
+
+/// Executes a mail action on threads belonging to an IMAP account. Mailboxes are taken in
+/// name order and the first failure stops the rest; the moves made up to there are reported
+/// with it.
+pub async fn apply_change(
+    session: &mut Session<ImapStream>,
+    caps: &ImapCapabilities,
+    folders: &DiscoveredFolders,
+    threads: &[ThreadTarget],
+    change: &Change,
+) -> Applied {
+    if matches!(change, Change::Labels { .. }) {
+        return Applied::failed(labels_unsupported());
+    }
+    let mut moves = Vec::new();
+    for ((mailbox, uidvalidity), uids) in by_mailbox(threads, change) {
+        let source = Source {
+            mailbox: &mailbox,
+            uidvalidity,
+            count: uids.len(),
+            uids: (uids.iter().map(u32::to_string).collect::<Vec<_>>()).join(","),
+        };
+        let step = apply_to_mailbox(session, caps, folders, &source, change).await;
+        moves.extend(step.moves);
+        if step.result.is_err() {
+            return Applied {
+                moves,
+                result: step.result,
+            };
+        }
+    }
+    Applied::moved(moves)
+}
+
+/// The UIDs the change touches, by mailbox and UIDVALIDITY, in a fixed order.
+fn by_mailbox(threads: &[ThreadTarget], change: &Change) -> BTreeMap<(String, u32), BTreeSet<u32>> {
+    let mut grouped: BTreeMap<(String, u32), BTreeSet<u32>> = BTreeMap::new();
+    for thread in threads {
+        for idx in touched(change, &thread.messages) {
+            if let Some(parsed) = ImapMessageId::parse(thread.messages[idx].id.as_str()) {
+                grouped
+                    .entry((parsed.mailbox, parsed.uidvalidity))
+                    .or_default()
+                    .insert(parsed.uid);
+            }
+        }
+    }
+    grouped
+}
+
+fn labels_unsupported() -> ProviderError {
+    ProviderError::permanent(
+        "IMAP accounts do not support arbitrary label assignment; use folders instead",
+    )
+}
+
+async fn apply_to_mailbox(
+    session: &mut Session<ImapStream>,
+    caps: &ImapCapabilities,
+    folders: &DiscoveredFolders,
+    source: &Source<'_>,
+    change: &Change,
+) -> Applied {
+    let status = match session.select(source.mailbox).await {
+        Ok(status) => status,
+        Err(error) => return Applied::failed(classify_imap_error(&error)),
+    };
+    if status.uid_validity.unwrap_or(0) != source.uidvalidity {
+        return Applied::failed(ProviderError::CursorExpired);
+    }
+    match change {
+        Change::Read { on } => Applied::unmoved(store_flag(session, source, "\\Seen", *on).await),
+        Change::Star { on } => {
+            Applied::unmoved(store_flag(session, source, "\\Flagged", *on).await)
+        }
+        Change::Move { to } => move_uids(session, caps, source, to.as_str()).await,
+        Change::Archive => match folders.find_by_kind(FolderKind::Archive) {
+            Some(folder) => move_uids(session, caps, source, &folder.name).await,
+            None => Applied::failed(ProviderError::permanent(
+                "This mailbox has no Archive folder; press m to move.",
+            )),
+        },
+        Change::Trash => match folders.trash_mailbox_name() {
+            Some(trash) => move_uids(session, caps, source, trash).await,
+            None => Applied::failed(ProviderError::permanent(
+                "This mailbox has no Trash folder, so Rail will not delete the mail permanently.",
+            )),
+        },
+        Change::Unsnooze { .. } => move_uids(session, caps, source, "INBOX").await,
+        Change::Labels { .. } => Applied::failed(labels_unsupported()),
+    }
+}
+
+/// Set or clear one flag. The command is status-checked: async-imap's `uid_store` stream
+/// stops at the tagged reply without reading it, so a `NO` would pass for success.
+async fn store_flag(
+    session: &mut Session<ImapStream>,
+    source: &Source<'_>,
+    flag: &str,
+    on: bool,
+) -> Result<(), ProviderError> {
+    let sign = if on { '+' } else { '-' };
+    let command = format!("UID STORE {} {sign}FLAGS.SILENT ({flag})", source.uids);
+    run_checked(session, &command).await
+}
+
+/// Move the source's messages to `destination`. Mail already there is left alone: a retry
+/// after a recorded copy lands here, and copying a mailbox into itself would duplicate it.
+async fn move_uids(
+    session: &mut Session<ImapStream>,
+    caps: &ImapCapabilities,
+    source: &Source<'_>,
+    destination: &str,
+) -> Applied {
+    if destination == source.mailbox {
+        return Applied::moved(Vec::new());
+    }
+    let to = match quoted(destination) {
+        Ok(to) => to,
+        Err(error) => return Applied::failed(error),
+    };
+    if caps.move_support {
+        let command = format!("UID MOVE {} {to}", source.uids);
+        return match command_copyuid(session, &command, source.count).await {
+            Ok(copyuid) => Applied::moved(moves_from_copyuid(source, destination, copyuid)),
+            Err(error) => Applied::failed(error),
+        };
+    }
+    if !caps.uidplus_support {
+        return Applied::failed(ProviderError::permanent(
+            "this IMAP server supports neither MOVE nor UIDPLUS, so Rail cannot move mail safely",
+        ));
+    }
+    let command = format!("UID COPY {} {to}", source.uids);
+    let copyuid = match command_copyuid(session, &command, source.count).await {
+        Ok(copyuid) => copyuid,
+        Err(error) => return Applied::failed(error),
+    };
+    // The copy exists from here on. Its ids are reported whatever the delete does: a retry
+    // that still held the old ids would copy the mail a second time.
+    let moves = moves_from_copyuid(source, destination, copyuid);
+    let result = delete_uids(session, &source.uids).await;
+    if let Err(error) = &result {
+        tracing::warn!(
+            code = error.code(),
+            "mail was copied to its new mailbox but the original could not be removed"
+        );
+    }
+    Applied { moves, result }
+}
+
+fn moves_from_copyuid(
+    source: &Source<'_>,
+    destination: &str,
+    copyuid: Option<(u32, Vec<(u32, u32)>)>,
+) -> MoveMap {
+    let Some((destination_uidvalidity, pairs)) = copyuid else {
+        // The mail moved but the server did not say where to: the stored ids are stale until
+        // the next sync of both mailboxes.
+        tracing::warn!("the IMAP server moved mail without a usable COPYUID; its ids are stale");
+        return Vec::new();
+    };
+    pairs
+        .into_iter()
+        .map(|(old, new)| {
+            (
+                ImapMessageId::new(source.mailbox, source.uidvalidity, old).to_remote_id(),
+                ImapMessageId::new(destination, destination_uidvalidity, new).to_remote_id(),
+            )
+        })
+        .collect()
+}
+
+/// Runs a command and reads through to its tagged answer, keeping a COPYUID code whether the
+/// server sends it on an untagged line or on the tagged one. The tagged status decides: a
+/// `NO` after an untagged COPYUID is still a refusal. At most `limit` pairs are accepted.
+async fn command_copyuid(
+    session: &mut Session<ImapStream>,
+    command: &str,
+    limit: usize,
+) -> Result<Option<(u32, Vec<(u32, u32)>)>, ProviderError> {
+    let id = session
+        .run_command(command)
+        .await
+        .map_err(|e| classify_imap_error(&e))?;
+    let mut untagged = None;
+    loop {
+        let Some(response) = session.read_response().await.map_err(|e| {
+            ProviderError::transient("IMAP network error").with_detail(e.to_string())
+        })?
+        else {
+            return Err(ProviderError::transient("IMAP connection lost"));
+        };
+        match response.parsed() {
+            Response::Data { outcome, .. } => {
+                untagged = copyuid_of(outcome.code.as_ref(), limit).or(untagged);
+            }
+            Response::Done {
+                tag,
+                status,
+                outcome,
+            } if tag == &id => {
+                if *status != Status::Ok {
+                    let text = outcome
+                        .information
+                        .as_ref()
+                        .map_or_else(String::new, ToString::to_string);
+                    return Err(
+                        ProviderError::permanent("the IMAP server refused the operation")
+                            .with_detail(text),
+                    );
+                }
+                return Ok(copyuid_of(outcome.code.as_ref(), limit).or(untagged));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn copyuid_of(code: Option<&ResponseCode<'_>>, limit: usize) -> Option<(u32, Vec<(u32, u32)>)> {
+    let ResponseCode::CopyUid(uidvalidity, source, destination) = code? else {
+        return None;
+    };
+    let source = expand_uid_set(source, limit)?;
+    let destination = expand_uid_set(destination, limit)?;
+    if source.len() != destination.len() {
+        return None;
+    }
+    Some((*uidvalidity, source.into_iter().zip(destination).collect()))
+}
+
+/// The UIDs of a set the server sent, or `None` when it names more than `limit` (Rail asked
+/// for that many; a range like `1:4294967295` must not be expanded).
+fn expand_uid_set(set: &[UidSetMember], limit: usize) -> Option<Vec<u32>> {
+    let mut uids = Vec::new();
+    for member in set {
+        match member {
+            UidSetMember::Uid(uid) => uids.push(*uid),
+            UidSetMember::UidRange(range) => {
+                let (low, high) = (
+                    *range.start().min(range.end()),
+                    *range.start().max(range.end()),
+                );
+                let size = usize::try_from(high - low).ok()?.checked_add(1)?;
+                if uids.len().checked_add(size)? > limit {
+                    return None;
+                }
+                uids.extend(low..=high);
+            }
+        }
+        if uids.len() > limit {
+            return None;
+        }
+    }
+    Some(uids)
+}

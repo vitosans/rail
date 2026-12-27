@@ -376,7 +376,27 @@ impl SecretsBackend {
     }
 }
 
-#[derive(Clone, Deserialize, PartialEq)]
+/// TLS configuration mode for IMAP and SMTP connections.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TlsMode {
+    #[default]
+    Required,
+    Opportunistic,
+    Off,
+}
+
+impl TlsMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Required => "required",
+            Self::Opportunistic => "opportunistic",
+            Self::Off => "off",
+        }
+    }
+}
+
+#[derive(Clone, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct AccountConfig {
     pub name: String,
@@ -389,6 +409,7 @@ pub struct AccountConfig {
     /// states); `name` when unset or blank. At most `MAX_LABEL_CHARS` characters.
     #[serde(default)]
     pub label: Option<String>,
+    #[serde(default)]
     pub client_id: String,
     #[serde(default)]
     pub client_secret: Option<String>,
@@ -409,6 +430,37 @@ pub struct AccountConfig {
     /// This account's `body_cache_days`, instead of `[general]`'s.
     #[serde(default)]
     pub body_cache_days: Option<u32>,
+    /// IMAP host for `imapsmtp` accounts.
+    #[serde(default)]
+    pub imap_host: Option<String>,
+    /// IMAP port for `imapsmtp` accounts. Defaults to 993 (required TLS) or 143.
+    #[serde(default)]
+    pub imap_port: Option<u16>,
+    /// IMAP TLS mode (required, opportunistic, off). Defaults to required.
+    #[serde(default)]
+    pub imap_tls: Option<TlsMode>,
+    /// IMAP username override when different from `address`.
+    #[serde(default)]
+    pub imap_user: Option<String>,
+    /// SMTP host for `imapsmtp` accounts.
+    #[serde(default)]
+    pub smtp_host: Option<String>,
+    /// SMTP port for `imapsmtp` accounts. Defaults to 465 (required TLS) or 587.
+    #[serde(default)]
+    pub smtp_port: Option<u16>,
+    /// SMTP TLS mode (required, opportunistic, off). Defaults to required.
+    #[serde(default)]
+    pub smtp_tls: Option<TlsMode>,
+    /// SMTP username override when different from `address`.
+    #[serde(default)]
+    pub smtp_user: Option<String>,
+    /// Optional Sent mailbox name override for `imapsmtp` accounts.
+    #[serde(default)]
+    pub sent_folder: Option<String>,
+    /// Whether Rail appends a sent message to the IMAP Sent mailbox. Unset means true. Set
+    /// false for servers such as Gmail or iCloud that already file their own copy.
+    #[serde(default)]
+    pub append_to_sent: Option<bool>,
 }
 
 /// True when `text` holds no whitespace, no control character and no Unicode format
@@ -507,6 +559,36 @@ impl AccountConfig {
     pub fn ai_send(&self) -> AiSend {
         self.ai_send.unwrap_or_default()
     }
+
+    pub fn imap_port(&self) -> u16 {
+        self.imap_port.unwrap_or_else(|| match self.imap_tls() {
+            TlsMode::Required => 993,
+            TlsMode::Opportunistic | TlsMode::Off => 143,
+        })
+    }
+
+    pub fn imap_tls(&self) -> TlsMode {
+        self.imap_tls.unwrap_or(TlsMode::Required)
+    }
+
+    pub fn imap_user(&self) -> &str {
+        self.imap_user.as_deref().unwrap_or(&self.address)
+    }
+
+    pub fn smtp_port(&self) -> u16 {
+        self.smtp_port.unwrap_or_else(|| match self.smtp_tls() {
+            TlsMode::Required => 465,
+            TlsMode::Opportunistic | TlsMode::Off => 587,
+        })
+    }
+
+    pub fn smtp_tls(&self) -> TlsMode {
+        self.smtp_tls.unwrap_or(TlsMode::Required)
+    }
+
+    pub fn smtp_user(&self) -> &str {
+        self.smtp_user.as_deref().unwrap_or(&self.address)
+    }
 }
 
 /// Seconds in a day.
@@ -600,12 +682,18 @@ impl std::fmt::Debug for AccountConfig {
             .field("ai_send", &self.ai_send)
             .field("history_days", &self.history_days)
             .field("body_cache_days", &self.body_cache_days)
+            .field("imap_host", &self.imap_host)
+            .field("imap_port", &self.imap_port)
+            .field("imap_tls", &self.imap_tls)
+            .field("smtp_host", &self.smtp_host)
+            .field("smtp_port", &self.smtp_port)
+            .field("smtp_tls", &self.smtp_tls)
             .finish()
     }
 }
 
 /// How an account's mail sits in folders: Gmail's labels (a message carries several) or one
-/// folder per message (Microsoft 365). Code branches on this, never on the account kind.
+/// folder per message (Microsoft 365, IMAP/SMTP). Code branches on this, never on the account kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderModel {
     Labels,
@@ -627,11 +715,14 @@ impl FolderModel {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AccountKind {
+    #[default]
     Gmail,
     M365,
+    #[serde(rename = "imapsmtp")]
+    ImapSmtp,
 }
 
 impl AccountKind {
@@ -640,6 +731,7 @@ impl AccountKind {
         match self {
             Self::Gmail => "Gmail",
             Self::M365 => "Microsoft 365",
+            Self::ImapSmtp => "IMAP/SMTP",
         }
     }
 
@@ -647,7 +739,7 @@ impl AccountKind {
     pub fn folder_model(self) -> FolderModel {
         match self {
             Self::Gmail => FolderModel::Labels,
-            Self::M365 => FolderModel::SingleFolder,
+            Self::M365 | Self::ImapSmtp => FolderModel::SingleFolder,
         }
     }
 
@@ -656,6 +748,7 @@ impl AccountKind {
         match self {
             Self::Gmail => "Gmail keeps trashed mail in its Trash for 30 days.",
             Self::M365 => "Moves to Deleted Items.",
+            Self::ImapSmtp => "Moves to Trash.",
         }
     }
 
@@ -664,6 +757,7 @@ impl AccountKind {
         match self {
             Self::Gmail => "Gmail's Drafts",
             Self::M365 => "Outlook's Drafts",
+            Self::ImapSmtp => "Drafts",
         }
     }
 
@@ -671,6 +765,7 @@ impl AccountKind {
         match self {
             Self::Gmail => "gmail",
             Self::M365 => "m365",
+            Self::ImapSmtp => "imapsmtp",
         }
     }
 
@@ -678,6 +773,7 @@ impl AccountKind {
         match s {
             "gmail" => Some(Self::Gmail),
             "m365" => Some(Self::M365),
+            "imapsmtp" => Some(Self::ImapSmtp),
             _ => None,
         }
     }
