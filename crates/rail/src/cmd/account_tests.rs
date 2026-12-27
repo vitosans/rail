@@ -293,6 +293,10 @@ fn a_login_is_refused_when_a_server_has_its_own_password() {
         "{imap}"
     );
     assert!(!imap.contains("--service smtp"), "{imap}");
+    // Brief 3, G2: what the wizard stores for separate SMTP credentials is the shared password
+    // (the mailbox's) plus one for smtp. A login replaces the mailbox's and is not refused:
+    // pointing at `--service smtp` would have the mailbox password overwrite the relay's.
+    assert_eq!(super::service_password_refusal("work", &["smtp"]), None);
     let both = super::service_password_refusal("work", &["imap", "smtp"]).unwrap();
     assert!(both.contains("imap and smtp"), "{both}");
     assert!(

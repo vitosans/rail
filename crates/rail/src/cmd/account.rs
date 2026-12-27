@@ -374,10 +374,12 @@ async fn add_imapsmtp(paths: &Paths, args: ImapSmtpAddArgs) -> color_eyre::Resul
 }
 
 /// Why `rail account login` will not replace this account's password: it stores the shared
-/// one, and a server with a password of its own (`services`: `imap`, `smtp`) would go on
-/// using that, so "updated" would not be true. The commands that do change them are named.
+/// one, and a mailbox with a password of its own (`imap` in `services`) would go on using
+/// that, so "updated" would not be true. The commands that do change them are named. A
+/// password for `smtp` alone does not refuse: the shared one is then the mailbox's, a login
+/// replaces it, and the relay keeps its own.
 pub(crate) fn service_password_refusal(name: &str, services: &[&str]) -> Option<String> {
-    if services.is_empty() {
+    if !services.contains(&"imap") {
         return None;
     }
     let commands: Vec<String> = services
