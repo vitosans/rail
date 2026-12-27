@@ -254,6 +254,25 @@ async fn a_cursor_with_a_bad_or_oversized_held_list_expires() {
     }
 }
 
+#[tokio::test]
+async fn an_inventory_cursor_that_carries_held_removals_expires() {
+    let g = Graph::start().await;
+    for inventory in [
+        json!({"listing": {}}),
+        json!("confirming"),
+        json!("incomplete"),
+    ] {
+        let extra = json!({"inventory": inventory, "held": ["m1"]});
+        assert_eq!(
+            GraphCursor::decode(&cursor(&g, "due", extra)),
+            Err(crate::provider::ProviderError::CursorExpired),
+            "only an incremental walk holds removals"
+        );
+    }
+    let incremental = cursor(&g, "due", json!({"held": ["m1"]}));
+    assert!(GraphCursor::decode(&incremental).is_ok());
+}
+
 /// One quiet round from the links the first round left.
 async fn quiet_round(g: &Graph) {
     for id in ["f-inbox", "f-arch"] {

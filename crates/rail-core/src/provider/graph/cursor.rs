@@ -9,8 +9,8 @@
 //! with it, and it is deleted only when the round has asked every folder. `unresolved` lists
 //! removals kept because the lookup could not say where the message is (a refusal, or a folder
 //! listing with gaps); they are looked up again when a round ends. A cursor over
-//! `MAX_CURSOR_BYTES`, one that does not parse, or one of another version is expired: the
-//! engine resyncs in full. `GraphCursor::expired` writes such a cursor on purpose, for a call
+//! `MAX_CURSOR_BYTES`, one that does not parse, one of another version, or an inventory cursor
+//! with held removals is expired: the engine resyncs in full. `GraphCursor::expired` writes such a cursor on purpose, for a call
 //! that must deliver deletions before the resync.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -174,6 +174,11 @@ impl GraphCursor {
         if parsed.v == 1 && parsed.more() {
             // A windowed v1 walk stored neither its gaps nor its per-folder entry counts.
             parsed.inventory = Inventory::Incomplete;
+        }
+        // Only an incremental walk holds removals. Held ids on an inventory are not Rail's,
+        // and an expiry during it would report them deleted.
+        if !parsed.is_incremental() && !parsed.held.is_empty() {
+            return Err(ProviderError::CursorExpired);
         }
         parsed.v = VERSION;
         Ok(parsed)
