@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 const MAX_LINKS: usize = 40;
 const GROUP_WRITE: u32 = 0o020;
 const OTHER_WRITE: u32 = 0o002;
+const GROUP_EXECUTE: u32 = 0o010;
 const OTHER_EXECUTE: u32 = 0o001;
 const STICKY: u32 = 0o1000;
 const ROOT_UID: u32 = 0;
@@ -29,8 +30,9 @@ enum Writer {
 enum Side {
     /// Every writer counts.
     Alias,
-    /// A writer counts only where people outside a directory's owner and group can get to it:
-    /// a group-writable `~/bin` in a 0700 home lets no other member of the group in.
+    /// A writer counts only where everyone but a directory's owner can get to it (a
+    /// group-writable `~/bin` in a 0700 home lets no other member of the group in), and a
+    /// directory's group or everyone only with the execute bit that renaming in it needs.
     Canonical,
 }
 
@@ -68,7 +70,7 @@ fn writers(path: &Path, uid: u32, side: Side) -> Option<BTreeSet<Writer>> {
         let entry = dir.join(&name);
         let meta = std::fs::symlink_metadata(&entry).ok()?;
         if side == Side::Alias || open_to_others(&dir)? {
-            add_directory(&mut found, &std::fs::metadata(&dir).ok()?, &meta, uid);
+            add_directory(&mut found, &std::fs::metadata(&dir).ok()?, &meta, uid, side);
         }
         if !meta.file_type().is_symlink() {
             dir = entry;
@@ -90,12 +92,14 @@ fn writers(path: &Path, uid: u32, side: Side) -> Option<BTreeSet<Writer>> {
     Some(found)
 }
 
-/// Whether every directory above `path` (fully resolved), from `/` down, has the
-/// other-execute bit: people outside those directories' owners and groups can get to `path`.
+/// Whether every directory above `path` (fully resolved), from `/` down, has both the
+/// group-execute and the other-execute bit: everyone can get to `path`, the members of those
+/// directories' groups too (for them the group bits decide, so 0705 shuts them out).
 /// `None` for a file-system error.
 fn open_to_others(path: &Path) -> Option<bool> {
+    const BOTH: u32 = GROUP_EXECUTE | OTHER_EXECUTE;
     for above in path.ancestors().skip(1) {
-        if std::fs::metadata(above).ok()?.mode() & OTHER_EXECUTE == 0 {
+        if std::fs::metadata(above).ok()?.mode() & BOTH != BOTH {
             return Some(false);
         }
     }
@@ -117,16 +121,27 @@ fn names_reversed(path: &Path) -> Vec<OsString> {
 /// Who can replace `entry` in the directory `meta`: the directory's owner, its group when
 /// group-writable, everyone when other-writable. In a sticky directory only its owner and the
 /// entry's owner can rename or remove the entry, so those two are added and no one else.
-fn add_directory(found: &mut BTreeSet<Writer>, meta: &Metadata, entry: &Metadata, uid: u32) {
+/// On `Side::Canonical` the group and everyone also need their execute bit on the directory:
+/// without it they can rename nothing there.
+fn add_directory(
+    found: &mut BTreeSet<Writer>,
+    meta: &Metadata,
+    entry: &Metadata,
+    uid: u32,
+    side: Side,
+) {
     add_owner(found, meta, uid);
     if meta.mode() & STICKY != 0 {
         add_owner(found, entry, uid);
         return;
     }
-    if meta.mode() & GROUP_WRITE != 0 {
+    let can = |write: u32, execute: u32| {
+        meta.mode() & write != 0 && (side == Side::Alias || meta.mode() & execute != 0)
+    };
+    if can(GROUP_WRITE, GROUP_EXECUTE) {
         found.insert(Writer::Group(meta.gid()));
     }
-    if meta.mode() & OTHER_WRITE != 0 {
+    if can(OTHER_WRITE, OTHER_EXECUTE) {
         found.insert(Writer::Everyone);
     }
 }
@@ -232,6 +247,52 @@ mod tests {
         assert!(!adds_no_writer(&alias, &canonical, uid));
         chmod(&home, 0o755);
         assert!(adds_no_writer(&alias, &canonical, uid));
+    }
+
+    /// For a member of a directory's group the group bits decide, not the other bits: a 0705
+    /// home shuts its group out, and a 0765 directory lets its group rename nothing in it. In
+    /// neither case does the group cover a shared directory its members can write.
+    #[test]
+    fn a_group_without_the_execute_bits_it_needs_does_not_cover_the_alias() {
+        let l = layout();
+        let home = l.root.join("home");
+        let own_bin = home.join("bin");
+        std::fs::create_dir_all(&own_bin).unwrap();
+        let canonical = own_bin.join("rail");
+        std::fs::write(&canonical, "#!/bin/sh\n").unwrap();
+        let shared = l.root.join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        chmod(&shared, 0o775);
+        let alias = shared.join("rail");
+        symlink(&canonical, &alias).unwrap();
+        let uid = std::fs::metadata(&l.root).unwrap().uid();
+
+        for (home_mode, bin_mode, covered) in [
+            (0o755, 0o775, true),
+            (0o705, 0o775, false),
+            (0o750, 0o775, false),
+            (0o755, 0o765, false),
+        ] {
+            chmod(&home, home_mode);
+            chmod(&own_bin, bin_mode);
+            assert_eq!(
+                adds_no_writer(&alias, &canonical, uid),
+                covered,
+                "{home_mode:o} {bin_mode:o}"
+            );
+        }
+    }
+
+    /// The same for everyone: a 0776 directory lets only its owner and group rename in it.
+    #[test]
+    fn everyone_without_the_execute_bit_does_not_cover_a_world_writable_alias() {
+        let l = layout();
+        let cellar = l.root.join("Cellar");
+        chmod(&l.alias_dir, 0o757);
+        chmod(&cellar, 0o757);
+        assert!(accepted(&l, &l.alias_dir.join("rail")));
+        chmod(&cellar, 0o756);
+        assert!(!accepted(&l, &l.alias_dir.join("rail")));
     }
 
     /// The system temp directory above both paths is sticky where it is world-writable, so it
