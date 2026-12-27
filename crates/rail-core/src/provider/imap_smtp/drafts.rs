@@ -26,7 +26,7 @@ pub async fn save_draft(
         if !caps.uidplus_support {
             return Err(ProviderError::permanent(NEEDS_UIDPLUS));
         }
-        match delete_draft(session, caps, &existing.draft_id).await {
+        match delete_draft(session, caps, drafts_mailbox, &existing.draft_id).await {
             Ok(()) | Err(ProviderError::NotFound) => {}
             Err(error) => return Err(error),
         }
@@ -60,20 +60,22 @@ pub async fn save_draft(
     })
 }
 
-/// Deletes a draft message by remote ID from the server Drafts mailbox. A draft saved under
-/// a placeholder id is looked up by its Message-ID first: `NotFound` only when that search
-/// succeeds and finds nothing, and a search that fails is the error.
+/// Deletes one draft from the server. A real id (`Drafts:999:50`) names its UID. A draft
+/// saved under a placeholder id is the one message in the Drafts mailbox whose Message-ID is
+/// exactly the placeholder's: none is `NotFound` (only after the server answered), and of
+/// several none is removed (`SEVERAL_COPIES`). A lookup that fails is the error.
 pub async fn delete_draft(
     session: &mut Session<ImapStream>,
     caps: &ImapCapabilities,
+    drafts_mailbox: &str,
     draft_id: &str,
 ) -> Result<(), ProviderError> {
     let parsed = ImapMessageId::parse(draft_id);
-    let mailbox = match (&parsed, placeholder_parts(draft_id)) {
-        (Some(id), _) => id.mailbox.as_str(),
-        (None, Some((mailbox, _))) => mailbox,
-        (None, None) => return Err(ProviderError::NotFound),
+    let message_id = match &parsed {
+        Some(_) => None,
+        None => Some(placeholder_message_id(drafts_mailbox, draft_id)?),
     };
+    let mailbox = parsed.as_ref().map_or(drafts_mailbox, |id| &id.mailbox);
     let status = session
         .select(mailbox)
         .await
@@ -88,19 +90,23 @@ pub async fn delete_draft(
         return Err(ProviderError::permanent(NEEDS_UIDPLUS));
     }
 
-    // The search tells "gone" from "refused"; `delete_uids` reports a refusal. A placeholder
-    // names every copy with its Message-ID, so copies an earlier Rail piled up go too.
-    let criteria = match &parsed {
-        Some(id) => format!("UID {}", id.uid),
-        None => message_id_criteria(placeholder_parts(draft_id).map_or("", |(_, id)| id)),
+    // The search tells "gone" from "refused"; `delete_uids` reports a refusal.
+    let mut uids = match (&parsed, message_id) {
+        (Some(id), _) => checked::uid_search(session, &format!("UID {}", id.uid)).await?,
+        (None, wanted) => exact_matches(session, wanted.unwrap_or_default()).await?,
     };
-    let present = checked::uid_search(session, &criteria).await?;
-    if present.is_empty() {
-        return Err(ProviderError::NotFound);
+    uids.sort_unstable();
+    uids.dedup();
+    uids.retain(|uid| parsed.as_ref().is_none_or(|id| id.uid == *uid));
+    match uids.as_slice() {
+        [] => Err(ProviderError::NotFound),
+        [uid] => delete_uids(session, &uid.to_string()).await,
+        _ => Err(ProviderError::permanent(SEVERAL_COPIES)),
     }
-    let uid_set: Vec<String> = present.iter().map(u32::to_string).collect();
-    delete_uids(session, &uid_set.join(",")).await
 }
+
+/// Why Rail removes none of several drafts that carry one Message-ID.
+const SEVERAL_COPIES: &str = "several drafts on the server carry this draft's Message-ID, and Rail will not choose between them; remove the extra copies in another mail client";
 
 /// The id of a draft that was saved but whose UID could not be read back:
 /// `{mailbox}:0:{message-id}`. No UID parses from it; `delete_draft` resolves it.
@@ -108,11 +114,71 @@ fn placeholder_id(mailbox: &str, message_id: &str) -> String {
     format!("{mailbox}:0:{message_id}")
 }
 
-/// The mailbox and Message-ID of a placeholder id (`new_message_id` writes `<uuid@domain>`,
-/// so the last `:0:<` is where the Message-ID starts, whatever the mailbox is called).
-fn placeholder_parts(draft_id: &str) -> Option<(&str, &str)> {
-    let at = draft_id.rfind(":0:<")?;
-    Some((&draft_id[..at], &draft_id[at + 3..])).filter(|(mailbox, _)| !mailbox.is_empty())
+/// The Message-ID of a placeholder id (`new_message_id` writes `<uuid@domain>`). One that
+/// names another mailbox than the account's Drafts, or no well-formed Message-ID, is refused:
+/// what it would search for and remove is not the draft Rail saved.
+fn placeholder_message_id<'a>(mailbox: &str, draft_id: &'a str) -> Result<&'a str, ProviderError> {
+    let rest = draft_id.strip_prefix(mailbox);
+    let message_id = rest.and_then(|rest| rest.strip_prefix(":0:"));
+    let inner = message_id.and_then(|id| id.strip_prefix('<')?.strip_suffix('>'));
+    let odd = |c: char| c.is_whitespace() || c.is_control() || "<>\"\\".contains(c);
+    let parts = inner
+        .filter(|id| !id.contains(odd))
+        .and_then(|id| id.split_once('@'));
+    match (message_id, parts) {
+        (Some(id), Some((left, right))) if !left.is_empty() && !right.is_empty() => Ok(id),
+        _ => Err(ProviderError::permanent(
+            "this draft's id does not name a draft in this account's Drafts mailbox",
+        )),
+    }
+}
+
+/// The UIDs in the selected mailbox whose Message-ID is exactly `message_id`. The server's
+/// `HEADER` search matches any part of a header in any letter case, so it only names
+/// candidates; the header of each one decides.
+async fn exact_matches(
+    session: &mut Session<ImapStream>,
+    message_id: &str,
+) -> Result<Vec<u32>, ProviderError> {
+    let candidates = checked::uid_search(session, &message_id_criteria(message_id)).await?;
+    if candidates.is_empty() {
+        return Ok(candidates);
+    }
+    let set: Vec<String> = candidates.iter().map(u32::to_string).collect();
+    let items = "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])";
+    let mut exact = Vec::new();
+    checked::uid_fetch(session, &set.join(","), items, |record| {
+        if let (Some(uid), Some(header)) = (record.uid(), record.header())
+            && candidates.contains(&uid)
+            && !exact.contains(&uid)
+            && carries_message_id(header, message_id)
+        {
+            exact.push(uid);
+        }
+    })
+    .await?;
+    Ok(exact)
+}
+
+/// True when a header block has a `Message-ID` field (its name in any letter case, its value
+/// folded or not) whose value is `message_id`, letter for letter.
+fn carries_message_id(header: &[u8], message_id: &str) -> bool {
+    let text = String::from_utf8_lossy(header);
+    let mut values: Vec<String> = Vec::new();
+    let mut in_field = false;
+    for line in text.lines() {
+        if line.starts_with([' ', '\t']) {
+            if let (true, Some(value)) = (in_field, values.last_mut()) {
+                value.push_str(line);
+            }
+            continue;
+        }
+        let field = line.split_once(':');
+        let value = field.filter(|(name, _)| name.trim().eq_ignore_ascii_case("message-id"));
+        in_field = value.is_some();
+        values.extend(value.map(|(_, value)| value.to_string()));
+    }
+    values.iter().any(|value| value.trim() == message_id.trim())
 }
 
 /// The search for a message by its Message-ID header.

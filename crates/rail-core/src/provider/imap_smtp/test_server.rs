@@ -32,7 +32,7 @@ pub(super) async fn session() -> (async_imap::Session<ImapStream>, DuplexStream)
 
 /// Answer every command until the client hangs up; return the commands, without their tags.
 /// `answer` gets the command and returns the reply with `{tag}` where the tag goes. An
-/// `APPEND` has its literal read (and dropped) before `answer` is asked.
+/// `APPEND` has its literal read first: `answer` gets it after the command line.
 pub(super) async fn serve(
     mut io: DuplexStream,
     mut answer: impl FnMut(&str) -> String + Send,
@@ -46,12 +46,14 @@ pub(super) async fn serve(
         }
         let raw = String::from_utf8_lossy(&buf[..n]).trim().to_string();
         let (tag, command) = raw.split_once(' ').unwrap_or((raw.as_str(), ""));
+        let mut command = command.to_string();
         if command.starts_with("APPEND") {
             io.write_all(b"+ go\r\n").await.unwrap();
-            let _ = io.read(&mut buf).await.unwrap();
+            let n = io.read(&mut buf).await.unwrap();
+            command = format!("{command}\r\n{}", String::from_utf8_lossy(&buf[..n]));
         }
-        let reply = answer(command).replace("{tag}", tag);
-        seen.push(command.to_string());
+        let reply = answer(&command).replace("{tag}", tag);
+        seen.push(command);
         let (reply, hang_up) = match reply.strip_suffix(HANG_UP) {
             Some(rest) => (rest, true),
             None => (reply.as_str(), false),

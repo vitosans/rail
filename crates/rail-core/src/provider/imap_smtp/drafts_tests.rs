@@ -246,7 +246,7 @@ async fn delete_old_draft(old: OldDraft) -> (Result<(), ProviderError>, Vec<Stri
         uidplus_support: true,
         ..Default::default()
     };
-    let deleted = delete_draft(&mut session, &caps, "Drafts:999:50").await;
+    let deleted = delete_draft(&mut session, &caps, "Drafts", "Drafts:999:50").await;
     drop(session);
     (deleted, server.await.unwrap())
 }
@@ -283,7 +283,7 @@ async fn deleting_a_draft_from_another_uidvalidity_is_not_found() {
         uidplus_support: true,
         ..Default::default()
     };
-    let deleted = delete_draft(&mut session, &caps, "Drafts:1000:50").await;
+    let deleted = delete_draft(&mut session, &caps, "Drafts", "Drafts:1000:50").await;
     drop(session);
     assert_eq!(deleted, Err(ProviderError::NotFound));
     assert_eq!(server.await.unwrap(), ["SELECT"]);
@@ -323,7 +323,7 @@ async fn a_refused_draft_search_is_an_error_and_an_update_appends_nothing() {
         .await;
         assert!(is_refusal(&found), "{found:?}");
         let (deleted, seen) = refused("UID SEARCH", refusal, drafts_mailbox, async |s| {
-            delete_draft(s, &caps, "Drafts:999:50").await
+            delete_draft(s, &caps, "Drafts", "Drafts:999:50").await
         })
         .await;
         assert!(is_refusal(&deleted), "{deleted:?}");
@@ -360,14 +360,16 @@ async fn a_new_draft_whose_uid_lookup_is_refused_is_still_saved_once() {
 
 /// A Drafts mailbox that keeps what is appended. The search for a new draft's UID (the one
 /// after `EXAMINE`) answers `lookup`, so every save ends in the placeholder id; the search
-/// after `SELECT` answers `removal`, or the truth when that is `None`.
+/// after `SELECT` answers `removal`, or the truth when that is `None`: as on a real server,
+/// every draft whose Message-ID contains the text asked for, whatever its letter case. A
+/// fetch returns the Message-ID header of each UID named, folded and in lower-case letters.
 async fn placeholder_draft<T>(
     lookup: fn() -> String,
     removal: Option<fn() -> String>,
     work: impl AsyncFnOnce(&mut async_imap::Session<ImapStream>, &dyn Fn() -> usize) -> T,
 ) -> T {
     use super::test_server::{found, selected, serve, session, within};
-    let copies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u32>::new()));
+    let copies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(u32, String)>::new()));
     let (held, mut read_only) = (copies.clone(), false);
     let (mut session, io) = session().await;
     let server = tokio::spawn(serve(io, move |command| {
@@ -379,13 +381,30 @@ async fn placeholder_draft<T>(
         };
         match command.split(' ').nth(1).unwrap_or_default() {
             _ if command.starts_with("APPEND") => {
-                let next = held.last().map_or(1, |uid| uid + 1);
-                held.push(next);
+                let id = command.lines().find_map(|l| l.strip_prefix("Message-ID:"));
+                let next = held.last().map_or(1, |(uid, _)| uid + 1);
+                held.push((next, id.unwrap().trim().to_string()));
             }
             _ if !command.starts_with("UID") => read_only = command.starts_with("EXAMINE"),
             "SEARCH" if read_only => return lookup(),
-            "SEARCH" => return removal.map_or_else(|| found(&held), |answer| answer()),
-            "EXPUNGE" => held.retain(|uid| !named(uid)),
+            "SEARCH" => {
+                let asked = command.split('"').nth(1).unwrap().to_lowercase();
+                let hits = held
+                    .iter()
+                    .filter(|(_, id)| id.to_lowercase().contains(&asked));
+                let hits: Vec<u32> = hits.map(|(uid, _)| *uid).collect();
+                return removal.map_or_else(|| found(&hits), |answer| answer());
+            }
+            "FETCH" => {
+                let named = held.iter().filter(|(uid, _)| named(uid));
+                let records = named.map(|(uid, id)| {
+                    let header = format!("message-id:\r\n {id}\r\n\r\n");
+                    let size = header.len();
+                    format!("* {uid} FETCH (UID {uid} BODY[HEADER.FIELDS (MESSAGE-ID)] {{{size}}}\r\n{header})\r\n")
+                });
+                return records.chain([super::test_server::ok()]).collect();
+            }
+            "EXPUNGE" => held.retain(|(uid, _)| !named(uid)),
             _ => {}
         }
         selected(999)
@@ -419,9 +438,9 @@ async fn a_draft_saved_under_a_placeholder_id_is_replaced_and_deleted() {
             mail.remote = Some(saved.ids);
             let updated = save_draft(session, &caps, "Drafts", &mail).await.unwrap();
             assert_eq!((updated.ids.draft_id.as_str(), copies()), (PLACEHOLDER, 1));
-            let deleted = delete_draft(session, &caps, PLACEHOLDER).await;
+            let deleted = delete_draft(session, &caps, "Drafts", PLACEHOLDER).await;
             assert_eq!((deleted, copies()), (Ok(()), 0));
-            let again = delete_draft(session, &caps, PLACEHOLDER).await;
+            let again = delete_draft(session, &caps, "Drafts", PLACEHOLDER).await;
             assert_eq!(again, Err(ProviderError::NotFound), "found nothing: gone");
         })
         .await;
@@ -448,7 +467,7 @@ async fn a_placeholder_draft_that_cannot_be_looked_up_or_removed_is_an_error() {
                 let saved = save_draft(session, &caps, "Drafts", &mail).await.unwrap();
                 mail.remote = Some(saved.ids);
                 let updated = save_draft(session, &caps, "Drafts", &mail).await;
-                let deleted = delete_draft(session, &caps, PLACEHOLDER).await;
+                let deleted = delete_draft(session, &caps, "Drafts", PLACEHOLDER).await;
                 for result in [updated.map(|_| ()), deleted] {
                     assert!(
                         matches!(result, Err(ProviderError::Permanent { .. })),
@@ -460,5 +479,96 @@ async fn a_placeholder_draft_that_cannot_be_looked_up_or_removed_is_an_error() {
             },
         )
         .await;
+    }
+}
+
+/// Review round 2, H1: the server's `HEADER` search matches a part of a Message-ID in any
+/// letter case, so it only names candidates. A placeholder delete removes the one draft whose
+/// Message-ID is exactly its own. Before, it expunged every hit: two other drafts went too.
+#[tokio::test]
+async fn a_placeholder_delete_removes_only_the_draft_with_exactly_its_message_id() {
+    use super::test_server::found;
+    let caps = ImapCapabilities::from_strs(["UIDPLUS"]);
+    let ids = [
+        "<draft001@example.com>",
+        "<old-draft001@example.com.au>",
+        "<DRAFT001@example.com>",
+    ];
+    placeholder_draft(
+        || found(&[]),
+        None,
+        async |session, copies| {
+            for id in ids {
+                let mail = sample_outgoing_mail(id);
+                save_draft(session, &caps, "Drafts", &mail).await.unwrap();
+            }
+            for (done, id) in ids.iter().enumerate() {
+                let deleted =
+                    delete_draft(session, &caps, "Drafts", &format!("Drafts:0:{id}")).await;
+                assert_eq!((deleted, copies()), (Ok(()), ids.len() - done - 1), "{id}");
+            }
+        },
+    )
+    .await;
+}
+
+/// Two drafts with exactly one Message-ID (another mail client copied the draft and kept its
+/// id): Rail does not choose. Update and delete both stop, and the update appends nothing.
+#[tokio::test]
+async fn several_drafts_with_one_message_id_are_all_left_alone() {
+    use super::test_server::found;
+    const PLACEHOLDER: &str = "Drafts:0:<draft001@example.com>";
+    let caps = ImapCapabilities::from_strs(["UIDPLUS"]);
+    placeholder_draft(
+        || found(&[]),
+        None,
+        async |session, copies| {
+            let mut mail = sample_outgoing_mail("<draft001@example.com>");
+            for _ in 0..2 {
+                let saved = save_draft(session, &caps, "Drafts", &mail).await.unwrap();
+                assert_eq!(saved.ids.draft_id, PLACEHOLDER);
+            }
+            mail.remote = Some(crate::provider::DraftIds {
+                draft_id: PLACEHOLDER.into(),
+                message_id: PLACEHOLDER.into(),
+            });
+            let updated = save_draft(session, &caps, "Drafts", &mail).await;
+            let deleted = delete_draft(session, &caps, "Drafts", PLACEHOLDER).await;
+            for result in [updated.map(|_| ()), deleted] {
+                let error = result.unwrap_err();
+                assert!(
+                    matches!(error, ProviderError::Permanent { .. }),
+                    "{error:?}"
+                );
+                assert!(error.to_string().starts_with("several drafts"), "{error}");
+            }
+            assert_eq!(copies(), 2, "nothing removed, nothing appended");
+        },
+    )
+    .await;
+}
+
+/// A placeholder that names another mailbox, or no well-formed Message-ID, is refused before
+/// the server is asked anything.
+#[tokio::test]
+async fn a_placeholder_for_another_mailbox_or_without_a_message_id_is_refused_untouched() {
+    use super::test_server::{no, refused};
+    let caps = ImapCapabilities::from_strs(["UIDPLUS"]);
+    for id in [
+        "INBOX:0:<draft001@example.com>",
+        "Drafts:0:<>",
+        "Drafts:0:<draft 001@example.com>",
+        "Drafts:0:draft001@example.com",
+        "Drafts:0:<draft001>",
+    ] {
+        let (deleted, seen) = refused("nothing", no, drafts_mailbox, async |s| {
+            delete_draft(s, &caps, "Drafts", id).await
+        })
+        .await;
+        assert!(
+            matches!(deleted, Err(ProviderError::Permanent { .. })),
+            "{id}: {deleted:?}"
+        );
+        assert!(seen.is_empty(), "{id}: {seen:?}");
     }
 }

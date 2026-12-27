@@ -478,7 +478,10 @@ that clean-up fail too, the error names the command to run, `rail account remove
     fails and nothing is added, so saves never pile up copies. The first save needs neither.
     When Rail cannot read back where the server put a draft it just saved, it finds the draft by
     its `Message-ID` the next time you save or discard it. If the server refuses that search, the
-    save or discard fails and is reported; the draft is never taken for gone.
+    save or discard fails and is reported; the draft is never taken for gone. Only the draft
+    whose `Message-ID` is exactly that one is removed; when several drafts carry it (another
+    mail client copied the draft), Rail removes none, the save or discard fails, and you delete
+    the extra copies in that client.
   - Rail checks for new mail every `poll_interval`. It does not use `IDLE` yet, whether or not
     the server has it.
 
