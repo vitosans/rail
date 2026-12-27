@@ -6,6 +6,8 @@ pub mod actions;
 #[cfg(test)]
 mod actions_tests;
 mod checked;
+#[cfg(test)]
+mod checked_tests;
 pub mod client;
 #[cfg(test)]
 mod client_tests;

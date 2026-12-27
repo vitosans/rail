@@ -236,7 +236,7 @@ async fn a_read_the_server_never_finishes_fails_for_now() {
     let started = tokio::time::Instant::now();
     let stalled = cut_short("* SEARCH 5\r\n").await;
     assert_eq!(stalled.to_string(), "the IMAP server stopped answering");
-    assert_eq!(started.elapsed(), super::client::IMAP_RESPONSE_TIMEOUT);
+    assert_eq!(started.elapsed(), super::client::IMAP_COMMAND_BUDGET);
     let bye = cut_short("* BYE shutting down\r\n").await;
     assert_eq!(bye.to_string(), "the IMAP server closed the connection");
     assert!(bye.detail().is_some_and(|d| d.contains("shutting down")));

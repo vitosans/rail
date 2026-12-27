@@ -14,7 +14,8 @@ All notable changes to Rail are recorded here. The format follows
   which could let a message whose first submission was never confirmed go out a second time
   A refusal the server marks as temporary (`UNAVAILABLE`, `INUSE`, `LIMIT`, `SERVERBUG`) is
   tried again, and a server that stops in the middle of an answer no longer holds sync or the
-  outbox for ever: the read gives up after five minutes without a response (#289).
+  outbox for ever: each read gives up five minutes after it was sent, with more time for a
+  whole message according to its size (#289).
 - IMAP: a flag update the server sends in the middle of a fetch is no longer taken for the
   message asked for, which could store a blank message or an unreadable body (#289).
 - IMAP: a draft whose place on the server Rail could not read back after saving it is now found

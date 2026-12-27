@@ -3,6 +3,8 @@
 //! empty answer: nothing new, no such message, no mailboxes. Every read of this provider goes
 //! through `read_checked` instead (`SELECT`, `EXAMINE` and `APPEND` check their own reply).
 
+use std::time::Duration;
+
 use async_imap::Session;
 use async_imap::error::Error as ImapError;
 use async_imap::imap_proto::{
@@ -11,16 +13,38 @@ use async_imap::imap_proto::{
 use async_imap::types::Flag;
 
 use super::client::{
-    IMAP_RESPONSE_TIMEOUT, ImapStream, classify_imap_error, classify_refused_read, sanitize_detail,
+    IMAP_COMMAND_BUDGET, IMAP_MIN_BYTES_PER_SECOND, ImapStream, classify_imap_error,
+    classify_refused_read, sanitize_detail,
 };
 use crate::provider::ProviderError;
+use crate::provider::gmail::mime::MAX_MESSAGE_BYTES;
 
 /// Send `command`, hand each untagged response to `each`, and read the tagged reply: `NO`
 /// and `BAD` are the errors `run_checked` gives, and a connection that ends first is an
-/// error too. Nothing `each` saw counts unless this returns `Ok`. The wait for each response
-/// is bounded; after a timeout, a `BYE` or a continuation request the session is in no known
-/// state and must not be used again (every provider call opens its own and drops it).
+/// error too. Nothing `each` saw counts unless this returns `Ok`. The whole command, its
+/// write included, has `budget` and no more: replies to something else (new mail, a flag
+/// change) buy no time. After a timeout, a `BYE` or a continuation request the session is in
+/// no known state and must not be used again (every provider call opens its own and drops it).
 async fn read_checked(
+    session: &mut Session<ImapStream>,
+    command: &str,
+    budget: Duration,
+    each: impl FnMut(&Response<'_>) + Send,
+) -> Result<(), ProviderError> {
+    tokio::time::timeout(budget, exchange(session, command, each))
+        .await
+        .map_err(|_| ProviderError::transient("the IMAP server stopped answering"))?
+}
+
+/// The time a fetch of `bytes` of message may take: the fixed budget, and the time that
+/// size takes on the slowest link allowed for, up to the largest message Rail reads.
+fn budget_for(bytes: u32) -> Duration {
+    let bytes = u64::from(bytes).min(MAX_MESSAGE_BYTES as u64);
+    IMAP_COMMAND_BUDGET + Duration::from_secs(bytes / IMAP_MIN_BYTES_PER_SECOND)
+}
+
+/// `read_checked` without its deadline.
+async fn exchange(
     session: &mut Session<ImapStream>,
     command: &str,
     mut each: impl FnMut(&Response<'_>) + Send,
@@ -28,9 +52,7 @@ async fn read_checked(
     let sent = session.run_command(command).await;
     let tag = sent.map_err(|e| classify_imap_error(&e))?;
     loop {
-        let next = tokio::time::timeout(IMAP_RESPONSE_TIMEOUT, session.read_response()).await;
-        let response = next
-            .map_err(|_| ProviderError::transient("the IMAP server stopped answering"))?
+        let response = (session.read_response().await)
             .map_err(|e| classify_imap_error(&ImapError::Io(e)))?
             .ok_or_else(|| classify_imap_error(&ImapError::ConnectionLost))?;
         match response.parsed() {
@@ -70,7 +92,7 @@ pub(super) async fn uid_search(
 ) -> Result<Vec<u32>, ProviderError> {
     let mut uids = Vec::new();
     let command = format!("UID SEARCH {criteria}");
-    read_checked(session, &command, |response| {
+    read_checked(session, &command, IMAP_COMMAND_BUDGET, |response| {
         if let Response::MailboxData(MailboxDatum::Search(found)) = response {
             uids.extend(found.iter().copied());
         }
@@ -79,15 +101,28 @@ pub(super) async fn uid_search(
     Ok(uids)
 }
 
-/// `UID FETCH uid_set items`: `each` gets every record the server sent.
+/// `UID FETCH uid_set items`: `each` gets every record the server sent. For items that are
+/// small (flags, sizes, headers).
 pub(super) async fn uid_fetch(
     session: &mut Session<ImapStream>,
     uid_set: &str,
     items: &str,
+    each: impl FnMut(Record<'_>) + Send,
+) -> Result<(), ProviderError> {
+    uid_fetch_sized(session, uid_set, items, 0, each).await
+}
+
+/// `uid_fetch` of message content: `bytes` is the size the server gave for what is asked,
+/// and the fetch is given the time that much takes (`budget_for`).
+pub(super) async fn uid_fetch_sized(
+    session: &mut Session<ImapStream>,
+    uid_set: &str,
+    items: &str,
+    bytes: u32,
     mut each: impl FnMut(Record<'_>) + Send,
 ) -> Result<(), ProviderError> {
     let command = format!("UID FETCH {uid_set} {items}");
-    read_checked(session, &command, |response| {
+    read_checked(session, &command, budget_for(bytes), |response| {
         if let Response::Fetch(_, attributes) = response {
             each(Record(attributes));
         }
@@ -100,7 +135,8 @@ pub(super) async fn list_all(
     session: &mut Session<ImapStream>,
     mut each: impl FnMut(&str, &[NameAttribute<'_>], Option<&str>) + Send,
 ) -> Result<(), ProviderError> {
-    read_checked(session, "LIST \"\" \"*\"", |response| {
+    let all = "LIST \"\" \"*\"";
+    read_checked(session, all, IMAP_COMMAND_BUDGET, |response| {
         if let Response::MailboxData(MailboxDatum::List(listed)) = response {
             let delimiter = listed.delimiter.as_deref();
             each(&listed.name, &listed.name_attributes, delimiter);

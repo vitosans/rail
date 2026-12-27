@@ -468,7 +468,7 @@ where
     let mut message = None;
     let uid = parsed_id.uid.to_string();
     // Only a record that carries the body is the answer; a flag update for this UID is not.
-    checked::uid_fetch(session, &uid, "(BODY.PEEK[])", |record| {
+    checked::uid_fetch_sized(session, &uid, "(BODY.PEEK[])", size, |record| {
         let body = record
             .body()
             .filter(|_| record.uid() == Some(parsed_id.uid));
