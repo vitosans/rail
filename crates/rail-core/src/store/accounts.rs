@@ -14,6 +14,33 @@ pub struct AccountRow {
     pub last_sync_at: Option<i64>,
 }
 
+/// The accounts `config.toml` has at the moment an account row is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Listed {
+    /// Their addresses.
+    Addresses(Vec<String>),
+    /// The file could not be read or does not parse.
+    Unknown,
+}
+
+impl Listed {
+    fn has(addresses: &[String], account: &AccountConfig) -> bool {
+        let mut listed = addresses.iter();
+        listed.any(|a| a.eq_ignore_ascii_case(&account.address))
+    }
+}
+
+/// An account row that was not written, by the account's name. The page it came in was not
+/// written either.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NotWritten {
+    /// `config.toml` no longer has the account.
+    Gone(String),
+    /// `config.toml` could not be read and the account has no row: one is never created on
+    /// a guess.
+    Unknown(String),
+}
+
 /// The folder model of account `id`; Gmail's labels for an account the store does not know.
 pub(crate) fn folder_model_in(conn: &Connection, id: i64) -> Result<FolderModel, StoreError> {
     let kind: Option<String> = conn
@@ -64,20 +91,36 @@ impl Store {
         Ok(removed > 0)
     }
 
-    /// Synchronize one bounded config page through the daemon's existing writer.
+    /// Synchronize one bounded config page through the daemon's existing writer. `listed`
+    /// reads `config.toml` once the write transaction is open, so the answer cannot go stale
+    /// before the commit: whoever removes an account takes its config entry out first and
+    /// its row second, so that delete either waits for this commit and removes the row, or
+    /// this transaction already sees the entry gone and writes nothing. An account that is
+    /// no longer listed is refused. When the file cannot be read, rows that are there are
+    /// updated and none is inserted. A refusal writes nothing of the page.
     pub(crate) fn sync_account_rows(
         &mut self,
         accounts: &[AccountConfig],
-    ) -> Result<Vec<i64>, StoreError> {
+        listed: impl FnOnce() -> Listed,
+    ) -> Result<Result<Vec<i64>, NotWritten>, StoreError> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let listed = listed();
         let mut ids = Vec::with_capacity(accounts.len());
         for account in accounts {
-            ids.push(upsert(&tx, account)?);
+            let id = match &listed {
+                Listed::Addresses(now) if Listed::has(now, account) => upsert(&tx, account)?,
+                Listed::Addresses(_) => return Ok(Err(NotWritten::Gone(account.name.clone()))),
+                Listed::Unknown => match update(&tx, account)? {
+                    Some(id) => id,
+                    None => return Ok(Err(NotWritten::Unknown(account.name.clone()))),
+                },
+            };
+            ids.push(id);
         }
         tx.commit()?;
-        Ok(ids)
+        Ok(Ok(ids))
     }
 
     pub fn list_accounts(&self) -> Result<Vec<AccountRow>, StoreError> {
@@ -129,6 +172,22 @@ fn upsert(conn: &Connection, account: &AccountConfig) -> Result<i64, StoreError>
     Ok(id)
 }
 
+/// Update the row for the account's address, if there is one, and give its id.
+fn update(conn: &Connection, account: &AccountConfig) -> Result<Option<i64>, StoreError> {
+    let address = account.address.to_ascii_lowercase();
+    conn.execute(
+        "UPDATE accounts SET name = ?1, kind = ?2, color = ?4 WHERE address = ?3",
+        params![account.name, account.kind.as_str(), address, account.color],
+    )?;
+    Ok(conn
+        .query_row(
+            "SELECT id FROM accounts WHERE address = ?1",
+            params![address],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,9 +236,52 @@ mod tests {
             account("first", "first@example.com"),
             account("second", "rejected@example.com"),
         ];
-        assert!(store.sync_account_rows(&page).is_err());
+        let both = || {
+            Listed::Addresses(vec![
+                "first@example.com".into(),
+                "REJECTED@example.com".into(),
+            ])
+        };
+        assert!(store.sync_account_rows(&page, both).is_err());
         assert!(store.list_accounts().unwrap().is_empty());
-        assert_eq!(store.sync_account_rows(&page[..1]).unwrap().len(), 1);
+        let written = store.sync_account_rows(&page[..1], both).unwrap();
+        assert_eq!(written.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_account_config_no_longer_lists_is_refused_with_its_whole_page() {
+        let mut store = Store::open_in_memory().unwrap();
+        let page = [
+            account("kept", "kept@example.com"),
+            account("gone", "gone@example.com"),
+        ];
+        let only_kept = || Listed::Addresses(vec!["kept@example.com".into()]);
+
+        let refused = store.sync_account_rows(&page, only_kept).unwrap();
+
+        assert_eq!(refused, Err(NotWritten::Gone("gone".into())));
+        assert!(store.list_accounts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_updates_a_row_and_never_inserts_one() {
+        let mut store = Store::open_in_memory().unwrap();
+        let id = store
+            .upsert_account(&account("old", "here@example.com"))
+            .unwrap();
+        let here = [account("renamed", "Here@example.com")];
+        let missing = [account("new", "missing@example.com")];
+
+        let updated = store.sync_account_rows(&here, || Listed::Unknown).unwrap();
+        let refused = store
+            .sync_account_rows(&missing, || Listed::Unknown)
+            .unwrap();
+
+        assert_eq!(updated, Ok(vec![id]));
+        assert_eq!(refused, Err(NotWritten::Unknown("new".into())));
+        let rows = store.list_accounts().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "renamed");
     }
 
     #[test]

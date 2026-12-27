@@ -2,24 +2,27 @@
 //! search operation send `Batch` values over a bounded channel of `WRITER_QUEUE` batches, so a
 //! fast provider waits for the disk; each batch commits in one transaction.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 
 use super::batch::{Batch, BatchOutcome};
 use crate::auth::unix_now;
-use crate::config::AccountConfig;
+use crate::config::{self, AccountConfig, ConfigError};
 use crate::error::ErrorClass;
 use crate::ops::{ErrorCode, OpError};
 use crate::store::Store;
+use crate::store::accounts::{Listed, NotWritten};
 use crate::store::outbox::{OutboxOutcome, OutboxWrite};
 
 /// Batches that may wait for the writer.
 pub const WRITER_QUEUE: usize = 4;
 
 enum Job {
+    /// Account rows, and the `config.toml` that must still list their accounts.
     Accounts(
+        PathBuf,
         Vec<AccountConfig>,
         oneshot::Sender<Result<Vec<i64>, OpError>>,
     ),
@@ -53,8 +56,15 @@ fn stopped() -> OpError {
 }
 
 impl WriterHandle {
-    /// Synchronize at most one hundred account rows, using the same writer as mail.
-    pub async fn sync_accounts(&self, accounts: Vec<AccountConfig>) -> Result<Vec<i64>, OpError> {
+    /// Synchronize at most one hundred account rows, using the same writer as mail. The
+    /// writer reads `config` again inside the transaction: an account the file no longer
+    /// lists is refused (not found), and while the file cannot be read a row is updated but
+    /// never inserted (see `Store::sync_account_rows`).
+    pub async fn sync_accounts(
+        &self,
+        config: PathBuf,
+        accounts: Vec<AccountConfig>,
+    ) -> Result<Vec<i64>, OpError> {
         if accounts.len() > 100 {
             return Err(OpError::invalid_input(
                 "account synchronization page is too large",
@@ -62,7 +72,7 @@ impl WriterHandle {
         }
         let (reply, answer) = oneshot::channel();
         self.jobs
-            .send(Job::Accounts(accounts, reply))
+            .send(Job::Accounts(config, accounts, reply))
             .await
             .map_err(|_| stopped())?;
         answer.await.map_err(|_| stopped())?
@@ -119,11 +129,43 @@ impl WriterTask {
     }
 }
 
+/// What `config.toml` at `path` lists now; a missing file lists nothing. Read on the writer
+/// thread, a plain thread, with its write transaction open: a few KiB, so other connections
+/// wait no longer than for a batch.
+fn listed_now(path: &Path) -> Listed {
+    match config::load(path) {
+        Ok(config) => Listed::Addresses(config.accounts.into_iter().map(|a| a.address).collect()),
+        Err(ConfigError::Missing { .. }) => Listed::Addresses(Vec::new()),
+        Err(error) => {
+            let error = OpError::from(error);
+            tracing::warn!(error = %error.message, "config.toml could not be read again before an account row was written");
+            Listed::Unknown
+        }
+    }
+}
+
+fn not_written(refused: NotWritten) -> OpError {
+    match refused {
+        NotWritten::Gone(name) => {
+            OpError::not_found(format!("account '{name}' is no longer in config.toml"))
+        }
+        NotWritten::Unknown(name) => OpError::new(
+            ErrorCode::Config,
+            ErrorClass::Transient,
+            format!("config.toml could not be read, so account '{name}' got no store row"),
+        ),
+    }
+}
+
 /// Commit one job and answer its sender.
 fn run_job(store: &mut Store, job: Job) {
     match job {
-        Job::Accounts(accounts, reply) => {
-            let _ = reply.send(store.sync_account_rows(&accounts).map_err(OpError::from));
+        Job::Accounts(config, accounts, reply) => {
+            let written = store.sync_account_rows(&accounts, || listed_now(&config));
+            let _ = reply.send(match written {
+                Ok(written) => written.map_err(not_written),
+                Err(error) => Err(error.into()),
+            });
         }
         Job::Batch(batch, reply) => {
             #[cfg(test)]
