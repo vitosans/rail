@@ -26,6 +26,11 @@ All notable changes to Rail are recorded here. The format follows
   daemon could write the account's store row again just after `rail account add imapsmtp` had
   removed it, when it had read `config.toml` a moment earlier; an empty row with no account
   stayed in the store (#299).
+- A long quote inside a table cell of an HTML mail stays in its column: the folded
+  `[n quoted lines]` line, and the quote once opened, sit beside the neighbouring cells instead
+  of splitting the row into stacked pieces. A link in a neighbouring cell of the folded row
+  can still be followed, and when two cells of one row each hold a long quote, each gets a
+  line of its own so `Enter` opens either (#226).
 - `rail search` takes its flags before or after the query: `rail search plain --account alice`
   searched for the words `--account alice`. Only `--account`, `--limit` and `-h`/`--help` are
   flags; every other argument is part of the query, so `rail search invoice -has:attachment`

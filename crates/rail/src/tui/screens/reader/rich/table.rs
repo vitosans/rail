@@ -39,9 +39,23 @@ impl Fragment {
                 let image = &layout.shown[*n];
                 Some((image.cell_background, image.column_background))
             }
-            Block::Quote(_) => None,
+            Block::Quote(rows) => rows
+                .first()
+                .and_then(|(parts, _)| parts.first())
+                .map(|(_, s)| (s.cell_background, s.column_background)),
         }
     }
+}
+
+/// The one cell every stretch of a quote stands in. A quote outside any table, or one that
+/// spans several cells, has none and keeps the full width.
+fn quote_cell(rows: &[Line]) -> Option<Address> {
+    let mut cells = rows
+        .iter()
+        .flat_map(|(parts, _)| parts)
+        .map(|(_, s)| s.cell);
+    let first = cells.next()??;
+    cells.all(|cell| cell == Some(first)).then_some(first)
 }
 
 pub(super) fn render(
@@ -61,8 +75,8 @@ pub(super) fn render(
                 number,
                 block,
             }),
-            Block::Quote(_) => fragments.push(Fragment {
-                cell: None,
+            Block::Quote(ref rows) => fragments.push(Fragment {
+                cell: quote_cell(rows),
                 number,
                 block,
             }),
@@ -313,6 +327,7 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
     let mut images = Vec::new();
     let mut fills = Vec::new();
     let mut sources = Vec::new();
+    let mut kind = LineKind::Body { message };
     let last_text = columns
         .iter()
         .rposition(|col| col.lines.get(y).is_some_and(|line| !line.text().is_empty()));
@@ -329,6 +344,7 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
         }
         let mut used = 0;
         if let Some(line) = column.lines.get(y) {
+            kind = quote_kind(kind, line.kind);
             images.extend(at_column(line.kind, x as u16));
             parts.extend_from_slice(line.segments());
             used = text::width(line.text());
@@ -344,7 +360,7 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
         }
         x += column.width + GUTTER;
     }
-    let mut line = ReaderLine::of(LineKind::Body { message }, parts);
+    let mut line = ReaderLine::of(kind, parts);
     if let Some(&(a, b)) = sources.first() {
         tag(std::slice::from_mut(&mut line), a, b);
         line.extra_sources.extend_from_slice(&sources[1..]);
@@ -352,6 +368,15 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
     line.images = images;
     line.fills = fills;
     line
+}
+
+/// A joined row stays the fold or quote line of the first column that holds one, so the fold
+/// key still opens and closes a quote drawn beside other cells.
+fn quote_kind(row: LineKind, cell: LineKind) -> LineKind {
+    match (row, cell) {
+        (LineKind::Body { .. }, LineKind::Fold { .. } | LineKind::Quote { .. }) => cell,
+        _ => row,
+    }
 }
 
 fn at_column(kind: LineKind, x: u16) -> Option<RowPicture> {
