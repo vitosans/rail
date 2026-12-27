@@ -26,6 +26,14 @@ pub(super) struct Loaded {
     pub(super) assembly: Assembly,
 }
 
+/// The receipt of a message a relay accepted on an earlier attempt.
+fn accepted_receipt(mail: &OutgoingMail) -> SentReceipt {
+    SentReceipt {
+        message_id: Some(mail.outgoing.message_id.clone()),
+        thread_id: None,
+    }
+}
+
 impl Worker {
     /// The restart rule: the account's inflight rows back to pending, remembered so a `Send`
     /// among them is looked up before it is sent.
@@ -91,6 +99,10 @@ impl Worker {
         row: &OutboxRow,
         draft: DraftId,
     ) -> Result<(), ProviderError> {
+        if row.relay_accepted_at.is_some() {
+            self.file_accepted(row, draft).await;
+            return Ok(());
+        }
         let loaded = self.load(draft).await?;
         if self.may_have_been_sent(row, &loaded)
             && self.provider.sent_already(&loaded.assembly.mail).await?
@@ -122,25 +134,60 @@ impl Worker {
         self.deliver(row, &mail).await
     }
 
+    /// A row whose relay accepted the message on an earlier attempt: the recipient has it.
+    /// Only the Sent copy may still be owed, and nothing here can make the row fail as
+    /// unsent or relay again. A lookup that fails, attachments that can no longer be read,
+    /// a copy the server refuses: each leaves the Sent copy missing, with a warning.
+    async fn file_accepted(&self, row: &OutboxRow, draft: DraftId) {
+        let filed = async {
+            let loaded = self.load(draft).await?;
+            if self.provider.sent_already(&loaded.assembly.mail).await? {
+                return Ok(());
+            }
+            if !loaded.attachments_readable {
+                return Err(ProviderError::permanent(
+                    "the draft's attachments could not be read",
+                ));
+            }
+            let provider = self.provider.as_ref();
+            let mail =
+                compose::attach(loaded.assembly, provider, self.kind.provider_name()).await?;
+            let receipt = accepted_receipt(&mail);
+            self.provider.finish_send(&mail, receipt).await.map(|_| ())
+        };
+        if let Err(error) = filed.await {
+            self.warn_no_sent_copy(row, &error);
+        }
+    }
+
+    fn warn_no_sent_copy(&self, row: &OutboxRow, error: &ProviderError) {
+        tracing::warn!(
+            account = %self.name,
+            row = row.id,
+            code = error.code(),
+            "the message was delivered, but its copy could not be filed in Sent"
+        );
+    }
+
     /// Hand the message to the provider. A two-phase provider (SMTP, then the Sent copy)
-    /// relays it unless the row says a relay already accepted it, and that acceptance is
-    /// stored before the Sent copy is touched, so a restart or a retry never submits the
-    /// message a second time.
+    /// relays it and stores the relay's acceptance before the Sent copy is touched, so a
+    /// restart or a retry never submits the message a second time (`file_accepted` takes
+    /// the row from there). Once accepted, a Sent copy that fails for now gets that one more
+    /// try; one that fails for good is a warning, never a failed send.
     async fn deliver(&self, row: &OutboxRow, mail: &OutgoingMail) -> Result<(), ProviderError> {
         if !self.provider.two_phase_send() {
             return self.provider.send(mail).await.map(|_| ());
         }
-        let receipt = if row.relay_accepted_at.is_some() {
-            SentReceipt {
-                message_id: Some(mail.outgoing.message_id.clone()),
-                thread_id: None,
+        let receipt = self.provider.relay_send(mail).await?;
+        self.record_relay_accepted(row.id).await?;
+        match self.provider.finish_send(mail, receipt).await {
+            Ok(_) => Ok(()),
+            Err(error) if error.class() == crate::error::ErrorClass::Transient => Err(error),
+            Err(error) => {
+                self.warn_no_sent_copy(row, &error);
+                Ok(())
             }
-        } else {
-            let receipt = self.provider.relay_send(mail).await?;
-            self.record_relay_accepted(row.id).await?;
-            receipt
-        };
-        self.provider.finish_send(mail, receipt).await.map(|_| ())
+        }
     }
 
     /// Persist relay acceptance, retrying only this write: the message has left Rail and must

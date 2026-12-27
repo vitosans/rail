@@ -27,6 +27,8 @@ struct MockTwoPhaseProvider {
     finish_calls: Arc<AtomicUsize>,
     /// `finish_send` fails with a transient error while set.
     fail_finish: Arc<AtomicBool>,
+    /// `finish_send` fails with a permanent error while set.
+    fail_finish_for_good: Arc<AtomicBool>,
     /// `finish_send` signals `in_finish` and then never returns while set: the daemon dies
     /// there.
     hang_in_finish: Arc<AtomicBool>,
@@ -133,6 +135,9 @@ impl Provider for MockTwoPhaseProvider {
         if self.hang_in_finish.load(Ordering::SeqCst) {
             self.in_finish.notify_one();
             std::future::pending::<()>().await;
+        }
+        if self.fail_finish_for_good.load(Ordering::SeqCst) {
+            return Err(ProviderError::permanent("the Sent mailbox is over quota"));
         }
         if self.fail_finish.load(Ordering::SeqCst) {
             return Err(ProviderError::transient("the Sent copy could not be filed"));
@@ -306,4 +311,79 @@ async fn a_sent_lookup_that_fails_relays_nothing() {
     let waiting = h.row(row).await.unwrap();
     assert_eq!(waiting.state, OutboxState::Pending);
     assert_eq!(waiting.attempts, 2);
+}
+
+/// A row whose relay accepted the message, left pending by a Sent copy that failed once.
+async fn accepted_row(
+    h: &Harness,
+    provider: &MockTwoPhaseProvider,
+    n: i64,
+) -> (crate::ops::DraftId, crate::ops::OutboxId) {
+    provider.fail_finish.store(true, Ordering::SeqCst);
+    let (draft, row) = queued_draft(h, n, vec![]).await;
+    worker_over(h, provider).step().await;
+    let pending = h.row(row).await.unwrap();
+    assert!(pending.relay_accepted_at.is_some());
+    provider.fail_finish.store(false, Ordering::SeqCst);
+    h.advance_past(pending.not_before).await;
+    (draft, row)
+}
+
+/// Brief 2, F4: the relay has the message. Whatever fails afterwards, the row is not failed
+/// as unsent, the draft does not go back to editing, and nothing is relayed again; at worst
+/// the Sent copy is missing.
+#[tokio::test]
+async fn an_accepted_row_completes_even_when_the_sent_lookup_fails() {
+    let h = Harness::new().await;
+    let provider = MockTwoPhaseProvider::new();
+    let (draft, row) = accepted_row(&h, &provider, 46).await;
+    *provider.sent_already_error.lock().unwrap() = Some(ProviderError::permanent(
+        "the Sent mailbox cannot be opened",
+    ));
+
+    worker_over(&h, &provider).step().await;
+
+    assert_eq!(provider.smtp_sends(), 1);
+    assert!(h.row(row).await.is_none(), "the row is done");
+    assert!(h.with_store(|s| s.draft(draft).unwrap()).is_none());
+    assert!(h.failures().is_empty(), "{:?}", h.failures());
+}
+
+#[tokio::test]
+async fn an_accepted_row_completes_even_when_its_attachments_can_no_longer_be_read() {
+    let h = Harness::new().await;
+    let provider = MockTwoPhaseProvider::new();
+    let (draft, row) = accepted_row(&h, &provider, 47).await;
+    h.with_store(|s| {
+        s.conn()
+            .execute(
+                "UPDATE drafts SET attachments_json = 'not json' WHERE id = ?1",
+                [draft],
+            )
+            .unwrap();
+    });
+
+    worker_over(&h, &provider).step().await;
+
+    assert_eq!(provider.smtp_sends(), 1);
+    assert!(h.row(row).await.is_none(), "the row is done");
+    assert!(h.with_store(|s| s.draft(draft).unwrap()).is_none());
+    assert!(h.failures().is_empty(), "{:?}", h.failures());
+}
+
+/// The Sent copy fails for good right after the relay accepted the message: still a sent
+/// message, not a failed row.
+#[tokio::test]
+async fn a_sent_copy_refused_for_good_after_the_relay_does_not_fail_the_send() {
+    let h = Harness::new().await;
+    let provider = MockTwoPhaseProvider::new();
+    provider.fail_finish_for_good.store(true, Ordering::SeqCst);
+    let (draft, row) = queued_draft(&h, 48, vec![]).await;
+
+    worker_over(&h, &provider).step().await;
+
+    assert_eq!(provider.smtp_sends(), 1);
+    assert!(h.row(row).await.is_none(), "the row is done");
+    assert!(h.with_store(|s| s.draft(draft).unwrap()).is_none());
+    assert!(h.failures().is_empty(), "{:?}", h.failures());
 }
