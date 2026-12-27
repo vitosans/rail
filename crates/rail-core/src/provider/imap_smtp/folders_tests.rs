@@ -176,3 +176,62 @@ async fn a_refused_listing_is_an_error_not_an_account_without_mailboxes() {
         assert!(is_refusal(&discovered), "{discovered:?}");
     }
 }
+
+/// #313: a mailbox's name arrives in modified UTF-7. The name shown is decoded; the id Rail
+/// sends back to the server, as a parent and as the Drafts, Trash and Sent mailbox, is the
+/// wire text untouched.
+#[tokio::test]
+async fn a_listed_mailbox_shows_its_decoded_name_and_keeps_its_wire_id() {
+    use super::test_server::{serve, session, within};
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, |_| {
+        "* LIST (\\HasNoChildren) \"/\" \"qa289 B&APw-ro &ZeVnLA-\"\r\n\
+         * LIST (\\HasNoChildren) \"/\" \"qa289 B&APw-ro &ZeVnLA-/&U,BTFw-\"\r\n\
+         * LIST (\\HasNoChildren \\Drafts) \"/\" \"Entw&APw-rfe\"\r\n\
+         * LIST (\\HasNoChildren \\Trash) \"/\" \"Papierkorb &- M&APw-ll\"\r\n\
+         * LIST (\\HasNoChildren) \"/\" \"Gesendet &2D3eAA-\"\r\n\
+         * LIST (\\HasNoChildren) \"/\" \"R&D\"\r\n\
+         {tag} OK done\r\n"
+            .to_string()
+    }));
+    let sent = Some("gesendet \u{1f600}");
+
+    let discovered = within(super::folders::discover_folders(&mut session, sent))
+        .await
+        .unwrap();
+    drop(session);
+    server.await.unwrap();
+
+    let listed: Vec<(&str, &str, Option<&str>)> = (discovered.folders.iter())
+        .map(|f| (f.remote_id.as_str(), f.name.as_str(), f.parent.as_deref()))
+        .collect();
+    let office = "qa289 B&APw-ro &ZeVnLA-";
+    assert_eq!(
+        listed,
+        [
+            (office, "qa289 Büro 日本", None),
+            (
+                "qa289 B&APw-ro &ZeVnLA-/&U,BTFw-",
+                "qa289 Büro 日本/台北",
+                Some(office)
+            ),
+            ("Entw&APw-rfe", "Entwürfe", None),
+            ("Papierkorb &- M&APw-ll", "Papierkorb & Müll", None),
+            ("Gesendet &2D3eAA-", "Gesendet \u{1f600}", None),
+            ("R&D", "R&D", None),
+        ]
+    );
+    assert_eq!(discovered.drafts_mailbox_name(), "Entw&APw-rfe");
+    assert_eq!(
+        discovered.trash_mailbox_name(),
+        Some("Papierkorb &- M&APw-ll")
+    );
+    assert_eq!(discovered.sent_mailbox_name(), "Gesendet &2D3eAA-");
+    assert_eq!(
+        discovered
+            .find_by_kind(FolderKind::Sent)
+            .map(|f| f.name.as_str()),
+        Some("Gesendet \u{1f600}"),
+        "`sent_folder` may be written as the name reads"
+    );
+}

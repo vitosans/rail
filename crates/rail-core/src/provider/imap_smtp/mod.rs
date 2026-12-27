@@ -39,6 +39,9 @@ mod tests;
 mod tls_errors;
 #[cfg(test)]
 mod tls_errors_tests;
+mod utf7;
+#[cfg(test)]
+mod utf7_tests;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};

@@ -4,6 +4,7 @@ use async_imap::types::NameAttribute;
 
 use super::checked;
 use super::client::ImapStream;
+use super::utf7;
 use crate::provider::{FolderKind, ProviderError, RemoteFolder, RemoteId};
 
 /// Mailboxes discovered from an IMAP server, mapped to Rail semantics.
@@ -26,10 +27,8 @@ impl DiscoveredFolders {
     /// `new`, with the account's `sent_folder` setting.
     fn with_sent_folder(folders: Vec<RemoteFolder>, sent_folder: Option<&str>) -> Self {
         let configured_sent = sent_folder.map(|configured| {
-            let listed = folders
-                .iter()
-                .find(|f| f.name.eq_ignore_ascii_case(configured));
-            listed.map_or_else(|| configured.to_string(), |f| f.name.clone())
+            let listed = folders.iter().find(|f| names(f, configured));
+            listed.map_or_else(|| configured.to_string(), |f| f.remote_id.clone())
         });
         Self {
             folders,
@@ -58,24 +57,24 @@ impl DiscoveredFolders {
             return configured;
         }
         self.find_by_kind(FolderKind::Sent)
-            .map(|f| f.name.as_str())
+            .map(|f| f.remote_id.as_str())
             .unwrap_or("Sent")
     }
 
     pub fn drafts_mailbox_name(&self) -> &str {
         self.find_by_kind(FolderKind::Drafts)
-            .map(|f| f.name.as_str())
+            .map(|f| f.remote_id.as_str())
             .unwrap_or("Drafts")
     }
 
     pub fn trash_mailbox_name(&self) -> Option<&str> {
         self.find_by_kind(FolderKind::Trash)
-            .map(|f| f.name.as_str())
+            .map(|f| f.remote_id.as_str())
     }
 
     pub fn archive_mailbox_name(&self) -> Option<&str> {
         self.find_by_kind(FolderKind::Archive)
-            .map(|f| f.name.as_str())
+            .map(|f| f.remote_id.as_str())
     }
 }
 
@@ -104,19 +103,34 @@ pub fn is_selectable(attributes: &[NameAttribute<'_>]) -> bool {
     !(attributes.iter()).any(|attr| matches!(attr, NameAttribute::NoSelect))
 }
 
-/// Map one listed IMAP mailbox to Rail's `RemoteFolder`.
+/// Whether `configured` (the account's `sent_folder`) names `folder`: by the name shown or by
+/// the server's own spelling of it, ASCII case ignored.
+fn names(folder: &RemoteFolder, configured: &str) -> bool {
+    folder.name.eq_ignore_ascii_case(configured)
+        || folder.remote_id.eq_ignore_ascii_case(configured)
+}
+
+/// Map one listed IMAP mailbox to Rail's `RemoteFolder`: `remote_id` is the name as the server
+/// sent it (modified UTF-7), which is what Rail sends back; `name` is that text decoded, for
+/// people (`utf7::shown_name`).
 pub fn map_imap_mailbox(
     mailbox_name: &str,
     attributes: &[NameAttribute<'_>],
     delimiter: Option<&str>,
     sent_folder_override: Option<&str>,
 ) -> RemoteFolder {
-    let kind = resolve_folder_kind(mailbox_name, attributes, sent_folder_override);
+    let name = utf7::shown_name(mailbox_name);
+    // `sent_folder` may be written as the name reads or as the server spells it.
+    let sent = sent_folder_override.map(|configured| {
+        let reads_so = configured.eq_ignore_ascii_case(&name);
+        if reads_so { mailbox_name } else { configured }
+    });
+    let kind = resolve_folder_kind(mailbox_name, attributes, sent);
     let parent = resolve_parent(mailbox_name, delimiter);
 
     RemoteFolder {
         remote_id: RemoteId::from(mailbox_name),
-        name: mailbox_name.to_string(),
+        name,
         kind,
         parent,
     }
