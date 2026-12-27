@@ -163,7 +163,7 @@ mod wire {
 
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-    use super::super::smtp::{build_smtp_transport, send_smtp};
+    use super::super::smtp::{build_smtp_transport, send_smtp, validate_smtp_connection};
     use crate::config::model::TlsMode;
     use crate::provider::types::{Mailbox, Outgoing, OutgoingMail};
     use crate::provider::{ProviderError, SentReceipt};
@@ -313,5 +313,21 @@ mod wire {
             text.contains("Bcc:") && text.contains("hidden@example.com"),
             "{text}"
         );
+    }
+
+    /// Brief 2, F2: lettre answers a failed `NOOP` with `Ok(false)`. That is a server that
+    /// did not pass the test, not a validated one.
+    #[tokio::test]
+    async fn a_server_that_refuses_the_connection_test_is_not_validated() {
+        let (port, _) = server(Quirk::RefuseNoop).await;
+        let transport =
+            build_smtp_transport("127.0.0.1", Some(port), TlsMode::Off, None, None).unwrap();
+        let refused = validate_smtp_connection(&transport).await;
+        assert!(refused.is_err(), "{refused:?}");
+
+        let (port, _) = server(Quirk::None).await;
+        let transport =
+            build_smtp_transport("127.0.0.1", Some(port), TlsMode::Off, None, None).unwrap();
+        assert_eq!(validate_smtp_connection(&transport).await, Ok(()));
     }
 }

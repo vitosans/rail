@@ -84,13 +84,20 @@ fn build_tls_setting(host: &str, port: u16, tls_mode: TlsMode) -> Result<Tls, Pr
     }
 }
 
-/// Test connection to SMTP server using NOOP.
+/// Test connection to SMTP server using NOOP. lettre answers `Ok(false)` when the server did
+/// not accept the `NOOP`: that is a failed test, like an error.
 pub async fn validate_smtp_connection(transport: &SmtpTransport) -> Result<(), ProviderError> {
-    tokio::time::timeout(SMTP_TIMEOUT, transport.test_connection())
+    let connected = tokio::time::timeout(SMTP_TIMEOUT, transport.test_connection())
         .await
         .map_err(|_| ProviderError::transient("SMTP connection test timed out"))?
         .map_err(|e| classify_smtp_error(&e))?;
-    Ok(())
+    if connected {
+        Ok(())
+    } else {
+        Err(ProviderError::transient(
+            "the SMTP server did not answer the connection test",
+        ))
+    }
 }
 
 /// Submit an outgoing email to the SMTP server.
