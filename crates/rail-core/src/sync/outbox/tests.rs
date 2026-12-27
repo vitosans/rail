@@ -686,3 +686,87 @@ async fn moves_made_before_a_failure_are_recorded() {
     assert_eq!(ids, ["m1-moved", "m2-copied"]);
     assert_eq!(rig.depth(), (0, 1, 0), "the row still failed");
 }
+
+/// Brief 3, G1: on a one-folder mailbox the copy landed in Trash and the store took its id,
+/// then the original could not be removed and the row failed for good. The row's folder must
+/// follow its id: back in the inbox it would show there while acting on the Trash copy.
+#[tokio::test]
+async fn a_failed_move_leaves_a_moved_message_in_the_folder_its_id_names() {
+    let mut rig = rig().await;
+    Store::open(&rig.db)
+        .unwrap()
+        .conn()
+        .execute("UPDATE accounts SET kind = 'imapsmtp'", [])
+        .unwrap();
+    let t1 = t(&rig.store(), "t1");
+    rig.mock.with(|m| {
+        m.move_answers.push_back(crate::provider::Applied {
+            moves: vec![("m1".to_string(), "Trash:777:1042".to_string())],
+            result: Err(ProviderError::permanent(
+                "the original could not be removed",
+            )),
+        });
+    });
+    rig.enqueue(Action::Trash {}, vec![t1], "a").await;
+    let worker = rig.worker_kind(AccountKind::ImapSmtp);
+    rig.task = Some(tokio::spawn(worker.run(rig.stop.subscribe())));
+    rig.until("the notice", |r| !r.failures.lock().unwrap().is_empty())
+        .await;
+
+    let store = rig.store();
+    let mut stmt = store
+        .conn()
+        .prepare(
+            "SELECT f.kind FROM messages m JOIN message_folders mf ON mf.message_id = m.id
+             JOIN folders f ON f.id = mf.folder_id WHERE m.remote_id = 'Trash:777:1042'",
+        )
+        .unwrap();
+    let folders: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(folders, ["trash"], "membership follows the recorded id");
+    assert_eq!(rig.depth(), (0, 1, 0), "the row still failed");
+}
+
+/// Brief 3, G1: a move queued behind the failed one still goes out. The message stays in
+/// Trash locally, so the later move has something to do, and it names the Trash copy.
+#[tokio::test]
+async fn a_move_queued_behind_a_failed_move_is_still_sent() {
+    let mut rig = rig().await;
+    Store::open(&rig.db)
+        .unwrap()
+        .conn()
+        .execute("UPDATE accounts SET kind = 'imapsmtp'", [])
+        .unwrap();
+    let t1 = t(&rig.store(), "t1");
+    let label = label_1(&rig.store());
+    rig.mock.with(|m| {
+        m.move_answers.push_back(crate::provider::Applied {
+            moves: vec![("m1".to_string(), "Trash:777:1042".to_string())],
+            result: Err(ProviderError::permanent(
+                "the original could not be removed",
+            )),
+        });
+    });
+    rig.enqueue(Action::Trash {}, vec![t1], "a").await;
+    rig.enqueue(Action::Move { to: label }, vec![t1], "b").await;
+    let worker = rig.worker_kind(AccountKind::ImapSmtp);
+    rig.task = Some(tokio::spawn(worker.run(rig.stop.subscribe())));
+    rig.until("both rows settled", |r| r.depth() == (0, 1, 0))
+        .await;
+
+    let moved: Vec<Vec<String>> = rig.mock.with(|m| {
+        m.applied
+            .iter()
+            .filter(|(_, c)| matches!(c, Change::Move { .. }))
+            .map(|(t, _)| {
+                t.iter()
+                    .flat_map(|t| t.messages.iter().map(|m| m.id.clone()))
+                    .collect()
+            })
+            .collect()
+    });
+    assert_eq!(moved, [vec!["Trash:777:1042".to_string()]]);
+}

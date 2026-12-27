@@ -37,6 +37,10 @@ pub struct Prior {
     /// finds the folder by it, since SQLite can give a deleted folder's id to a new one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub remotes: BTreeMap<i64, String>,
+    /// The provider moved the message for this action and gave it a new id: a revert leaves
+    /// its folders alone, since the folder its id names is where it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
 }
 
 impl Prior {
@@ -358,7 +362,7 @@ pub(crate) fn revert(tx: &Transaction, account: i64, priors: &[Prior]) -> Result
         if let Some(starred) = p.starred {
             set_flag(tx, "is_starred", p.message, p.thread, starred)?;
         }
-        if single && left_its_folder(tx, account, p)? {
+        if p.moved || (single && left_its_folder(tx, account, p)?) {
             continue;
         }
         for &folder in &p.added {
@@ -375,6 +379,38 @@ pub(crate) fn revert(tx: &Transaction, account: i64, priors: &[Prior]) -> Result
             if let Some(folder) = resolved(tx, account, p, folder)? {
                 add_membership(tx, p.message, p.thread, folder)?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// The provider moved `message` while a row of `account` was in flight: that row's reversal
+/// marks the message, so settling the row as failed leaves the message in the folder its new
+/// id names. What the row took it out of stays on record (a snooze reads it once sent).
+pub(crate) fn keep_folder_of_moved(
+    tx: &Transaction,
+    account: i64,
+    message: i64,
+) -> Result<(), StoreError> {
+    let mut stmt =
+        tx.prepare("SELECT id, reversal FROM outbox WHERE account_id = ?1 AND state = 'inflight'")?;
+    let rows: Vec<(i64, String)> = stmt
+        .query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, reversal) in rows {
+        let Ok(mut priors) = serde_json::from_str::<Vec<Prior>>(&reversal) else {
+            continue;
+        };
+        let mut marked = false;
+        for p in priors.iter_mut().filter(|p| p.message == message) {
+            p.moved = true;
+            marked = true;
+        }
+        if marked {
+            tx.execute(
+                "UPDATE outbox SET reversal = ?2 WHERE id = ?1",
+                params![id, super::outbox::json(&priors)],
+            )?;
         }
     }
     Ok(())

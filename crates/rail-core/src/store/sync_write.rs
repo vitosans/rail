@@ -161,6 +161,7 @@ fn move_message(
             "UPDATE messages SET remote_id = ?2 WHERE id = ?1",
             params![id, new],
         )?;
+        super::apply_local::keep_folder_of_moved(tx, account, id)?;
         touched.insert(thread_id);
     }
     tx.execute(
