@@ -126,3 +126,37 @@ fn test_discovered_folders_helpers() {
     assert!(disc.find_by_name("inbox").is_some());
     assert!(disc.find_by_id("Drafts").is_some());
 }
+
+/// The Sent mailbox discovery settles on, given `sent_folder` and a server that lists a
+/// special-use `\Sent` mailbox first and a plain "Sent Items" after it.
+async fn sent_mailbox_with(sent_folder: Option<&str>) -> String {
+    use super::test_server::{serve, session, within};
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, |_| {
+        "* LIST (\\HasNoChildren \\Sent) \"/\" \"Sent\"\r\n\
+         * LIST (\\HasNoChildren) \"/\" \"Sent Items\"\r\n\
+         * LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n\
+         {tag} OK done\r\n"
+            .to_string()
+    }));
+    let discovered = within(super::folders::discover_folders(&mut session, sent_folder))
+        .await
+        .unwrap();
+    drop(session);
+    server.await.unwrap();
+    discovered.sent_mailbox_name().to_string()
+}
+
+/// Brief 2, F10: with `sent_folder` set, the configured mailbox is where the Sent copy goes
+/// and where a send is looked up, even when the server marks another mailbox `\Sent` and
+/// lists it first.
+#[tokio::test]
+async fn the_configured_sent_folder_wins_over_a_special_use_one() {
+    assert_eq!(sent_mailbox_with(None).await, "Sent");
+    assert_eq!(sent_mailbox_with(Some("sent items")).await, "Sent Items");
+    assert_eq!(
+        sent_mailbox_with(Some("Outbox Copies")).await,
+        "Outbox Copies",
+        "a configured mailbox the listing does not show is still the one named"
+    );
+}

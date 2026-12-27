@@ -10,11 +10,31 @@ use crate::provider::{FolderKind, ProviderError, RemoteFolder, RemoteId};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiscoveredFolders {
     pub folders: Vec<RemoteFolder>,
+    /// The mailbox `sent_folder` names, spelled as the server lists it (as configured when
+    /// the listing does not show it). It is the Sent mailbox whatever else is marked `\Sent`.
+    configured_sent: Option<String>,
 }
 
 impl DiscoveredFolders {
     pub fn new(folders: Vec<RemoteFolder>) -> Self {
-        Self { folders }
+        Self {
+            folders,
+            configured_sent: None,
+        }
+    }
+
+    /// `new`, with the account's `sent_folder` setting.
+    fn with_sent_folder(folders: Vec<RemoteFolder>, sent_folder: Option<&str>) -> Self {
+        let configured_sent = sent_folder.map(|configured| {
+            let listed = folders
+                .iter()
+                .find(|f| f.name.eq_ignore_ascii_case(configured));
+            listed.map_or_else(|| configured.to_string(), |f| f.name.clone())
+        });
+        Self {
+            folders,
+            configured_sent,
+        }
     }
 
     pub fn find_by_kind(&self, kind: FolderKind) -> Option<&RemoteFolder> {
@@ -31,7 +51,12 @@ impl DiscoveredFolders {
             .find(|f| f.name.eq_ignore_ascii_case(name))
     }
 
+    /// Where the Sent copy is filed and a send is looked up: the configured mailbox if
+    /// there is one, else the first mailbox of kind Sent, else "Sent".
     pub fn sent_mailbox_name(&self) -> &str {
+        if let Some(configured) = &self.configured_sent {
+            return configured;
+        }
         self.find_by_kind(FolderKind::Sent)
             .map(|f| f.name.as_str())
             .unwrap_or("Sent")
@@ -75,7 +100,10 @@ pub async fn discover_folders(
         }
     }
 
-    Ok(DiscoveredFolders::new(folders))
+    Ok(DiscoveredFolders::with_sent_folder(
+        folders,
+        sent_folder_override,
+    ))
 }
 
 /// Check if a mailbox is selectable (does not have \Noselect).
