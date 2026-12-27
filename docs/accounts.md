@@ -492,7 +492,9 @@ look at your Sent folder or a word with the recipient.
 Rail retries by itself only after a temporary failure where the message was definitely not
 submitted: the server could not be reached, or it answered with a temporary refusal (a 4xx
 reply). A server that refuses the message for good (a 5xx reply) fails the send at once, and
-the draft comes back.
+the draft comes back. So does a server that offers no login on the connection, as most do
+before STARTTLS when `smtp_tls = "off"`: the send fails with *the SMTP server offers no login
+on this connection…* and the advice to set `smtp_tls = "required"`. No password is sent.
 
 One gap cannot be closed over SMTP. If Rail stops between the server's acceptance and the write
 that records it (a crash, or the power going), nothing says the message went out: it is not in

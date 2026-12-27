@@ -16,6 +16,9 @@ use crate::provider::{OutgoingMail, ProviderError, SentReceipt};
 /// Default timeout for SMTP connect and submission.
 pub const SMTP_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What Rail says when the SMTP server offers no way to log in on this connection.
+pub const SMTP_NO_AUTH: &str = "the SMTP server offers no login on this connection; if smtp_tls is \"off\", set smtp_tls = \"required\" for this account";
+
 pub type SmtpTransport = AsyncSmtpTransport<Tokio1Executor>;
 
 /// Build an SMTP transport for an account's configuration.
@@ -188,6 +191,11 @@ pub fn classify_smtp_error(err: &SmtpError) -> ProviderError {
     let msg = err.to_string();
     if err.is_timeout() {
         return ProviderError::transient("SMTP connection timed out");
+    }
+    // lettre's own words for "the server's EHLO reply lists no AUTH mechanism Rail can use":
+    // no later try can log in, so the send must not stay queued.
+    if err.is_client() && msg.contains("No compatible authentication mechanism") {
+        return ProviderError::permanent(SMTP_NO_AUTH);
     }
     if err.is_transient() {
         return ProviderError::transient("SMTP transient error").with_detail(sanitize_detail(&msg));

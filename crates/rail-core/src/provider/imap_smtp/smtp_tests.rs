@@ -164,7 +164,7 @@ pub(crate) mod wire {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     use super::super::smtp::{
-        SendFailure, build_smtp_transport, send_smtp, validate_smtp_connection,
+        SMTP_NO_AUTH, SendFailure, build_smtp_transport, send_smtp, validate_smtp_connection,
     };
     use crate::config::model::TlsMode;
     use crate::provider::types::{Mailbox, Outgoing, OutgoingMail};
@@ -181,6 +181,8 @@ pub(crate) mod wire {
         RefuseNoop,
         /// Answer `RCPT TO` with a 5xx.
         RefuseRcpt,
+        /// Offer no `AUTH` in the `EHLO` reply, as a server does before STARTTLS.
+        NoAuth,
     }
 
     /// What the server was sent: every `RCPT TO` argument, and each message's bytes.
@@ -196,7 +198,9 @@ pub(crate) mod wire {
         let _ = write.write_all(b"220 test ESMTP\r\n").await;
         while let Ok(Some(line)) = lines.next_line().await {
             let upper = line.to_uppercase();
-            let reply: &[u8] = if upper.starts_with("EHLO") {
+            let reply: &[u8] = if upper.starts_with("EHLO") && quirk == Quirk::NoAuth {
+                b"250-test\r\n250 STARTTLS\r\n"
+            } else if upper.starts_with("EHLO") {
                 b"250-test\r\n250 AUTH PLAIN\r\n"
             } else if upper.starts_with("AUTH") {
                 b"235 ok\r\n"
@@ -337,6 +341,32 @@ pub(crate) mod wire {
         let transport =
             build_smtp_transport("127.0.0.1", Some(port), TlsMode::Off, None, None).unwrap();
         assert_eq!(validate_smtp_connection(&transport).await, Ok(()));
+    }
+
+    /// Issue #293: with `smtp_tls = "off"` a server that offers `AUTH` only after STARTTLS
+    /// can never be logged in to. That is a configuration to change, not a send to keep
+    /// queued and try again: the failure is permanent and names the key.
+    #[tokio::test]
+    async fn a_server_that_offers_no_auth_without_tls_fails_for_good() {
+        let (port, seen) = server(Quirk::NoAuth).await;
+        let password = crate::ops::Secret::new("s3cr3t".to_string());
+        let transport = build_smtp_transport(
+            "127.0.0.1",
+            Some(port),
+            TlsMode::Off,
+            Some("me@example.com"),
+            Some(&password),
+        )
+        .unwrap();
+
+        let validated = validate_smtp_connection(&transport).await;
+        let sent = send_smtp(&transport, &mail(&["to@example.com"], &[])).await;
+
+        let expected = ProviderError::permanent(SMTP_NO_AUTH);
+        assert!(SMTP_NO_AUTH.contains("smtp_tls"));
+        assert_eq!(validated, Err(expected.clone()));
+        assert_eq!(sent, Err(SendFailure::NotSubmitted(expected)));
+        assert!(seen.lock().unwrap().messages.is_empty());
     }
 
     async fn failure(quirk: Quirk, port: Option<u16>) -> (SendFailure, usize) {
