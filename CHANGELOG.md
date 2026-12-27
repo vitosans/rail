@@ -17,7 +17,8 @@ All notable changes to Rail are recorded here. The format follows
   `rail daemon install` once more to rewrite a unit installed by an older Rail (#295).
 - `rail daemon install` and `rail doctor` now warn when the daemon started at login will not find
   the 1Password CLI. The login unit's `PATH` has only system directories, so a Homebrew `op`
-  (`/opt/homebrew/bin/op` on Apple Silicon) is not on it, and every account with secrets in
+  in `/opt/homebrew/bin` (Apple Silicon) or Linux Homebrew's own prefix is not on it (on an
+  Intel Mac Homebrew links into `/usr/local/bin`, which is), and every account with secrets in
   1Password stopped syncing after a login with nothing said outside `rail.log`. The warning names
   the unit's `PATH`, or the `op_path` the daemon refuses and why (Homebrew's `op` is refused
   because its directory is group-writable), and the fix: 1Password's own package, or an `op_path` in a directory only you

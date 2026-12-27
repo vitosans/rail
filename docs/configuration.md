@@ -439,8 +439,10 @@ The login unit written by `rail daemon install`:
 - restarts the daemon if it fails, at most five times in five minutes, and not after a clean
   `rail daemon stop`;
 - sets `PATH` to the system directories (`/usr/local/bin`, `/usr/bin`, `/bin`, `/usr/sbin`,
-  `/sbin`) plus the directory of `op_path` if you set one. Homebrew's directory is not on it, so a
-  daemon started at login does not find a Homebrew `op` that your shell finds. When 1Password is
+  `/sbin`) plus the directory of `op_path` if you set one. Homebrew's own directory on Apple
+  Silicon (`/opt/homebrew/bin`) and on Linux (`/home/linuxbrew/.linuxbrew/bin`) is not on it, so
+  a daemon started at login does not find a Homebrew `op` there that your shell finds. On an
+  Intel Mac Homebrew links into `/usr/local/bin`, which is on it. When 1Password is
   in use (it is the secrets backend, or an account's client secret is an `op://` reference) and
   that daemon would find no `op`, or would refuse your `op_path` (the warning then gives the
   reason), `rail daemon install` still installs and prints a warning, and `rail doctor` repeats
