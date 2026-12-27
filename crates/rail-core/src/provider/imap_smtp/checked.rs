@@ -10,12 +10,16 @@ use async_imap::imap_proto::{
 };
 use async_imap::types::Flag;
 
-use super::client::{ImapStream, classify_imap_error, classify_refused_read};
+use super::client::{
+    IMAP_RESPONSE_TIMEOUT, ImapStream, classify_imap_error, classify_refused_read, sanitize_detail,
+};
 use crate::provider::ProviderError;
 
 /// Send `command`, hand each untagged response to `each`, and read the tagged reply: `NO`
 /// and `BAD` are the errors `run_checked` gives, and a connection that ends first is an
-/// error too. Nothing `each` saw counts unless this returns `Ok`.
+/// error too. Nothing `each` saw counts unless this returns `Ok`. The wait for each response
+/// is bounded; after a timeout, a `BYE` or a continuation request the session is in no known
+/// state and must not be used again (every provider call opens its own and drops it).
 async fn read_checked(
     session: &mut Session<ImapStream>,
     command: &str,
@@ -24,7 +28,9 @@ async fn read_checked(
     let sent = session.run_command(command).await;
     let tag = sent.map_err(|e| classify_imap_error(&e))?;
     loop {
-        let response = (session.read_response().await)
+        let next = tokio::time::timeout(IMAP_RESPONSE_TIMEOUT, session.read_response()).await;
+        let response = next
+            .map_err(|_| ProviderError::transient("the IMAP server stopped answering"))?
             .map_err(|e| classify_imap_error(&ImapError::Io(e)))?
             .ok_or_else(|| classify_imap_error(&ImapError::ConnectionLost))?;
         match response.parsed() {
@@ -39,6 +45,18 @@ async fn read_checked(
                     Status::Bad => Err(classify_imap_error(&ImapError::Bad(said))),
                     _ => Err(classify_refused_read(said)),
                 };
+            }
+            Response::Data {
+                status: Status::Bye,
+                outcome,
+            } => {
+                let said = sanitize_detail(outcome.information.as_deref().unwrap_or_default());
+                let closed = ProviderError::transient("the IMAP server closed the connection");
+                return Err(closed.with_detail(said));
+            }
+            Response::Continue { .. } => {
+                let odd = "the IMAP server gave an answer Rail did not ask for";
+                return Err(ProviderError::transient(odd));
             }
             untagged => each(untagged),
         }

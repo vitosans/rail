@@ -13,7 +13,8 @@ All notable changes to Rail are recorded here. The format follows
   "no new mail", a refused fetch "this message is gone", and a refused look in Sent "not sent",
   which could let a message whose first submission was never confirmed go out a second time
   A refusal the server marks as temporary (`UNAVAILABLE`, `INUSE`, `LIMIT`, `SERVERBUG`) is
-  tried again (#289).
+  tried again, and a server that stops in the middle of an answer no longer holds sync or the
+  outbox for ever: the read gives up after five minutes without a response (#289).
 - IMAP: a draft whose place on the server Rail could not read back after saving it is now found
   by its `Message-ID` when it is saved again or discarded. Before, the next save added a second
   copy to Drafts and a discard left the copy there (#289).

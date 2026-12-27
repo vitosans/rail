@@ -458,6 +458,8 @@ that clean-up fail too, the error names the command to run, `rail account remove
 - When the server refuses a search, a fetch or the mailbox listing, Rail reports the refusal
   and never reads it as an empty answer. A refusal the server marks as its own trouble
   (`UNAVAILABLE`, `INUSE`, `LIMIT`, `SERVERBUG`) is tried again later; any other is final.
+- A server that stops in the middle of an answer is waited on for five minutes per response;
+  then, or when it says `BYE`, the read fails and is tried again on a new connection.
 - Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
   automatically using RFC 6154 special-use attributes.
 - You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`.

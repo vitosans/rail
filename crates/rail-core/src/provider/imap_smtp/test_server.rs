@@ -52,9 +52,19 @@ pub(super) async fn serve(
         }
         let reply = answer(command).replace("{tag}", tag);
         seen.push(command.to_string());
+        let (reply, hang_up) = match reply.strip_suffix(HANG_UP) {
+            Some(rest) => (rest, true),
+            None => (reply.as_str(), false),
+        };
         io.write_all(reply.as_bytes()).await.unwrap();
+        if hang_up {
+            return seen;
+        }
     }
 }
+
+/// At the end of a reply: the server hangs up as soon as it has written the rest.
+pub(super) const HANG_UP: &str = "{hang up}";
 
 /// The reply to `SELECT` or `EXAMINE` of a mailbox with this UIDVALIDITY.
 pub(super) fn selected(uidvalidity: u32) -> String {

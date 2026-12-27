@@ -24,6 +24,11 @@ use crate::provider::ProviderError;
 /// Default timeout for IMAP connect and handshakes.
 pub const IMAP_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a read waits for the server's next response (one message of up to 25 MiB is one
+/// response). async-imap has no timeout of its own, so without this a server that stops in
+/// the middle of an answer holds the sync or outbox call for ever.
+pub const IMAP_RESPONSE_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// What Rail says instead of logging in when TLS is off and the server says `LOGINDISABLED`.
 pub const LOGIN_DISABLED: &str = "the IMAP server refuses passwords on an unencrypted connection; set imap_tls = \"required\" for this account";
 
@@ -504,7 +509,7 @@ fn is_auth_failure(lower: &str) -> bool {
         || lower.contains("logindisabled")
 }
 
-fn sanitize_detail(msg: &str) -> String {
+pub(super) fn sanitize_detail(msg: &str) -> String {
     let clean: String = msg
         .chars()
         .filter(|c| !c.is_control() || *c == ' ' || *c == '\t')

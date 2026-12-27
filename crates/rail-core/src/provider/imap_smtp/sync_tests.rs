@@ -1,6 +1,7 @@
 use super::sync::*;
 use super::test_server::{
-    REFUSALS, envelope_record, found, is_refusal, no, ok, refused, selected, serve, session, within,
+    HANG_UP, REFUSALS, envelope_record, found, is_refusal, no, ok, refused, selected, serve,
+    session, within,
 };
 use crate::provider::{ChangeSet, SyncCursor};
 
@@ -199,21 +200,49 @@ async fn a_refused_read_fails_the_delta_pass() {
 /// A server that hangs up in the middle of an answer is an error too, not a short answer.
 #[tokio::test]
 async fn a_connection_lost_before_the_tagged_reply_fails_the_pass() {
+    let error = cut_short(&format!("* SEARCH 5\r\n{HANG_UP}")).await;
+    assert_eq!(error.to_string(), "IMAP connection lost");
+}
+
+/// A delta pass whose search is answered with `partial` and no tagged reply: its error,
+/// which is always one to try again.
+async fn cut_short(partial: &str) -> crate::provider::ProviderError {
     let (mut session, io) = session().await;
-    let server = tokio::spawn(serve(io, |command| {
+    let partial = partial.to_string();
+    let server = tokio::spawn(serve(io, move |command| {
         if command.starts_with("EXAMINE") {
             selected(100)
         } else {
-            "* SEARCH 5\r\n".to_string()
+            partial.clone()
         }
     }));
     let cursor = SyncCursor("INBOX:100:4".into());
-    let pass = tokio::spawn(async move { sync_changes(&mut session, &cursor, 10).await });
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    server.abort();
-    let pass = within(pass).await.unwrap();
-    assert!(
-        matches!(pass, Err(crate::provider::ProviderError::Transient { .. })),
-        "{pass:?}"
+    let error = sync_changes(&mut session, &cursor, 10).await.unwrap_err();
+    drop(session);
+    server.await.unwrap();
+    assert_eq!(
+        error.class(),
+        crate::error::ErrorClass::Transient,
+        "{error:?}"
+    );
+    error
+}
+
+/// Review of #289, F3: a read does not wait forever. A server that sends part of an answer
+/// and then nothing, says `BYE`, or asks for more of a command that has no more, fails the
+/// read for now. (Paused time: the wait is the limit itself, not a real one.)
+#[tokio::test(start_paused = true)]
+async fn a_read_the_server_never_finishes_fails_for_now() {
+    let started = tokio::time::Instant::now();
+    let stalled = cut_short("* SEARCH 5\r\n").await;
+    assert_eq!(stalled.to_string(), "the IMAP server stopped answering");
+    assert_eq!(started.elapsed(), super::client::IMAP_RESPONSE_TIMEOUT);
+    let bye = cut_short("* BYE shutting down\r\n").await;
+    assert_eq!(bye.to_string(), "the IMAP server closed the connection");
+    assert!(bye.detail().is_some_and(|d| d.contains("shutting down")));
+    let more = cut_short("+ go on\r\n").await;
+    assert_eq!(
+        more.to_string(),
+        "the IMAP server gave an answer Rail did not ask for"
     );
 }
