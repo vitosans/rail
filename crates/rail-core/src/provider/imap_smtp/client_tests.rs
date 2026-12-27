@@ -3,8 +3,8 @@ use std::io::{Error as IoError, ErrorKind};
 use async_imap::error::Error as ImapError;
 
 use super::client::{
-    ImapCapabilities, ImapStream, LOGIN_DISABLED, classify_imap_error, login_imap, open_plain,
-    parse_server_name,
+    ImapCapabilities, ImapStream, LOGIN_DISABLED, NO_CAPABILITIES, classify_imap_error, login_imap,
+    open_plain, parse_server_name,
 };
 use super::test_server::{no, ok, serve, within};
 use crate::config::model::TlsMode;
@@ -175,18 +175,43 @@ async fn tls_off_never_sends_login_when_the_greeting_says_logindisabled() {
     assert_eq!(seen, Vec::<String>::new());
 }
 
-/// A greeting may carry no capabilities; then Rail asks before it logs in.
+/// A greeting may carry no capabilities; then Rail asks before it logs in. The answer may be
+/// an untagged `CAPABILITY`, or a `CAPABILITY` code on an untagged `OK` or on the completion.
 #[tokio::test]
 async fn tls_off_asks_for_capabilities_when_the_greeting_has_none() {
-    let (outcome, seen) = open_and_login("* OK ready\r\n", TlsMode::Off, |command| match command {
-        "CAPABILITY" => {
-            "* CAPABILITY IMAP4rev1 STARTTLS logindisabled\r\n{tag} OK done\r\n".to_string()
-        }
-        _ => ok(),
-    })
-    .await;
+    for answer in [
+        "* CAPABILITY IMAP4rev1 STARTTLS logindisabled\r\n{tag} OK done\r\n",
+        "* OK [CAPABILITY IMAP4rev1 LOGINDISABLED] listed\r\n{tag} OK done\r\n",
+        "{tag} OK [CAPABILITY IMAP4rev1 LOGINDISABLED] done\r\n",
+        "* CAPABILITY IMAP4rev1\r\n{tag} OK [CAPABILITY IMAP4rev1 LOGINDISABLED] done\r\n",
+    ] {
+        let (outcome, seen) =
+            open_and_login(
+                "* OK ready\r\n",
+                TlsMode::Off,
+                move |command| match command {
+                    "CAPABILITY" => answer.to_string(),
+                    _ => ok(),
+                },
+            )
+            .await;
 
-    assert_eq!(outcome, Err(ProviderError::permanent(LOGIN_DISABLED)));
+        assert_eq!(
+            outcome,
+            Err(ProviderError::permanent(LOGIN_DISABLED)),
+            "{answer}"
+        );
+        assert_eq!(seen, ["CAPABILITY"], "{answer}");
+    }
+}
+
+/// A completed `CAPABILITY` that listed nothing has not said that passwords are welcome in
+/// clear: with TLS off Rail does not log in on silence.
+#[tokio::test]
+async fn tls_off_does_not_log_in_when_no_capability_list_arrives() {
+    let (outcome, seen) = open_and_login("* OK ready\r\n", TlsMode::Off, |_| ok()).await;
+
+    assert_eq!(outcome, Err(ProviderError::permanent(NO_CAPABILITIES)));
     assert_eq!(seen, ["CAPABILITY"]);
 }
 

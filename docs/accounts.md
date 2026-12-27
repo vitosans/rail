@@ -515,6 +515,7 @@ TLS; it only chooses the usual STARTTLS port. `off` sends the password and mail 
 and is meant only for a local test server. A server that says it takes no password without TLS
 (`LOGINDISABLED`) is not sent one: the sync, or adding the account, fails with *the IMAP server
 refuses passwords on an unencrypted connection; set imap_tls = "required" for this account*.
+A server that does not list its capabilities at all is not sent one either.
 
 ## Presets for your organisation
 

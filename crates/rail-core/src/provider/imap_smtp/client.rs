@@ -27,6 +27,9 @@ pub const IMAP_TIMEOUT: Duration = Duration::from_secs(30);
 /// What Rail says instead of logging in when TLS is off and the server says `LOGINDISABLED`.
 pub const LOGIN_DISABLED: &str = "the IMAP server refuses passwords on an unencrypted connection; set imap_tls = \"required\" for this account";
 
+/// What Rail says when TLS is off and the server would not say what it supports.
+pub const NO_CAPABILITIES: &str = "the IMAP server did not list its capabilities";
+
 /// Stream abstraction supporting plain TCP, TLS, and mock streams for testing.
 pub enum ImapStream {
     Plain(TcpStream),
@@ -258,23 +261,40 @@ async fn ask_login_disabled(client: &mut Client<ImapStream>) -> Result<bool, Pro
         .map_err(network)?;
     stream.flush().await.map_err(network)?;
 
-    let mut disabled = false;
+    // `None` until a capability list arrives, in any of the three places one may be.
+    let mut listed: Option<bool> = None;
     loop {
         let response = (client.read_response().await.map_err(network)?)
             .ok_or_else(|| ProviderError::transient("IMAP connection lost"))?;
         match response.parsed() {
-            Response::Capabilities(caps) => disabled |= says_login_disabled(caps),
-            Response::Done { tag, status, .. } if tag.0 == TAG => {
-                return match status {
-                    Status::Ok => Ok(disabled),
-                    _ => Err(ProviderError::permanent(
-                        "the IMAP server did not list its capabilities",
-                    )),
+            Response::Capabilities(caps) => listed = also_listed(listed, caps),
+            Response::Data { outcome, .. } => {
+                if let Some(ResponseCode::Capabilities(caps)) = &outcome.code {
+                    listed = also_listed(listed, caps);
+                }
+            }
+            Response::Done {
+                tag,
+                status,
+                outcome,
+            } if tag.0 == TAG => {
+                if let Some(ResponseCode::Capabilities(caps)) = &outcome.code {
+                    listed = also_listed(listed, caps);
+                }
+                // No list at all is not permission to send a password in clear.
+                return match (status, listed) {
+                    (Status::Ok, Some(disabled)) => Ok(disabled),
+                    _ => Err(ProviderError::permanent(NO_CAPABILITIES)),
                 };
             }
             _ => {}
         }
     }
+}
+
+/// One more capability list: `LOGINDISABLED` in any of them stands.
+fn also_listed(listed: Option<bool>, caps: &[Capability<'_>]) -> Option<bool> {
+    Some(listed.unwrap_or(false) || says_login_disabled(caps))
 }
 
 async fn upgrade_starttls(
