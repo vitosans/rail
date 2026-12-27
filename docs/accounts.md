@@ -459,7 +459,9 @@ that clean-up fail too, the error names the command to run, `rail account remove
     unsafely.
   - Copy-then-delete is two steps, not one. If the copy is made and the original cannot be
     removed, the action fails, Rail keeps track of the copy, and a retry does not copy again.
-    The original stays in its mailbox and shows up again at the next sync; move it once more.
+    Rail then follows the copy and no longer sees the original: it stays in its old mailbox
+    on the server, where other mail clients still show it, and Rail does not remove it later
+    or show it again. Delete it there with another client if you do not want both.
   - Mail that is already in the mailbox it is moved to is left alone.
   - Saving a draft again replaces the copy in Drafts: Rail removes the old one, then adds the new
     one. Removing one message needs `UIDPLUS`; without it, or when the server refuses, the save

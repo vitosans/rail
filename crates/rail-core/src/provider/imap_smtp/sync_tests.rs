@@ -133,3 +133,29 @@ async fn a_mailbox_the_server_will_not_open_is_an_error_and_a_reset_expires_the_
         assert_eq!(server.await.unwrap(), ["EXAMINE \"INBOX\""]);
     }
 }
+
+/// Brief 2, F7: an original left behind by a failed copy-then-delete sits at a UID the
+/// cursor has already passed. A later pass does not list it as new (`UID 43:*` names the
+/// last message whatever its UID, and that is filtered out), so it does not come back.
+#[tokio::test]
+async fn a_message_below_the_cursor_is_not_fetched_again() {
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, |command| {
+        if command.starts_with("EXAMINE") {
+            selected(100)
+        } else if command.starts_with("UID SEARCH") {
+            found(&[42])
+        } else {
+            ok()
+        }
+    }));
+    let cursor = SyncCursor("INBOX:100:42".into());
+    let changes = within(sync_changes(&mut session, &cursor, 10))
+        .await
+        .unwrap();
+    drop(session);
+    let seen = server.await.unwrap();
+    assert!(changes.added.is_empty());
+    assert_eq!(changes.cursor.0, "INBOX:100:42");
+    assert!(!seen.iter().any(|c| c.contains("BODY.PEEK")), "{seen:?}");
+}
