@@ -126,13 +126,14 @@ pub(super) fn found(uids: &[u32]) -> String {
     format!("* SEARCH{list}\r\n{{tag}} OK done\r\n")
 }
 
-/// One untagged `FETCH` record with the items an envelope fetch asks for.
+/// One untagged `FETCH` record with the items an envelope fetch asks for. Before it comes a
+/// flag update for the same UID, which a server may send at any time and is not the answer.
 pub(super) fn envelope_record(uid: u32) -> String {
     let header = format!(
         "From: a@example.com\r\nSubject: mail {uid}\r\nMessage-ID: <m{uid}@example.com>\r\n\r\n"
     );
     format!(
-        "* {uid} FETCH (UID {uid} INTERNALDATE \"01-Jan-2026 10:00:00 +0000\" RFC822.SIZE 100 FLAGS (\\Seen) BODY[HEADER] {{{}}}\r\n{header})\r\n",
+        "* {uid} FETCH (UID {uid} FLAGS (\\Seen))\r\n* {uid} FETCH (UID {uid} INTERNALDATE \"01-Jan-2026 10:00:00 +0000\" RFC822.SIZE 100 FLAGS (\\Seen) BODY[HEADER] {{{}}}\r\n{header})\r\n",
         header.len()
     )
 }

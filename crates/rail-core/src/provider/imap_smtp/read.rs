@@ -397,8 +397,11 @@ async fn fetch_mailbox_envelopes(
     Ok(envelopes)
 }
 
-/// Builds an `Envelope` from one IMAP `FETCH` record.
+/// Builds an `Envelope` from one IMAP `FETCH` record. A record without the header asked for
+/// is not the answer (a server may send a flag update for the same UID at any time): taken
+/// for one, it would be a blank envelope that moves the cursor past the message.
 fn envelope_from_fetch(mailbox: &str, uidvalidity: u32, fetch: &Record<'_>) -> Option<Envelope> {
+    let header = fetch.header()?;
     let mut fetched = Fetched {
         uid: fetch.uid()?,
         internal_date_ms: fetch.internal_date_ms().unwrap_or(0),
@@ -413,7 +416,6 @@ fn envelope_from_fetch(mailbox: &str, uidvalidity: u32, fetch: &Record<'_>) -> O
             _ => {}
         }
     }
-    let header = fetch.header().unwrap_or_default();
     parse_envelope(mailbox, uidvalidity, &fetched, header)
 }
 
@@ -465,9 +467,13 @@ where
     }
     let mut message = None;
     let uid = parsed_id.uid.to_string();
+    // Only a record that carries the body is the answer; a flag update for this UID is not.
     checked::uid_fetch(session, &uid, "(BODY.PEEK[])", |record| {
-        if record.uid() == Some(parsed_id.uid) && message.is_none() {
-            message = Some(read(record.body().unwrap_or_default()));
+        let body = record
+            .body()
+            .filter(|_| record.uid() == Some(parsed_id.uid));
+        if let (Some(body), None) = (body, &message) {
+            message = Some(read(body));
         }
     })
     .await?;

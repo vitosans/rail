@@ -15,6 +15,8 @@ All notable changes to Rail are recorded here. The format follows
   A refusal the server marks as temporary (`UNAVAILABLE`, `INUSE`, `LIMIT`, `SERVERBUG`) is
   tried again, and a server that stops in the middle of an answer no longer holds sync or the
   outbox for ever: the read gives up after five minutes without a response (#289).
+- IMAP: a flag update the server sends in the middle of a fetch is no longer taken for the
+  message asked for, which could store a blank message or an unreadable body (#289).
 - IMAP: a draft whose place on the server Rail could not read back after saving it is now found
   by its `Message-ID` when it is saved again or discarded. Before, the next save added a second
   copy to Drafts and a discard left the copy there (#289).

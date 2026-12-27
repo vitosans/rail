@@ -364,7 +364,8 @@ mod wire {
             format!("* 1 FETCH (UID 7 RFC822.SIZE {})\r\n{}", RAW.len(), ok())
         } else {
             let literal = format!("{{{}}}\r\n{RAW}", RAW.len());
-            format!("* 1 FETCH (UID 7 BODY[] {literal})\r\n{}", ok())
+            let update = "* 1 FETCH (UID 7 FLAGS (\\Seen))\r\n";
+            format!("{update}* 1 FETCH (UID 7 BODY[] {literal})\r\n{}", ok())
         }
     }
 
