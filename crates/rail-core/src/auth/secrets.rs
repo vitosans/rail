@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use super::keyring;
 use super::onepassword::{ItemIdCache, OnePasswordSecretStore, OpCli};
 use crate::config::{Config, SecretsBackend};
 use crate::error::ErrorClass;
@@ -234,7 +235,7 @@ fn map_keyring(e: keyring::Error) -> SecretError {
 }
 
 fn entry(address: &str) -> Result<keyring::Entry, SecretError> {
-    keyring::Entry::new(KEYRING_SERVICE, address).map_err(map_keyring)
+    keyring::entry(KEYRING_SERVICE, address).map_err(map_keyring)
 }
 
 impl SecretStore for KeyringSecretStore {
@@ -613,6 +614,15 @@ mod tests {
         assert!(err.to_string().contains("secrets = \"file\""), "{err}");
         let err = map_keyring(keyring::Error::NoDefaultStore);
         assert!(matches!(err, SecretError::KeyringUnavailable(_)));
+        let err = map_keyring(keyring::Error::PlatformFailure("bus gone".into()));
+        assert!(matches!(err, SecretError::KeyringUnavailable(_)));
+    }
+
+    #[test]
+    fn other_keyring_errors_stay_transient_keyring_errors() {
+        let err = map_keyring(keyring::Error::Invalid("target".into(), "empty".into()));
+        assert!(matches!(err, SecretError::Keyring(_)), "{err}");
+        assert_eq!(err.class(), ErrorClass::Transient);
     }
 
     #[test]

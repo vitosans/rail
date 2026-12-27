@@ -3,6 +3,7 @@
 pub mod client;
 pub mod endpoints;
 pub mod flow;
+mod keyring;
 pub mod loopback;
 pub mod migrate;
 pub mod onepassword;
