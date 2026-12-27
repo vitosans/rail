@@ -22,7 +22,7 @@ pub use self::outbox::{ActionTarget, Wants};
 use self::parts::{
     ConfigStamp, Engines, PlannedAccount, Prepared, Running, failed_status, finish_writer,
     initial_status, key, named, needs_login, not_running, not_syncing, read_config, retry_observer,
-    shutting_down, stop_engine, stop_engine_within, unsupported, write_account_row, writer_gone,
+    shutting_down, stop_engine, stop_engine_within, unsupported, writer_gone,
 };
 pub(crate) use self::parts::{retry_delay, unobserved};
 use super::batch::{Batch, StateUpdate};
@@ -356,14 +356,17 @@ impl SyncManager {
         account: &AccountConfig,
     ) -> Result<Prepared, OpError> {
         let db = ctx.paths.db_file();
-        let (path, writer, row) = (
-            ctx.paths.config_file(),
-            self.writer(ctx).await?,
-            account.clone(),
-        );
-        let id = ctx
-            .blocking(move || write_account_row(&path, &writer, row))
+        // The writer checks `config.toml` again in the transaction that writes the row: this
+        // reconcile read the file a while ago, and an add that failed since has taken its
+        // entry and its row back (issue #299). No config lock: sync only reads the config.
+        let ids = self
+            .writer(ctx)
+            .await?
+            .sync_accounts(ctx.paths.config_file(), vec![account.clone()])
             .await?;
+        let id = *ids
+            .first()
+            .ok_or_else(|| OpError::internal("account writer returned no row"))?;
         let (account_id, state, reader, outbox_reader) = ctx
             .blocking(move || {
                 let store = Store::open_reader(&db)?;

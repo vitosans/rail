@@ -402,16 +402,7 @@ fn context(paths: &Paths, factory: crate::sync::ProviderFactory) -> Arc<DaemonCo
 async fn a_reconcile_that_read_config_before_the_take_back_leaves_no_row_behind() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::all_in(tmp.path());
-    let (reached, mut first_provider_asked) = tokio::sync::mpsc::unbounded_channel();
-    let (go_on, held) = std::sync::mpsc::channel::<()>();
-    let held = std::sync::Mutex::new(held);
-    let factory: crate::sync::ProviderFactory = Arc::new(move |request| {
-        if request.account.name == "first" {
-            let _ = reached.send(());
-            let _ = held.lock().unwrap().recv();
-        }
-        Err(OpError::internal("no provider in this test"))
-    });
+    let (factory, mut first_provider_asked, go_on) = factory_held_on_the_first_account();
     let ctx = context(&paths, factory);
     save(&paths, &account("first", "first@example.com")).unwrap();
     let saved = save(&paths, &account("work", "new@example.com")).unwrap();
@@ -463,4 +454,134 @@ async fn a_reused_row_keeps_its_mail_while_the_new_account_has_no_password() {
     assert_eq!(count(&paths, "SELECT count(*) FROM messages"), 1);
     assert_eq!(count(&paths, "SELECT count(*) FROM accounts"), 1);
     ctx.sync.shutdown(std::time::Duration::from_secs(5)).await;
+}
+
+/// A reconcile held on the account named "first" until `go_on` is sent to: `reached` hears
+/// when it got there. No provider is ever built.
+type Held = (
+    crate::sync::ProviderFactory,
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+    std::sync::mpsc::Sender<()>,
+);
+
+fn factory_held_on_the_first_account() -> Held {
+    let (reached, first_provider_asked) = tokio::sync::mpsc::unbounded_channel();
+    let (go_on, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let factory: crate::sync::ProviderFactory = Arc::new(move |request| {
+        if request.account.name == "first" {
+            let _ = reached.send(());
+            let _ = held.lock().unwrap().recv();
+        }
+        Err(OpError::internal("no provider in this test"))
+    });
+    (factory, first_provider_asked, go_on)
+}
+
+/// Review round 1, F2. The reconcile's second look at `config.toml` fails (the file is being
+/// edited and does not parse) after the account's row went: not knowing whether the account
+/// is still wanted is no reason to bring the row back.
+#[tokio::test]
+async fn a_config_that_cannot_be_read_again_brings_no_deleted_row_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let (factory, mut first_provider_asked, go_on) = factory_held_on_the_first_account();
+    let ctx = context(&paths, factory);
+    save(&paths, &account("first", "first@example.com")).unwrap();
+    let saved = save(&paths, &account("work", "new@example.com")).unwrap();
+
+    let body = async {
+        let reconciling = ctx.clone();
+        let reconcile = tokio::spawn(async move { reconciling.sync.reconcile(&reconciling).await });
+        first_provider_asked.recv().await.unwrap();
+        let row = saved.created_row.expect("the add inserted the row");
+        assert!(
+            Store::open(&paths.db_file())
+                .unwrap()
+                .remove_new_account(row)
+                .unwrap()
+        );
+        std::fs::write(paths.config_file(), "[general\nhalf an edit").unwrap();
+        go_on.send(()).unwrap();
+        reconcile.await.unwrap();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), body)
+        .await
+        .expect("the reconcile finished");
+
+    assert_eq!(
+        count(&paths, "SELECT count(*) FROM accounts"),
+        1,
+        "only the first account's row is left"
+    );
+    ctx.sync.shutdown(std::time::Duration::from_secs(5)).await;
+}
+
+/// Puts a directory's permissions back when the test ends, so the temp dir can be removed.
+#[cfg(unix)]
+struct ReadOnlyDir(std::path::PathBuf);
+
+#[cfg(unix)]
+impl ReadOnlyDir {
+    /// Make `dir` read-only. `None` when this process can write to it anyway (root).
+    fn new(dir: &std::path::Path) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let guard = Self(dir.to_path_buf());
+        let probe = dir.join("probe");
+        if std::fs::write(&probe, "").is_ok() {
+            std::fs::remove_file(probe).unwrap();
+            return None;
+        }
+        Some(guard)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReadOnlyDir {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+/// Review round 1, F1. A `config.toml` kept by Nix or a dotfile manager sits in a directory
+/// the daemon cannot write. Sync only ever read the config: the account still gets its store
+/// row and its provider.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_config_directory_that_cannot_be_written_still_syncs_its_account() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let factory: crate::sync::ProviderFactory = Arc::new({
+        let asked = asked.clone();
+        move |_| {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mock = crate::provider::mock::MockProvider::new();
+            Ok(Arc::new(mock) as Arc<dyn crate::provider::Provider>)
+        }
+    });
+    let ctx = context(&paths, factory);
+    let path = paths.config_file();
+    let text =
+        config::append_account(FILE_BACKEND, &path, &account("work", "me@example.com")).unwrap();
+    std::fs::write(&path, text).unwrap();
+    let Some(_read_only) = ReadOnlyDir::new(&paths.config_dir) else {
+        return;
+    };
+
+    tokio::time::timeout(std::time::Duration::from_secs(30), ctx.sync.reconcile(&ctx))
+        .await
+        .expect("the reconcile finished");
+    let status = ctx.sync.status(Some("work")).await.unwrap();
+    ctx.sync.shutdown(std::time::Duration::from_secs(5)).await;
+
+    assert_eq!(count(&paths, "SELECT count(*) FROM accounts"), 1);
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_ne!(
+        status[0].phase,
+        crate::ops::SyncPhase::Stopped,
+        "{status:?}"
+    );
 }

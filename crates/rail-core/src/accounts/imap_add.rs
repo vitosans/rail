@@ -66,8 +66,8 @@ pub fn save(paths: &Paths, account: &AccountConfig) -> Result<SavedImapAccount, 
     let new_text = config::append_account(&text, &config_path, account)?;
     clear_stale_passwords(&parsed, paths, &account.address)?;
     // Looked up before the row is written: only a row that was not there is this add's to
-    // take back. The daemon writes a configured account's row under the same lock, so it
-    // cannot put one in between.
+    // take back. The daemon may insert the row itself once the entry is written, and that
+    // row would then pass for an older one.
     let store = Store::open(&store_path)?;
     let before = store.account_id_for_address(&account.address)?;
     write_config_text(&config_path, &new_text)?;
@@ -92,7 +92,9 @@ pub fn save(paths: &Paths, account: &AccountConfig) -> Result<SavedImapAccount, 
 
 /// Take back what `save` wrote: the config entry, and the store row if `save` inserted it
 /// (by id; never by name, which is not unique in the store). An entry that is already gone
-/// is fine.
+/// is fine. The entry goes first and the row second: the daemon's writer reads the file in the
+/// transaction that writes a row (`Store::sync_account_rows`), so it either commits before
+/// this delete or sees the entry gone. Keep that order.
 pub fn take_back(saved: &SavedImapAccount) -> Result<(), OpError> {
     let _lock = lock_config(&saved.config_path).map_err(internal)?;
     let (text, parsed) = load_text_or_empty(&saved.config_path)?;
