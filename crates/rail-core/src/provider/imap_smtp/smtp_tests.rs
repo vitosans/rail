@@ -156,14 +156,16 @@ async fn test_classify_smtp_connection_error() {
     assert_eq!(err.class(), ErrorClass::Transient);
 }
 
-mod wire {
+pub(crate) mod wire {
     //! Sends against a scripted SMTP server on a loopback port (no TLS, no network).
 
     use std::sync::{Arc, Mutex};
 
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-    use super::super::smtp::{build_smtp_transport, send_smtp, validate_smtp_connection};
+    use super::super::smtp::{
+        SendFailure, build_smtp_transport, send_smtp, validate_smtp_connection,
+    };
     use crate::config::model::TlsMode;
     use crate::provider::types::{Mailbox, Outgoing, OutgoingMail};
     use crate::provider::{ProviderError, SentReceipt};
@@ -171,7 +173,7 @@ mod wire {
 
     /// What the server does differently from a well-behaved one.
     #[derive(Clone, Copy, PartialEq)]
-    pub(super) enum Quirk {
+    pub(crate) enum Quirk {
         None,
         /// Take the message, then close the connection without replying to it.
         DropAfterData,
@@ -183,9 +185,9 @@ mod wire {
 
     /// What the server was sent: every `RCPT TO` argument, and each message's bytes.
     #[derive(Default)]
-    pub(super) struct Seen {
-        pub(super) recipients: Vec<String>,
-        pub(super) messages: Vec<String>,
+    pub(crate) struct Seen {
+        pub(crate) recipients: Vec<String>,
+        pub(crate) messages: Vec<String>,
     }
 
     async fn serve_one(socket: tokio::net::TcpStream, quirk: Quirk, seen: Arc<Mutex<Seen>>) {
@@ -195,7 +197,9 @@ mod wire {
         while let Ok(Some(line)) = lines.next_line().await {
             let upper = line.to_uppercase();
             let reply: &[u8] = if upper.starts_with("EHLO") {
-                b"250 test\r\n"
+                b"250-test\r\n250 AUTH PLAIN\r\n"
+            } else if upper.starts_with("AUTH") {
+                b"235 ok\r\n"
             } else if upper.starts_with("RCPT TO") {
                 seen.lock().unwrap().recipients.push(line[8..].to_string());
                 if quirk == Quirk::RefuseRcpt {
@@ -233,7 +237,7 @@ mod wire {
     }
 
     /// A server on a loopback port; its port and what it has seen so far.
-    pub(super) async fn server(quirk: Quirk) -> (u16, Arc<Mutex<Seen>>) {
+    pub(crate) async fn server(quirk: Quirk) -> (u16, Arc<Mutex<Seen>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Seen::default()));
@@ -277,7 +281,7 @@ mod wire {
 
     pub(super) async fn send(port: u16, mail: &OutgoingMail) -> Result<SentReceipt, ProviderError> {
         let transport = build_smtp_transport("127.0.0.1", Some(port), TlsMode::Off, None, None)?;
-        send_smtp(&transport, mail).await
+        Ok(send_smtp(&transport, mail).await?)
     }
 
     /// Brief 2, F1: SMTP delivers the bytes it is given to every recipient. The Bcc
@@ -329,5 +333,41 @@ mod wire {
         let transport =
             build_smtp_transport("127.0.0.1", Some(port), TlsMode::Off, None, None).unwrap();
         assert_eq!(validate_smtp_connection(&transport).await, Ok(()));
+    }
+
+    async fn failure(quirk: Quirk, port: Option<u16>) -> (SendFailure, usize) {
+        let (served, seen) = server(quirk).await;
+        let port = port.unwrap_or(served);
+        let transport =
+            build_smtp_transport("127.0.0.1", Some(port), TlsMode::Off, None, None).unwrap();
+        let message = mail(&["to@example.com"], &[]);
+        let failed = send_smtp(&transport, &message).await.unwrap_err();
+        let submitted = seen.lock().unwrap().messages.len();
+        (failed, submitted)
+    }
+
+    /// Brief 2, F5: a refusal and a server that cannot be reached submitted nothing; a
+    /// connection that breaks once the message is on its way leaves the outcome unknown.
+    #[tokio::test]
+    async fn a_send_failure_says_whether_the_message_may_have_gone_out() {
+        let (refused, submitted) = failure(Quirk::RefuseRcpt, None).await;
+        assert!(
+            matches!(refused, SendFailure::NotSubmitted(_)),
+            "{refused:?}"
+        );
+        assert_eq!(submitted, 0);
+
+        let (unreachable, _) = failure(Quirk::None, Some(1)).await;
+        assert!(
+            matches!(unreachable, SendFailure::NotSubmitted(_)),
+            "{unreachable:?}"
+        );
+
+        let (dropped, submitted) = failure(Quirk::DropAfterData, None).await;
+        assert!(
+            matches!(dropped, SendFailure::Unconfirmed(_)),
+            "{dropped:?}"
+        );
+        assert_eq!(submitted, 1);
     }
 }

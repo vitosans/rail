@@ -100,20 +100,55 @@ pub async fn validate_smtp_connection(transport: &SmtpTransport) -> Result<(), P
     }
 }
 
-/// Submit an outgoing email to the SMTP server.
+/// How a submission failed. The difference decides whether the message may be sent again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendFailure {
+    /// The server does not have the message: Rail could not connect or log in, or the
+    /// server refused a command or the message with a reply of its own.
+    NotSubmitted(ProviderError),
+    /// The message was on its way when the connection broke or the wait ran out, so the
+    /// server may have accepted it. Submitting it again could deliver it twice.
+    Unconfirmed(ProviderError),
+}
+
+impl From<SendFailure> for ProviderError {
+    fn from(failure: SendFailure) -> Self {
+        match failure {
+            SendFailure::NotSubmitted(error) | SendFailure::Unconfirmed(error) => error,
+        }
+    }
+}
+
+/// Submit an outgoing email to the SMTP server, in two steps so a failure can be placed.
+/// First connect and log in (a `NOOP` on the connection the send then uses): a failure
+/// there submitted nothing. Then the message: a reply from the server (4xx, 5xx) is a
+/// refusal, and anything else that goes wrong from there (lettre's error does not say
+/// whether it broke before or after `DATA`) leaves the outcome unknown.
 pub async fn send_smtp(
     transport: &SmtpTransport,
     mail: &OutgoingMail,
-) -> Result<SentReceipt, ProviderError> {
-    tokio::time::timeout(SMTP_TIMEOUT, send_smtp_timed(transport, mail))
+) -> Result<SentReceipt, SendFailure> {
+    let (envelope, raw) = message_for_smtp(mail).map_err(SendFailure::NotSubmitted)?;
+    validate_smtp_connection(transport)
         .await
-        .map_err(|_| ProviderError::transient("SMTP send timed out"))?
+        .map_err(SendFailure::NotSubmitted)?;
+    match tokio::time::timeout(SMTP_TIMEOUT, transport.send_raw(&envelope, &raw)).await {
+        Ok(Ok(_)) => Ok(SentReceipt {
+            message_id: Some(mail.outgoing.message_id.clone()),
+            thread_id: mail.thread.clone(),
+        }),
+        Ok(Err(error)) if error.status().is_some() || error.is_client() => {
+            Err(SendFailure::NotSubmitted(classify_smtp_error(&error)))
+        }
+        Ok(Err(error)) => Err(SendFailure::Unconfirmed(classify_smtp_error(&error))),
+        Err(_) => Err(SendFailure::Unconfirmed(ProviderError::transient(
+            "SMTP send timed out",
+        ))),
+    }
 }
 
-async fn send_smtp_timed(
-    transport: &SmtpTransport,
-    mail: &OutgoingMail,
-) -> Result<SentReceipt, ProviderError> {
+/// The envelope and the bytes for `DATA`.
+fn message_for_smtp(mail: &OutgoingMail) -> Result<(Envelope, Vec<u8>), ProviderError> {
     // SMTP delivers these bytes to every recipient, so they carry no `Bcc:` header: the Bcc
     // addresses are in the envelope only. (Gmail's API strips the header itself; the draft
     // and the Sent copy, built from the message as it is, keep it.)
@@ -125,28 +160,17 @@ async fn send_smtp_timed(
     let from_addr = Address::from_str(&mail.outgoing.from).map_err(|e| {
         ProviderError::permanent("the From address is not valid").with_detail(e.to_string())
     })?;
-
     let to_addrs = collect_recipient_addresses(mail)?;
     if to_addrs.is_empty() {
         return Err(ProviderError::permanent(
             "cannot send mail with no recipients",
         ));
     }
-
     let envelope = Envelope::new(Some(from_addr), to_addrs).map_err(|e| {
         ProviderError::permanent("failed to construct the message envelope")
             .with_detail(e.to_string())
     })?;
-
-    transport
-        .send_raw(&envelope, &raw)
-        .await
-        .map_err(|e| classify_smtp_error(&e))?;
-
-    Ok(SentReceipt {
-        message_id: Some(mail.outgoing.message_id.clone()),
-        thread_id: mail.thread.clone(),
-    })
+    Ok((envelope, raw))
 }
 
 /// Parse and collect recipient addresses from `to`, `cc`, and `bcc`.

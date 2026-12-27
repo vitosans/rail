@@ -25,7 +25,7 @@ pub mod send;
 mod send_tests;
 pub mod smtp;
 #[cfg(test)]
-mod smtp_tests;
+pub(crate) mod smtp_tests;
 pub mod sync;
 #[cfg(test)]
 mod sync_tests;
@@ -47,6 +47,9 @@ use crate::provider::{
 use client::{ImapCapabilities, ImapStream, connect_and_login_imap};
 use folders::DiscoveredFolders;
 use smtp::{SmtpTransport, build_smtp_transport};
+
+/// The error of a send whose submission the SMTP server never confirmed.
+pub const UNCONFIRMED_SEND: &str = "the SMTP server did not confirm this message, so it may or may not have been sent. Check your Sent folder or ask the recipient before sending it again";
 
 /// The refusal of a send from an account with no password its SMTP server may be given.
 pub const NO_SMTP_PASSWORD: &str = "no SMTP password is stored for this account; the password stored for IMAP only is never sent to the SMTP server. Store one with `rail secrets password <account> --service smtp`";
@@ -126,6 +129,29 @@ impl ImapSmtpProvider {
             &self.password,
         )
         .await
+    }
+
+    /// The SMTP server never confirmed `mail`, so it may or may not be with the recipient.
+    /// Only the Sent mailbox can settle that, and only on a server that files its own copy
+    /// of what it relays. Found there, the message was sent. Otherwise Rail does not submit
+    /// it again by itself (that could deliver it twice): the send ends with an error that
+    /// leaves the decision to the person.
+    async fn unconfirmed(
+        &self,
+        mail: &OutgoingMail,
+        cause: ProviderError,
+    ) -> Result<SentReceipt, ProviderError> {
+        if matches!(self.sent_already(mail).await, Ok(true)) {
+            return Ok(SentReceipt {
+                message_id: Some(mail.outgoing.message_id.clone()),
+                thread_id: None,
+            });
+        }
+        let error = ProviderError::permanent(UNCONFIRMED_SEND);
+        Err(match cause.detail() {
+            Some(detail) => error.with_detail(detail.to_string()),
+            None => error,
+        })
     }
 
     /// The transport a send uses. An account with no password for SMTP (only an IMAP-only
@@ -259,7 +285,11 @@ impl Provider for ImapSmtpProvider {
             });
         }
         let transport = self.smtp_transport()?;
-        let receipt = smtp::send_smtp(&transport, mail).await?;
+        let receipt = match smtp::send_smtp(&transport, mail).await {
+            Ok(receipt) => receipt,
+            Err(smtp::SendFailure::NotSubmitted(error)) => return Err(error),
+            Err(smtp::SendFailure::Unconfirmed(cause)) => self.unconfirmed(mail, cause).await?,
+        };
         self.mark_relay_accepted(msg_id);
         Ok(receipt)
     }

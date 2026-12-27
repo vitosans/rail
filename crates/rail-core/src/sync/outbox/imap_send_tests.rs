@@ -387,3 +387,54 @@ async fn a_sent_copy_refused_for_good_after_the_relay_does_not_fail_the_send() {
     assert!(h.with_store(|s| s.draft(draft).unwrap()).is_none());
     assert!(h.failures().is_empty(), "{:?}", h.failures());
 }
+
+/// Brief 2, F5: the relay takes the message and the connection drops before its reply. The
+/// message may be with the recipient. The Sent mailbox cannot say (it cannot even be
+/// reached here), so Rail does not submit it again by itself: the row ends with an error
+/// that says so, and however often the worker runs, the server sees one submission.
+#[tokio::test]
+async fn a_relay_that_drops_its_reply_is_not_asked_a_second_time() {
+    use crate::config::model::TlsMode;
+    use crate::provider::imap_smtp::smtp_tests::wire::{Quirk, server};
+    use crate::provider::imap_smtp::{ImapSmtpProvider, UNCONFIRMED_SEND};
+
+    let h = Harness::new().await;
+    let (smtp_port, seen) = server(Quirk::DropAfterData).await;
+    let provider = ImapSmtpProvider::new(
+        "127.0.0.1".into(),
+        9,
+        TlsMode::Off,
+        "me@example.com".into(),
+        crate::ops::Secret::new("pw"),
+        "127.0.0.1".into(),
+        Some(smtp_port),
+        TlsMode::Off,
+        Some("me@example.com".into()),
+        Some(crate::ops::Secret::new("pw")),
+        None,
+    );
+    let (draft, row) = queued_draft(&h, 49, vec![]).await;
+    let worker = h
+        .rig
+        .worker_on(Arc::new(provider), None, Arc::new(Notify::new()));
+
+    worker.step().await;
+
+    assert_eq!(seen.lock().unwrap().messages.len(), 1);
+    let failed = h.row(row).await.unwrap();
+    assert_eq!(
+        failed.state,
+        OutboxState::Failed,
+        "not waiting to try again"
+    );
+    assert_eq!(h.failures()[0].error.message, UNCONFIRMED_SEND);
+    assert!(h.with_store(|s| s.draft(draft).unwrap()).is_some());
+
+    h.advance_past(i64::MAX).await;
+    worker.step().await;
+    assert_eq!(
+        seen.lock().unwrap().messages.len(),
+        1,
+        "exactly one submission"
+    );
+}

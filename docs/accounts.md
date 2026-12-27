@@ -475,6 +475,13 @@ Relay acceptance is recorded in the store before the Sent copy is attempted, so 
 daemon restart never submits the message again. An append failure is logged; the recipient
 already has the message.
 
+If the connection breaks, or the server stops answering, once the message is on its way, Rail
+cannot know whether it was accepted. It then looks in Sent (which settles it on a server that
+files its own copy). If the message is not there, Rail does not send it again by itself: the
+send fails with `the SMTP server did not confirm this message…`, the draft comes back, and you
+decide after a look at your Sent folder or a word with the recipient. A server that refuses the
+message, or cannot be reached at all, is an ordinary failure and is retried.
+
 One gap cannot be closed over SMTP. If Rail stops between the server's acceptance and the write
 that records it (a crash, or the power going), nothing says the message went out: it is not in
 Sent yet, so the next start submits it again and the recipient gets it twice. The gap is a
