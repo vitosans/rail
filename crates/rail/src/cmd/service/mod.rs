@@ -7,6 +7,7 @@
 
 mod flow;
 pub mod launchd;
+mod op_check;
 pub mod runner;
 pub mod systemd;
 
@@ -166,7 +167,7 @@ pub(crate) fn exe_to_record(canonical_exe: &Path, path: Option<&OsStr>) -> PathB
 }
 
 /// Whether `path` is (or links to) a regular file with an execute bit; a dangling link is not.
-fn is_executable_file(path: &Path) -> bool {
+pub(super) fn is_executable_file(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
@@ -231,10 +232,16 @@ pub fn autostart(unit: &Unit) -> Autostart {
     }
 }
 
-/// The `rail doctor` row. Never a failure: starting at login is optional.
+/// The `rail doctor` row, and a second one when the unit is installed, current, and its daemon
+/// will not find the 1Password CLI it needs. Never a failure: starting at login is optional.
 pub fn autostart_line(paths: &Paths) -> String {
-    let (setup, unit) = match setup(paths).and_then(|s| unit(&s).map(|u| (s, u))) {
-        Ok(both) => both,
+    let checked = setup(paths).and_then(|setup| {
+        let unit = unit(&setup)?;
+        let missing_op = op_check::for_setup(&setup)?;
+        Ok((setup, unit, missing_op))
+    });
+    let (setup, unit, missing_op) = match checked {
+        Ok(all) => all,
         Err(error) => {
             // The first line only: a config error's details are on doctor's config line.
             let text = error.to_string();
@@ -242,8 +249,21 @@ pub fn autostart_line(paths: &Paths) -> String {
             return format!("skip login    cannot tell: {first}");
         }
     };
+    let state = autostart(&unit);
+    // A unit that is not current is rewritten by the `rail daemon install` its own row asks
+    // for, which then says this itself.
+    let op_row = match (&state, missing_op) {
+        (Autostart::Installed { current: true, .. }, Some(missing)) => {
+            format!("\nwarn login    {}", missing.message())
+        }
+        _ => String::new(),
+    };
+    format!("{}{op_row}", login_row(&setup, &unit, state))
+}
+
+fn login_row(setup: &Setup, unit: &Unit, state: Autostart) -> String {
     let name = &unit.name;
-    match autostart(&unit) {
+    match state {
         Autostart::NotInstalled => {
             "skip login    not installed; `rail daemon install` starts Rail's daemon at login"
                 .to_string()

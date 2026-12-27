@@ -10,7 +10,7 @@ use color_eyre::eyre::{WrapErr, bail};
 use rail_core::paths::Paths;
 
 use super::runner::{self, Runner, failure, run_strict, run_tolerant};
-use super::{Unit, setup, shown, unit};
+use super::{Unit, op_check, setup, shown, unit};
 use crate::cmd::account::{outside, report};
 use crate::daemon_link;
 
@@ -24,10 +24,18 @@ const START_POLL: Duration = Duration::from_millis(200);
 const UNIT_MODE: u32 = 0o644;
 
 pub async fn install(paths: &Paths) -> color_eyre::Result<ExitCode> {
-    let unit = unit(&setup(paths)?)?;
+    let setup = setup(paths)?;
+    let unit = unit(&setup)?;
+    let missing_op = op_check::for_setup(&setup)?;
     // The test log starts nothing, so there is no daemon to wait for.
     let wait = (!runner::logging_only()).then_some(START_WAIT);
-    install_with(paths, &unit, &*runner::runner(), wait).await
+    let code = install_with(paths, &unit, &*runner::runner(), wait).await?;
+    // Last, so that it is not lost above the install's own lines. The unit is installed all
+    // the same: mail that needs no 1Password secret still syncs.
+    if let Some(missing) = missing_op {
+        eprintln!("warning: {}", missing.message());
+    }
+    Ok(code)
 }
 
 pub async fn uninstall(paths: &Paths) -> color_eyre::Result<ExitCode> {

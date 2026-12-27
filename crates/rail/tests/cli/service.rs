@@ -80,6 +80,56 @@ fn install_writes_the_unit_and_enables_it_without_touching_the_real_service_mana
     assert_eq!(std::fs::read_to_string(home.unit()).unwrap(), text);
 }
 
+/// 1Password is the backend and the `op` the daemon would run is not there: install says so,
+/// and still installs. (`op_path` names the missing file so that the test does not depend on
+/// whether this machine has an `op` in a system directory.)
+#[test]
+fn install_warns_when_the_units_daemon_will_not_find_the_1password_cli() {
+    let home = Home::new();
+    std::fs::create_dir_all(home.dir.path().join("home")).unwrap();
+    let op = home.dir.path().join("nowhere/op");
+    write_config(&home.dir, &onepassword_config(&op));
+    let out = home.cmd(&["daemon", "install"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(home.unit().exists(), "the unit is still written");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("warning: "), "{stderr}");
+    assert!(stderr.contains(&op.display().to_string()), "{stderr}");
+    assert!(
+        stderr.contains("cannot read secrets from 1Password"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("1Password's own package"), "{stderr}");
+}
+
+#[test]
+fn install_does_not_warn_when_op_path_is_an_executable_file_or_1password_is_not_in_use() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    std::fs::create_dir_all(home.dir.path().join("home")).unwrap();
+    let op = home.dir.path().join("op");
+    std::fs::write(&op, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&op, std::fs::Permissions::from_mode(0o700)).unwrap();
+    write_config(&home.dir, &onepassword_config(&op));
+    let out = home.cmd(&["daemon", "install"]);
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("1Password"), "{stderr}");
+
+    write_config(&home.dir, WORK_FILE_BACKEND);
+    let out = home.cmd(&["daemon", "install"]);
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("1Password"), "{stderr}");
+}
+
+fn onepassword_config(op: &std::path::Path) -> String {
+    format!(
+        "[general]\nsecrets = \"1password\"\n\n[onepassword]\nvault = \"Rail\"\nop_path = \"{}\"\n",
+        op.display()
+    )
+}
+
 #[test]
 fn install_stops_a_daemon_that_is_already_running() {
     let home = Home::new();
@@ -164,6 +214,7 @@ fn doctor_says_whether_the_login_unit_is_installed_and_enabled() {
     );
     let text = std::fs::read_to_string(home.unit()).unwrap();
     let exe = std::fs::canonicalize(env!("CARGO_BIN_EXE_rail")).unwrap();
+    assert!(!enabled.contains("1Password CLI"), "{enabled}");
     let moved = text.replace(&exe.display().to_string(), "/old/place/rail");
     std::fs::write(home.unit(), moved).unwrap();
     let stale = stdout_of(&home.cmd(&["doctor"]));
@@ -171,4 +222,30 @@ fn doctor_says_whether_the_login_unit_is_installed_and_enabled() {
         stale.contains("warn login    rail.service does not run this rail binary"),
         "{stale}"
     );
+}
+
+/// The same condition `rail daemon install` warns about, on a line beside the login row.
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_says_when_the_installed_units_daemon_will_not_find_the_1password_cli() {
+    let home = Home::new();
+    std::fs::create_dir_all(home.dir.path().join("home")).unwrap();
+    let _daemon = StopsDaemon(&home.dir);
+    let op = home.dir.path().join("nowhere/op");
+    write_config(&home.dir, &onepassword_config(&op));
+    let before = stdout_of(&home.cmd(&["doctor"]));
+    assert!(before.contains("skip login    not installed"), "{before}");
+    assert!(!before.contains("warn login"), "{before}");
+    assert!(home.cmd(&["daemon", "install"]).status.success());
+    let installed = stdout_of(&home.cmd(&["doctor"]));
+    assert!(
+        installed.contains("warn login    rail.service is installed but not enabled"),
+        "{installed}"
+    );
+    let row = installed
+        .lines()
+        .find(|line| line.contains("cannot read secrets from 1Password"))
+        .unwrap_or_else(|| panic!("{installed}"));
+    assert!(row.starts_with("warn login    "), "{row}");
+    assert!(row.contains(&op.display().to_string()), "{row}");
 }
