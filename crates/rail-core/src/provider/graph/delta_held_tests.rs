@@ -153,18 +153,91 @@ async fn a_removal_not_found_in_a_call_that_ends_the_round_is_deleted_at_once() 
 }
 
 #[tokio::test]
-async fn more_held_removals_than_the_cursor_carries_ask_for_a_new_inventory() {
+async fn more_not_found_removals_than_the_cursor_carries_are_deleted_at_once() {
     let g = Graph::start().await;
     mailbox(&g).await;
-    let gone = (0..=super::MAX_HELD_REMOVALS)
+    let gone = (0..super::MAX_HELD_REMOVALS)
         .map(|n| removed(&format!("m{n}")))
         .collect();
     long_inbox(&g, gone).await;
-    let result = g.provider().changes(&cursor(&g, "due", json!({}))).await;
+    let start = cursor(&g, "due", json!({"held": ["earlier"]}));
+    let set = g.provider().changes(&start).await.unwrap();
+    assert!(set.more, "the round goes on from its links");
+    assert_eq!(set.deleted.len(), super::MAX_HELD_REMOVALS + 1);
+    assert!(set.deleted.contains(&"earlier".to_string()));
+    assert!(set_of(&set.cursor, "held").is_empty());
+}
+
+const DENIED: &str = "ErrorAccessDenied";
+
+fn refusal(code: &str) -> Value {
+    json!({"error": {"code": code, "message": "refused"}})
+}
+
+#[tokio::test]
+async fn a_held_removal_is_reported_deleted_before_the_cursor_expires() {
+    let g = Graph::start().await;
+    mailbox(&g).await;
+    inbox_drops(&g, "m1").await;
+    g.batch
+        .answer("GET", "/me/messages/m1", 403, refusal(DENIED));
+    let start = cursor(&g, "due", json!({"held": ["m0"]}));
+    let provider = g.provider();
+    let set = provider.changes(&start).await.unwrap();
+    assert_eq!(set.deleted, ["m0"], "not found once already: gone");
+    assert!(set.added.is_empty() && set.more);
     assert_eq!(
-        result.unwrap_err(),
-        crate::provider::ProviderError::CursorExpired
+        provider.changes(&set.cursor).await.unwrap_err(),
+        crate::provider::ProviderError::CursorExpired,
+        "the next call asks for the new inventory"
     );
+    assert_eq!(
+        provider.changes(&cursor(&g, "due", json!({}))).await,
+        Err(crate::provider::ProviderError::CursorExpired),
+        "with nothing held the refusal expires the cursor at once"
+    );
+}
+
+#[tokio::test]
+async fn a_removal_an_inventory_could_not_place_is_looked_up_again_by_the_next_round() {
+    let g = Graph::start().await;
+    mailbox(&g).await;
+    inbox_drops(&g, "m1").await;
+    g.batch
+        .answer("GET", "/me/messages/m1", 403, refusal("ErrorQuotaExceeded"));
+    let confirming = cursor(&g, "due", json!({"inventory": "confirming"}));
+    let provider = g.provider();
+    let one = provider.changes(&confirming).await.unwrap();
+    assert!(one.deleted.is_empty() && !one.more);
+    assert_eq!(set_of(&one.cursor, "unresolved"), ["m1"]);
+    quiet_round(&g).await;
+    let found = message("m1", "c1", "f-arch", AT);
+    g.batch.answer("GET", "/me/messages/m1", 200, found);
+    let two = provider.changes(&one.cursor).await.unwrap();
+    assert_eq!(added(&two), [("m1", "f-arch")]);
+    assert!(set_of(&two.cursor, "unresolved").is_empty());
+}
+
+#[tokio::test]
+async fn a_removal_an_inventory_was_refused_at_message_level_cannot_start_another_one() {
+    let g = Graph::start().await;
+    mailbox(&g).await;
+    inbox_drops(&g, "m1").await;
+    g.batch
+        .answer("GET", "/me/messages/m1", 403, refusal(DENIED));
+    let confirming = cursor(&g, "due", json!({"inventory": "confirming"}));
+    let provider = g.provider();
+    let one = provider.changes(&confirming).await.unwrap();
+    assert_eq!(one.skipped, ["m1"]);
+    assert!(one.deleted.is_empty());
+    assert!(
+        set_of(&one.cursor, "unresolved").is_empty(),
+        "not asked again: asking would expire the cursor a second time"
+    );
+    quiet_round(&g).await;
+    let two = provider.changes(&one.cursor).await.unwrap();
+    assert_eq!(lookups(&g), 1, "the quiet round looked nothing up");
+    assert!(two.deleted.is_empty() && !two.more);
 }
 
 #[tokio::test]

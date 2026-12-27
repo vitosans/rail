@@ -10,7 +10,8 @@
 //! removals kept because the lookup could not say where the message is (a refusal, or a folder
 //! listing with gaps); they are looked up again when a round ends. A cursor over
 //! `MAX_CURSOR_BYTES`, one that does not parse, or one of another version is expired: the
-//! engine resyncs in full.
+//! engine resyncs in full. `GraphCursor::expired` writes such a cursor on purpose, for a call
+//! that must deliver deletions before the resync.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,8 +32,8 @@ pub const MAX_CURSOR_BYTES: usize = MAX_FOLDERS
     * (MAX_GRAPH_ID_BYTES + MAX_LINK_BYTES + ENTRY_OVERHEAD_BYTES)
     + (MAX_HELD_REMOVALS + MAX_UNRESOLVED_REMOVALS) * (MAX_GRAPH_ID_BYTES + HELD_OVERHEAD_BYTES)
     + 4096;
-/// The most removals a cursor holds until its round ends; more of them expire the cursor, and
-/// the full inventory that follows settles them.
+/// The most removals a cursor holds until its round ends; when more wait, none is held and all
+/// are reported deleted at once.
 pub const MAX_HELD_REMOVALS: usize = 1_000;
 /// The most kept removals a cursor looks up again when a round ends (five `$batch` posts);
 /// the ones beyond stay kept and are not looked up again.
@@ -40,6 +41,8 @@ pub const MAX_UNRESOLVED_REMOVALS: usize = 100;
 /// What one held id adds beyond its bytes: quotes and a comma.
 const HELD_OVERHEAD_BYTES: usize = 3;
 const VERSION: u32 = 2;
+/// A cursor of a version no build reads: every `decode` answers `CursorExpired`.
+const EXPIRED: &str = r#"{"v":0,"folders":{}}"#;
 /// Microsoft Graph returns at most this many entries from a filtered folder delta.
 const FILTERED_FOLDER_LIMIT: usize = 5_000;
 
@@ -193,6 +196,17 @@ impl GraphCursor {
         self.inventory.is_incremental()
     }
 
+    /// The removals this cursor holds: each was looked up once and not found.
+    pub(super) fn held(&self) -> &BTreeSet<RemoteId> {
+        &self.held
+    }
+
+    /// The cursor a call answers with when it has deletions to deliver and the next call must
+    /// start the resync: older builds expire it too.
+    pub(super) fn expired() -> SyncCursor {
+        SyncCursor(EXPIRED.to_string())
+    }
+
     /// The removals a call settles now, sorted, and the ones that wait on. `fresh` are the
     /// call's own unpaired removals; a waiting one `added` in this call is paired and
     /// forgotten; the other waiting ones are settled once no folder of the round waits.
@@ -221,24 +235,22 @@ impl GraphCursor {
         self.is_incremental() && self.more()
     }
 
-    /// Carry `waiting` to the next call. More not-found removals than the cursor can carry
-    /// expire it: the inventory that follows lists every folder before it removes anything.
-    /// Kept removals beyond their cap stay kept and are not looked up again; an inventory
-    /// carries none (its sweep, or the next full one, settles them).
-    pub(super) fn hold(&mut self, waiting: Waiting) -> Result<(), ProviderError> {
+    /// Carry `waiting` to the next call and answer the not-found removals it cannot carry:
+    /// over the cap none is held, and all are deleted now, as before removals were held (an
+    /// add a later call reads puts the message back). Kept removals beyond their cap stay kept
+    /// and are not looked up again.
+    pub(super) fn hold(&mut self, waiting: Waiting) -> BTreeSet<RemoteId> {
         let Waiting {
-            not_found,
+            mut not_found,
             mut unresolved,
         } = waiting;
+        let mut released = BTreeSet::new();
         if not_found.len() > MAX_HELD_REMOVALS {
             tracing::info!(
                 count = not_found.len(),
-                "more removed Microsoft 365 messages wait than the cursor holds; resyncing"
+                "more removed Microsoft 365 messages wait than the cursor holds; removing them now"
             );
-            return Err(ProviderError::CursorExpired);
-        }
-        if !self.is_incremental() {
-            unresolved.clear();
+            released = std::mem::take(&mut not_found);
         }
         if let Some(first_over) = unresolved.iter().nth(MAX_UNRESOLVED_REMOVALS).cloned() {
             let over = unresolved.split_off(&first_over);
@@ -249,7 +261,7 @@ impl GraphCursor {
         }
         self.held = not_found;
         self.unresolved = unresolved;
-        Ok(())
+        released
     }
 
     /// Whether the end of this walk can be followed by a sweep with no round in between: an

@@ -254,6 +254,34 @@ async fn a_move_between_two_initial_folder_reads_keeps_the_existing_message_and_
 }
 
 #[tokio::test]
+async fn a_held_deletion_survives_a_refused_removal_and_a_changing_confirmation() {
+    let cached = Cached::with_mail(0, &["m2", "m3"], &["m1"]).await;
+    let g = &cached.graph;
+    // Call 1: Inbox drops m2, really deleted (404), and Archive still waits: m2 is held.
+    inbox_fills_one_call(g, vec![removed("m2")]).await;
+    // Call 2: Archive drops m1 and Outlook refuses its lookup, so the folders are listed again.
+    let dropped = g.page(vec![removed("m1")], None, Some("next-f-arch"));
+    g.mount_link("old-f-arch", dropped).await;
+    let denied = json!({"error": {"code": "ErrorAccessDenied", "message": "Access is denied."}});
+    g.batch.answer("GET", "/me/messages/m1", 403, denied);
+    // m1 is in Inbox now; new mail during the confirming round withholds the sweep.
+    let listed = vec![mail("m3", INBOX), mail("m1", INBOX)];
+    inventory(g, "fresh", listed, vec![]).await;
+    confirmation(g, INBOX, vec![mail("new", INBOX)]).await;
+    confirmation(g, ARCHIVE, vec![]).await;
+    cached.engine(60).pass().await.unwrap();
+    cached.reset().await;
+    links(g, "fresh", "fresh", vec![], vec![]).await;
+    cached.engine(120).pass().await.unwrap();
+    assert_eq!(
+        stored(&cached.h),
+        ["m1", "m3", "new"],
+        "m2 was deleted, sweep or no sweep"
+    );
+    cached.assert_kept(INBOX, 0);
+}
+
+#[tokio::test]
 async fn a_message_listed_again_in_its_own_folder_keeps_its_body_and_target() {
     let cached = Cached::start(0).await;
     cached.refused("AccessDenied", vec![removed("m1")]).await;
