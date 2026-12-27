@@ -63,8 +63,8 @@ pub async fn save_draft(
 /// Deletes one draft from the server. A real id (`Drafts:999:50`) names its UID. A draft
 /// saved under a placeholder id is the one message in the Drafts mailbox whose Message-ID is
 /// exactly the placeholder's: none is `NotFound` (only after every candidate's header came),
-/// and of several none is removed (`SEVERAL_COPIES`). A lookup that fails, and a candidate
-/// whose header did not come, are errors: nothing is removed.
+/// and of several none is removed (`SEVERAL_COPIES`). A lookup that fails, a candidate whose
+/// header did not come and one whose Message-ID is ambiguous are errors: nothing is removed.
 pub async fn delete_draft(
     session: &mut Session<ImapStream>,
     caps: &ImapCapabilities,
@@ -155,7 +155,7 @@ fn placeholder_message_id<'a>(mailbox: &str, draft_id: &'a str) -> Result<&'a st
 /// The UIDs in the selected mailbox whose Message-ID is exactly `message_id`. The server's
 /// `HEADER` search matches any part of a header in any letter case, so it only names
 /// candidates; the header of each one decides, and every one must answer: a candidate whose
-/// header did not come could be the draft, or a second copy of it.
+/// header did not come, or does not settle it, could be the draft or a second copy of it.
 async fn exact_matches(
     session: &mut Session<ImapStream>,
     message_id: &str,
@@ -166,31 +166,49 @@ async fn exact_matches(
     }
     let set: Vec<String> = candidates.iter().map(u32::to_string).collect();
     let items = "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])";
-    let mut exact = std::collections::BTreeMap::new();
+    let mut verdicts = std::collections::BTreeMap::new();
     checked::uid_fetch(session, &set.join(","), items, |record| {
-        let carries = record
+        let verdict = record
             .header()
             .and_then(|h| carries_message_id(h, message_id));
-        if let (Some(uid), Some(carries)) = (record.uid(), carries)
+        if let (Some(uid), Some(verdict)) = (record.uid(), verdict)
             && candidates.contains(&uid)
+            && *verdicts.entry(uid).or_insert(verdict) != verdict
         {
-            *exact.entry(uid).or_insert(false) |= carries;
+            verdicts.insert(uid, Carries::Ambiguous);
         }
     })
     .await?;
-    if candidates.iter().any(|uid| !exact.contains_key(uid)) {
+    if verdicts.values().any(|v| *v == Carries::Ambiguous) {
+        return Err(ProviderError::permanent(AMBIGUOUS));
+    }
+    if candidates.iter().any(|uid| !verdicts.contains_key(uid)) {
         return Err(ProviderError::transient(
             "the IMAP server did not return the header of every candidate draft",
         ));
     }
-    exact.retain(|_, carries| *carries);
-    Ok(exact.into_keys().collect())
+    verdicts.retain(|_, verdict| *verdict == Carries::Exact);
+    Ok(verdicts.into_keys().collect())
 }
 
-/// Whether a header block's `Message-ID` field (its name in any letter case, its value folded
-/// or not) has the value `message_id`, letter for letter. `None` when the block has no such
-/// field: it settles nothing.
-fn carries_message_id(header: &[u8], message_id: &str) -> Option<bool> {
+/// Why Rail removes nothing when a candidate's Message-ID header does not name one id.
+const AMBIGUOUS: &str = "Rail cannot tell which draft on the server this is: one that may be it has a Message-ID header that does not name exactly one id; remove or fix it in another mail client";
+
+/// What a candidate's header says about a Message-ID.
+#[derive(Clone, Copy, PartialEq)]
+enum Carries {
+    /// Its one Message-ID field names exactly this id.
+    Exact,
+    /// Its one Message-ID field names one other id.
+    Different,
+    /// Several Message-ID fields, or one with more than an id and comments in it.
+    Ambiguous,
+}
+
+/// What a header block's `Message-ID` field (its name in any letter case, its value folded or
+/// not, whitespace and comments around the id left out) says about `message_id`, compared
+/// letter for letter. `None` when the block has no such field: it settles nothing.
+fn carries_message_id(header: &[u8], message_id: &str) -> Option<Carries> {
     let text = String::from_utf8_lossy(header);
     let mut values: Vec<String> = Vec::new();
     let mut in_field = false;
@@ -206,8 +224,41 @@ fn carries_message_id(header: &[u8], message_id: &str) -> Option<bool> {
         in_field = value.is_some();
         values.extend(value.map(|(_, value)| value.to_string()));
     }
-    let any = values.iter().any(|value| value.trim() == message_id.trim());
-    (!values.is_empty()).then_some(any)
+    let [value] = values.as_slice() else {
+        return (!values.is_empty()).then_some(Carries::Ambiguous);
+    };
+    let id = without_comments(value);
+    let inner = id.strip_prefix('<').and_then(|id| id.strip_suffix('>'));
+    let one_id =
+        inner.is_some_and(|id| !id.contains(|c: char| c.is_whitespace() || "<>".contains(c)));
+    Some(match one_id {
+        true if id == message_id.trim() => Carries::Exact,
+        true => Carries::Different,
+        false => Carries::Ambiguous,
+    })
+}
+
+/// A Message-ID field's value without the RFC 5322 comments (in parentheses, nested or not)
+/// and the whitespace around its id. A comment left open stays in, as text that is no id.
+fn without_comments(value: &str) -> String {
+    let (mut kept, mut depth, mut in_id, mut escaped) = (String::new(), 0_u32, false, false);
+    for c in value.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if depth > 0 => escaped = true,
+            '(' if !in_id => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            _ if depth > 0 => {}
+            _ => {
+                in_id = (in_id || c == '<') && c != '>';
+                kept.push(c);
+            }
+        }
+    }
+    if depth > 0 {
+        kept.push('(');
+    }
+    kept.trim().to_string()
 }
 
 /// The search for a message by its Message-ID header.

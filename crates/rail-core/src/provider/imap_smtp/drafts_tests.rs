@@ -660,3 +660,43 @@ async fn a_candidate_draft_without_a_header_stops_the_delete_and_the_update() {
         assert!(!changed, "nothing is flagged, expunged or appended");
     }
 }
+
+/// J3: whitespace and RFC 5322 comments around the id are still that id. Before, the comment
+/// made it another id: a discard left the draft behind and an update appended beside it.
+#[tokio::test]
+async fn a_message_id_with_a_comment_or_whitespace_around_it_is_the_draft() {
+    for header in [
+        "Message-ID: <draft001@example.com> (draft)\r\n\r\n",
+        "Message-ID: (a \\) (nested) one)\r\n\t<draft001@example.com>  \r\n\r\n",
+    ] {
+        let headers = Box::leak(Box::new([(7, header)]));
+        for (result, changed) in placeholder_against(&[7], headers).await {
+            assert_eq!((result, changed), (Ok(()), true), "{header}");
+        }
+    }
+}
+
+/// J3: a candidate with two Message-ID fields, or one with other text beside an id, is neither
+/// the draft nor another one. Rail changes nothing and says it cannot tell. Before, the first
+/// was expunged on one matching field and the second read as "no such draft".
+#[tokio::test]
+async fn a_candidate_with_an_ambiguous_message_id_stops_the_delete_and_the_update() {
+    const OURS: &str = "Message-ID: <draft001@example.com>\r\n\r\n";
+    for header in [
+        "Message-ID: <draft001@example.com>\r\nMessage-ID: <other@example.com>\r\n\r\n",
+        "Message-ID: <draft001@example.com> stray\r\n\r\n",
+        "Message-ID: <draft001@example.com> <other@example.com>\r\n\r\n",
+        "Message-ID: <draft001@example.com> (open\r\n\r\n",
+    ] {
+        let headers = Box::leak(Box::new([(7, OURS), (8, header)]));
+        for (result, changed) in placeholder_against(&[7, 8], headers).await {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(error, ProviderError::Permanent { .. }),
+                "{error:?}"
+            );
+            assert!(error.to_string().starts_with("Rail cannot tell"), "{error}");
+            assert!(!changed, "{header}");
+        }
+    }
+}

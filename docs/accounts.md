@@ -484,7 +484,9 @@ that clean-up fail too, the error names the command to run, `rail account remove
     whose `Message-ID` is exactly that one is removed; when several drafts carry it (another
     mail client copied the draft), Rail removes none, the save or discard fails, and you delete
     the extra copies in that client. If the server does not return the `Message-ID` header of
-    every draft that may be the one, Rail changes nothing and tries again later.
+    every draft that may be the one, Rail changes nothing and tries again later. A draft that
+    may be the one but has two `Message-ID` headers, or other text beside the id, is not
+    guessed at: the save or discard fails until you remove or fix it in another mail client.
   - Rail checks for new mail every `poll_interval`. It does not use `IDLE` yet, whether or not
     the server has it.
 

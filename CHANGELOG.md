@@ -23,7 +23,9 @@ All notable changes to Rail are recorded here. The format follows
   copy to Drafts and a discard left the copy there. Only the draft with exactly that
   `Message-ID` is removed, and when several drafts carry it Rail removes none and says so. When
   the server does not show the `Message-ID` of every draft that may be the one, nothing is
-  removed or added and Rail tries again later (#289).
+  removed or added and Rail tries again later. A comment after the `Message-ID` no longer hides
+  the draft, and a draft with two `Message-ID` headers, or other text beside the id, stops the
+  save or discard with nothing changed (#289).
 - `rail search` takes its flags before or after the query: `rail search plain --account alice`
   searched for the words `--account alice`. Only `--account`, `--limit` and `-h`/`--help` are
   flags; every other argument is part of the query, so `rail search invoice -has:attachment`
