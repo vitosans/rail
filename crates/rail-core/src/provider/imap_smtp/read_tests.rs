@@ -420,11 +420,9 @@ mod wire {
         use super::super::read::fetch_body;
         use super::super::test_server::refused;
         let id = "INBOX:100:7".to_string();
-        let busy: [(&str, fn() -> String); 2] = [
-            ("BODY.PEEK[]", || "{tag} NO [UNAVAILABLE] later\r\n".into()),
-            ("RFC822.SIZE", || "{tag} NO [INUSE] later\r\n".into()),
-        ];
-        for (what, refusal) in busy {
+        let unavailable: fn() -> String = || "{tag} NO [UNAVAILABLE] later\r\n".into();
+        let in_use: fn() -> String = || "{tag} NO [INUSE] later\r\n".into();
+        for (what, refusal) in [("BODY.PEEK[]", unavailable), ("RFC822.SIZE", in_use)] {
             let (body, _) =
                 refused(what, refusal, message, async |s| fetch_body(s, &id).await).await;
             let error = body.unwrap_err();
