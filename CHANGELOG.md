@@ -14,6 +14,24 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **Microsoft 365: a moved message no longer loses its cached body when its new folder is read
+  later.** When Outlook reported that a message left a folder and the lookup answered "not
+  found" before Rail had read the folder it moved to, Rail deleted its copy and added it again
+  without the body. Rail now waits until it has asked every synced folder before it treats
+  "not found" as deleted. A message that really was deleted goes once that round of folders
+  is complete: in the same sync as a rule, in the next one when many changes wait. A folder Rail
+  had to skip because its listing failed is not waited for. Rail does not wait when more than
+  1,000 such messages are pending at once, or when Outlook makes it read the whole account
+  again meanwhile (a refused message, a changed folder list, an expired link): those messages
+  are removed at once, and one that had only moved comes back with the next listing, its body
+  fetched again when opened (#227).
+- **Microsoft 365: a copy Rail kept because Outlook could not say where the message went is
+  checked again.** Before, Rail kept the copy and never asked again, so it stayed until a full
+  resync. Rail now asks at each sync, for up to 100 such messages an account, and moves or
+  removes the copy once Outlook answers. Rail stops retrying these lookups when it starts a full resync. If Rail cannot confirm that a message is gone, its local copy may remain. (#228)
+- Microsoft 365: the full check that follows a refused lookup of a removed message lists the
+  folders three times instead of four, when it runs to its end with no new mail arriving
+  meanwhile (#228).
 - An IMAP or SMTP server with implicit TLS on a port other than 993 or 465 can be used.
   `imap_tls` and `smtp_tls` take two more values: `"implicit"` (TLS from the first byte, on any
   port) and `"starttls"` (connect in clear and upgrade, on any port, never going on without
@@ -41,6 +59,12 @@ All notable changes to Rail are recorded here. The format follows
 - `rail search --help` names IMAP/SMTP accounts, and the help of `rail secrets`,
   `rail account login`, `rail account list` and `rail account remove` says what they do with
   passwords (#292).
+
+### Upgrading
+
+- Rail keeps the Microsoft 365 removals it is waiting on in the account's sync cursor. An older
+  Rail that syncs the account drops them from the cursor, so after a downgrade a removal that
+  was waiting is not checked again: the copy stays until a full resync.
 
 ## [0.12.1] - 2026-12-27
 

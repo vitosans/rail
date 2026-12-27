@@ -7,6 +7,7 @@ use wiremock::{Mock, ResponseTemplate};
 
 use super::{Engine, Harness, body_of, engine, harness, state, stored};
 use crate::ops::Action;
+use crate::provider::graph::GRAPH_PAGES_PER_CALL;
 use crate::provider::graph::fixtures::{Graph, ROOT, folder, message, recent, removed};
 use crate::store::Store;
 use crate::store::outbox::{Failure, NewAction, OutboxOutcome, OutboxWrite};
@@ -250,6 +251,34 @@ async fn a_move_between_two_initial_folder_reads_keeps_the_existing_message_and_
         ["m1", "m2"],
         "the changing round did not sweep"
     );
+}
+
+#[tokio::test]
+async fn a_held_deletion_survives_a_refused_removal_and_a_changing_confirmation() {
+    let cached = Cached::with_mail(0, &["m2", "m3"], &["m1"]).await;
+    let g = &cached.graph;
+    // Call 1: Inbox drops m2, really deleted (404), and Archive still waits: m2 is held.
+    inbox_fills_one_call(g, vec![removed("m2")]).await;
+    // Call 2: Archive drops m1 and Outlook refuses its lookup, so the folders are listed again.
+    let dropped = g.page(vec![removed("m1")], None, Some("next-f-arch"));
+    g.mount_link("old-f-arch", dropped).await;
+    let denied = json!({"error": {"code": "ErrorAccessDenied", "message": "Access is denied."}});
+    g.batch.answer("GET", "/me/messages/m1", 403, denied);
+    // m1 is in Inbox now; new mail during the confirming round withholds the sweep.
+    let listed = vec![mail("m3", INBOX), mail("m1", INBOX)];
+    inventory(g, "fresh", listed, vec![]).await;
+    confirmation(g, INBOX, vec![mail("new", INBOX)]).await;
+    confirmation(g, ARCHIVE, vec![]).await;
+    cached.engine(60).pass().await.unwrap();
+    cached.reset().await;
+    links(g, "fresh", "fresh", vec![], vec![]).await;
+    cached.engine(120).pass().await.unwrap();
+    assert_eq!(
+        stored(&cached.h),
+        ["m1", "m3", "new"],
+        "m2 was deleted, sweep or no sweep"
+    );
+    cached.assert_kept(INBOX, 0);
 }
 
 #[tokio::test]
@@ -506,4 +535,139 @@ async fn a_windowed_tombstone_rechecks_each_folder_with_its_receive_time_filter(
     cached.assert_links("fresh");
     assert_eq!(stored(&cached.h), ["m2"]);
     assert!(cached.store().failed_rows(1).unwrap().is_empty());
+}
+
+/// Inbox answers its round in a whole call's page budget, `changes` on its first page, so the
+/// call that reads them ends before Archive is asked.
+async fn inbox_fills_one_call(g: &Graph, changes: Vec<Value>) {
+    let mut changes = Some(changes);
+    for n in 0..GRAPH_PAGES_PER_CALL {
+        let from = match n {
+            0 => format!("old-{INBOX}"),
+            n => format!("inbox-page-{n}"),
+        };
+        let items = changes.take().unwrap_or_default();
+        let page = if n + 1 == GRAPH_PAGES_PER_CALL {
+            g.page(items, None, Some(&format!("next-{INBOX}")))
+        } else {
+            g.page(items, Some(&format!("inbox-page-{}", n + 1)), None)
+        };
+        g.mount_link(&from, page).await;
+    }
+}
+
+#[tokio::test]
+async fn a_removal_not_found_before_archive_is_asked_keeps_the_body_and_its_thread() {
+    let cached = Cached::start(0).await;
+    let g = &cached.graph;
+    // Call 1 reads Inbox's removal and the lookup answers 404; call 2 reads Archive's add.
+    inbox_fills_one_call(g, vec![removed("m1")]).await;
+    let arrived = g.page(vec![mail("m1", ARCHIVE)], None, Some("next-f-arch"));
+    g.mount_link("old-f-arch", arrived).await;
+    cached.engine(60).pass().await.unwrap();
+    cached.assert_links("next");
+    assert_eq!(stored(&cached.h), ["m1", "m2"]);
+    // The same row, so the same local thread; fresh server state settles the failed star,
+    // as for any move.
+    cached.assert_kept(ARCHIVE, 0);
+    assert!(
+        cached.cursor().get("held").is_none(),
+        "nothing left to hold"
+    );
+}
+
+#[tokio::test]
+async fn a_removal_not_found_anywhere_is_deleted_once_every_folder_was_asked() {
+    let cached = Cached::start(0).await;
+    let g = &cached.graph;
+    inbox_fills_one_call(g, vec![removed("m1")]).await;
+    g.mount_link("old-f-arch", g.page(vec![], None, Some("next-f-arch")))
+        .await;
+    cached.engine(60).pass().await.unwrap();
+    cached.assert_links("next");
+    assert_eq!(stored(&cached.h), ["m2"]);
+    assert!(cached.store().failed_rows(1).unwrap().is_empty());
+    assert!(cached.cursor().get("held").is_none());
+}
+
+#[tokio::test]
+async fn a_refused_removal_before_archive_is_asked_still_lists_the_folders_again() {
+    let cached = Cached::start(0).await;
+    let g = &cached.graph;
+    inbox_fills_one_call(g, vec![removed("m1")]).await;
+    let denied = json!({"error": {"code": "ErrorAccessDenied", "message": "Access is denied."}});
+    g.batch.answer("GET", "/me/messages/m1", 403, denied);
+    inventory(
+        g,
+        "fresh",
+        vec![mail("m2", INBOX)],
+        vec![mail("m1", ARCHIVE)],
+    )
+    .await;
+    cached.engine(60).pass().await.unwrap();
+    cached.assert_links("fresh");
+    assert_eq!(stored(&cached.h), ["m1", "m2"]);
+    cached.assert_kept(ARCHIVE, 0);
+}
+
+/// What the pass asked fake Graph, by kind of request.
+async fn asked(g: &Graph) -> std::collections::BTreeMap<&'static str, usize> {
+    let mut counts = std::collections::BTreeMap::new();
+    for request in g.server.received_requests().await.unwrap() {
+        let at = request.url.path();
+        let kind = if at.ends_with("/$batch") {
+            "lookup batches"
+        } else if at.ends_with("/messages/delta") {
+            "initial folder deltas"
+        } else if at.contains("/links/") {
+            "delta links"
+        } else if at.ends_with("/me/mailFolders") || at.ends_with("/childFolders") {
+            "folder listings"
+        } else if at.contains("/me/mailFolders/") {
+            "well-known folders"
+        } else {
+            // A body Rail still wants: asked for by either pass, not part of the measure.
+            continue;
+        };
+        *counts.entry(kind).or_default() += 1;
+    }
+    counts
+}
+
+/// The measure behind #228: with two folders a quiet pass is 9 requests and a pass with one
+/// refused removal is 28. The folders are listed three times (the pass, the resync, and before
+/// the sweep), each a listing and six well-known lookups; every folder is read from its first
+/// page, on a real mailbox one request per hundred messages.
+#[tokio::test]
+async fn one_refused_removal_costs_three_folder_listings_and_a_read_of_every_folder() {
+    let cached = Cached::start(0).await;
+    links(&cached.graph, "old", "old", vec![], vec![]).await;
+    cached.engine(0).pass().await.unwrap();
+    let quiet = asked(&cached.graph).await;
+    let expected = [
+        ("delta links", 2),
+        ("folder listings", 1),
+        ("well-known folders", 6),
+    ];
+    assert_eq!(quiet, expected.into());
+
+    cached.reset().await;
+    cached
+        .refused("ErrorAccessDenied", vec![removed("m1")])
+        .await;
+    inventory(&cached.graph, "fresh", vec![mail("m2", INBOX)], vec![]).await;
+    for folder in [INBOX, ARCHIVE] {
+        confirmation(&cached.graph, folder, vec![]).await;
+    }
+    cached.engine(60).pass().await.unwrap();
+    assert_eq!(stored(&cached.h), ["m2"]);
+    let refused = asked(&cached.graph).await;
+    let expected = [
+        ("delta links", 4),
+        ("folder listings", 3),
+        ("initial folder deltas", 2),
+        ("lookup batches", 1),
+        ("well-known folders", 18),
+    ];
+    assert_eq!(refused, expected.into());
 }
