@@ -356,10 +356,13 @@ impl SyncManager {
         account: &AccountConfig,
     ) -> Result<Prepared, OpError> {
         let db = ctx.paths.db_file();
+        // The writer checks `config.toml` again in the transaction that writes the row: this
+        // reconcile read the file a while ago, and an add that failed since has taken its
+        // entry and its row back (issue #299). No config lock: sync only reads the config.
         let ids = self
             .writer(ctx)
             .await?
-            .sync_accounts(vec![account.clone()])
+            .sync_accounts(ctx.paths.config_file(), vec![account.clone()])
             .await?;
         let id = *ids
             .first()
