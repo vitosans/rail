@@ -1,0 +1,5 @@
+# Test assertion failures print errors that CodeQL flags as cleartext logging.
+paths-ignore:
+  - '**/tests.rs'
+  - '**/*_tests.rs'
+  - '**/tests/**'
