@@ -447,18 +447,14 @@ fn port_or(text: &str, default: u16) -> Option<u16> {
 }
 
 fn tls_error(text: &str) -> Option<String> {
-    match text.trim().to_ascii_lowercase().as_str() {
-        "" | "required" | "opportunistic" | "off" => None,
-        _ => Some("use required, opportunistic or off".to_string()),
+    match text.trim() {
+        "" => None,
+        typed => TlsMode::parse(typed).err(),
     }
 }
 
 fn parse_tls(text: &str) -> TlsMode {
-    match text.trim().to_ascii_lowercase().as_str() {
-        "opportunistic" => TlsMode::Opportunistic,
-        "off" => TlsMode::Off,
-        _ => TlsMode::Required,
-    }
+    TlsMode::parse(text).unwrap_or_default()
 }
 
 fn non_empty(text: &str) -> Option<String> {
@@ -703,6 +699,18 @@ mod tests {
 
         draft.set(Field::ImapPort, "not-a-port".into(), &existing);
         assert!(draft.validate(&existing).contains_key(&Field::ImapPort));
+
+        // Issue #288: the two explicit modes are taken, an unknown one names the valid ones.
+        draft.set(Field::ImapTls, "implicit".into(), &existing);
+        draft.set(Field::SmtpTls, "tls".into(), &existing);
+        let errors = draft.validate(&existing);
+        assert!(!errors.contains_key(&Field::ImapTls));
+        assert!(errors[&Field::SmtpTls].contains("starttls"), "{errors:?}");
+        draft.set(Field::SmtpTls, "StartTLS".into(), &existing);
+        draft.set(Field::ImapPort, "1993".into(), &existing);
+        let account = draft.to_account().unwrap();
+        assert_eq!(account.imap_tls, Some(TlsMode::Implicit));
+        assert_eq!(account.smtp_tls, Some(TlsMode::StartTls));
     }
 
     #[test]

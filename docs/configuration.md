@@ -207,12 +207,12 @@ host to the capture in each.
 | `client_secret` | Gmail | The desktop client's secret, or an `op://vault/item/field` reference. |
 | `tenant` | no | Microsoft tenant ID or domain (default `common`). |
 | `imap_host` | imapsmtp | IMAP server hostname. |
-| `imap_port` | no | IMAP port (default `993` for required TLS, `143` for opportunistic/off). |
-| `imap_tls` | no | IMAP TLS mode: `"required"` (default), `"opportunistic"`, or `"off"`. |
+| `imap_port` | no | IMAP port (default `993` for `required` and `implicit`, `143` for `starttls`, `opportunistic` and `off`). |
+| `imap_tls` | no | IMAP TLS mode: `"required"` (default), `"implicit"`, `"starttls"`, `"opportunistic"`, or `"off"`. See [TLS modes](accounts.md#tls-modes). |
 | `imap_user` | no | IMAP username when different from `address`. |
 | `smtp_host` | imapsmtp | SMTP server hostname. |
-| `smtp_port` | no | SMTP port (default `465` for required TLS, `587` for opportunistic/off). |
-| `smtp_tls` | no | SMTP TLS mode: `"required"` (default), `"opportunistic"`, or `"off"`. |
+| `smtp_port` | no | SMTP port (default `465` for `required` and `implicit`, `587` for `starttls`, `opportunistic` and `off`). |
+| `smtp_tls` | no | SMTP TLS mode: `"required"` (default), `"implicit"`, `"starttls"`, `"opportunistic"`, or `"off"`. See [TLS modes](accounts.md#tls-modes). |
 | `smtp_user` | no | SMTP username when different from `address`. |
 | `sent_folder` | no | Sent mailbox name override for `imapsmtp` accounts (discovered automatically by default). |
 | `append_to_sent` | no | Whether to append sent mail to the IMAP Sent mailbox. Defaults to `true`; set `false` for servers such as Gmail or iCloud that already file their own copy. |

@@ -11,6 +11,34 @@ fn test_default_smtp_ports() {
     assert_eq!(default_smtp_port(TlsMode::Required), 465);
     assert_eq!(default_smtp_port(TlsMode::Opportunistic), 587);
     assert_eq!(default_smtp_port(TlsMode::Off), 587);
+    assert_eq!(default_smtp_port(TlsMode::Implicit), 465);
+    assert_eq!(default_smtp_port(TlsMode::StartTls), 587);
+}
+
+/// Issue #288: `required` lets the port decide as before; `implicit` wraps the connection in
+/// TLS on any port, `starttls` upgrades on any port (lettre's `Required` never stays in
+/// clear), and only `off` goes without.
+#[test]
+fn the_tls_setting_follows_the_mode_and_only_required_reads_the_port() {
+    use lettre::transport::smtp::client::Tls;
+    let setting = |mode, port| super::smtp::build_tls_setting("smtp.example.com", port, mode);
+    for (mode, port, implicit) in [
+        (TlsMode::Required, 465, true),
+        (TlsMode::Required, 587, false),
+        (TlsMode::Required, 2465, false),
+        (TlsMode::Opportunistic, 465, true),
+        (TlsMode::Opportunistic, 587, false),
+        (TlsMode::Implicit, 2465, true),
+        (TlsMode::Implicit, 587, true),
+        (TlsMode::StartTls, 465, false),
+        (TlsMode::StartTls, 2587, false),
+    ] {
+        let tls = setting(mode, port).unwrap();
+        let wrapped = matches!(tls, Tls::Wrapper(_));
+        assert_eq!(wrapped, implicit, "{mode:?} on {port}");
+        assert!(wrapped || matches!(tls, Tls::Required(_)), "{mode:?}");
+    }
+    assert!(matches!(setting(TlsMode::Off, 465).unwrap(), Tls::None));
 }
 
 /// Second review, should fix: `account.validate` takes the port from the account and a send
@@ -403,5 +431,93 @@ pub(crate) mod wire {
             "{dropped:?}"
         );
         assert_eq!(submitted, 1);
+    }
+}
+
+/// Issue #288: what the connection test says when the TLS setting and the port disagree.
+mod tls_hints {
+    use std::time::Duration;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::super::smtp::{SMTP_TRY_STARTTLS, build_smtp_transport, validate_within};
+    use crate::config::model::TlsMode;
+    use crate::provider::ProviderError;
+
+    /// A server that says `first` at once, if anything, and returns Rail's first bytes. It
+    /// answers nothing after that and keeps the connection open until Rail gives up.
+    async fn server(first: &'static [u8]) -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.write_all(first).await.unwrap();
+            let mut buf = vec![0u8; 1024];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            buf.truncate(n);
+            let mut rest = Vec::new();
+            let _ = socket.read_to_end(&mut rest).await;
+            buf
+        });
+        (port, task)
+    }
+
+    async fn test(port: u16, mode: TlsMode, limit: Duration) -> ProviderError {
+        let transport = build_smtp_transport("127.0.0.1", Some(port), mode, None, None).unwrap();
+        validate_within(&transport, limit).await.unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn implicit_starts_tls_at_once_and_a_clear_text_server_hints_at_starttls() {
+        let (port, task) = server(b"220 mail.example.com ESMTP\r\n").await;
+        let error = test(port, TlsMode::Implicit, Duration::from_secs(5)).await;
+        assert_eq!(
+            task.await.unwrap().first(),
+            Some(&0x16),
+            "a TLS handshake record"
+        );
+        assert_eq!(error.hint(), Some(SMTP_TRY_STARTTLS), "{error:?}");
+        assert!(SMTP_TRY_STARTTLS.contains("smtp_tls = \"starttls\""));
+    }
+
+    /// A refused connection, and a wait that ends with no answer to the handshake, say
+    /// nothing about the mode.
+    #[tokio::test]
+    async fn an_implicit_connection_that_fails_for_another_reason_has_no_hint() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed = listener.local_addr().unwrap().port();
+        drop(listener);
+        let refused = test(closed, TlsMode::Implicit, Duration::from_secs(5)).await;
+        assert_eq!(refused.hint(), None, "{refused:?}");
+
+        let (port, _task) = server(b"").await;
+        let silent = test(port, TlsMode::Implicit, Duration::from_millis(200)).await;
+        assert_eq!(silent.to_string(), "SMTP connection test timed out");
+        assert_eq!(silent.hint(), None, "{silent:?}");
+    }
+
+    /// Review round 1, F1: lettre does not say how far a clear connection got, so a failure
+    /// on one has no hint. A server that greets and then stalls (the password of an `off`
+    /// account may already be out) looks to Rail like one that never greets.
+    #[tokio::test]
+    async fn a_clear_connection_that_fails_has_no_hint_whatever_the_stage() {
+        for mode in [TlsMode::Required, TlsMode::StartTls, TlsMode::Off] {
+            let (port, task) = server(b"").await;
+            let never_greeted = test(port, mode, Duration::from_millis(200)).await;
+            assert_eq!(never_greeted.hint(), None, "{mode:?} {never_greeted:?}");
+            assert_eq!(
+                task.await.unwrap(),
+                b"",
+                "nothing is sent before the greeting"
+            );
+
+            let (port, task) = server(b"220 mail.example.com ESMTP\r\n").await;
+            let stalled = test(port, mode, Duration::from_millis(200)).await;
+            assert_eq!(stalled.hint(), None, "{mode:?} {stalled:?}");
+            assert!(task.await.unwrap().starts_with(b"EHLO "), "{mode:?}");
+        }
+        let (port, _task) = server(b"\x15\x03\x03\x00\x02\x02\x46\r\n").await;
+        let not_smtp = test(port, TlsMode::StartTls, Duration::from_secs(5)).await;
+        assert_eq!(not_smtp.hint(), None, "{not_smtp:?}");
     }
 }

@@ -394,7 +394,7 @@ The wizard guides you through:
 
 1. **Account Name & Email Address**: short identifier for the account and your email address.
 2. **IMAP settings**: hostname (required), port (default 993), TLS mode (`required`,
-   `opportunistic` or `off`), username (defaults to your email address), and password.
+   `implicit`, `starttls`, `opportunistic` or `off`), username (defaults to your email address), and password.
 3. **SMTP settings**: hostname (required), port (default 465), TLS mode, username (defaults to
    your email address), and an optional separate password.
 4. Rail tests the IMAP and SMTP connections and credentials immediately.
@@ -407,7 +407,9 @@ rail account add imapsmtp --address you@example.com \
 ```
 
 The command prompts for your password securely before validating the connection. Additional
-flags include `--imap-port`, `--imap-user`, `--smtp-port`, `--smtp-user`, `--name`, and `--color`.
+flags include `--imap-port`, `--imap-tls`, `--imap-user`, `--smtp-port`, `--smtp-tls`,
+`--smtp-user`, `--name`, and `--color`. `--imap-tls` and `--smtp-tls` take the TLS modes below;
+with neither, both servers use `required`.
 
 Before a new account is written, any password still stored for its address (from an account
 removed earlier) is deleted, so the new account only ever uses what you typed for it. If the
@@ -512,9 +514,39 @@ append_to_sent = false
 
 Rail then submits the message but does not append a second copy.
 
-**TLS.** `required` is the default. `opportunistic` still refuses to send a password without
-TLS; it only chooses the usual STARTTLS port. `off` sends the password and mail in clear text
-and is meant only for a local test server. A server that says it takes no password without TLS
+### TLS modes
+
+`imap_tls` and `smtp_tls` each take one of five modes:
+
+| Mode | What Rail does |
+|---|---|
+| `required` (default) | TLS is required and the port says how: TLS from the first byte on IMAP port 993 and SMTP port 465, STARTTLS on any other port. |
+| `implicit` | TLS from the first byte, on whatever port is configured. For a server with implicit TLS on a port other than 993 or 465. |
+| `starttls` | Connects in clear and upgrades with STARTTLS, on whatever port is configured (993 and 465 too). If the upgrade fails, Rail stops; it never goes on without TLS. |
+| `opportunistic` | Behaves like `required`; it only defaults to the STARTTLS ports (143, 587). |
+| `off` | No TLS: the password and mail travel in clear text. Meant only for a local test server. |
+
+No password is sent before TLS is up in any mode but `off`. With `off` the password and the
+mail travel unencrypted; only the other modes protect them.
+
+When the mode and the port disagree, some errors carry a hint. Rail gives one only when it
+has seen what went wrong:
+
+- **IMAP, connection made in clear** (`starttls`, `off`, or `required` on a port other than
+  993): if the greeting never comes, or what comes is not an IMAP greeting, the error says
+  *the server may use implicit TLS on this port; if it does, set imap_tls = "implicit" for this
+  account*. Rail has sent nothing on that connection by then.
+- **SMTP, connection made in clear**: no hint. Rail cannot tell whether such a connection
+  failed before the greeting or after it, and after it an `off` account may have sent its
+  password already. A connection test that times out on a port other than 465 may still be a
+  server with implicit TLS; see [Troubleshooting](troubleshooting.md#imap-and-smtp-connections).
+- **TLS from the first byte** (`implicit`, or `required` on 993 or 465): if the server answers
+  with bytes that are not TLS, such as a clear-text greeting, the error says *the server may
+  speak clear text first on this port; if it does, set imap_tls = "starttls" for this account*
+  (`smtp_tls` for the SMTP server). A certificate that is expired or not trusted, a refused
+  connection and a name that does not resolve get no hint: another TLS mode does not fix them.
+
+A server that says it takes no password without TLS
 (`LOGINDISABLED`) is not sent one: the sync, or adding the account, fails with *the IMAP server
 refuses passwords on an unencrypted connection; set imap_tls = "required" for this account*.
 A server that does not list its capabilities at all is not sent one either.

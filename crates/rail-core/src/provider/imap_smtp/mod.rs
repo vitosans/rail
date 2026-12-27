@@ -33,6 +33,9 @@ mod sync_tests;
 mod test_server;
 #[cfg(test)]
 mod tests;
+mod tls_errors;
+#[cfg(test)]
+mod tls_errors_tests;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
