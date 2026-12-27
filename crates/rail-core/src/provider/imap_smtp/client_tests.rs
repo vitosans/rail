@@ -2,12 +2,15 @@ use std::io::{Error as IoError, ErrorKind};
 
 use async_imap::error::Error as ImapError;
 
+use std::sync::atomic::AtomicBool;
+
 use super::client::{
-    ImapCapabilities, ImapStream, LOGIN_DISABLED, NO_CAPABILITIES, classify_imap_error, login_imap,
-    open_plain, parse_server_name,
+    IMAP_TRY_IMPLICIT, IMAP_TRY_STARTTLS, ImapCapabilities, ImapStream, LOGIN_DISABLED,
+    NO_CAPABILITIES, classify_imap_error, connect_imap, login_imap, open_plain, parse_server_name,
+    timed,
 };
 use super::test_server::{no, ok, serve, within};
-use crate::config::model::TlsMode;
+use crate::config::model::{TlsMode, TlsStart};
 use crate::error::ErrorClass;
 use crate::ops::Secret;
 use crate::provider::ProviderError;
@@ -144,7 +147,7 @@ fn a_mailbox_name_that_would_break_out_of_the_command_is_refused() {
 /// with `answer`, try to log in, hang up, and return what happened and what the server saw.
 async fn open_and_login(
     greeting: &str,
-    mode: TlsMode,
+    start: TlsStart,
     answer: impl FnMut(&str) -> String + Send + 'static,
 ) -> (Result<(), ProviderError>, Vec<String>) {
     use tokio::io::AsyncWriteExt;
@@ -152,7 +155,8 @@ async fn open_and_login(
     server_io.write_all(greeting.as_bytes()).await.unwrap();
     let server = tokio::spawn(serve(server_io, answer));
     let outcome = within(async {
-        let client = open_plain(ImapStream::Mock(client_io), "imap.example.com", mode).await?;
+        let stream = ImapStream::Mock(client_io);
+        let client = open_plain(stream, "imap.example.com", start, &AtomicBool::new(false)).await?;
         let password = Secret::new("s3cr3t".to_string());
         login_imap(client, "user", &password).await.map(|_| ())
     })
@@ -173,7 +177,7 @@ async fn tls_off_asks_for_capabilities_when_the_greeting_has_none() {
         let (outcome, seen) =
             open_and_login(
                 "* OK ready\r\n",
-                TlsMode::Off,
+                TlsStart::Clear,
                 move |command| match command {
                     "CAPABILITY" => answer.to_string(),
                     _ => ok(),
@@ -194,7 +198,7 @@ async fn tls_off_asks_for_capabilities_when_the_greeting_has_none() {
 /// clear: with TLS off Rail does not log in on silence.
 #[tokio::test]
 async fn tls_off_does_not_log_in_when_no_capability_list_arrives() {
-    let (outcome, seen) = open_and_login("* OK ready\r\n", TlsMode::Off, |_| ok()).await;
+    let (outcome, seen) = open_and_login("* OK ready\r\n", TlsStart::Clear, |_| ok()).await;
 
     assert_eq!(outcome, Err(ProviderError::permanent(NO_CAPABILITIES)));
     assert_eq!(seen, ["CAPABILITY"]);
@@ -207,7 +211,7 @@ async fn tls_off_logs_in_when_the_server_allows_it() {
         "* OK ready\r\n",
         "* OK [CAPABILITY IMAP4rev1 IDLE] ready\r\n",
     ] {
-        let (outcome, seen) = open_and_login(greeting, TlsMode::Off, |command| match command {
+        let (outcome, seen) = open_and_login(greeting, TlsStart::Clear, |command| match command {
             "CAPABILITY" => "* CAPABILITY IMAP4rev1 IDLE\r\n{tag} OK done\r\n".to_string(),
             _ => ok(),
         })
@@ -221,7 +225,7 @@ async fn tls_off_logs_in_when_the_server_allows_it() {
 /// A server that will not answer `CAPABILITY` has not said that it takes passwords in clear.
 #[tokio::test]
 async fn tls_off_does_not_log_in_when_capabilities_are_refused() {
-    let (outcome, seen) = open_and_login("* OK ready\r\n", TlsMode::Off, |_| no()).await;
+    let (outcome, seen) = open_and_login("* OK ready\r\n", TlsStart::Clear, |_| no()).await;
 
     let error = outcome.unwrap_err();
     assert_eq!(error.class(), ErrorClass::Permanent);
@@ -229,18 +233,101 @@ async fn tls_off_does_not_log_in_when_capabilities_are_refused() {
 }
 
 /// `LOGINDISABLED` before STARTTLS is what every such server says: the modes that upgrade go
-/// on to STARTTLS and are not refused for it.
+/// on to STARTTLS and are not refused for it. Issue #288: `starttls` upgrades on 993 too, and
+/// `required` still does on every port but 993. No password is sent before TLS is up.
 #[tokio::test]
 async fn logindisabled_before_starttls_does_not_refuse_the_modes_that_upgrade() {
-    for mode in [TlsMode::Required, TlsMode::Opportunistic] {
+    for (mode, port) in [
+        (TlsMode::Required, 143),
+        (TlsMode::Required, 1993),
+        (TlsMode::Opportunistic, 143),
+        (TlsMode::StartTls, 993),
+        (TlsMode::StartTls, 143),
+    ] {
         let (outcome, seen) = open_and_login(
             "* OK [CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED] ready\r\n",
-            mode,
+            mode.start(port, 993),
             |_| no(),
         )
         .await;
 
         assert_eq!(seen, ["STARTTLS"], "{mode:?}");
         assert_ne!(outcome, Err(ProviderError::permanent(LOGIN_DISABLED)));
+    }
+}
+
+/// A server on a loopback port that says `greeting` at once, if any, and returns the first
+/// bytes Rail sent it.
+async fn clear_text_server(greeting: &'static [u8]) -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        socket.write_all(greeting).await.unwrap();
+        let mut buf = vec![0u8; 1024];
+        let n = socket.read(&mut buf).await.unwrap_or(0);
+        buf.truncate(n);
+        buf
+    });
+    (port, server)
+}
+
+/// Issue #288: `implicit` starts TLS with the first byte on any port, and a server that
+/// speaks clear text there gets the advice to use `starttls`. `required` on the same port
+/// waits for the greeting and upgrades, as before.
+#[tokio::test]
+async fn implicit_starts_tls_at_once_on_any_port_and_required_upgrades_there() {
+    let (port, server) = clear_text_server(b"").await;
+    let error = within(connect_imap("127.0.0.1", port, TlsMode::Implicit))
+        .await
+        .unwrap_err();
+    let hello = within(server).await.unwrap();
+    assert_eq!(hello.first(), Some(&0x16), "a TLS handshake record");
+    assert_eq!(error.hint(), Some(IMAP_TRY_STARTTLS));
+    assert!(IMAP_TRY_STARTTLS.contains("imap_tls = \"starttls\""));
+
+    let (port, server) = clear_text_server(b"* OK ready\r\n").await;
+    let _ = within(connect_imap("127.0.0.1", port, TlsMode::Required)).await;
+    let command = String::from_utf8(within(server).await.unwrap()).unwrap();
+    assert!(command.ends_with(" STARTTLS\r\n"), "{command}");
+}
+
+/// Issue #288: a server with implicit TLS never greets a connection made in clear. The wait
+/// ends with the advice to say `implicit`, in the modes that upgrade and in `off`.
+#[tokio::test(start_paused = true)]
+async fn a_clear_connection_that_is_never_greeted_hints_at_implicit_tls() {
+    for start in [TlsStart::StartTls, TlsStart::Clear] {
+        let (client_io, _server_io) = tokio::io::duplex(4096);
+        let waiting = AtomicBool::new(false);
+        let opening = open_plain(
+            ImapStream::Mock(client_io),
+            "imap.example.com",
+            start,
+            &waiting,
+        );
+        let error = timed(&waiting, opening).await.unwrap_err();
+
+        assert_eq!(error.to_string(), "IMAP connection timed out");
+        assert_eq!(error.hint(), Some(IMAP_TRY_IMPLICIT), "{start:?}");
+    }
+    assert!(IMAP_TRY_IMPLICIT.contains("imap_tls = \"implicit\""));
+    // A wait that was not for a clear greeting says nothing about TLS.
+    let unrelated = timed::<()>(&AtomicBool::new(false), std::future::pending()).await;
+    assert_eq!(unrelated.unwrap_err().hint(), None);
+}
+
+/// The same advice when what arrives first is not an IMAP greeting, or nothing at all.
+#[tokio::test]
+async fn a_clear_connection_that_gets_no_imap_greeting_hints_at_implicit_tls() {
+    use tokio::io::AsyncWriteExt;
+    for first_bytes in [&b""[..], &b"\x15\x03\x03\x00\x02\x02\x46\r\n"[..]] {
+        let (client_io, mut server_io) = tokio::io::duplex(4096);
+        server_io.write_all(first_bytes).await.unwrap();
+        drop(server_io);
+        let waiting = AtomicBool::new(false);
+        let stream = ImapStream::Mock(client_io);
+        let opened = open_plain(stream, "imap.example.com", TlsStart::StartTls, &waiting).await;
+        assert_eq!(opened.unwrap_err().hint(), Some(IMAP_TRY_IMPLICIT));
     }
 }

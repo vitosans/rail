@@ -53,6 +53,15 @@ More on the daemon: [The background daemon](configuration.md#the-background-daem
 
 See [Sync settings](configuration.md#sync-settings).
 
+## IMAP and SMTP connections
+
+| Symptom | Fix |
+|---|---|
+| `IMAP connection timed out` or `SMTP connection test timed out`, with the hint `the server may use implicit TLS on this port` | Rail connected in clear and waited for a greeting that never came, which is what a server with implicit TLS on a port other than 993 (IMAP) or 465 (SMTP) does. Set `imap_tls = "implicit"` or `smtp_tls = "implicit"` for the account, or pass `--imap-tls implicit` / `--smtp-tls implicit` to `rail account add imapsmtp`. Nothing was sent unencrypted. A sync failure shows the message without the hint; `rail account add` and the wizard show both. |
+| `the IMAP TLS handshake failed`, or an SMTP network error, with the hint `the server may speak clear text first on this port` | Rail started TLS at once and the server did not answer with TLS. If the server expects STARTTLS on that port, set `imap_tls = "starttls"` or `smtp_tls = "starttls"`. The same error with a certificate problem in its detail is the certificate, not the mode. |
+
+See [TLS modes](accounts.md#tls-modes).
+
 ## Microsoft 365
 
 | Symptom | Fix |

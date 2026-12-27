@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use color_eyre::eyre::{bail, eyre};
+use rail_core::config::model::TlsMode;
 use rail_core::config::{AccountKind, SecretsBackend};
 use rail_core::daemon::DaemonClient;
 use rail_core::ops::op::{
@@ -97,9 +98,11 @@ pub struct ImapSmtpAddArgs {
     pub color: Option<String>,
     pub imap_host: String,
     pub imap_port: Option<u16>,
+    pub imap_tls: Option<TlsMode>,
     pub imap_user: Option<String>,
     pub smtp_host: String,
     pub smtp_port: Option<u16>,
+    pub smtp_tls: Option<TlsMode>,
     pub smtp_user: Option<String>,
 }
 
@@ -149,6 +152,8 @@ fn flag_given_without_address(args: &AddArgs) -> Option<&'static str> {
         ),
         ("--imap-host", args.imap_host.is_some()),
         ("--smtp-host", args.smtp_host.is_some()),
+        ("--imap-tls", args.imap_tls.is_some()),
+        ("--smtp-tls", args.smtp_tls.is_some()),
     ]
     .into_iter()
     .find(|(_, given)| *given)
@@ -169,9 +174,11 @@ fn imapsmtp_args(address: String, args: AddArgs) -> color_eyre::Result<ImapSmtpA
         color: args.color,
         imap_host,
         imap_port: args.imap_port,
+        imap_tls: args.imap_tls,
         imap_user: args.imap_user,
         smtp_host,
         smtp_port: args.smtp_port,
+        smtp_tls: args.smtp_tls,
         smtp_user: args.smtp_user,
     })
 }
@@ -296,30 +303,34 @@ async fn add_oauth(paths: &Paths, request: AccountAddRequest) -> color_eyre::Res
     Ok(())
 }
 
-/// The connection `rail account add imapsmtp` uses: TLS required on both servers, the
-/// implicit-TLS ports unless a flag names another, and the address as the username unless a
-/// flag names another.
+/// The connection `rail account add imapsmtp` uses: TLS `required` on both servers unless a
+/// flag names another mode, the port that mode defaults to unless a flag names another, and
+/// the address as the username unless a flag names another.
 fn imapsmtp_account(args: ImapSmtpAddArgs) -> rail_core::config::AccountConfig {
-    use rail_core::config::model::TlsMode;
     let address = args.address.trim().to_ascii_lowercase();
     let name = args.name.unwrap_or_else(|| {
         let (local, _) = address.split_once('@').unwrap_or((&address, ""));
         local.to_string()
     });
-    rail_core::config::AccountConfig {
+    let account = rail_core::config::AccountConfig {
         name,
         kind: AccountKind::ImapSmtp,
         address,
         color: args.color,
         imap_host: Some(args.imap_host),
-        imap_port: args.imap_port.or(Some(993)),
-        imap_tls: Some(TlsMode::Required),
+        imap_port: args.imap_port,
+        imap_tls: Some(args.imap_tls.unwrap_or_default()),
         imap_user: args.imap_user,
         smtp_host: Some(args.smtp_host),
-        smtp_port: args.smtp_port.or(Some(465)),
-        smtp_tls: Some(TlsMode::Required),
+        smtp_port: args.smtp_port,
+        smtp_tls: Some(args.smtp_tls.unwrap_or_default()),
         smtp_user: args.smtp_user,
         ..Default::default()
+    };
+    rail_core::config::AccountConfig {
+        imap_port: Some(account.imap_port()),
+        smtp_port: Some(account.smtp_port()),
+        ..account
     }
 }
 

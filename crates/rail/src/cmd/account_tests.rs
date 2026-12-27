@@ -253,6 +253,68 @@ fn imapsmtp_flags_build_imapsmtp_account() {
     }
 }
 
+/// Issue #288: the flags take every TLS mode, write it with the port that mode defaults to,
+/// and refuse an unknown mode with the valid ones named.
+#[test]
+fn imapsmtp_tls_flags_set_the_modes_and_their_default_ports() {
+    use rail_core::config::model::TlsMode;
+    let hosts = [
+        "rail",
+        "account",
+        "add",
+        "imapsmtp",
+        "--address",
+        "user@example.com",
+        "--imap-host",
+        "imap.example.com",
+        "--smtp-host",
+        "smtp.example.com",
+    ];
+    let account =
+        |extra: &[&str]| match new_account_from_args(parse_add(&[&hosts[..], extra].concat()))
+            .unwrap()
+        {
+            Some(NewAccount::ImapSmtp(args)) => imapsmtp_account(args),
+            other => panic!("{other:?}"),
+        };
+    let plain = account(&[]);
+    assert_eq!(
+        (plain.imap_tls, plain.imap_port),
+        (Some(TlsMode::Required), Some(993))
+    );
+    assert_eq!(
+        (plain.smtp_tls, plain.smtp_port),
+        (Some(TlsMode::Required), Some(465))
+    );
+
+    let explicit = account(&[
+        "--imap-tls",
+        "implicit",
+        "--imap-port",
+        "1993",
+        "--smtp-tls",
+        "starttls",
+    ]);
+    assert_eq!(
+        (explicit.imap_tls, explicit.imap_port),
+        (Some(TlsMode::Implicit), Some(1993))
+    );
+    assert_eq!(
+        (explicit.smtp_tls, explicit.smtp_port),
+        (Some(TlsMode::StartTls), Some(587))
+    );
+
+    use clap::Parser;
+    let bad = [&hosts[..], &["--imap-tls", "tls"]].concat();
+    let refused = crate::cli::Cli::try_parse_from(bad)
+        .unwrap_err()
+        .to_string();
+    for mode in TlsMode::ALL {
+        assert!(refused.contains(mode.as_str()), "{refused}");
+    }
+    assert!(message(&["--smtp-tls", "implicit"]).contains("--smtp-tls needs --address"));
+}
+
 #[test]
 fn imapsmtp_missing_host_flags_are_reported() {
     let no_imap = message(&[

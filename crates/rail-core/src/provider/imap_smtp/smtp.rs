@@ -9,7 +9,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 
-use crate::config::model::TlsMode;
+use crate::config::model::{TlsMode, TlsStart};
 use crate::ops::Secret;
 use crate::provider::{OutgoingMail, ProviderError, SentReceipt};
 
@@ -19,7 +19,19 @@ pub const SMTP_TIMEOUT: Duration = Duration::from_secs(30);
 /// What Rail says when the SMTP server offers no way to log in on this connection.
 pub const SMTP_NO_AUTH: &str = "the SMTP server offers no login on this connection; if smtp_tls is \"off\", set smtp_tls = \"required\" for this account";
 
-pub type SmtpTransport = AsyncSmtpTransport<Tokio1Executor>;
+/// Rail's advice when a connection made in clear is never greeted, or not by an SMTP server.
+pub const SMTP_TRY_IMPLICIT: &str = "the server may use implicit TLS on this port; if it does, set smtp_tls = \"implicit\" for this account";
+
+/// Rail's advice when TLS from the first byte fails.
+pub const SMTP_TRY_STARTTLS: &str = "the server may speak clear text first on this port; if it does, set smtp_tls = \"starttls\" for this account";
+
+/// lettre's transport, and how its connections start: what a failed connection test needs
+/// to give its advice.
+#[derive(Debug)]
+pub struct SmtpTransport {
+    inner: AsyncSmtpTransport<Tokio1Executor>,
+    start: TlsStart,
+}
 
 /// Build an SMTP transport for an account's configuration.
 pub fn build_smtp_transport(
@@ -31,7 +43,7 @@ pub fn build_smtp_transport(
 ) -> Result<SmtpTransport, ProviderError> {
     let effective_port = port.unwrap_or_else(|| default_smtp_port(tls_mode));
 
-    let mut builder = SmtpTransport::builder_dangerous(host)
+    let mut builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
         .port(effective_port)
         .timeout(Some(SMTP_TIMEOUT));
 
@@ -43,57 +55,71 @@ pub fn build_smtp_transport(
         builder = builder.credentials(creds);
     }
 
-    Ok(builder.build())
+    Ok(SmtpTransport {
+        inner: builder.build(),
+        start: tls_mode.start(effective_port, 465),
+    })
 }
 
 /// Default port per TLS mode: the same answer as `AccountConfig::smtp_port`, which
 /// `account.validate` uses, so a send and a validation reach the same port. Without TLS that
 /// is the submission port 587, not 25: Rail submits mail, it does not relay it.
 pub fn default_smtp_port(tls_mode: TlsMode) -> u16 {
-    match tls_mode {
-        TlsMode::Required => 465,
-        TlsMode::Opportunistic | TlsMode::Off => 587,
+    match tls_mode.defaults_to_implicit_port() {
+        true => 465,
+        false => 587,
     }
 }
 
-fn build_tls_setting(host: &str, port: u16, tls_mode: TlsMode) -> Result<Tls, ProviderError> {
-    match tls_mode {
-        TlsMode::Required => {
-            let tls_params = TlsParameters::new(host.to_string()).map_err(|e| {
-                ProviderError::permanent("the SMTP server hostname is not valid for TLS")
-                    .with_detail(e.to_string())
-            })?;
-            if port == 465 {
-                Ok(Tls::Wrapper(tls_params))
-            } else {
-                Ok(Tls::Required(tls_params))
-            }
-        }
-        // Lettre's Opportunistic silently stays in clear when STARTTLS is stripped. Rail's
-        // opportunistic mode may use the STARTTLS port, but it still refuses to authenticate
-        // without TLS; only `off` allows a clear connection.
-        TlsMode::Opportunistic => {
-            let tls_params = TlsParameters::new(host.to_string()).map_err(|e| {
-                ProviderError::permanent("the SMTP server hostname is not valid for TLS")
-                    .with_detail(e.to_string())
-            })?;
-            if port == 465 {
-                Ok(Tls::Wrapper(tls_params))
-            } else {
-                Ok(Tls::Required(tls_params))
-            }
-        }
-        TlsMode::Off => Ok(Tls::None),
+pub(super) fn build_tls_setting(
+    host: &str,
+    port: u16,
+    tls_mode: TlsMode,
+) -> Result<Tls, ProviderError> {
+    let start = tls_mode.start(port, 465);
+    if start == TlsStart::Clear {
+        return Ok(Tls::None);
     }
+    let tls_params = TlsParameters::new(host.to_string()).map_err(|e| {
+        ProviderError::permanent("the SMTP server hostname is not valid for TLS")
+            .with_detail(e.to_string())
+    })?;
+    // lettre's `Required` upgrades with STARTTLS and fails when it cannot; its
+    // `Opportunistic` silently stays in clear when STARTTLS is stripped, so Rail never uses
+    // it. Only `off` allows a clear connection.
+    Ok(match start {
+        TlsStart::Implicit => Tls::Wrapper(tls_params),
+        TlsStart::StartTls | TlsStart::Clear => Tls::Required(tls_params),
+    })
 }
 
 /// Test connection to SMTP server using NOOP. lettre answers `Ok(false)` when the server did
 /// not accept the `NOOP`: that is a failed test, like an error.
 pub async fn validate_smtp_connection(transport: &SmtpTransport) -> Result<(), ProviderError> {
-    let connected = tokio::time::timeout(SMTP_TIMEOUT, transport.test_connection())
+    validate_within(transport, SMTP_TIMEOUT).await
+}
+
+/// The connection test with its time limit. lettre's own timeout covers only the TCP
+/// connection, so a server that never greets (implicit TLS, reached in clear) ends here.
+pub(super) async fn validate_within(
+    transport: &SmtpTransport,
+    limit: Duration,
+) -> Result<(), ProviderError> {
+    let clear_first = transport.start != TlsStart::Implicit;
+    let connected = tokio::time::timeout(limit, transport.inner.test_connection())
         .await
-        .map_err(|_| ProviderError::transient("SMTP connection test timed out"))?
-        .map_err(|e| classify_smtp_error(&e))?;
+        .map_err(|_| {
+            let error = ProviderError::transient("SMTP connection test timed out");
+            match clear_first {
+                true => error.with_hint(SMTP_TRY_IMPLICIT),
+                false => error,
+            }
+        })?
+        .map_err(|e| match (clear_first, e.is_response(), e.status()) {
+            (true, true, _) => classify_smtp_error(&e).with_hint(SMTP_TRY_IMPLICIT),
+            (false, false, None) => classify_smtp_error(&e).with_hint(SMTP_TRY_STARTTLS),
+            _ => classify_smtp_error(&e),
+        })?;
     if connected {
         Ok(())
     } else {
@@ -127,7 +153,7 @@ pub async fn send_smtp(
     validate_smtp_connection(transport)
         .await
         .map_err(SendFailure::NotSubmitted)?;
-    match tokio::time::timeout(SMTP_TIMEOUT, transport.send_raw(&envelope, &raw)).await {
+    match tokio::time::timeout(SMTP_TIMEOUT, transport.inner.send_raw(&envelope, &raw)).await {
         Ok(Ok(_)) => Ok(SentReceipt {
             message_id: Some(mail.outgoing.message_id.clone()),
             thread_id: mail.thread.clone(),

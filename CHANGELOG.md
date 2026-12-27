@@ -6,7 +6,20 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `rail account add imapsmtp` takes `--imap-tls <mode>` and `--smtp-tls <mode>`; until now the
+  flags always meant `required`. Without a port flag the account gets the port its mode
+  defaults to (#291).
+
 ### Fixed
+
+- An IMAP or SMTP server with implicit TLS on a port other than 993 or 465 can be used.
+  `imap_tls` and `smtp_tls` take two more values: `"implicit"` (TLS from the first byte, on any
+  port) and `"starttls"` (connect in clear and upgrade, on any port, never going on without
+  TLS). `"required"` stays the default and still lets the port decide. When the mode and the
+  port disagree, the bare "IMAP connection timed out" now comes with a hint that names the
+  setting to change, and so does a failed TLS handshake (#288).
 
 - `rail search` takes its flags before or after the query: `rail search plain --account alice`
   searched for the words `--account alice`. Only `--account`, `--limit` and `-h`/`--help` are
