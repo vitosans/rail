@@ -685,3 +685,39 @@ fn a_hand_edit_of_the_old_store_changes_the_plan() {
         assert_ne!(now.plan(), asked.plan(), "{edited}");
     }
 }
+
+/// A keyring-like store whose password lookups fail, as a locked keyring's do.
+struct LookupsFail(OneNamespace);
+
+impl SecretStore for LookupsFail {
+    fn get_tokens(&self, address: &str) -> Result<Option<TokenSet>, SecretError> {
+        self.0.get_tokens(address)
+    }
+    fn set_tokens(&self, address: &str, tokens: &TokenSet) -> Result<(), SecretError> {
+        self.0.set_tokens(address, tokens)
+    }
+    fn delete_tokens(&self, address: &str) -> Result<(), SecretError> {
+        self.0.delete_tokens(address)
+    }
+    fn has_password(&self, _: &str) -> Result<bool, SecretError> {
+        Err(SecretError::Keyring("locked".into()))
+    }
+    fn backend_name(&self) -> &'static str {
+        "keyring"
+    }
+}
+
+/// Brief 2, F11: when the old store cannot say whether a password is there, the old copy
+/// may still exist. It is reported as kept, not as deleted.
+#[test]
+fn an_old_password_that_cannot_be_looked_up_is_reported_as_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = FakeOp::install(tmp.path());
+    let config = crate::config::parse(IMAP_ACCOUNT, std::path::Path::new("c.toml")).unwrap();
+    let old = LookupsFail(OneNamespace::default());
+    let new = OnePasswordSecretStore::new(fake.cli(), "Rail".into(), ItemIdCache::default());
+
+    let retired = retire_old_copies(&config, &old, &new, &["i@x.com".to_string()]);
+
+    assert_eq!(retired.kept, ["i@x.com"]);
+}

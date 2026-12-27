@@ -501,8 +501,11 @@ fn retire_token_copy(old: &dyn SecretStore, new: &dyn SecretStore, address: &str
 }
 
 fn retire_password_copy(old: &dyn SecretStore, new: &dyn SecretStore, key: &str) -> Outcome {
-    if !old.has_password(key).unwrap_or(false) {
-        return Outcome::Deleted;
+    match old.has_password(key) {
+        Ok(true) => {}
+        Ok(false) => return Outcome::Deleted,
+        // It may still be there: reported as kept, never assumed gone.
+        Err(e) => return kept(&e, "could not look up an old password copy"),
     }
     let by_item = old.backend_name() == ONEPASSWORD;
     if by_item {
