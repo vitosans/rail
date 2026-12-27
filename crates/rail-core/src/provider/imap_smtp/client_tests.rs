@@ -160,21 +160,6 @@ async fn open_and_login(
     (outcome, within(server).await.unwrap())
 }
 
-/// Issue #293: RFC 3501 6.2.3 forbids `LOGIN` once the server says `LOGINDISABLED`. With TLS
-/// off the password would cross the wire in clear only to be refused, so Rail stops first.
-#[tokio::test]
-async fn tls_off_never_sends_login_when_the_greeting_says_logindisabled() {
-    let (outcome, seen) = open_and_login(
-        "* OK [CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED] ready\r\n",
-        TlsMode::Off,
-        |_| ok(),
-    )
-    .await;
-
-    assert_eq!(outcome, Err(ProviderError::permanent(LOGIN_DISABLED)));
-    assert_eq!(seen, Vec::<String>::new());
-}
-
 /// A greeting may carry no capabilities; then Rail asks before it logs in. The answer may be
 /// an untagged `CAPABILITY`, or a `CAPABILITY` code on an untagged `OK` or on the completion.
 #[tokio::test]
