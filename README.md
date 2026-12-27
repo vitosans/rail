@@ -86,7 +86,8 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   account's Drafts. On Unix, SIGINT, SIGTERM and SIGHUP close the mail or setup screen
   cleanly. Rail restores the terminal for your editor, which handles Ctrl-C while it is open.
 - **Gmail, Microsoft 365, and IMAP/SMTP**, including organisation presets, Microsoft admin
-  consent, and standard TLS IMAP/SMTP mail servers.
+  consent, and standard TLS IMAP/SMTP mail servers, with implicit TLS or STARTTLS on any port
+  ([TLS modes](docs/accounts.md#tls-modes)).
   In setup fields, bracketed paste inserts text at the cursor and ignores control characters.
 - **Tokens and passwords kept safe** in the OS keyring, a private file or 1Password.
 - **`rail doctor`**, a single health check, and an **MCP server** for setting Rail up from an AI

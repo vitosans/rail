@@ -440,13 +440,12 @@ mod tls_hints {
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    use super::super::smtp::{
-        SMTP_TRY_IMPLICIT, SMTP_TRY_STARTTLS, build_smtp_transport, validate_within,
-    };
-    use crate::config::model::{TlsMode, TlsStart};
+    use super::super::smtp::{SMTP_TRY_STARTTLS, build_smtp_transport, validate_within};
+    use crate::config::model::TlsMode;
     use crate::provider::ProviderError;
 
-    /// A server that says `first` at once, if anything, and returns Rail's first bytes.
+    /// A server that says `first` at once, if anything, and returns Rail's first bytes. It
+    /// answers nothing after that and keeps the connection open until Rail gives up.
     async fn server(first: &'static [u8]) -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -456,6 +455,8 @@ mod tls_hints {
             let mut buf = vec![0u8; 1024];
             let n = socket.read(&mut buf).await.unwrap_or(0);
             buf.truncate(n);
+            let mut rest = Vec::new();
+            let _ = socket.read_to_end(&mut rest).await;
             buf
         });
         (port, task)
@@ -479,26 +480,44 @@ mod tls_hints {
         assert!(SMTP_TRY_STARTTLS.contains("smtp_tls = \"starttls\""));
     }
 
+    /// A refused connection, and a wait that ends with no answer to the handshake, say
+    /// nothing about the mode.
     #[tokio::test]
-    async fn a_clear_connection_that_is_never_greeted_hints_at_implicit_tls() {
+    async fn an_implicit_connection_that_fails_for_another_reason_has_no_hint() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed = listener.local_addr().unwrap().port();
+        drop(listener);
+        let refused = test(closed, TlsMode::Implicit, Duration::from_secs(5)).await;
+        assert_eq!(refused.hint(), None, "{refused:?}");
+
+        let (port, _task) = server(b"").await;
+        let silent = test(port, TlsMode::Implicit, Duration::from_millis(200)).await;
+        assert_eq!(silent.to_string(), "SMTP connection test timed out");
+        assert_eq!(silent.hint(), None, "{silent:?}");
+    }
+
+    /// Review round 1, F1: lettre does not say how far a clear connection got, so a failure
+    /// on one has no hint. A server that greets and then stalls (the password of an `off`
+    /// account may already be out) looks to Rail like one that never greets.
+    #[tokio::test]
+    async fn a_clear_connection_that_fails_has_no_hint_whatever_the_stage() {
         for mode in [TlsMode::Required, TlsMode::StartTls, TlsMode::Off] {
             let (port, task) = server(b"").await;
-            let error = test(port, mode, Duration::from_millis(200)).await;
-            assert_eq!(error.hint(), Some(SMTP_TRY_IMPLICIT), "{mode:?} {error:?}");
+            let never_greeted = test(port, mode, Duration::from_millis(200)).await;
+            assert_eq!(never_greeted.hint(), None, "{mode:?} {never_greeted:?}");
             assert_eq!(
                 task.await.unwrap(),
                 b"",
                 "nothing is sent before the greeting"
             );
-        }
-        assert!(SMTP_TRY_IMPLICIT.contains("smtp_tls = \"implicit\""));
-    }
 
-    #[tokio::test]
-    async fn a_first_answer_that_is_no_smtp_greeting_hints_at_implicit_tls() {
+            let (port, task) = server(b"220 mail.example.com ESMTP\r\n").await;
+            let stalled = test(port, mode, Duration::from_millis(200)).await;
+            assert_eq!(stalled.hint(), None, "{mode:?} {stalled:?}");
+            assert!(task.await.unwrap().starts_with(b"EHLO "), "{mode:?}");
+        }
         let (port, _task) = server(b"\x15\x03\x03\x00\x02\x02\x46\r\n").await;
-        let error = test(port, TlsMode::StartTls, Duration::from_secs(5)).await;
-        assert_eq!(error.hint(), Some(SMTP_TRY_IMPLICIT), "{error:?}");
-        assert_eq!(TlsMode::StartTls.start(port, 465), TlsStart::StartTls);
+        let not_smtp = test(port, TlsMode::StartTls, Duration::from_secs(5)).await;
+        assert_eq!(not_smtp.hint(), None, "{not_smtp:?}");
     }
 }

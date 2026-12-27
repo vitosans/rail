@@ -9,6 +9,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 
+use super::tls_errors::answered_in_clear;
 use crate::config::model::{TlsMode, TlsStart};
 use crate::ops::Secret;
 use crate::provider::{OutgoingMail, ProviderError, SentReceipt};
@@ -19,10 +20,7 @@ pub const SMTP_TIMEOUT: Duration = Duration::from_secs(30);
 /// What Rail says when the SMTP server offers no way to log in on this connection.
 pub const SMTP_NO_AUTH: &str = "the SMTP server offers no login on this connection; if smtp_tls is \"off\", set smtp_tls = \"required\" for this account";
 
-/// Rail's advice when a connection made in clear is never greeted, or not by an SMTP server.
-pub const SMTP_TRY_IMPLICIT: &str = "the server may use implicit TLS on this port; if it does, set smtp_tls = \"implicit\" for this account";
-
-/// Rail's advice when TLS from the first byte fails.
+/// Rail's advice when TLS from the first byte is answered with bytes that are not TLS.
 pub const SMTP_TRY_STARTTLS: &str = "the server may speak clear text first on this port; if it does, set smtp_tls = \"starttls\" for this account";
 
 /// lettre's transport, and how its connections start: what a failed connection test needs
@@ -101,24 +99,23 @@ pub async fn validate_smtp_connection(transport: &SmtpTransport) -> Result<(), P
 
 /// The connection test with its time limit. lettre's own timeout covers only the TCP
 /// connection, so a server that never greets (implicit TLS, reached in clear) ends here.
+///
+/// The only advice is for TLS from the first byte answered in clear text. A connection made
+/// in clear gets none: lettre does not say whether a wait or an error came before the
+/// greeting or after it, and after it the password of an `off` account may be out already.
 pub(super) async fn validate_within(
     transport: &SmtpTransport,
     limit: Duration,
 ) -> Result<(), ProviderError> {
-    let clear_first = transport.start != TlsStart::Implicit;
     let connected = tokio::time::timeout(limit, transport.inner.test_connection())
         .await
-        .map_err(|_| {
-            let error = ProviderError::transient("SMTP connection test timed out");
-            match clear_first {
-                true => error.with_hint(SMTP_TRY_IMPLICIT),
+        .map_err(|_| ProviderError::transient("SMTP connection test timed out"))?
+        .map_err(|e| {
+            let error = classify_smtp_error(&e);
+            match transport.start == TlsStart::Implicit && answered_in_clear(&e) {
+                true => error.with_hint(SMTP_TRY_STARTTLS),
                 false => error,
             }
-        })?
-        .map_err(|e| match (clear_first, e.is_response(), e.status()) {
-            (true, true, _) => classify_smtp_error(&e).with_hint(SMTP_TRY_IMPLICIT),
-            (false, false, None) => classify_smtp_error(&e).with_hint(SMTP_TRY_STARTTLS),
-            _ => classify_smtp_error(&e),
         })?;
     if connected {
         Ok(())

@@ -18,6 +18,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
+use super::tls_errors::answered_in_clear;
 use crate::config::model::{TlsMode, TlsStart};
 use crate::ops::Secret;
 use crate::provider::ProviderError;
@@ -31,10 +32,11 @@ pub const LOGIN_DISABLED: &str = "the IMAP server refuses passwords on an unencr
 /// What Rail says when TLS is off and the server would not say what it supports.
 pub const NO_CAPABILITIES: &str = "the IMAP server did not list its capabilities";
 
-/// Rail's advice when a connection made in clear is never greeted, or not by an IMAP server.
+/// Rail's advice when a connection made in clear waits for a greeting and gets none, or gets
+/// something that is no IMAP greeting. Rail has sent nothing on the connection by then.
 pub const IMAP_TRY_IMPLICIT: &str = "the server may use implicit TLS on this port; if it does, set imap_tls = \"implicit\" for this account";
 
-/// Rail's advice when TLS from the first byte fails.
+/// Rail's advice when TLS from the first byte is answered with bytes that are not TLS.
 pub const IMAP_TRY_STARTTLS: &str = "the server may speak clear text first on this port; if it does, set imap_tls = \"starttls\" for this account";
 
 /// Stream abstraction supporting plain TCP, TLS, and mock streams for testing.
@@ -199,9 +201,12 @@ async fn connect_direct_tls(host: &str, port: u16) -> Result<Client<ImapStream>,
         ProviderError::transient("failed to connect to the IMAP server").with_detail(e.to_string())
     })?;
     let tls = connector.connect(server_name, tcp).await.map_err(|e| {
-        ProviderError::transient("the IMAP TLS handshake failed")
-            .with_detail(e.to_string())
-            .with_hint(IMAP_TRY_STARTTLS)
+        let error =
+            ProviderError::transient("the IMAP TLS handshake failed").with_detail(e.to_string());
+        match answered_in_clear(&e) {
+            true => error.with_hint(IMAP_TRY_STARTTLS),
+            false => error,
+        }
     })?;
     let mut client = Client::new(ImapStream::Tls(Box::new(tls)));
     read_greeting(&mut client).await?;

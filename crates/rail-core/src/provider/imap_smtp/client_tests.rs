@@ -274,16 +274,17 @@ async fn clear_text_server(greeting: &'static [u8]) -> (u16, tokio::task::JoinHa
 }
 
 /// Issue #288: `implicit` starts TLS with the first byte on any port, and a server that
-/// speaks clear text there gets the advice to use `starttls`. `required` on the same port
-/// waits for the greeting and upgrades, as before.
+/// answers the handshake with a clear-text greeting gets the advice to use `starttls`.
+/// `required` on the same port waits for the greeting and upgrades, as before.
 #[tokio::test]
 async fn implicit_starts_tls_at_once_on_any_port_and_required_upgrades_there() {
-    let (port, server) = clear_text_server(b"").await;
+    let (port, server) = clear_text_server(b"* OK ready\r\n").await;
     let error = within(connect_imap("127.0.0.1", port, TlsMode::Implicit))
         .await
         .unwrap_err();
     let hello = within(server).await.unwrap();
     assert_eq!(hello.first(), Some(&0x16), "a TLS handshake record");
+    assert_eq!(error.to_string(), "the IMAP TLS handshake failed");
     assert_eq!(error.hint(), Some(IMAP_TRY_STARTTLS));
     assert!(IMAP_TRY_STARTTLS.contains("imap_tls = \"starttls\""));
 
@@ -291,6 +292,44 @@ async fn implicit_starts_tls_at_once_on_any_port_and_required_upgrades_there() {
     let _ = within(connect_imap("127.0.0.1", port, TlsMode::Required)).await;
     let command = String::from_utf8(within(server).await.unwrap()).unwrap();
     assert!(command.ends_with(" STARTTLS\r\n"), "{command}");
+}
+
+/// A loopback port nothing listens on.
+async fn closed_port() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+/// The advice to use `starttls` is only for an answer that is not TLS. A refused connection
+/// and a handshake the server ends without a word say nothing about the mode.
+#[tokio::test]
+async fn an_implicit_connection_that_fails_for_another_reason_has_no_hint() {
+    let port = closed_port().await;
+    let refused = within(connect_imap("127.0.0.1", port, TlsMode::Implicit))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.to_string(), "failed to connect to the IMAP server");
+    assert_eq!(refused.hint(), None, "{refused:?}");
+
+    let (port, _server) = clear_text_server(b"").await;
+    let hung_up = within(connect_imap("127.0.0.1", port, TlsMode::Implicit))
+        .await
+        .unwrap_err();
+    assert_eq!(hung_up.to_string(), "the IMAP TLS handshake failed");
+    assert_eq!(hung_up.hint(), None, "{hung_up:?}");
+}
+
+/// The advice to use `implicit` is only for a wait for the greeting: a clear connection that
+/// never opened has no hint.
+#[tokio::test]
+async fn a_clear_connection_that_is_refused_has_no_hint() {
+    let port = closed_port().await;
+    for mode in [TlsMode::Required, TlsMode::StartTls, TlsMode::Off] {
+        let refused = within(connect_imap("127.0.0.1", port, mode))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.hint(), None, "{mode:?} {refused:?}");
+    }
 }
 
 /// Issue #288: a server with implicit TLS never greets a connection made in clear. The wait

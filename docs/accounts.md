@@ -526,13 +526,25 @@ Rail then submits the message but does not append a second copy.
 | `opportunistic` | Behaves like `required`; it only defaults to the STARTTLS ports (143, 587). |
 | `off` | No TLS: the password and mail travel in clear text. Meant only for a local test server. |
 
-No password is sent before TLS is up in any mode but `off`. When the mode and the port
-disagree, the error carries a hint. A connection made in clear (`starttls`, `off`, or
-`required` on a port other than 993 or 465) that is never greeted, or whose first answer is
-not an IMAP or SMTP greeting, says *the server may use implicit TLS on this port; if it does,
-set imap_tls = "implicit" for this account* (`smtp_tls` for the SMTP server). A TLS handshake
-from the first byte that fails says *the server may speak clear text first on this port; if it
-does, set imap_tls = "starttls" for this account*.
+No password is sent before TLS is up in any mode but `off`. With `off` the password and the
+mail travel unencrypted; only the other modes protect them.
+
+When the mode and the port disagree, some errors carry a hint. Rail gives one only when it
+has seen what went wrong:
+
+- **IMAP, connection made in clear** (`starttls`, `off`, or `required` on a port other than
+  993): if the greeting never comes, or what comes is not an IMAP greeting, the error says
+  *the server may use implicit TLS on this port; if it does, set imap_tls = "implicit" for this
+  account*. Rail has sent nothing on that connection by then.
+- **SMTP, connection made in clear**: no hint. Rail cannot tell whether such a connection
+  failed before the greeting or after it, and after it an `off` account may have sent its
+  password already. A connection test that times out on a port other than 465 may still be a
+  server with implicit TLS; see [Troubleshooting](troubleshooting.md#imap-and-smtp-connections).
+- **TLS from the first byte** (`implicit`, or `required` on 993 or 465): if the server answers
+  with bytes that are not TLS, such as a clear-text greeting, the error says *the server may
+  speak clear text first on this port; if it does, set imap_tls = "starttls" for this account*
+  (`smtp_tls` for the SMTP server). A certificate that is expired or not trusted, a refused
+  connection and a name that does not resolve get no hint: another TLS mode does not fix them.
 
 A server that says it takes no password without TLS
 (`LOGINDISABLED`) is not sent one: the sync, or adding the account, fails with *the IMAP server
