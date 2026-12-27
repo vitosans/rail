@@ -127,6 +127,21 @@ Attachment content here.\r\n\
     assert_eq!(att_by_name, b"Attachment content here.");
 }
 
+/// Brief 2, F3: a generic IMAP server names no authentication service Rail can trust, so an
+/// `Authentication-Results` header may be the sender's own. It vouches for nothing: a
+/// forged "pass" must not load remote pictures for an allowlisted domain.
+#[test]
+fn an_authentication_results_header_vouches_for_no_domain() {
+    let raw = b"Authentication-Results: mx.example.com; dmarc=pass header.from=example.com; dkim=pass header.d=example.com\r\n\
+From: boss@example.com\r\n\
+Subject: hello\r\n\
+Content-Type: text/plain\r\n\
+\r\n\
+hi\r\n";
+    let body = parse_body(raw).unwrap();
+    assert_eq!(body.vouched_domains, Vec::<String>::new());
+}
+
 mod wire {
     //! `search` and `list` against the scripted server.
 

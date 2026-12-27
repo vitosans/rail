@@ -339,6 +339,11 @@ outside, so a sender cannot add the stamp. It covers only your own domain (not i
 or the organisation's other domains), because a colleague's account can still write another
 company's address in the From line.
 
+On an IMAP/SMTP account no server vouches for anything: a generic IMAP server gives Rail no
+trusted name to look for, so an `Authentication-Results` header could be the sender's own. A
+trusted sender's or domain's mail there does not load its pictures by itself; `i` still loads
+them for the thread you are reading.
+
 Other mail from that address waits with the hint, as an untrusted sender's does. So does mail
 stored before Rail kept these results, until its body is fetched again; `i` loads it.
 

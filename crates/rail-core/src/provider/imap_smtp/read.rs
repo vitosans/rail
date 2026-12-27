@@ -9,7 +9,6 @@ use mail_parser::{Address, HeaderValue, Message, MessageParser, MimeHeaders};
 
 use super::client::{ImapStream, classify_imap_error};
 use super::identity::{ImapMessageId, compute_thread_id};
-use crate::provider::auth_results::vouched_domains;
 use crate::provider::gmail::body::{MAX_BODY_BYTES, TRUNCATED_MARKER};
 use crate::provider::gmail::mime::MAX_MESSAGE_BYTES;
 use crate::provider::html::html_render;
@@ -152,7 +151,9 @@ pub fn parse_body(raw_bytes: &[u8]) -> Result<Body, ProviderError> {
         attachments: attachments_of(&parsed),
         attachments_unknown: false,
         links,
-        vouched_domains: vouched_domains_of(&parsed),
+        // No server here stamps mail under a name Rail can trust: on a generic IMAP server an
+        // `Authentication-Results` header may be the sender's own. Nothing is vouched for.
+        vouched_domains: Vec::new(),
     })
 }
 
@@ -198,14 +199,6 @@ fn attachments_of(parsed: &Message<'_>) -> Vec<AttachmentMeta> {
         });
     }
     attachments
-}
-
-fn vouched_domains_of(parsed: &Message<'_>) -> Vec<String> {
-    parsed
-        .header("Authentication-Results")
-        .and_then(|h| h.as_text())
-        .map(|val| vouched_domains(val, None))
-        .unwrap_or_default()
 }
 
 /// Extracts raw bytes of a message attachment by its part index or filename.
