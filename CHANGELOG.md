@@ -6,15 +6,19 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-27
+
 Any mail server that speaks IMAP and SMTP can now be an account, beside Gmail and Microsoft 365.
 Its password is kept in the OS keyring, a private file or 1Password, never in `config.toml`.
+Many of the fixes below were contributed by @armangurkan (#218, #219, #224, #230, #231, #232,
+#233).
 
 ### Added
 
 - **IMAP and SMTP accounts** (`kind = "imapsmtp"`). Rail finds the Sent, Drafts, Trash and Archive
   mailboxes by their RFC 6154 special-use attributes and syncs the inbox, checking for new mail
   every `poll_interval` (it does not use `IDLE` yet). This first version syncs **INBOX only**: other mailboxes are listed and can be
-  the target of a move, but their mail is not synced. Contributed by @danielmain (#192).
+  the target of a move, but their mail is not synced. Contributed by @danielmain (#192, finished in #285).
 - **Adding one.** The setup wizard (`rail setup`) and `rail account add imapsmtp` ask for the
   password without echo and test both servers before anything is saved. If the password then
   cannot be stored, the account is taken out of `config.toml` again.
