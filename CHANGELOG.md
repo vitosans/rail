@@ -6,6 +6,13 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-27
+
+A release for IMAP and Microsoft 365 accounts. IMAP mail older than `body_cache_days` can be
+opened again (#312), a refused IMAP read is no longer taken for an empty answer (#289), and
+implicit TLS or STARTTLS can be chosen on any port (#288). On Microsoft 365, a moved message
+keeps its cached body (#227).
+
 ### Added
 
 - `rail account add imapsmtp` takes `--imap-tls <mode>` and `--smtp-tls <mode>`; until now the
