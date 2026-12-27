@@ -31,6 +31,7 @@ mod links;
 mod newsletter;
 mod open;
 mod pictures;
+mod quote_cells;
 mod rich;
 mod state;
 

@@ -1,6 +1,8 @@
 //! Compose adjacent cells of one HTML table row. The stored text still supplies every
 //! source line and link marker. A missing column never allocates space of its own.
 
+use std::collections::HashMap;
+
 use super::{Block, Layout, Line, LineKind, ReaderLine, Style, Tone, tag};
 use crate::tui::screens::reader::lines::RowPicture;
 use crate::tui::text;
@@ -39,9 +41,23 @@ impl Fragment {
                 let image = &layout.shown[*n];
                 Some((image.cell_background, image.column_background))
             }
-            Block::Quote(_) => None,
+            Block::Quote(rows) => rows
+                .first()
+                .and_then(|(parts, _)| parts.first())
+                .map(|(_, s)| (s.cell_background, s.column_background)),
         }
     }
+}
+
+/// The one cell every stretch of a quote stands in. A quote outside any table, or one that
+/// spans several cells, has none and keeps the full width (see also `stack_shared_quotes`).
+fn quote_cell(rows: &[Line]) -> Option<Address> {
+    let mut cells = rows
+        .iter()
+        .flat_map(|(parts, _)| parts)
+        .map(|(_, s)| s.cell);
+    let first = cells.next()??;
+    cells.all(|cell| cell == Some(first)).then_some(first)
 }
 
 pub(super) fn render(
@@ -61,20 +77,39 @@ pub(super) fn render(
                 number,
                 block,
             }),
-            Block::Quote(_) => fragments.push(Fragment {
-                cell: None,
+            Block::Quote(ref rows) => fragments.push(Fragment {
+                cell: quote_cell(rows),
                 number,
                 block,
             }),
         }
         number += usize::from(counted);
     }
+    stack_shared_quotes(&mut fragments);
     assign_blanks(&mut fragments);
     for row in fragments.chunk_by(|a, b| a.row() == b.row()) {
         if row[0].cell.is_some() {
             table_row(out, layout, row, width);
         } else {
             render_column(out, layout, row, width);
+        }
+    }
+}
+
+/// A joined row has one kind, so it can be the fold line of one quote only. A row with
+/// several quotes gives each the full width, on a line of its own, as a quote outside a table.
+fn stack_shared_quotes(fragments: &mut [Fragment]) {
+    let mut quotes: HashMap<u32, usize> = HashMap::new();
+    let quote_row = |part: &Fragment| match part.block {
+        Block::Quote(_) => part.row(),
+        _ => None,
+    };
+    for row in fragments.iter().filter_map(quote_row) {
+        *quotes.entry(row).or_default() += 1;
+    }
+    for part in fragments {
+        if quote_row(part).is_some_and(|row| quotes[&row] > 1) {
+            part.cell = None;
         }
     }
 }
@@ -313,6 +348,7 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
     let mut images = Vec::new();
     let mut fills = Vec::new();
     let mut sources = Vec::new();
+    let mut kind = LineKind::Body { message };
     let last_text = columns
         .iter()
         .rposition(|col| col.lines.get(y).is_some_and(|line| !line.text().is_empty()));
@@ -329,6 +365,7 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
         }
         let mut used = 0;
         if let Some(line) = column.lines.get(y) {
+            kind = quote_kind(kind, line.kind);
             images.extend(at_column(line.kind, x as u16));
             parts.extend_from_slice(line.segments());
             used = text::width(line.text());
@@ -344,7 +381,7 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
         }
         x += column.width + GUTTER;
     }
-    let mut line = ReaderLine::of(LineKind::Body { message }, parts);
+    let mut line = ReaderLine::of(kind, parts);
     if let Some(&(a, b)) = sources.first() {
         tag(std::slice::from_mut(&mut line), a, b);
         line.extra_sources.extend_from_slice(&sources[1..]);
@@ -352,6 +389,15 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
     line.images = images;
     line.fills = fills;
     line
+}
+
+/// A joined row stays the fold or quote line of the first column that holds one, so the fold
+/// key still opens and closes a quote drawn beside other cells.
+fn quote_kind(row: LineKind, cell: LineKind) -> LineKind {
+    match (row, cell) {
+        (LineKind::Body { .. }, LineKind::Fold { .. } | LineKind::Quote { .. }) => cell,
+        _ => row,
+    }
 }
 
 fn at_column(kind: LineKind, x: u16) -> Option<RowPicture> {

@@ -246,7 +246,9 @@ impl Reader {
     fn link_cells(&self, buffer: &mut Buffer, area: Rect, visible: &[ReaderLine]) {
         for (row, line) in visible.iter().take(usize::from(area.height)).enumerate() {
             let message = match line.kind {
-                LineKind::Body { message } | LineKind::Quote { message, .. } => message,
+                LineKind::Body { message }
+                | LineKind::Quote { message, .. }
+                | LineKind::Fold { message, .. } => message,
                 _ => continue,
             };
             let Some(links) = self.detail.messages.get(message).map(|m| &m.links) else {

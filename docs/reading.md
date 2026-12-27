@@ -370,8 +370,10 @@ Rail renders HTML mail in rich mode by default.
 
 - Rail preserves bold and italic text, shows headings in bold, dims quotes and underlines links.
 - Pictures and text sit side by side when they occupy neighboring table cells and the reader
-  has room. Narrow panes show those cells in reading order. In true-color terminals,
-  solid HTML backgrounds and inline colors can distinguish a banner or a linked button.
+  has room. Narrow panes show those cells in reading order. A long quote inside a cell stays
+  in its column, folded as `[n quoted lines]`; `Enter` on that row opens it there. In
+  true-color terminals, solid HTML backgrounds and inline colors can distinguish a banner or a
+  linked button.
   Rail adjusts text contrast when needed.
 - Pictures fit the available space.
 - Each link has a numbered marker such as `[1]`.

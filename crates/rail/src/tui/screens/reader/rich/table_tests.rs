@@ -10,6 +10,15 @@ use super::super::pictures::{DecodedPicture, Picture, Pictures, Source};
 use super::{Placing, from_html, lines};
 
 fn render(html: &str, width: usize, pictures: &Pictures) -> Vec<ReaderLine> {
+    render_unfolded(html, width, pictures, &HashSet::new())
+}
+
+fn render_unfolded(
+    html: &str,
+    width: usize,
+    pictures: &Pictures,
+    unfolded: &HashSet<(usize, usize)>,
+) -> Vec<ReaderLine> {
     let body = from_html(html);
     let placing = Placing {
         states: pictures,
@@ -18,7 +27,7 @@ fn render(html: &str, width: usize, pictures: &Pictures) -> Vec<ReaderLine> {
         remote_hint: None,
     };
     let mut rows = Vec::new();
-    lines(&mut rows, 0, &body, &HashSet::new(), width, Some(&placing));
+    lines(&mut rows, 0, &body, unfolded, width, Some(&placing));
     rows
 }
 
@@ -232,4 +241,77 @@ fn a_shared_row_draws_only_its_cells_stored_lines() {
     assert!(row.text().contains("Next"));
     assert!(row.draws_source(source("First")) && row.draws_source(source("Next")));
     assert!(!row.draws_source(source("Middle")));
+}
+
+const QUOTE_ROW: &str = concat!(
+    "<table><tr><td>Left cell</td>",
+    "<td><blockquote>q1<br>q2<br>q3<br>q4<br>q5</blockquote></td>",
+    "<td>Right cell</td></tr></table>"
+);
+
+#[test]
+fn a_folded_quote_stays_in_its_column_beside_the_other_cells() {
+    let rows = render(QUOTE_ROW, 90, &Pictures::new());
+    let texts: Vec<&str> = rows.iter().map(ReaderLine::text).collect();
+    let fold = rows
+        .iter()
+        .find(|r| r.text().contains("[5 quoted lines]"))
+        .unwrap_or_else(|| panic!("{texts:?}"));
+    let at = |word: &str| {
+        fold.text()
+            .find(word)
+            .unwrap_or_else(|| panic!("{texts:?}"))
+    };
+    let (left, label, right) = (at("Left cell"), at("[5 quoted lines]"), at("Right cell"));
+    assert_eq!(left, 0);
+    assert!(label >= 16 && right >= label + 16, "{texts:?}");
+    assert!(matches!(fold.kind, LineKind::Fold { message: 0, .. }));
+    assert!(texts.iter().all(|t| !t.contains("q1")), "{texts:?}");
+}
+
+#[test]
+fn an_unfolded_quote_in_a_cell_keeps_every_line_in_its_column() {
+    let folded = render(QUOTE_ROW, 90, &Pictures::new());
+    let fold = folded
+        .iter()
+        .find(|r| matches!(r.kind, LineKind::Fold { .. }))
+        .unwrap();
+    let LineKind::Fold { message, block } = fold.kind else {
+        unreachable!()
+    };
+    let column = fold.text().find("[5 quoted lines]").unwrap();
+    let open = HashSet::from([(message, block)]);
+    let rows = render_unfolded(QUOTE_ROW, 90, &Pictures::new(), &open);
+    let first = rows.iter().position(|r| r.text().contains("q1")).unwrap();
+    assert!(rows[first].text().starts_with("Left cell"));
+    assert!(rows[first].text().contains("Right cell"));
+    for (offset, word) in ["q1", "q2", "q3", "q4", "q5"].into_iter().enumerate() {
+        let row = &rows[first + offset];
+        assert_eq!(row.text().find(word), Some(column), "{:?}", row.text());
+        assert_eq!(row.kind, LineKind::Quote { message, block });
+    }
+}
+
+#[test]
+fn a_quote_in_a_cell_stacks_with_its_row_in_a_narrow_pane() {
+    let rows = render(QUOTE_ROW, 20, &Pictures::new());
+    let texts: Vec<&str> = rows
+        .iter()
+        .map(ReaderLine::text)
+        .filter(|t| !t.is_empty())
+        .collect();
+    assert_eq!(texts, ["Left cell", "[5 quoted lines]", "Right cell"]);
+}
+
+#[test]
+fn a_quote_outside_any_table_is_unchanged() {
+    let html = "<p>Reply</p><blockquote>a<br>b<br>c<br>d</blockquote><p>Bye";
+    let rows = render(html, 90, &Pictures::new());
+    let texts: Vec<&str> = rows.iter().map(ReaderLine::text).collect();
+    assert_eq!(texts, ["Reply", "", "[4 quoted lines]", "", "Bye"]);
+    assert!(matches!(rows[2].kind, LineKind::Fold { message: 0, .. }));
+    assert!(
+        rows.iter()
+            .all(|r| r.fills.is_empty() && r.images.is_empty())
+    );
 }
