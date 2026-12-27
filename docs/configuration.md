@@ -424,7 +424,10 @@ reinstalling `rail` while a daemon runs is enough.
 
 The login unit written by `rail daemon install`:
 
-- runs the exact `rail` binary you installed it with (install again after moving it);
+- runs the `rail` you installed it with (install again after moving it). When that `rail` is the
+  first one on your `PATH`, the unit records the `PATH` entry itself, without following symlinks,
+  so a Homebrew or Nix profile upgrade that replaces the versioned directory behind it needs no
+  new install. Otherwise it records the binary's resolved path;
 - pins the `RAIL_*` directories your shell resolved at install time;
 - restarts the daemon if it fails, at most five times in five minutes, and not after a clean
   `rail daemon stop`;

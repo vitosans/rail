@@ -6,6 +6,14 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `rail daemon install` records the `rail` on your `PATH` instead of the versioned directory it
+  links to, so the daemon still starts at login after a Homebrew or Nix profile upgrade. Before,
+  the login unit pointed at a path the upgrade removed and `rail doctor` asked for a new install
+  each time. Run `rail daemon install` once more to rewrite a unit installed by an older Rail
+  (#295).
+
 ## [0.12.0] - 2026-12-27
 
 Any mail server that speaks IMAP and SMTP can now be an account, beside Gmail and Microsoft 365.

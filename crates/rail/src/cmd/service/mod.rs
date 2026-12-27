@@ -1,7 +1,8 @@
 //! `rail daemon install` / `uninstall`: start Rail's daemon at login with a systemd user unit
-//! (Linux) or a launchd agent (macOS). The unit runs the canonical path of the binary that
-//! installed it with the installing user's resolved `RAIL_*_DIR` directories and a plain
-//! `PATH`. Both commands are idempotent and print what they did. Every service-manager command
+//! (Linux) or a launchd agent (macOS). The unit runs the binary that installed it (the `rail` on
+//! `PATH` when that is this binary, so a symlink a package manager keeps current survives an
+//! upgrade; its canonical path otherwise) with the installing user's resolved `RAIL_*_DIR`
+//! directories and a plain `PATH`. Both commands are idempotent and print what they did. Every service-manager command
 //! goes through a `Runner`, which the binary tests replace with a log.
 
 mod flow;
@@ -9,6 +10,7 @@ pub mod launchd;
 pub mod runner;
 pub mod systemd;
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::{WrapErr, bail, eyre};
@@ -60,8 +62,8 @@ pub struct Unit {
 
 pub enum Autostart {
     NotInstalled,
-    /// `current`: the file is exactly what this binary would write now (same binary, same
-    /// directories, same `op_path`).
+    /// `current`: the file is exactly what this binary would write now (same recorded path of
+    /// the binary, same directories, same `op_path`).
     Installed {
         path: PathBuf,
         enabled: bool,
@@ -135,11 +137,46 @@ pub fn setup(paths: &Paths) -> color_eyre::Result<Setup> {
     setup_in(paths, home, config_home)
 }
 
+/// The file name looked for on `PATH`.
+const BINARY_NAME: &str = "rail";
+
+/// The path a unit runs for the binary at `canonical_exe`, given the value of `PATH`.
+///
+/// A package manager often puts `rail` on `PATH` as a symlink into a versioned directory
+/// (Homebrew's `Cellar`, a Nix store path) that an upgrade removes. So when the first executable
+/// `rail` on `PATH` is the running binary, the unit records that `PATH` entry unresolved: it
+/// still points at a binary after the upgrade. In every other case (no `rail` on `PATH`, or the
+/// first one is another binary) it records `canonical_exe`. Relative `PATH` entries are skipped,
+/// so the result is never relative.
+pub(crate) fn exe_to_record(canonical_exe: &Path, path: Option<&OsStr>) -> PathBuf {
+    let first_on_path = path.and_then(|path| {
+        std::env::split_paths(path)
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(BINARY_NAME))
+            .find(|candidate| is_executable_file(candidate))
+    });
+    match first_on_path {
+        Some(candidate)
+            if std::fs::canonicalize(&candidate).is_ok_and(|real| real == canonical_exe) =>
+        {
+            candidate
+        }
+        _ => canonical_exe.to_path_buf(),
+    }
+}
+
+/// Whether `path` is (or links to) a regular file with an execute bit; a dangling link is not.
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 /// `setup` for a given `HOME` and config home.
 fn setup_in(paths: &Paths, home: PathBuf, config_home: PathBuf) -> color_eyre::Result<Setup> {
-    let exe = std::env::current_exe()
+    let canonical_exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .wrap_err("finding the rail binary")?;
+    let exe = exe_to_record(&canonical_exe, std::env::var_os("PATH").as_deref());
     let (_, config) = rail_core::config::load_text_or_empty(&paths.config_file())
         .map_err(|e| report(e.into()))?;
     let op_dir = config
