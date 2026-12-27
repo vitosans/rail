@@ -371,8 +371,9 @@ Rail renders HTML mail in rich mode by default.
 - Rail preserves bold and italic text, shows headings in bold, dims quotes and underlines links.
 - Pictures and text sit side by side when they occupy neighboring table cells and the reader
   has room. Narrow panes show those cells in reading order. A long quote inside a cell stays
-  in its column, folded as `[n quoted lines]`; `Enter` on that row opens it there. In
-  true-color terminals, solid HTML backgrounds and inline colors can distinguish a banner or a
+  in its column, folded as `[n quoted lines]`; `Enter` on that row opens it there, and a link
+  in a neighboring cell of that row works as on any other line. When two cells of one row each
+  hold a long quote, each quote gets a line of its own instead. In true-color terminals, solid HTML backgrounds and inline colors can distinguish a banner or a
   linked button.
   Rail adjusts text contrast when needed.
 - Pictures fit the available space.
@@ -386,6 +387,20 @@ or a CSS class stays visible. A hidden element without its own closing tag ends,
 browser, where the element around it ends: after `<div><span hidden>…</div>` the text is shown
 again. If a hidden element extends to the end of the message without a closing tag and text
 was omitted there, a muted line reads `Hidden text omitted`.
+
+Rich mode never shows text a browser would hide. Where badly nested HTML leaves it unclear
+whether a hidden element has ended, Rail keeps the text hidden, so in such mail it can omit
+some text a browser shows:
+
+- A closing tag ends a hidden element only where a browser's would. `</span>` does not reach
+  past a `<div>` opened inside the span, `</body>` and `</html>` end nothing, and a table
+  cell's tags count only inside a table.
+- A hidden `<b>`, `<i>`, `<a>`, `<font>` or other formatting element stays hidden after the
+  element around it closes, until its own closing tag, as a browser opens it again there.
+- In a message nested more than 128 elements deep, Rail stops matching closing tags: from
+  there on the text has no table layout or colors, and text hidden after that point stays
+  hidden to the end. Below 64 levels nothing changes; between 64 and 128 the text is plain
+  but hidden elements still end at their closing tags.
 
 Rail keeps the omitted text in the plain view and in search. To read the plain text, use
 `:rich-html` or set `rich_html = false` under `[general]`. For the sender's full browser

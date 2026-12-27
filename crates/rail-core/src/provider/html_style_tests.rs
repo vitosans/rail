@@ -231,23 +231,25 @@ fn optional_paragraph_and_list_end_tags_do_not_hide_visible_siblings() {
     assert!(!visible.contains("nested"));
 }
 
-fn visible_text(html: &str) -> String {
-    html_styled(html)
-        .runs
-        .iter()
-        .filter(|r| !r.style.hidden)
-        .map(|r| r.text.as_str())
-        .collect()
+/// Rich mode shows exactly `Visible`; the stored text keeps every word, hidden or not.
+fn assert_paragraph_visibility(html: &str) {
+    let (mut visible, mut joined) = (String::new(), String::new());
+    for run in html_styled(html).runs {
+        joined.push_str(&run.text);
+        if !run.style.hidden {
+            visible.push_str(&run.text);
+        }
+    }
+    assert_eq!(visible.trim(), "Visible", "{html}");
+    assert_eq!(joined, html_text(html), "{html}");
+    assert!(joined.contains("preview"), "{html}");
 }
 
-fn assert_paragraph_visibility(html: &str) {
+/// Everything after the hidden element stays hidden, and the reader is told so.
+fn assert_hidden_to_the_end(html: &str) {
     let rich = html_styled(html);
-    let visible = visible_text(html);
-    assert_eq!(visible.trim(), "Visible", "{html}");
-    let plain = html_text(html);
-    let joined: String = rich.runs.iter().map(|r| r.text.as_str()).collect();
-    assert_eq!(joined, plain);
-    assert!(plain.contains("preview"));
+    assert!(rich.runs.iter().all(|r| r.style.hidden), "{html}");
+    assert!(rich.hidden_text_at_eof, "{html}");
 }
 
 #[test]
@@ -270,7 +272,7 @@ fn an_unstyled_ancestors_end_tag_closes_hidden_descendants() {
     assert_paragraph_visibility("<div><span hidden>preview</div>Visible");
     assert_paragraph_visibility("<b><span hidden>preview</b>Visible");
     assert_paragraph_visibility(
-        "<html><body><center><i style='display:none'>preview</center>Visible",
+        "<html><body><center><span style='display:none'>preview</center>Visible",
     );
     for html in [
         "<div><span hidden>preview</div>Visible",
@@ -286,9 +288,7 @@ fn an_unstyled_ancestors_end_tag_closes_nested_unclosed_hidden_descendants() {
         "<div><div><span hidden>preview<em><span style='display:none'>deeper</div>Visible</div>",
     );
     // The inner end tag closes only what the inner element holds.
-    let html = "<div><span hidden>preview<div><u>inner</div>still</div>Visible";
-    assert_paragraph_visibility(html);
-    assert!(!visible_text(html).contains("still"));
+    assert_paragraph_visibility("<div><span hidden>preview<div><u>inner</div>still</div>Visible");
 }
 
 #[test]
@@ -303,12 +303,134 @@ fn a_cell_end_closes_hidden_descendants_of_the_cell() {
 
 #[test]
 fn an_end_tag_without_an_open_element_closes_nothing() {
-    let html = "<div><span hidden>preview</section></b></td></p>more</div>Visible";
-    assert_paragraph_visibility(html);
-    assert!(!visible_text(html).contains("more"));
-    let unclosed = html_styled("<span hidden>preview</div></b>more");
-    assert!(unclosed.runs.iter().all(|r| r.style.hidden));
-    assert!(unclosed.hidden_text_at_eof);
+    assert_paragraph_visibility(
+        "<div><span hidden>preview</section></b></td></p>more</div>Visible",
+    );
+    assert_hidden_to_the_end("<span hidden>preview</div></b>more");
+}
+
+/// A browser ignores an end tag that would have to cross a special element (or, for `body`
+/// and `html`, any end tag at all), so the text after it is still inside the hidden element.
+#[test]
+fn an_end_tag_does_not_cut_through_an_element_a_browser_keeps_open() {
+    for html in [
+        "<span><div hidden>preview</span>secret</div>Visible",
+        "<body><div hidden>preview</body>secret</div>Visible",
+        "<html><body><p hidden>preview</html>secret</p>Visible",
+        "<b><div hidden>preview</b>secret</div>Visible",
+        "<a><div hidden>preview<a>secret</div>Visible",
+        "<form><div hidden>preview</form>secret</div>Visible",
+        "<h1 hidden><div><h2>preview</h1>secret</h2>Visible",
+        "<ul><li><section hidden>preview<li>secret</section></ul>Visible",
+        "<td><span hidden>preview</td>secret</span>Visible",
+        "<svg><span hidden>preview</svg>secret</span>Visible",
+        "<p hidden>preview<button></p>secret</button></p>Visible",
+        "<div hidden><object>preview</div>secret</object></div>Visible",
+    ] {
+        assert_paragraph_visibility(html);
+    }
+}
+
+#[test]
+fn a_formatting_end_tag_across_a_block_ends_its_paint_with_the_block() {
+    let html = "<font color=red><div>one</font>two</div>three";
+    let rich = html_styled(html);
+    let look = |word: &str| {
+        rich.runs
+            .iter()
+            .find(|r| r.text.contains(word))
+            .unwrap()
+            .style
+    };
+    assert_eq!(look("one").foreground, Some([255, 0, 0]));
+    assert_eq!(look("three").foreground, None);
+    assert_paragraph_visibility("<b hidden><div>preview</b>more</div>Visible");
+}
+
+#[test]
+fn a_hidden_body_tag_hides_the_rest_of_the_message() {
+    let rich = html_styled("<div>shown<body hidden>preview</div>secret");
+    let visible: Vec<_> = rich.runs.iter().filter(|r| !r.style.hidden).collect();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].text, "shown");
+    assert!(rich.hidden_text_at_eof);
+}
+
+/// A browser opens a formatting element again after the end tag of the element around it,
+/// so its text stays hidden until its own end tag.
+#[test]
+fn a_hidden_formatting_element_stays_hidden_after_its_ancestor_closes() {
+    for html in [
+        "<div><b hidden>preview</div>secret</b>Visible",
+        "<center><i style='display:none'>preview</center>secret</i>Visible",
+        "<p><a hidden>preview<p>secret</a>Visible",
+        "<div><b hidden>preview</div><div>secret</b>Visible</div>",
+        "<b><i hidden>preview</b>secret</i>Visible",
+        "<div><a hidden>preview</div>secret<a>Visible",
+        "<div><b><div><b hidden>preview</div>secret</b>Visible</b>",
+        // A cell's end drops it, and an ancestor's own `hidden` ends with the ancestor.
+        "<table><tr><td><b hidden>preview</td><td>Visible</td></tr></table>",
+        "<div hidden><b>preview</div>Visible",
+    ] {
+        assert_paragraph_visibility(html);
+    }
+    assert_hidden_to_the_end("<div><b hidden>preview</div>secret");
+    assert_hidden_to_the_end("<center><i style=\"display:none\">x</center>Visible");
+    // An end tag inside a later cell cannot reach it.
+    assert_hidden_to_the_end("<div><b hidden>preview</div><table><tr><td></b>secret");
+    // More of them than Rail remembers: hidden to the end.
+    let many = format!(
+        "<div>{}preview</div>{}secret",
+        "<b hidden>".repeat(40),
+        "</b>".repeat(40)
+    );
+    assert_hidden_to_the_end(&many);
+}
+
+#[test]
+fn hidden_text_past_the_style_cap_ends_only_at_its_own_end_tag() {
+    for depth in [63, 64, 65, 120] {
+        let html = format!(
+            "{}<span hidden>preview</q>secret</span>Visible",
+            "<div>".repeat(depth)
+        );
+        assert_paragraph_visibility(&html);
+        let html = format!(
+            "<div hidden>{}preview{}secret{}Visible",
+            "<div>".repeat(depth),
+            "</q>".repeat(depth),
+            "</div>".repeat(depth + 1)
+        );
+        assert_paragraph_visibility(&html);
+    }
+}
+
+#[test]
+fn nesting_past_the_open_element_cap_never_shows_hidden_text_again() {
+    let nested = |depth: usize| {
+        format!(
+            "{}<span hidden>preview</q></span>{}secret",
+            "<div>".repeat(depth),
+            "</div>".repeat(depth)
+        )
+    };
+    let visible = |html: &str| -> String {
+        let runs = html_styled(html).runs;
+        let shown = runs.iter().filter(|r| !r.style.hidden);
+        shown.map(|r| r.text.as_str()).collect()
+    };
+    assert_eq!(visible(&nested(127)).trim(), "secret");
+    for depth in [128, 129, 1000] {
+        assert_hidden_to_the_end(&nested(depth));
+    }
+    // Past the cap no end tag is believed: text is shown until the next hidden element.
+    let later = format!(
+        "{}shown{}<span hidden>preview</span>secret",
+        "<div>".repeat(300),
+        "</div>".repeat(300)
+    );
+    assert_eq!(visible(&later).trim(), "shown");
+    assert!(html_styled(&later).hidden_text_at_eof);
 }
 
 #[test]
@@ -372,6 +494,27 @@ fn deep_style_nesting_stays_linear_and_short() {
             .last()
             .is_some_and(|r| r.text.ends_with("zzend"))
     );
+}
+
+/// A stray end tag finds no open element of its name without walking the open ones.
+#[test]
+fn stray_end_tags_over_open_wrappers_stay_linear_and_short() {
+    for wrapper in ["<u>", "<div style=color:red>"] {
+        let mut html = wrapper.repeat(64);
+        while html.len() < 10 * 1024 * 1024 {
+            html.push_str("</q>x");
+        }
+        html.push_str("<p>zzend</p>");
+        let started = Instant::now();
+        let styled_text = html_styled(&html);
+        let took = started.elapsed();
+        assert!(
+            took.as_secs() < 5 * u64::from(SLOWDOWN),
+            "{wrapper} took {took:?}"
+        );
+        let last = styled_text.runs.last();
+        assert!(last.is_some_and(|r| r.text.ends_with("zzend")));
+    }
 }
 
 #[test]
