@@ -232,6 +232,24 @@ async fn a_move_with_the_extension_reports_the_new_uid_from_copyuid() {
     }
 }
 
+/// #313: the Archive mailbox is named to the server as the server spells it, not as shown.
+#[tokio::test]
+async fn an_archive_goes_to_the_mailbox_by_its_wire_name() {
+    let archive = RemoteFolder {
+        name: "Ablage Büro".to_string(),
+        ..folder("Ablage B&APw-ro", FolderKind::Archive)
+    };
+    let folders = DiscoveredFolders::new(vec![archive]);
+
+    let (applied, seen) = run(WITH_MOVE, folders, ANSWER_ALL, INBOX_42, Change::Archive).await;
+
+    assert_eq!(applied.result, Ok(()));
+    assert_eq!(
+        seen,
+        ["SELECT \"INBOX\"", "UID MOVE 42 \"Ablage B&APw-ro\""]
+    );
+}
+
 #[tokio::test]
 async fn a_move_without_the_extension_copies_flags_and_expunges_only_its_uids() {
     let (applied, seen) = run(

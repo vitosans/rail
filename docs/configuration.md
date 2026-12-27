@@ -214,7 +214,7 @@ host to the capture in each.
 | `smtp_port` | no | SMTP port (default `465` for `required` and `implicit`, `587` for `starttls`, `opportunistic` and `off`). |
 | `smtp_tls` | no | SMTP TLS mode: `"required"` (default), `"implicit"`, `"starttls"`, `"opportunistic"`, or `"off"`. See [TLS modes](accounts.md#tls-modes). |
 | `smtp_user` | no | SMTP username when different from `address`. |
-| `sent_folder` | no | Sent mailbox name override for `imapsmtp` accounts (discovered automatically by default). |
+| `sent_folder` | no | Sent mailbox name override for `imapsmtp` accounts (discovered automatically by default). For a mailbox the server lists, a name outside ASCII may be written as Rail shows it or as the server spells it (modified UTF-7); the server's spelling is looked for first. A mailbox the server does not list is named to it exactly as written here, so write the server's spelling. |
 | `append_to_sent` | no | Whether to append sent mail to the IMAP Sent mailbox. Defaults to `true`; set `false` for servers such as Gmail or iCloud that already file their own copy. |
 | `color` | no | Account colour in the UI. |
 | `label` | no | The account's name on screen: the sidebar, the header, `Write from`, the account states and the palette (at most 40 characters; `name` stays what commands, `--account` and `account:` use). `rail doctor` warns when two accounts show the same one. |

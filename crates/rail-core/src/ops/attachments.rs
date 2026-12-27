@@ -14,15 +14,15 @@ use serde::{Deserialize, Serialize};
 
 use super::attachment_content::Signature;
 use super::error::OpError;
+use super::ids::{checked_id, checked_message_id};
 
 /// Part ids one `attachment.save` may name. An empty list is bounded instead by the store's
 /// own cap on how many attachments a message lists (`provider::limits::MAX_ATTACHMENTS`).
 pub const MAX_SAVE_PARTS: usize = 50;
-/// The longest part id, and the longest message id, Rail passes on, in bytes. Gmail's part ids
-/// are dotted (`0.1`) — and empty for a single-part message whose top part is the file — while
-/// a Graph id is URL-safe base64 that may end `=`, so none of them fits
-/// `BodyFetchRequest::checked_ids`' letters-digits-`-`-`_` rule; the provider's own gate
-/// (`gmail::body::part_id_ok`, `graph::graph_id`) decides after this one.
+/// The longest part id Rail passes on, in bytes. Gmail's part ids are dotted (`0.1`) — and
+/// empty for a single-part message whose top part is the file — while a Graph id is URL-safe
+/// base64 that may end `=`, so the rule (`ids::checked_id`) is a bound and a ban, not a shape;
+/// the provider's own gate (`gmail::body::part_id_ok`, `graph::graph_id`) decides after it.
 pub const MAX_PART_ID_BYTES: usize = 512;
 /// The longest destination directory, in bytes.
 pub const MAX_DIR_BYTES: usize = 4096;
@@ -114,27 +114,7 @@ pub const CONTENT_MISMATCH: &str =
 /// (`gmail::body::part_id_ok` keeps it, and `gmail::attachment::find_part` answers it with the
 /// payload itself), so `s`, `Enter` and `o` have to be able to name it.
 fn checked_part_id(value: &str) -> Result<(), OpError> {
-    checked_id(value, "a part id", 0)
-}
-
-/// The same rule with at least one byte: a message id says which message a part belongs to,
-/// and neither provider gives an empty one.
-pub(super) fn checked_message_id(value: &str) -> Result<(), OpError> {
-    checked_id(value, "message_id", 1)
-}
-
-/// `least` to `MAX_PART_ID_BYTES` bytes, with no control and no format character. `what` names
-/// the field; the value is never quoted.
-fn checked_id(value: &str, what: &str, least: usize) -> Result<(), OpError> {
-    let plain = !value
-        .chars()
-        .any(|c| c.is_control() || crate::config::is_format_char(c));
-    if value.len() < least || value.len() > MAX_PART_ID_BYTES || !plain {
-        return Err(OpError::invalid_input(format!(
-            "{what}: {least} to {MAX_PART_ID_BYTES} bytes, with no control or format characters"
-        )));
-    }
-    Ok(())
+    checked_id(value, "a part id", 0, MAX_PART_ID_BYTES)
 }
 
 /// `attachment.save`: write the named parts of one message into `dir`.
@@ -143,7 +123,7 @@ fn checked_id(value: &str, what: &str, least: usize) -> Result<(), OpError> {
 pub struct AttachmentSaveRequest {
     /// An account's name or address.
     pub account: String,
-    /// The provider's message id, checked by the id rule above; never empty.
+    /// The provider's message id (`ids::checked_message_id`); never empty.
     pub message_id: String,
     /// Empty means every attachment the store lists for that message. One of the ids may
     /// itself be empty: that is Gmail's part id for a single-part message's own payload.
@@ -186,7 +166,7 @@ pub enum AttachmentOutcome {
 pub struct AttachmentOpenRequest {
     /// An account's name or address.
     pub account: String,
-    /// The provider's message id, checked by the id rule above; never empty.
+    /// The provider's message id (`ids::checked_message_id`); never empty.
     pub message_id: String,
     /// The part id, which Gmail leaves empty for a single-part message's own payload.
     pub part_id: String,

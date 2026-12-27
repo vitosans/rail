@@ -13,6 +13,7 @@ pub mod daemon;
 pub mod drafts;
 pub mod error;
 pub mod guide;
+mod ids;
 pub mod op;
 pub mod pending;
 pub mod presets;
@@ -28,6 +29,8 @@ pub mod untrusted;
 mod attachment_content_tests;
 #[cfg(test)]
 mod attachments_tests;
+#[cfg(test)]
+mod body_tests;
 #[cfg(test)]
 mod drafts_tests;
 #[cfg(test)]
@@ -60,10 +63,7 @@ pub use attachments::{
     MAX_PART_ID_BYTES, MAX_SAVE_PARTS, OPENABLE, STALE_AFTER, not_absolute_dir, openable,
     unwritable_dir,
 };
-pub use body::{
-    BodyFetchRequest, BodyFetchResponse, BodyFetchResult, BodyOutcome, MAX_BODY_FETCH,
-    MAX_MESSAGE_ID_CHARS,
-};
+pub use body::{BodyFetchRequest, BodyFetchResponse, BodyFetchResult, BodyOutcome, MAX_BODY_FETCH};
 pub use confirm::{ConfirmPlan, MAX_NAME_CHARS, plan_digest, shown};
 pub use daemon::{
     BrowserEnv, DaemonInfo, DaemonInfoRequest, DaemonStopRequest, DaemonStopResponse, HelloRequest,
@@ -79,6 +79,7 @@ pub use drafts::{
 pub(crate) use error::write_config_text;
 pub use error::{ErrorCode, OpError, preset_file_message};
 pub use guide::{Audience, GuideInputs, GuideRequest, GuideResponse, GuideStep, StepKind};
+pub use ids::MAX_MESSAGE_ID_BYTES;
 pub use op::{Operation, names};
 pub use pending::{
     CancelRequest, MAX_WAIT_SECS, PendingId, PendingKind, PendingOutcome, PendingState,

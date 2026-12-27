@@ -143,7 +143,8 @@ fn part_id_validation_accepts_both_providers_and_refuses_the_rest() {
     assert!(refused(&error), "{error:?}");
 
     both_providers_ids_are_accepted(graph);
-    for bad in [long.as_str(), ""] {
+    let long_message = "a".repeat(crate::ops::MAX_MESSAGE_ID_BYTES + 1);
+    for bad in [long_message.as_str(), "", "INBOX\u{7}:1:2"] {
         let error = save_of(bad, &["0.1"])
             .checked_parts()
             .expect_err("a message id Rail does not pass on");
@@ -187,6 +188,9 @@ fn both_providers_ids_are_accepted(graph: &str) {
         ["0.1", graph]
     );
     assert_eq!(save_of(graph, &["0.1"]).checked_parts().unwrap(), ["0.1"]);
+    // An IMAP message id holds its mailbox's name, which may be longer than any part id.
+    let imap = format!("Work/2026 & co. {}:7:3", "x".repeat(MAX_PART_ID_BYTES));
+    assert_eq!(save_of(&imap, &["1"]).checked_parts().unwrap(), ["1"]);
     // Gmail's own part id for a single-part message whose top part is the file.
     assert_eq!(save_of("m1", &[""]).checked_parts().unwrap(), [""]);
     assert!(

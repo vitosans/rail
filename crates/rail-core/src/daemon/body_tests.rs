@@ -254,7 +254,16 @@ async fn bad_requests_are_refused_without_echo() {
     let error = fetch(&client, "work", &many).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert!(error.message.contains("at most 50"), "{error}");
-    for bad in ["../etc/passwd", "a b", "", "\u{1b}[2J", &"x".repeat(257)] {
+    let long = "x".repeat(crate::ops::MAX_MESSAGE_ID_BYTES + 1);
+    for bad in [
+        "",
+        "\u{1b}[2J",
+        "INBOX:1:2\r\nA1 LOGOUT",
+        "INBOX\u{0}:1:2",
+        "bell\u{7}",
+        "zero\u{200b}width",
+        &long,
+    ] {
         let error = fetch(&client, "work", &[bad]).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput, "{bad:?}");
         if !bad.is_empty() {
@@ -262,4 +271,39 @@ async fn bad_requests_are_refused_without_echo() {
         }
     }
     assert!(fetch(&client, "work", &[]).await.unwrap().is_empty());
+}
+
+/// #312: an IMAP message id holds its mailbox's name and two colons (`INBOX:1798391786:15`),
+/// and a Graph id may end `=`. A message stored without its body is opened by that id.
+#[tokio::test]
+async fn a_message_stored_without_its_body_is_fetched_by_any_providers_id() {
+    const IDS: [&str; 4] = [
+        "INBOX:1798391786:15",
+        "Sent Items/2026 & co.:7:3",
+        "AAMkAGI2THVSAAA=",
+        "18c2f0a9b7d3e611",
+    ];
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = paths_with(&tmp, WORK);
+    let mock = MockProvider::new();
+    for (n, id) in IDS.iter().enumerate() {
+        mock.seed(envelope(id, &format!("t{n}"), now_ms(10)));
+    }
+    let client = daemon(&paths, &mock).await;
+    until(&client, |s| s.passes_completed >= 1 && !s.pass_running).await;
+    for id in IDS {
+        assert_eq!(body_text(&paths, id), None, "older than the body cache");
+    }
+
+    let results = fetch(&client, "work", &IDS).await.unwrap();
+
+    let fetched = IDS.map(|id| (id.to_string(), BodyOutcome::Fetched));
+    assert_eq!(results, fetched);
+    for id in IDS {
+        let body = body_text(&paths, id);
+        assert_eq!(body, Some(format!("body of {id}")));
+    }
+    let unknown = fetch(&client, "work", &["../etc/passwd", "a b"]).await;
+    let missing = ["../etc/passwd", "a b"].map(|id| (id.to_string(), BodyOutcome::Missing));
+    assert_eq!(unknown.unwrap(), missing, "an id is never a path");
 }

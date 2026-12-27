@@ -110,7 +110,7 @@ async fn apply_to_mailbox(
         }
         Change::Move { to } => move_uids(session, caps, source, to.as_str()).await,
         Change::Archive => match folders.find_by_kind(FolderKind::Archive) {
-            Some(folder) => move_uids(session, caps, source, &folder.name).await,
+            Some(folder) => move_uids(session, caps, source, &folder.remote_id).await,
             None => Applied::failed(ProviderError::permanent(
                 "This mailbox has no Archive folder; press m to move.",
             )),

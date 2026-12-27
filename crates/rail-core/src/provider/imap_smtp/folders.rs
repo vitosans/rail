@@ -4,6 +4,7 @@ use async_imap::types::NameAttribute;
 
 use super::checked;
 use super::client::ImapStream;
+use super::utf7;
 use crate::provider::{FolderKind, ProviderError, RemoteFolder, RemoteId};
 
 /// Mailboxes discovered from an IMAP server, mapped to Rail semantics.
@@ -23,13 +24,15 @@ impl DiscoveredFolders {
         }
     }
 
-    /// `new`, with the account's `sent_folder` setting.
-    fn with_sent_folder(folders: Vec<RemoteFolder>, sent_folder: Option<&str>) -> Self {
+    /// `new`, with the account's `sent_folder` setting: the one listed mailbox it names
+    /// becomes the Sent mailbox.
+    fn with_sent_folder(mut folders: Vec<RemoteFolder>, sent_folder: Option<&str>) -> Self {
         let configured_sent = sent_folder.map(|configured| {
-            let listed = folders
-                .iter()
-                .find(|f| f.name.eq_ignore_ascii_case(configured));
-            listed.map_or_else(|| configured.to_string(), |f| f.name.clone())
+            let Some(row) = configured_row(&folders, configured) else {
+                return configured.to_string();
+            };
+            folders[row].kind = FolderKind::Sent;
+            folders[row].remote_id.clone()
         });
         Self {
             folders,
@@ -58,24 +61,24 @@ impl DiscoveredFolders {
             return configured;
         }
         self.find_by_kind(FolderKind::Sent)
-            .map(|f| f.name.as_str())
+            .map(|f| f.remote_id.as_str())
             .unwrap_or("Sent")
     }
 
     pub fn drafts_mailbox_name(&self) -> &str {
         self.find_by_kind(FolderKind::Drafts)
-            .map(|f| f.name.as_str())
+            .map(|f| f.remote_id.as_str())
             .unwrap_or("Drafts")
     }
 
     pub fn trash_mailbox_name(&self) -> Option<&str> {
         self.find_by_kind(FolderKind::Trash)
-            .map(|f| f.name.as_str())
+            .map(|f| f.remote_id.as_str())
     }
 
     pub fn archive_mailbox_name(&self) -> Option<&str> {
         self.find_by_kind(FolderKind::Archive)
-            .map(|f| f.name.as_str())
+            .map(|f| f.remote_id.as_str())
     }
 }
 
@@ -87,8 +90,7 @@ pub async fn discover_folders(
     let mut folders = Vec::new();
     checked::list_all(session, |name, attributes, delimiter| {
         if is_selectable(attributes) {
-            let mapped = map_imap_mailbox(name, attributes, delimiter, sent_folder_override);
-            folders.push(mapped);
+            folders.push(map_imap_mailbox(name, attributes, delimiter));
         }
     })
     .await?;
@@ -104,48 +106,56 @@ pub fn is_selectable(attributes: &[NameAttribute<'_>]) -> bool {
     !(attributes.iter()).any(|attr| matches!(attr, NameAttribute::NoSelect))
 }
 
-/// Map one listed IMAP mailbox to Rail's `RemoteFolder`.
+/// The one listed mailbox `configured` (the account's `sent_folder`) names. The server's own
+/// spelling comes first, so a setting written before names were decoded keeps its mailbox;
+/// then the name shown; then either with ASCII case ignored, as `sent_folder` always was.
+/// Case is ignored in the decoded text only: inside a shift it tells two mailboxes apart.
+fn configured_row(folders: &[RemoteFolder], configured: &str) -> Option<usize> {
+    let reads = utf7::shown_name(configured);
+    let loosely = |f: &RemoteFolder| {
+        f.name.eq_ignore_ascii_case(configured) || f.name.eq_ignore_ascii_case(&reads)
+    };
+    (folders.iter())
+        .position(|f| f.remote_id.as_str() == configured)
+        .or_else(|| folders.iter().position(|f| f.name == configured))
+        .or_else(|| folders.iter().position(loosely))
+}
+
+/// Map one listed IMAP mailbox to Rail's `RemoteFolder`: `remote_id` is the name as the server
+/// sent it (modified UTF-7), which is what Rail sends back; `name` is that text decoded, for
+/// people (`utf7::shown_name`). The account's `sent_folder` is applied afterwards, over the
+/// whole listing (`DiscoveredFolders::with_sent_folder`).
 pub fn map_imap_mailbox(
     mailbox_name: &str,
     attributes: &[NameAttribute<'_>],
     delimiter: Option<&str>,
-    sent_folder_override: Option<&str>,
 ) -> RemoteFolder {
-    let kind = resolve_folder_kind(mailbox_name, attributes, sent_folder_override);
+    let name = utf7::shown_name(mailbox_name);
+    let kind = resolve_folder_kind(mailbox_name, attributes);
     let parent = resolve_parent(mailbox_name, delimiter);
 
     RemoteFolder {
         remote_id: RemoteId::from(mailbox_name),
-        name: mailbox_name.to_string(),
+        name,
         kind,
         parent,
     }
 }
 
-/// Resolve `FolderKind` based on overrides, RFC 6154 attributes, and name heuristics.
-pub fn resolve_folder_kind(
-    name: &str,
-    attributes: &[NameAttribute<'_>],
-    sent_folder_override: Option<&str>,
-) -> FolderKind {
-    // 1. User sent folder override
-    if let Some(sent_override) = sent_folder_override
-        && name.eq_ignore_ascii_case(sent_override)
-    {
-        return FolderKind::Sent;
-    }
-
-    // 2. RFC 6154 Special-Use attributes
+/// Resolve `FolderKind` from RFC 6154 attributes and name heuristics. The account's
+/// `sent_folder` is not looked at here: it names one mailbox of the whole listing.
+pub fn resolve_folder_kind(name: &str, attributes: &[NameAttribute<'_>]) -> FolderKind {
+    // 1. RFC 6154 Special-Use attributes
     if let Some(kind) = map_special_use_attributes(attributes) {
         return kind;
     }
 
-    // 3. Well-known INBOX
+    // 2. Well-known INBOX
     if name.eq_ignore_ascii_case("INBOX") {
         return FolderKind::Inbox;
     }
 
-    // 4. Fallback name heuristics
+    // 3. Fallback name heuristics
     map_fallback_name(name)
 }
 
