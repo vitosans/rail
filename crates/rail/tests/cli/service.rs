@@ -245,8 +245,18 @@ fn doctor_says_whether_the_login_unit_is_installed_and_enabled() {
     let moved = text.replace(&exe.display().to_string(), "/old/place/rail");
     std::fs::write(home.unit(), moved).unwrap();
     let stale = stdout_of(&home.cmd(&["doctor"]));
+    // Not "does not run this binary": a unit that names it by another path differs only in
+    // spelling.
     assert!(
-        stale.contains("warn login    rail.service does not run this rail binary"),
+        stale.contains(&format!(
+            "warn login    rail.service differs from the unit this install would write (it would run {}",
+            exe.display()
+        )),
+        "{stale}"
+    );
+    assert!(!stale.contains("does not run this rail binary"), "{stale}");
+    assert!(
+        stale.contains("run `rail daemon install` to update"),
         "{stale}"
     );
 }

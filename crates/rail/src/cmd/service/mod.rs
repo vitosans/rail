@@ -289,7 +289,7 @@ fn login_row(setup: &Setup, unit: &Unit, state: Autostart) -> String {
             path,
             ..
         } => format!(
-            "warn login    {name} does not run this rail binary ({}) with these directories (moved, or written by another install?); run `rail daemon install` to update {}",
+            "warn login    {name} differs from the unit this install would write (it would run {}; moved, or written by another install?); run `rail daemon install` to update {}",
             escape_field(&setup.exe.to_string_lossy(), usize::MAX),
             escape_field(&path.to_string_lossy(), usize::MAX)
         ),
