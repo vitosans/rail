@@ -15,13 +15,8 @@ const FILE_BACKEND: &str = "[general]\nsecrets = \"file\"\n";
 /// the offline factory an account that never got its password would be synced all the same,
 /// against an empty mailbox (issue #299).
 async fn daemon(tmp: &tempfile::TempDir) -> (Paths, Connector) {
-    let paths = Paths::all_in(tmp.path());
-    crate::paths::create_private_dir(&paths.config_dir).unwrap();
-    std::fs::write(paths.config_file(), FILE_BACKEND).unwrap();
-    let (ctx, _) = daemon_context(&paths);
-    let factory = factory_reading_passwords(Built::default());
-    let _daemon = start_daemon(ctx.with_provider_factory(factory), ServeConfig::default()).await;
-    (paths.clone(), Connector::new(paths, Arc::new(|| Ok(()))))
+    let (paths, connector, _) = daemon_recording_passwords(tmp).await;
+    (paths, connector)
 }
 
 fn account(name: &str, address: &str) -> AccountConfig {
