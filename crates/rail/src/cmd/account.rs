@@ -373,6 +373,24 @@ async fn add_imapsmtp(paths: &Paths, args: ImapSmtpAddArgs) -> color_eyre::Resul
     Ok(())
 }
 
+/// Why `rail account login` will not replace this account's password: it stores the shared
+/// one, and a server with a password of its own (`services`: `imap`, `smtp`) would go on
+/// using that, so "updated" would not be true. The commands that do change them are named.
+pub(crate) fn service_password_refusal(name: &str, services: &[&str]) -> Option<String> {
+    if services.is_empty() {
+        return None;
+    }
+    let commands: Vec<String> = services
+        .iter()
+        .map(|service| format!("`rail secrets password {name} --service {service}`"))
+        .collect();
+    Some(format!(
+        "this account has a separate password for {}, which a login would not change; run {}",
+        services.join(" and "),
+        commands.join(" and ")
+    ))
+}
+
 /// "Logging in" to an IMAP/SMTP account: ask for its password, test both servers with it,
 /// then store it as the account's shared password.
 async fn replace_password(
@@ -380,6 +398,23 @@ async fn replace_password(
     name: &str,
     address: &str,
 ) -> color_eyre::Result<()> {
+    let mut own = Vec::new();
+    for service in ["imap", "smtp"] {
+        let request = rail_core::ops::AccountPasswordCheckRequest {
+            account: name.to_string(),
+            service: Some(service.to_string()),
+        };
+        let checked = client
+            .call::<rail_core::ops::op::AccountPasswordCheck>(&request)
+            .await
+            .map_err(report)?;
+        if checked.has_password {
+            own.push(service);
+        }
+    }
+    if let Some(refusal) = service_password_refusal(name, &own) {
+        bail!(refusal);
+    }
     let pass = crate::cmd::password_prompt::read_password(&format!("Password for {address}: "))?;
     let validate = rail_core::ops::AccountValidateRequest {
         account: Some(name.to_string()),

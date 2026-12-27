@@ -279,3 +279,24 @@ fn imapsmtp_missing_host_flags_are_reported() {
         "{no_smtp}"
     );
 }
+
+/// Brief 2, F9: `rail account login` stores the shared password. With a password stored for
+/// one server only, that server keeps using it, so the login is refused and the command
+/// that changes that password is named.
+#[test]
+fn a_login_is_refused_when_a_server_has_its_own_password() {
+    assert_eq!(super::service_password_refusal("work", &[]), None);
+    let imap = super::service_password_refusal("work", &["imap"]).unwrap();
+    assert!(imap.contains("separate password for imap"), "{imap}");
+    assert!(
+        imap.contains("`rail secrets password work --service imap`"),
+        "{imap}"
+    );
+    assert!(!imap.contains("--service smtp"), "{imap}");
+    let both = super::service_password_refusal("work", &["imap", "smtp"]).unwrap();
+    assert!(both.contains("imap and smtp"), "{both}");
+    assert!(
+        both.contains("`rail secrets password work --service smtp`"),
+        "{both}"
+    );
+}
