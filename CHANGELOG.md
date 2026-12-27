@@ -6,6 +6,14 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- On Linux, another program on your session bus could cut Rail off from the OS keyring until the
+  daemon was restarted, so tokens and passwords kept there could not be read (nothing was
+  disclosed). Rail now talks to the keyring through `zbus` 6.9, which fixes this
+  (RUSTSEC-2026-0724). Items already in the keyring are found as before. macOS and the `file`
+  and `1password` stores were never affected. (#300)
+
 ## [0.12.0] - 2026-12-27
 
 Any mail server that speaks IMAP and SMTP can now be an account, beside Gmail and Microsoft 365.
