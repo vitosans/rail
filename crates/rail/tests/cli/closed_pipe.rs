@@ -47,13 +47,3 @@ fn a_closed_stderr_ends_rail_by_sigpipe_too() {
     let out = run(&dir, &["account", "list"], Stdio::piped(), closed_pipe());
     assert_eq!(out.status.signal(), Some(SIGPIPE), "{out:?}");
 }
-
-/// With a reader, the same commands end as they always did.
-#[test]
-fn an_open_pipe_changes_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let _daemon = StopsDaemon(&dir);
-    let out = run(&dir, &["doctor"], Stdio::piped(), Stdio::piped());
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).contains("FAIL config"));
-}

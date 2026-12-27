@@ -1,4 +1,8 @@
+use std::ffi::OsString;
+
 use clap::{Parser, Subcommand, ValueEnum};
+
+mod search_args;
 
 /// Modern email. Native to your terminal.
 #[derive(Debug, Parser)]
@@ -12,6 +16,16 @@ pub struct Cli {
 }
 
 impl Cli {
+    /// Reads a command line (the program's name first). `rail search` takes its flags
+    /// anywhere and every other argument as the query (`search_args`).
+    pub fn try_from_args<I, T>(args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<OsString>,
+    {
+        Self::try_parse_from(search_args::flags_first(args.into_iter().map(Into::into)))
+    }
+
     /// Whether a closed stdout or stderr ends this command quietly (`closed_pipe`): every
     /// command but the daemon itself, which must outlive whoever started it.
     pub fn quits_on_a_closed_pipe(&self) -> bool {
@@ -53,8 +67,10 @@ pub enum Command {
         no_wait: bool,
     },
     /// Search the local store and each account's mailbox on its server (Gmail, Microsoft 365,
-    /// IMAP/SMTP): one line per thread. Flags go before or after the query; put `--` before a
-    /// query that starts with a hyphen.
+    /// IMAP/SMTP): one line per thread. Only `--account`, `--limit` and `-h`/`--help` are
+    /// flags, wherever they stand; every other argument is part of the query, also one that
+    /// starts with a hyphen (`rail search invoice -has:attachment`). After `--` everything is
+    /// the query.
     Search {
         /// What to look for (Gmail's search syntax for Gmail accounts; from:, subject:, to:,
         /// body: and words for Microsoft 365; the words as one phrase in the Inbox for IMAP/SMTP).
@@ -142,13 +158,17 @@ pub enum BackendArg {
 pub enum AccountCommand {
     /// Add an account. With no arguments, or only a provider, the setup wizard opens.
     Add(Box<AddArgs>),
-    /// Log in again to an account already in config.toml and replace its tokens (for an
-    /// IMAP/SMTP account: ask for its password, test both servers and store it).
+    /// Log in again to an account already in config.toml and replace its tokens. For an
+    /// IMAP/SMTP account: ask for the password, test both servers and store it as the
+    /// account's shared password. An account whose mailbox has a password of its own is
+    /// refused: change that one with `rail secrets password <ACCOUNT> --service imap`.
     Login {
         /// Account name or email address.
         account: String,
     },
-    /// List configured accounts and whether their tokens or passwords are stored.
+    /// List configured accounts and whether each one's tokens are stored; for an IMAP/SMTP
+    /// account, whether a password for its mailbox is (the shared one or the `--service imap`
+    /// one; a password for SMTP alone is not looked at).
     List,
     /// Remove an account's config entry and stored tokens and passwords. Its mail stays in the store.
     /// Asks first, so it runs only on an interactive terminal.
@@ -217,6 +237,8 @@ pub enum KindArg {
 
 #[cfg(test)]
 mod tests {
+    use clap::error::ErrorKind;
+
     use super::*;
 
     /// The search limits here are the daemon's.
@@ -234,7 +256,7 @@ mod tests {
 
     fn search(args: &[&str]) -> Result<(String, Option<String>, u8), clap::Error> {
         let args = ["rail", "search"].iter().chain(args);
-        match Cli::try_parse_from(args)?.command {
+        match Cli::try_from_args(args)?.command {
             Some(Command::Search {
                 query,
                 account,
@@ -244,9 +266,17 @@ mod tests {
         }
     }
 
+    /// What clap refused, or the help it asked to print.
+    fn search_error(args: &[&str]) -> ErrorKind {
+        search(args).unwrap_err().kind()
+    }
+
+    fn found(query: &str, account: Option<&str>, limit: u8) -> (String, Option<String>, u8) {
+        (query.to_string(), account.map(str::to_string), limit)
+    }
+
     #[test]
     fn search_flags_work_before_after_and_inside_the_query() {
-        let both = ("plain text".to_string(), Some("alice".to_string()), 5);
         let orders: [&[&str]; 4] = [
             &["plain", "text", "--account", "alice", "--limit", "5"],
             &["--account", "alice", "--limit", "5", "plain", "text"],
@@ -254,32 +284,161 @@ mod tests {
             &["--limit=5", "plain", "--account=alice", "text"],
         ];
         for args in orders {
+            let both = found("plain text", Some("alice"), 5);
             assert_eq!(search(args).unwrap(), both, "{args:?}");
         }
     }
 
+    /// Gmail negates with a hyphen (`-has:attachment`), so only the flags of `rail search`
+    /// are flags.
     #[test]
-    fn after_two_hyphens_everything_is_the_query() {
-        let found = search(&["--account", "alice", "--", "-draft", "--limit", "5"]).unwrap();
-        assert_eq!(
-            found,
+    fn every_other_argument_is_the_query_whatever_it_starts_with() {
+        for (args, query) in [
             (
-                "-draft --limit 5".to_string(),
-                Some("alice".to_string()),
-                20
-            )
+                &["invoice", "-has:attachment"][..],
+                "invoice -has:attachment",
+            ),
+            (&["invoice", "-from:alice"], "invoice -from:alice"),
+            (&["-from:alice", "invoice"], "-from:alice invoice"),
+            (&["-has:attachment"], "-has:attachment"),
+            (&["--draft"], "--draft"),
+            (&["-draft", "-x", "-"], "-draft -x -"),
+            (
+                &["-help", "--helpful", "--help=x", "-hx"],
+                "-help --helpful --help=x -hx",
+            ),
+            (
+                &["--limits", "--accounts=x", "-l", "5"],
+                "--limits --accounts=x -l 5",
+            ),
+            (&[""], ""),
+        ] {
+            assert_eq!(search(args).unwrap(), found(query, None, 20), "{args:?}");
+        }
+        assert_eq!(
+            search(&[
+                "invoice",
+                "-from:alice",
+                "--account",
+                "work",
+                "-has:attachment"
+            ])
+            .unwrap(),
+            found("invoice -from:alice -has:attachment", Some("work"), 20)
         );
-        let error = search(&["--draft"]).unwrap_err().to_string();
-        assert!(
-            error.contains("use '-- --draft'"),
-            "the error shows the way: {error}"
-        );
-        assert!(search(&["-draft"]).is_err());
-        assert!(search(&["--"]).is_err(), "a query is still needed");
     }
 
     #[test]
-    fn the_help_of_search_names_every_provider_and_the_two_hyphens() {
+    fn after_two_hyphens_everything_is_the_query() {
+        assert_eq!(
+            search(&["--", "--account", "alice"]).unwrap(),
+            found("--account alice", None, 20)
+        );
+        assert_eq!(
+            search(&[
+                "--account",
+                "alice",
+                "--",
+                "-draft",
+                "--limit",
+                "5",
+                "--help",
+                "--"
+            ])
+            .unwrap(),
+            found("-draft --limit 5 --help --", Some("alice"), 20)
+        );
+    }
+
+    #[test]
+    fn help_is_asked_for_wherever_the_flag_stands() {
+        for args in [
+            &["--help"][..],
+            &["-h"],
+            &["invoice", "--help"],
+            &["invoice", "-h", "-has:attachment"],
+            &["--limit", "5", "-h"],
+        ] {
+            assert_eq!(search_error(args), ErrorKind::DisplayHelp, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_search_without_a_query_is_a_usage_error() {
+        for args in [
+            &[][..],
+            &["--"],
+            &["--account", "alice"],
+            &["--limit=5", "--"],
+        ] {
+            let kind = search_error(args);
+            assert_eq!(kind, ErrorKind::MissingRequiredArgument, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_flag_without_a_good_value_is_a_usage_error() {
+        for args in [
+            &["invoice", "--limit"][..],
+            &["invoice", "--account"],
+            &["--account", "--limit", "5", "invoice"],
+            &["--limit", "--", "invoice"],
+        ] {
+            assert_eq!(search_error(args), ErrorKind::InvalidValue, "{args:?}");
+        }
+        for args in [
+            &["invoice", "--limit", "x"][..],
+            &["--limit=x", "invoice"],
+            &["--limit=", "invoice"],
+            &["invoice", "--limit", "0"],
+            &["invoice", "--limit", "101"],
+        ] {
+            assert_eq!(search_error(args), ErrorKind::ValueValidation, "{args:?}");
+        }
+    }
+
+    /// As clap does for any option given twice.
+    #[test]
+    fn a_repeated_flag_is_a_usage_error() {
+        for args in [
+            &["--account", "a", "invoice", "--account", "b"][..],
+            &["invoice", "--limit", "5", "--limit=6"],
+        ] {
+            assert_eq!(search_error(args), ErrorKind::ArgumentConflict, "{args:?}");
+        }
+    }
+
+    /// `search_args` names the flags again: this is every flag clap knows for `rail search`.
+    #[test]
+    fn the_flags_of_search_are_account_limit_and_help() {
+        use clap::CommandFactory;
+        let mut root = Cli::command();
+        root.build();
+        let search = root.find_subcommand("search").unwrap();
+        let mut flags: Vec<String> = search
+            .get_arguments()
+            .flat_map(|arg| {
+                let long = arg.get_long().map(|long| format!("--{long}"));
+                let short = arg.get_short().map(|short| format!("-{short}"));
+                long.into_iter().chain(short)
+            })
+            .collect();
+        flags.sort();
+        assert_eq!(flags, ["--account", "--help", "--limit", "-h"]);
+    }
+
+    #[test]
+    fn other_commands_are_read_as_before() {
+        let cli = Cli::try_from_args(["rail", "sync", "search", "--no-wait"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Sync { account: Some(account), no_wait: true }) if account == "search"
+        ));
+        assert!(Cli::try_from_args(["rail"]).unwrap().command.is_none());
+    }
+
+    #[test]
+    fn the_help_of_search_names_every_provider_and_how_the_query_is_read() {
         use clap::CommandFactory;
         let mut root = Cli::command();
         let help = root
@@ -287,14 +446,21 @@ mod tests {
             .unwrap()
             .render_long_help()
             .to_string();
-        for needed in ["Gmail", "Microsoft 365", "IMAP/SMTP", "`--`"] {
+        for needed in [
+            "Gmail",
+            "Microsoft 365",
+            "IMAP/SMTP",
+            "`--`",
+            "-has:attachment",
+            "[OPTIONS] <QUERY>...",
+        ] {
             assert!(help.contains(needed), "{needed} is missing: {help}");
         }
     }
 
     #[test]
     fn only_the_daemon_itself_outlives_a_closed_pipe() {
-        let quits = |args: &[&str]| Cli::try_parse_from(args).unwrap().quits_on_a_closed_pipe();
+        let quits = |args: &[&str]| Cli::try_from_args(args).unwrap().quits_on_a_closed_pipe();
         assert!(!quits(&["rail", "daemon", "run"]));
         for args in [
             &["rail"][..],
@@ -308,22 +474,17 @@ mod tests {
 
     #[test]
     fn a_search_limit_is_1_to_100() {
-        let parse = |limit: &str| Cli::try_parse_from(["rail", "search", "--limit", limit, "x"]);
-        assert!(parse("0").is_err());
-        assert!(parse("101").is_err());
-        assert!(parse("-1").is_err());
-        for ok in ["1", "100"] {
-            match parse(ok).unwrap().command {
-                Some(Command::Search { limit, .. }) => assert_eq!(limit.to_string(), ok),
-                other => panic!("{other:?}"),
-            }
+        assert_eq!(
+            search_error(&["--limit", "-1", "x"]),
+            ErrorKind::UnknownArgument
+        );
+        for ok in [1, 100] {
+            let limit = ok.to_string();
+            assert_eq!(
+                search(&["--limit", &limit, "x"]).unwrap(),
+                found("x", None, ok)
+            );
         }
-        match Cli::try_parse_from(["rail", "search", "x"])
-            .unwrap()
-            .command
-        {
-            Some(Command::Search { limit, .. }) => assert_eq!(limit, 20),
-            other => panic!("{other:?}"),
-        }
+        assert_eq!(search(&["x"]).unwrap(), found("x", None, 20));
     }
 }

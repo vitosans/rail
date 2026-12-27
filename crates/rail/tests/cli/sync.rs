@@ -213,6 +213,32 @@ async fn rail_search_finds_old_mail_through_gmail_and_escapes_it() {
     assert!(stdout_of(&after).is_empty(), "{after:?}");
     let one = sync_cmd(&dir, &server, &["search", "budget", "--limit", "1"]);
     assert_eq!(stdout_of(&one).lines().count(), 1, "{one:?}");
+    // Gmail's negations are words of the query, wherever the flags stand (#292).
+    let negated = [
+        "search",
+        "budget",
+        "-has:attachment",
+        "--limit",
+        "1",
+        "-from:alice",
+    ];
+    let out = sync_cmd(&dir, &server, &negated);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout_of(&out).lines().count(), 1, "{out:?}");
+    let asked = gmail_queries(&server).await;
+    let wanted = "budget -has:attachment -from:alice";
+    assert!(asked.iter().any(|query| query == wanted), "{asked:?}");
+    assert!(!asked.iter().any(|query| query.contains("--")), "{asked:?}");
+}
+
+/// Every `q` the fake Gmail was searched with, oldest first.
+async fn gmail_queries(server: &MockServer) -> Vec<String> {
+    let requests = server.received_requests().await.unwrap();
+    let query_of = |request: &wiremock::Request| {
+        let mut pairs = request.url.query_pairs();
+        pairs.find_map(|(key, value)| (key == "q").then(|| value.into_owned()))
+    };
+    requests.iter().filter_map(query_of).collect()
 }
 
 /// A sync that stops changing is left to the daemon after the stall interval (one

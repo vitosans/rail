@@ -21,7 +21,7 @@ Every `rail` command, its flags and its exit codes.
 | `rail setup` | Opens the setup wizard to add an account. |
 | `rail account add` | Adds an account, through the wizard or with flags. |
 | `rail account login <account>` | Logs in again to an existing account. |
-| `rail account list` | Lists accounts and whether their tokens are stored. |
+| `rail account list` | Lists accounts and whether their tokens, or mailbox password, are stored. |
 | `rail account remove <account>` | Removes an account's config entry and tokens. |
 | `rail secrets set` | Changes where tokens and passwords are kept. |
 | `rail secrets password <account>` | Sets or updates an account's password in the secret store. |
@@ -50,7 +50,7 @@ See [Reading mail](reading.md) and [The setup wizard](accounts.md#the-setup-wiza
 | `rail account add <gmail\|m365> --address <addr> --client-id <id> [--client-secret <secret>] [--tenant <tenant>] [--name <name>] [--color <colour>] [--store-secret-in-1password]` | Adds an account without the wizard, then opens the browser login. A partial set of flags exits 1 and names the missing one. |
 | `rail account add imapsmtp --address <addr> --imap-host <host> --smtp-host <host> [--imap-port <port>] [--imap-user <user>] [--smtp-port <port>] [--smtp-user <user>] [--name <name>] [--color <colour>]` | Adds an IMAP/SMTP account without the wizard, securely prompting for password and validating connections. |
 | `rail account login <account>` | Logs in again to an existing account (name or address) and replaces its tokens; `config.toml` is untouched. For an IMAP/SMTP account it asks for the password, tests both servers and stores it as the account's shared password; a password stored for SMTP alone is kept and still used for sending. It refuses when the mailbox has a password of its own (`--service imap`), which `rail secrets password <account> --service imap` changes. |
-| `rail account list` | Lists accounts and whether their tokens or passwords are stored, without reading secrets. |
+| `rail account list` | Lists accounts and whether their tokens are stored, without reading secrets. For an IMAP/SMTP account it says whether a password for the mailbox is stored: the shared one or the `--service imap` one. A password for SMTP alone is not looked at. |
 | `rail account remove <account>` | Removes the account's config entry, tokens, and passwords; its mail stays in the store. Asks `Remove? [y/N]`; refuses (exit 1) when stdin or stdout is not a terminal. |
 
 Where the `--client-id` and the rest come from: [Account setup](accounts.md).
@@ -117,10 +117,15 @@ rail search <query> [--account <account>] [--limit N]
 Searches the local store and each account's mailbox on its server (Gmail's search, Microsoft
 Graph's `$search`, IMAP's `SEARCH` in the Inbox).
 
-- Flags go before or after the query: `rail search invoice --account work` and
+- Only `--account <account>`, `--limit N` (also as `--account=<account>`, `--limit=N`) and
+  `-h`/`--help` are flags, wherever they stand: `rail search invoice --account work` and
   `rail search --account work invoice` are the same search.
-- A query that starts with a hyphen goes after `--`, which ends the flags:
-  `rail search --account work -- -draft`.
+- Every other argument is part of the query, also one that starts with a hyphen, so Gmail's
+  negations work as they are: `rail search invoice -has:attachment -from:alice`.
+- `--` ends the flags, and everything after it is the query: `rail search -- --account alice`
+  searches for those words.
+- A flag without a value, with a bad one (`--limit x`) or given twice is a usage error (exit 2),
+  and so is a search without a query.
 
 - One line per thread, newest first: date (UTC), account, sender, subject. Never a snippet or
   body.
@@ -134,9 +139,9 @@ Graph's `$search`, IMAP's `SEARCH` in the Inbox).
   results still print.
 - Exits 1 for an unknown account, or when nothing was found and a server search failed.
 
-Every command ends quietly when the reader of its output leaves, as in `rail search invoice |
-head -3` or `rail doctor | head`: by `SIGPIPE`, like any Unix filter (a shell reports 141), with
-no error message.
+When a command such as `rail search` or `rail doctor` meets a closed pipe while printing, as in
+`rail search invoice | head -3` or `rail doctor | head`, it exits quietly by `SIGPIPE` (a shell
+reports 141).
 
 ## `rail doctor`
 

@@ -9,7 +9,6 @@ mod tui;
 
 use std::process::ExitCode;
 
-use clap::Parser;
 use cli::{AccountCommand, Cli, Command, DaemonCommand, SecretsCommand};
 use rail_core::paths::Paths;
 
@@ -19,7 +18,7 @@ async fn main() -> ExitCode {
         eprintln!("rail: {e}");
         return ExitCode::FAILURE;
     }
-    let cli = Cli::parse();
+    let cli = Cli::try_from_args(std::env::args_os()).unwrap_or_else(|error| error.exit());
     if cli.quits_on_a_closed_pipe() {
         closed_pipe::quit_quietly();
     }
