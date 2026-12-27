@@ -489,3 +489,55 @@ fn a_rail_on_path_that_cannot_run_or_is_dangling_is_skipped() {
 
     assert_eq!(exe_to_record(&running, Some(&path)), bin.join("rail"));
 }
+
+/// A `PATH` entry that cannot go into a unit must not make install fail where the canonical
+/// path would have worked: a control character is refused by both units.
+#[test]
+fn a_path_entry_no_unit_can_hold_gives_way_to_the_canonical_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    let bin = dir_linking_to(dir.path(), "new\nline", &running);
+    let path = path_of(&[&bin]);
+
+    assert_eq!(exe_to_record(&running, Some(&path)), running);
+}
+
+/// systemd refuses quotes, backslashes and glob characters in a program path; launchd does not.
+#[test]
+fn a_path_entry_systemd_refuses_gives_way_to_the_canonical_path_on_linux() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    for name in [
+        "my [bin]",
+        "it's",
+        "star*",
+        "what?",
+        "back\\slash",
+        "quo\"te",
+    ] {
+        let bin = dir_linking_to(dir.path(), name, &running);
+        let path = path_of(&[&bin]);
+        let expected = if cfg!(target_os = "macos") {
+            bin.join("rail")
+        } else {
+            running.clone()
+        };
+        assert_eq!(exe_to_record(&running, Some(&path)), expected, "{name}");
+    }
+}
+
+/// When neither path fits, the canonical one is still what is recorded, and the unit refuses it
+/// with the error it always gave.
+#[test]
+fn a_canonical_path_no_unit_can_hold_is_still_recorded_and_refused_by_the_unit() {
+    let dir = tempfile::tempdir().unwrap();
+    let odd = dir.path().join("new\nline");
+    let running = versioned_binary(&odd, "0.12.0");
+    let bin = dir_linking_to(dir.path(), "bin", &running);
+    let path = path_of(&[&bin]);
+
+    // The symlink fits, so it is recorded: the unit then never names the odd directory.
+    assert_eq!(exe_to_record(&running, Some(&path)), bin.join("rail"));
+    assert_eq!(exe_to_record(&running, None), running);
+    assert!(text_of(&running).is_err());
+}

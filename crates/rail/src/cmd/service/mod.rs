@@ -147,8 +147,9 @@ const BINARY_NAME: &str = "rail";
 /// (Homebrew's `Cellar`, a Nix store path) that an upgrade removes. So when the first executable
 /// `rail` on `PATH` is the running binary, the unit records that `PATH` entry unresolved: it
 /// still points at a binary after the upgrade. In every other case (no `rail` on `PATH`, or the
-/// first one is another binary) it records `canonical_exe`. Relative `PATH` entries are skipped,
-/// so the result is never relative.
+/// first one is another binary, or the unit could not hold that `PATH` entry, see
+/// `fits_unit`) it records `canonical_exe`. Relative `PATH` entries are skipped, so the result
+/// is never relative.
 pub(crate) fn exe_to_record(canonical_exe: &Path, path: Option<&OsStr>) -> PathBuf {
     let first_on_path = path.and_then(|path| {
         std::env::split_paths(path)
@@ -158,11 +159,22 @@ pub(crate) fn exe_to_record(canonical_exe: &Path, path: Option<&OsStr>) -> PathB
     });
     match first_on_path {
         Some(candidate)
-            if std::fs::canonicalize(&candidate).is_ok_and(|real| real == canonical_exe) =>
+            if fits_unit(&candidate)
+                && std::fs::canonicalize(&candidate).is_ok_and(|real| real == canonical_exe) =>
         {
             candidate
         }
         _ => canonical_exe.to_path_buf(),
+    }
+}
+
+/// Whether the unit this system uses can hold `exe` as its program path, by the unit's own
+/// rule: `text_of` for launchd, and for systemd also the characters it refuses in a program.
+fn fits_unit(exe: &Path) -> bool {
+    if cfg!(target_os = "macos") {
+        text_of(exe).is_ok()
+    } else {
+        systemd::exec_path(exe).is_ok()
     }
 }
 
