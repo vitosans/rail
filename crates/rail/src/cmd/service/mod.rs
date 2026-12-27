@@ -1,14 +1,18 @@
 //! `rail daemon install` / `uninstall`: start Rail's daemon at login with a systemd user unit
-//! (Linux) or a launchd agent (macOS). The unit runs the canonical path of the binary that
-//! installed it with the installing user's resolved `RAIL_*_DIR` directories and a plain
-//! `PATH`. Both commands are idempotent and print what they did. Every service-manager command
+//! (Linux) or a launchd agent (macOS). The unit runs the binary that installed it (the `rail` on
+//! `PATH` when that is this binary, so a symlink a package manager keeps current survives an
+//! upgrade; its canonical path otherwise) with the installing user's resolved `RAIL_*_DIR`
+//! directories and a plain `PATH`. Both commands are idempotent and print what they did. Every service-manager command
 //! goes through a `Runner`, which the binary tests replace with a log.
 
+mod alias_trust;
 mod flow;
 pub mod launchd;
+mod op_check;
 pub mod runner;
 pub mod systemd;
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::{WrapErr, bail, eyre};
@@ -60,8 +64,8 @@ pub struct Unit {
 
 pub enum Autostart {
     NotInstalled,
-    /// `current`: the file is exactly what this binary would write now (same binary, same
-    /// directories, same `op_path`).
+    /// `current`: the file is exactly what this binary would write now (same recorded path of
+    /// the binary, same directories, same `op_path`).
     Installed {
         path: PathBuf,
         enabled: bool,
@@ -135,11 +139,61 @@ pub fn setup(paths: &Paths) -> color_eyre::Result<Setup> {
     setup_in(paths, home, config_home)
 }
 
+/// The file name looked for on `PATH`.
+const BINARY_NAME: &str = "rail";
+
+/// The path a unit runs for the binary at `canonical_exe`, given the value of `PATH`.
+///
+/// A package manager often puts `rail` on `PATH` as a symlink into a versioned directory
+/// (Homebrew's `Cellar`, a Nix store path) that an upgrade removes. So when the first executable
+/// `rail` on `PATH` is the running binary, the unit records that `PATH` entry unresolved: it
+/// still points at a binary after the upgrade. In every other case (no `rail` on `PATH`, or the
+/// first one is another binary, or the unit could not hold that `PATH` entry, see
+/// `fits_unit`, or the entry would let someone redirect it who cannot redirect `canonical_exe`,
+/// see `alias_trust`) it records `canonical_exe`. Relative `PATH` entries are skipped, so the
+/// result is never relative. `uid` is the installing user.
+pub(crate) fn exe_to_record(canonical_exe: &Path, path: Option<&OsStr>, uid: u32) -> PathBuf {
+    let first_on_path = path.and_then(|path| {
+        std::env::split_paths(path)
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(BINARY_NAME))
+            .find(|candidate| is_executable_file(candidate))
+    });
+    match first_on_path {
+        Some(candidate)
+            if fits_unit(&candidate)
+                && std::fs::canonicalize(&candidate).is_ok_and(|real| real == canonical_exe)
+                && alias_trust::adds_no_writer(&candidate, canonical_exe, uid) =>
+        {
+            candidate
+        }
+        _ => canonical_exe.to_path_buf(),
+    }
+}
+
+/// Whether the unit this system uses can hold `exe` as its program path, by the unit's own
+/// rule: `text_of` for launchd, and for systemd also the characters it refuses in a program.
+fn fits_unit(exe: &Path) -> bool {
+    if cfg!(target_os = "macos") {
+        text_of(exe).is_ok()
+    } else {
+        systemd::exec_path(exe).is_ok()
+    }
+}
+
+/// Whether `path` is (or links to) a regular file with an execute bit; a dangling link is not.
+pub(super) fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 /// `setup` for a given `HOME` and config home.
 fn setup_in(paths: &Paths, home: PathBuf, config_home: PathBuf) -> color_eyre::Result<Setup> {
-    let exe = std::env::current_exe()
+    let canonical_exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .wrap_err("finding the rail binary")?;
+    let uid = current_uid();
+    let exe = exe_to_record(&canonical_exe, std::env::var_os("PATH").as_deref(), uid);
     let (_, config) = rail_core::config::load_text_or_empty(&paths.config_file())
         .map_err(|e| report(e.into()))?;
     let op_dir = config
@@ -153,7 +207,7 @@ fn setup_in(paths: &Paths, home: PathBuf, config_home: PathBuf) -> color_eyre::R
         op_dir,
         home,
         config_home,
-        uid: current_uid(),
+        uid,
     })
 }
 
@@ -194,10 +248,16 @@ pub fn autostart(unit: &Unit) -> Autostart {
     }
 }
 
-/// The `rail doctor` row. Never a failure: starting at login is optional.
+/// The `rail doctor` row, and a second one when the unit is installed and its daemon will not
+/// find the 1Password CLI it needs. Never a failure: starting at login is optional.
 pub fn autostart_line(paths: &Paths) -> String {
-    let (setup, unit) = match setup(paths).and_then(|s| unit(&s).map(|u| (s, u))) {
-        Ok(both) => both,
+    let checked = setup(paths).and_then(|setup| {
+        let unit = unit(&setup)?;
+        let missing_op = op_check::for_setup(&setup)?;
+        Ok((setup, unit, missing_op))
+    });
+    let (setup, unit, missing_op) = match checked {
+        Ok(all) => all,
         Err(error) => {
             // The first line only: a config error's details are on doctor's config line.
             let text = error.to_string();
@@ -205,8 +265,25 @@ pub fn autostart_line(paths: &Paths) -> String {
             return format!("skip login    cannot tell: {first}");
         }
     };
+    let state = autostart(&unit);
+    // A refused `op_path` is a fact about the config, and no other row reports it, so it shows
+    // for any installed unit. A missing `op` is read off the `PATH` this install would write:
+    // a unit that is not current has another, and the `rail daemon install` its own row asks
+    // for says this itself.
+    let op_row = match (&state, missing_op) {
+        (Autostart::Installed { current, .. }, Some(missing))
+            if *current || missing.reason.is_some() =>
+        {
+            format!("\nwarn login    {}", missing.message())
+        }
+        _ => String::new(),
+    };
+    format!("{}{op_row}", login_row(&setup, &unit, state))
+}
+
+fn login_row(setup: &Setup, unit: &Unit, state: Autostart) -> String {
     let name = &unit.name;
-    match autostart(&unit) {
+    match state {
         Autostart::NotInstalled => {
             "skip login    not installed; `rail daemon install` starts Rail's daemon at login"
                 .to_string()
@@ -216,7 +293,7 @@ pub fn autostart_line(paths: &Paths) -> String {
             path,
             ..
         } => format!(
-            "warn login    {name} does not run this rail binary ({}) with these directories (moved, or written by another install?); run `rail daemon install` to update {}",
+            "warn login    {name} differs from the unit this install would write (it would run {}; moved, or written by another install?); run `rail daemon install` to update {}",
             escape_field(&setup.exe.to_string_lossy(), usize::MAX),
             escape_field(&path.to_string_lossy(), usize::MAX)
         ),

@@ -2,6 +2,7 @@
 //! none is run.
 
 use std::cell::RefCell;
+use std::ffi::OsStr;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -336,4 +337,278 @@ fn the_uid_is_the_running_users_not_the_owner_of_home() {
         "the test's own files are the running user's"
     );
     assert_eq!(setup.uid, rustix::process::getuid().as_raw());
+}
+
+/// A stand-in for an installed `rail`: `<root>/Cellar/rail/<version>/bin/rail`, executable.
+/// Returns its canonical path.
+fn versioned_binary(root: &Path, version: &str) -> PathBuf {
+    let bin = root.join("Cellar/rail").join(version).join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join("rail");
+    std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::canonicalize(exe).unwrap()
+}
+
+/// A directory `<root>/<name>` whose `rail` is a symlink to `target`.
+fn dir_linking_to(root: &Path, name: &str, target: &Path) -> PathBuf {
+    let dir = std::fs::canonicalize(root).unwrap().join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(target, dir.join("rail")).unwrap();
+    dir
+}
+
+fn path_of(dirs: &[&Path]) -> std::ffi::OsString {
+    std::env::join_paths(dirs).unwrap()
+}
+
+/// Homebrew and Nix profiles: `rail` on `PATH` is a symlink into a versioned directory that an
+/// upgrade removes. The unit records the symlink, so it still runs after the upgrade.
+#[test]
+fn a_symlink_on_path_into_a_versioned_directory_is_what_the_unit_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let canonical = versioned_binary(dir.path(), "0.11.0");
+    let bin = dir_linking_to(dir.path(), "bin", &canonical);
+    let path = path_of(&[Path::new("/nonexistent/bin"), &bin]);
+
+    let recorded = exe_to_record(&canonical, Some(&path), current_uid());
+
+    let stable = bin.join("rail");
+    assert_eq!(recorded, stable);
+    let setup = Setup {
+        exe: recorded,
+        paths: Paths::all_in(&dir.path().join("rail")),
+        op_dir: None,
+        home: dir.path().join("home"),
+        config_home: dir.path().join("xdg"),
+        uid: 1000,
+    };
+    let stable = stable.to_str().unwrap();
+    let canonical = canonical.to_str().unwrap();
+    for unit in [
+        systemd::unit(&setup).unwrap(),
+        launchd::unit(&setup).unwrap(),
+    ] {
+        assert!(unit.text.contains(stable), "{}", unit.text);
+        assert!(!unit.text.contains(canonical), "{}", unit.text);
+    }
+}
+
+/// After an upgrade through the same symlink the unit a newer binary would write is the one
+/// already installed, so `rail doctor` reads it as current.
+#[test]
+fn a_unit_installed_through_a_symlink_is_current_after_an_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = versioned_binary(dir.path(), "0.11.0");
+    let bin = dir_linking_to(dir.path(), "bin", &old);
+    let path = path_of(&[&bin]);
+    let unit_for = |exe: PathBuf| {
+        systemd::unit(&Setup {
+            exe,
+            paths: Paths::all_in(&dir.path().join("rail")),
+            op_dir: None,
+            home: dir.path().join("home"),
+            config_home: dir.path().join("xdg"),
+            uid: 1000,
+        })
+        .unwrap()
+    };
+    let installed = unit_for(exe_to_record(&old, Some(&path), current_uid()));
+    std::fs::create_dir_all(installed.path.parent().unwrap()).unwrap();
+    std::fs::write(&installed.path, &installed.text).unwrap();
+
+    let new = versioned_binary(dir.path(), "0.12.0");
+    std::fs::remove_file(bin.join("rail")).unwrap();
+    std::os::unix::fs::symlink(&new, bin.join("rail")).unwrap();
+    std::fs::remove_dir_all(dir.path().join("Cellar/rail/0.11.0")).unwrap();
+    let upgraded = unit_for(exe_to_record(&new, Some(&path), current_uid()));
+
+    assert!(matches!(
+        autostart(&upgraded),
+        Autostart::Installed { current: true, .. }
+    ));
+}
+
+#[test]
+fn the_first_rail_on_path_being_another_binary_records_the_canonical_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    let other = versioned_binary(dir.path(), "0.11.0");
+    let first = dir_linking_to(dir.path(), "first", &other);
+    let second = dir_linking_to(dir.path(), "second", &running);
+    let path = path_of(&[&first, &second]);
+
+    assert_eq!(exe_to_record(&running, Some(&path), current_uid()), running);
+}
+
+#[test]
+fn no_rail_on_path_records_the_canonical_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    let empty = dir.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+
+    assert_eq!(exe_to_record(&running, None, current_uid()), running);
+    assert_eq!(
+        exe_to_record(&running, Some(OsStr::new("")), current_uid()),
+        running
+    );
+    assert_eq!(
+        exe_to_record(&running, Some(&path_of(&[&empty])), current_uid()),
+        running
+    );
+}
+
+/// A relative entry is never recorded, even when its `rail` is the running binary: the unit
+/// would run it from another working directory.
+#[test]
+fn a_relative_path_entry_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    // Relative to the test's working directory, where no `rail` is; `.` and the empty entry
+    // (which a shell reads as `.`) are the usual cases.
+    let relative = path_of(&[Path::new("."), Path::new(""), Path::new("bin")]);
+    assert_eq!(
+        exe_to_record(&running, Some(&relative), current_uid()),
+        running
+    );
+
+    let bin = dir_linking_to(dir.path(), "bin", &running);
+    let then_absolute = path_of(&[Path::new("."), Path::new("bin"), &bin]);
+    assert_eq!(
+        exe_to_record(&running, Some(&then_absolute), current_uid()),
+        bin.join("rail")
+    );
+}
+
+#[test]
+fn a_rail_on_path_that_cannot_run_or_is_dangling_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let plain = root.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("rail"), "notes").unwrap();
+    std::fs::set_permissions(plain.join("rail"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let folder = root.join("folder");
+    std::fs::create_dir_all(folder.join("rail")).unwrap();
+    let dangling = dir_linking_to(dir.path(), "dangling", &root.join("gone/rail"));
+    let bin = dir_linking_to(dir.path(), "bin", &running);
+    let path = path_of(&[&plain, &folder, &dangling, &bin]);
+
+    assert_eq!(
+        exe_to_record(&running, Some(&path), current_uid()),
+        bin.join("rail")
+    );
+}
+
+/// A `PATH` entry that cannot go into a unit must not make install fail where the canonical
+/// path would have worked: a control character is refused by both units.
+#[test]
+fn a_path_entry_no_unit_can_hold_gives_way_to_the_canonical_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    let bin = dir_linking_to(dir.path(), "new\nline", &running);
+    let path = path_of(&[&bin]);
+
+    assert_eq!(exe_to_record(&running, Some(&path), current_uid()), running);
+}
+
+/// systemd refuses quotes, backslashes and glob characters in a program path; launchd does not.
+#[test]
+fn a_path_entry_systemd_refuses_gives_way_to_the_canonical_path_on_linux() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    for name in [
+        "my [bin]",
+        "it's",
+        "star*",
+        "what?",
+        "back\\slash",
+        "quo\"te",
+    ] {
+        let bin = dir_linking_to(dir.path(), name, &running);
+        let path = path_of(&[&bin]);
+        let expected = if cfg!(target_os = "macos") {
+            bin.join("rail")
+        } else {
+            running.clone()
+        };
+        assert_eq!(
+            exe_to_record(&running, Some(&path), current_uid()),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+/// When neither path fits, the canonical one is still what is recorded, and the unit refuses it
+/// with the error it always gave.
+#[test]
+fn a_canonical_path_no_unit_can_hold_is_still_recorded_and_refused_by_the_unit() {
+    let dir = tempfile::tempdir().unwrap();
+    let odd = dir.path().join("new\nline");
+    let running = versioned_binary(&odd, "0.12.0");
+    let bin = dir_linking_to(dir.path(), "bin", &running);
+    let path = path_of(&[&bin]);
+
+    // The symlink fits, so it is recorded: the unit then never names the odd directory.
+    assert_eq!(
+        exe_to_record(&running, Some(&path), current_uid()),
+        bin.join("rail")
+    );
+    assert_eq!(exe_to_record(&running, None, current_uid()), running);
+    assert!(text_of(&running).is_err());
+}
+
+/// A `rail` on `PATH` in a directory other people can write is not recorded: they could point
+/// it at their own program later, and the unit runs what it names at every login.
+#[test]
+fn a_path_entry_others_can_redirect_gives_way_to_the_canonical_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    let bin = dir_linking_to(dir.path(), "bin", &running);
+    let path = path_of(&[&bin]);
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        exe_to_record(&running, Some(&path), current_uid()),
+        bin.join("rail")
+    );
+
+    // The binary is below the system temp directory, which is sticky where others can write
+    // it: that lets no one redirect the binary, so it covers none of these.
+    for mode in [0o775, 0o707, 0o777] {
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(mode)).unwrap();
+        assert_eq!(
+            exe_to_record(&running, Some(&path), current_uid()),
+            running,
+            "{mode:o}"
+        );
+    }
+}
+
+/// A group-writable directory above the binary covers a shared `bin` only when the group's
+/// other members can get to it: not below a home closed to them.
+#[test]
+fn a_group_writable_directory_in_a_closed_home_does_not_cover_a_shared_path_entry() {
+    // Below `/tmp`, and 0755: everyone can traverse every directory above `home`.
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(dir.path(), 0o755);
+    let home = dir.path().join("home");
+    let running = versioned_binary(&home, "0.12.0");
+    mode(&home.join("Cellar"), 0o775);
+    let shared = dir_linking_to(dir.path(), "shared", &running);
+    mode(&shared, 0o775);
+    let path = path_of(&[&shared]);
+
+    mode(&home, 0o700);
+    assert_eq!(exe_to_record(&running, Some(&path), current_uid()), running);
+    mode(&home, 0o755);
+    assert_eq!(
+        exe_to_record(&running, Some(&path), current_uid()),
+        shared.join("rail")
+    );
 }

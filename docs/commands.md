@@ -137,7 +137,8 @@ tokens, `ai_send` and sync, the daemon and the login unit.
   `general.theme` is set.
 - It exits non-zero for config, store, token-backend and token-read errors, and for an account
   that needs a login or whose sync failed for good.
-- Warnings and the login-unit line do not change the status.
+- Warnings and the login-unit lines (a second one warns when the daemon started at login will not
+  find the 1Password CLI) do not change the status.
 
 ## The daemon
 
@@ -146,7 +147,7 @@ tokens, `ai_send` and sync, the daemon and the login unit.
 | `rail daemon status` | Shows whether the daemon runs, with pid, version and build, load and socket. Exits 1 when none runs; never starts one. |
 | `rail daemon stop` | Asks the daemon to exit once any save in flight is written; waits up to 35 seconds. |
 | `rail daemon run` | Runs the daemon in the foreground (Ctrl-C or SIGTERM stops it cleanly). Rarely needed. |
-| `rail daemon install` | Writes and enables a systemd user unit (Linux) or launchd agent (macOS) for the user running it that starts the daemon at login; stops a daemon already running first. If enabling fails it puts the previous state back and exits 1; if the daemon does not answer within 10 seconds it exits 1 with the unit's state (the unit stays installed). |
+| `rail daemon install` | Writes and enables a systemd user unit (Linux) or launchd agent (macOS) for the user running it that starts the daemon at login; stops a daemon already running first. The unit runs the first `rail` on `PATH` when that is the binary you ran (so a package manager's symlink keeps working after an upgrade), and the binary's resolved path otherwise. When 1Password is in use and the unit's daemon would not find `op` or would refuse `op_path`, it installs all the same and prints a warning with the fix; `rail doctor` shows the same warning on a `login` row. If enabling fails it puts the previous state back and exits 1; if the daemon does not answer within 10 seconds it exits 1 with the unit's state (the unit stays installed). |
 | `rail daemon uninstall` | Stops, disables and removes the login unit. |
 
 How the daemon behaves: [The background daemon](configuration.md#the-background-daemon).

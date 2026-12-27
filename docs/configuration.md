@@ -344,8 +344,10 @@ concealed fields. Values reach `op` only on its standard input, never as command
   so.
 - **`op_path`** is only ever read from `config.toml`. Rail refuses it when it is relative, not an
   executable, owned by another user, or writable by anyone but its owner, or when a directory
-  above it is. A Homebrew-on-Linux `op` usually fails this check; prefer 1Password's own package
-  (for example `/usr/bin/op`).
+  above it is. Homebrew's `op` usually fails this check, on macOS as on Linux: it lives in a
+  directory your whole group can write (`/opt/homebrew/Caskroom/...` on Apple Silicon). Prefer
+  1Password's own package, which installs an `op` owned by root (`/usr/local/bin/op` on macOS,
+  `/usr/bin/op` on Linux).
 
 ## File locations
 
@@ -424,11 +426,35 @@ reinstalling `rail` while a daemon runs is enough.
 
 The login unit written by `rail daemon install`:
 
-- runs the exact `rail` binary you installed it with (install again after moving it);
+- runs the `rail` you installed it with (install again after moving it). When that `rail` is the
+  first one on your `PATH`, the unit records the `PATH` entry itself, without following symlinks,
+  so a Homebrew or Nix profile upgrade that replaces the versioned directory behind it needs no
+  new install. Otherwise (and when that `PATH` entry holds a character the unit cannot hold,
+  such as a quote or `*` for systemd) it records the binary's resolved path. It also records
+  the resolved path when the `PATH` entry could be pointed elsewhere by someone who cannot
+  already replace the binary: a directory on the way to it, or to where a symlink on that way
+  leads, that is owned by another user, or writable by a group or by everyone, while no
+  directory above the binary itself is (a shared `bin` early on `PATH`, for example). A sticky
+  directory such as `/tmp` counts only for its owner and the owner of the entry in it, and a
+  directory above the binary counts only when everyone can traverse every directory above it
+  (a group-writable `~/bin` in a home closed to others covers nothing);
 - pins the `RAIL_*` directories your shell resolved at install time;
 - restarts the daemon if it fails, at most five times in five minutes, and not after a clean
   `rail daemon stop`;
-- sets `PATH` to the system directories plus the directory of `op_path` if you set one;
+- sets `PATH` to the system directories (`/usr/local/bin`, `/usr/bin`, `/bin`, `/usr/sbin`,
+  `/sbin`) plus the directory of `op_path` if you set one. Homebrew's own directory on Apple
+  Silicon (`/opt/homebrew/bin`) and on Linux (`/home/linuxbrew/.linuxbrew/bin`) is not on it, so
+  a daemon started at login does not find a Homebrew `op` there that your shell finds. On an
+  Intel Mac Homebrew links into `/usr/local/bin`, which is on it. When 1Password is
+  in use (it is the secrets backend, or an account's client secret is an `op://` reference) and
+  that daemon would find no `op`, or would refuse your `op_path` (the warning then gives the
+  reason), `rail daemon install` still installs and prints a warning, and `rail doctor` repeats
+  it beside the login row (a refused `op_path` for any installed unit; a missing `op` only
+  when the unit is the one this install would write). With no `op_path`, the fix is 1Password's own package, or an
+  `op_path` that passes the check above. With an `op_path` the daemon refuses, installing the
+  package is not enough, because the daemon runs `op_path` and nothing else: remove `op_path`
+  when you switch to the package, or point it at an `op` in a directory only you can write.
+  Then run `rail daemon install` again;
 - on Linux, unsets display, browser, `RUST_LOG` and 1Password variables inherited from the user
   service manager.
 

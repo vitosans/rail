@@ -6,6 +6,25 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `rail daemon install` records the `rail` on your `PATH` instead of the versioned directory it
+  links to, so the daemon still starts at login after a Homebrew or Nix profile upgrade. Before,
+  the login unit pointed at a path the upgrade removed and `rail doctor` asked for a new install
+  each time. The `PATH` entry is not recorded when someone who cannot already replace the binary
+  could point it elsewhere (it sits in, or links through, a directory another user, a group or
+  everyone can write); the unit then holds the resolved path as before. Run
+  `rail daemon install` once more to rewrite a unit installed by an older Rail (#295).
+- `rail daemon install` and `rail doctor` now warn when the daemon started at login will not find
+  the 1Password CLI. The login unit's `PATH` has only system directories, so a Homebrew `op`
+  in `/opt/homebrew/bin` (Apple Silicon) or Linux Homebrew's own prefix is not on it (on an
+  Intel Mac Homebrew links into `/usr/local/bin`, which is), and every account with secrets in
+  1Password stopped syncing after a login with nothing said outside `rail.log`. The warning names
+  the unit's `PATH`, or the `op_path` the daemon refuses and why (Homebrew's `op` is refused
+  because its directory is group-writable), and the fix: 1Password's own package, or an `op_path` in a directory only you
+  can write; for a refused `op_path`, removing it when you switch to the package. The docs now say that macOS Homebrew's `op` fails the `op_path` check like Linux
+  Homebrew's (#201).
+
 ### Security
 
 - On Linux, another program on your session bus could cut Rail off from the OS keyring until the

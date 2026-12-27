@@ -1,5 +1,7 @@
 //! The systemd user unit.
 
+use std::path::Path;
+
 use color_eyre::eyre::bail;
 
 use super::{Setup, Unit, cmd, environment, text_of};
@@ -45,8 +47,8 @@ pub fn quote(value: &str) -> color_eyre::Result<String> {
 }
 
 /// The program path for `ExecStart=`, refused when systemd would refuse it.
-fn exec_path(setup: &Setup) -> color_eyre::Result<String> {
-    let exe = text_of(&setup.exe)?;
+pub(super) fn exec_path(exe: &Path) -> color_eyre::Result<String> {
+    let exe = text_of(exe)?;
     if exe.contains(EXEC_REFUSED) {
         bail!(
             "systemd cannot run a program whose path contains any of {}: {exe}\nhint: move the rail binary to a directory without them and run `rail daemon install` again",
@@ -103,7 +105,10 @@ fn unit_text(setup: &Setup) -> color_eyre::Result<String> {
          [Unit]\nDescription=Rail mail daemon: keeps the local mail store in sync\n\
          StartLimitIntervalSec=300\nStartLimitBurst=5\n\n[Service]\nType=simple\n",
     );
-    text.push_str(&format!("ExecStart={} daemon run\n", exec_path(setup)?));
+    text.push_str(&format!(
+        "ExecStart={} daemon run\n",
+        exec_path(&setup.exe)?
+    ));
     text.push_str("Restart=on-failure\nRestartSec=5\n");
     for (key, value) in environment(setup)? {
         text.push_str(&format!(
