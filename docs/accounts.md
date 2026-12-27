@@ -455,6 +455,9 @@ that clean-up fail too, the error names the command to run, `rail account remove
   Rail stops there and asks again on the next pass; it never moves past a message it has not
   received. The first sync holds to the same rule: a page of older mail is stored only when
   every message listed in it arrived or has been deleted on the server since.
+- When the server refuses a search, a fetch or the mailbox listing, Rail reports the refusal
+  and never reads it as an empty answer. A refusal the server marks as its own trouble
+  (`UNAVAILABLE`, `INUSE`, `LIMIT`, `SERVERBUG`) is tried again later; any other is final.
 - Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
   automatically using RFC 6154 special-use attributes.
 - You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`.

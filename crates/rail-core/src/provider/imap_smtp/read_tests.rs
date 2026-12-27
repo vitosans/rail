@@ -410,4 +410,29 @@ mod wire {
             }
         }
     }
+
+    /// Review of #289, F2: a `NO` the server marks as its own trouble (RFC 5530) is tried
+    /// again. As a permanent error a body fetch would store the unreadable-body marker for
+    /// good. A bare `NO` or `BAD` stays permanent (the tests above).
+    #[tokio::test]
+    async fn a_temporary_refusal_of_a_read_is_transient() {
+        use super::super::read::fetch_body;
+        use super::super::test_server::refused;
+        let id = "INBOX:100:7".to_string();
+        let busy: [(&str, fn() -> String); 2] = [
+            ("BODY.PEEK[]", || "{tag} NO [UNAVAILABLE] later\r\n".into()),
+            ("RFC822.SIZE", || "{tag} NO [INUSE] later\r\n".into()),
+        ];
+        for (what, refusal) in busy {
+            let (body, _) =
+                refused(what, refusal, message, async |s| fetch_body(s, &id).await).await;
+            let error = body.unwrap_err();
+            assert!(
+                matches!(error, ProviderError::Transient { .. }),
+                "{error:?}"
+            );
+            assert_eq!(error.to_string(), "the IMAP server cannot answer right now");
+            assert!(error.detail().is_some_and(|d| d.contains("later")));
+        }
+    }
 }

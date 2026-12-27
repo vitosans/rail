@@ -474,6 +474,16 @@ fn classify_login_error(err: &ImapError) -> ProviderError {
     }
 }
 
+/// A tagged `NO` to a read. One the server marks as its own trouble is tried again: as a
+/// permanent error it would store an unreadable-body marker or fail an outbox row for good.
+pub(super) fn classify_refused_read(said: String) -> ProviderError {
+    if is_temporary_refusal(&said) {
+        return ProviderError::transient("the IMAP server cannot answer right now")
+            .with_detail(sanitize_detail(&said));
+    }
+    classify_imap_error(&ImapError::No(said))
+}
+
 /// The RFC 5530 response codes that say the password was not the problem: a subsystem is down
 /// (`UNAVAILABLE`), the mailbox is busy (`INUSE`), a limit such as connections was reached
 /// (`LIMIT`), or the server tripped over itself (`SERVERBUG`). imap-proto does not know these

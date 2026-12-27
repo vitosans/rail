@@ -10,7 +10,7 @@ use async_imap::imap_proto::{
 };
 use async_imap::types::Flag;
 
-use super::client::{ImapStream, classify_imap_error};
+use super::client::{ImapStream, classify_imap_error, classify_refused_read};
 use crate::provider::ProviderError;
 
 /// Send `command`, hand each untagged response to `each`, and read the tagged reply: `NO`
@@ -37,7 +37,7 @@ async fn read_checked(
                 return match status {
                     Status::Ok => Ok(()),
                     Status::Bad => Err(classify_imap_error(&ImapError::Bad(said))),
-                    _ => Err(classify_imap_error(&ImapError::No(said))),
+                    _ => Err(classify_refused_read(said)),
                 };
             }
             untagged => each(untagged),
