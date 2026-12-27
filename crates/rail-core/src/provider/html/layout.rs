@@ -204,7 +204,9 @@ pub(super) struct Layout {
     /// Open scopes per name slot: a tag whose slot is empty has nothing to close.
     open: [u16; SLOTS],
     tables: usize,
-    /// Oldest first, from the oldest one that hides text: empty unless text is hidden by one.
+    /// Oldest first. Kept only while text is hidden, by one of them or by an open scope: an
+    /// end tag ends the newest element of its name, and that must not be mistaken for an
+    /// older one that hides text.
     reopened: Vec<Reopened>,
     /// More than `MAX_OPEN` elements were open: the scopes are frozen and tags unmatched.
     lost: bool,
@@ -234,7 +236,7 @@ impl Layout {
     pub(super) fn style(&self) -> Style {
         let style = self.top();
         Style {
-            hidden: style.hidden || self.sealed || !self.reopened.is_empty(),
+            hidden: style.hidden || self.sealed || self.reopened.iter().any(|entry| entry.hides),
             ..style
         }
     }
@@ -248,16 +250,16 @@ impl Layout {
         // Past the cap, and for a name too long to keep whole, no end tag can be matched:
         // such an element is not tracked, and one that hides text hides the rest.
         let Some(tag) = name.get().filter(|_| !self.lost) else {
-            if !closing && attrs.len() > 1 && paint::properties(attrs).2 {
-                self.hide_from(offset);
-                self.sealed = true;
-            }
+            self.seal_if_hiding(closing, attrs, offset);
             return;
         };
+        // A browser may end raw text sooner than this scan does (an end tag inside a quoted
+        // attribute, or inside `svg`): a hidden element met there may be a real one.
         if let Some(top) = self.scopes.last()
             && top.raw
             && !(closing && top.name == *name && tag != b"plaintext")
         {
+            self.seal_if_hiding(closing, attrs, offset);
             return;
         }
         // The cheap answer for a flood of stray end tags: no open element can have that name.
@@ -308,6 +310,14 @@ impl Layout {
             };
         }
         self.push(*name, style, hidden);
+    }
+
+    /// A start tag that hides text, where no end tag can be matched to it: hide the rest.
+    fn seal_if_hiding(&mut self, closing: bool, attrs: &[u8], offset: usize) {
+        if !closing && attrs.len() > 1 && paint::properties(attrs).2 {
+            self.hide_from(offset);
+            self.sealed = true;
+        }
     }
 
     fn hide_from(&mut self, offset: usize) {
@@ -584,7 +594,6 @@ impl Layout {
             }
         }
         self.reopened[first..].reverse();
-        self.settle_reopened();
         while self.scopes.last().is_some_and(|scope| scope.ended) {
             if let Some(scope) = self.scopes.pop() {
                 self.forget(&scope);
@@ -594,13 +603,16 @@ impl Layout {
         for entry in &mut self.reopened {
             entry.since = entry.since.min(open);
         }
+        self.settle_reopened();
     }
 
-    /// Keep the reopened elements from the oldest that hides text: those before it change
-    /// nothing. More than Rail remembers hide the rest of the body.
+    /// With no hidden scope open, the reopened elements older than the oldest that hides text
+    /// change nothing and are dropped. More than Rail remembers hide the rest of the body.
     fn settle_reopened(&mut self) {
-        let hiding = self.reopened.iter().position(|entry| entry.hides);
-        self.reopened.drain(..hiding.unwrap_or(self.reopened.len()));
+        if !self.top().hidden {
+            let hiding = self.reopened.iter().position(|entry| entry.hides);
+            self.reopened.drain(..hiding.unwrap_or(self.reopened.len()));
+        }
         if self.reopened.len() > MAX_REOPENED {
             self.reopened.clear();
             self.sealed = true;

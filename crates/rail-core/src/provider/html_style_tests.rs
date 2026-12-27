@@ -340,6 +340,10 @@ fn tags_inside_a_raw_text_element_close_nothing() {
         ));
     }
     assert_hidden_to_the_end("<div hidden>preview<plaintext></div></plaintext>secret");
+    // Where a browser ends the raw text sooner (an end tag inside a quoted attribute, or
+    // inside `svg`, where these are ordinary elements), a hidden element there hides the rest.
+    assert_hidden_to_the_end("<textarea><x y=\"</textarea>\"><span hidden>preview</span>secret");
+    assert_hidden_to_the_end("<svg><textarea><span hidden>preview</span>secret");
 }
 
 /// Inside `svg` and `math` a browser reads tags by other rules, and some of their elements
@@ -413,6 +417,8 @@ fn a_hidden_formatting_element_stays_hidden_after_its_ancestor_closes() {
         // Its end tag ends the newest of that name, which may be one that hides nothing.
         "<div><b hidden>preview<b></div>one</b>secret</b>Visible",
         "<div><b hidden>preview<i></div></i>secret</b>Visible",
+        "<b hidden><div>preview<b></div>one</b>secret</b>Visible",
+        "<b><span hidden>preview<i><b></i>one</b>secret</span></b>Visible",
         // A cell's end drops it, and an ancestor's own `hidden` ends with the ancestor.
         "<table><tr><td><b hidden>preview</td><td>Visible</td></tr></table>",
         "<div hidden><b>preview</div>Visible",
