@@ -218,3 +218,24 @@ mod sent_lookup {
         );
     }
 }
+
+/// Brief 3, G3: after a submission nobody confirmed, the Sent lookup runs once. A server that
+/// connects and then stops answering must not hold the send (and every send behind it) for
+/// ever: the lookup ends at its limit and counts as "did not confirm".
+#[tokio::test(start_paused = true)]
+async fn a_sent_lookup_that_never_answers_ends_as_not_confirmed() {
+    let stalled = std::future::pending::<Result<bool, crate::provider::ProviderError>>();
+
+    let found = confirmed_in_sent(stalled, SENT_LOOKUP_TIMEOUT).await;
+
+    assert!(!found);
+}
+
+#[tokio::test]
+async fn a_sent_lookup_confirms_only_a_message_it_found() {
+    let limit = SENT_LOOKUP_TIMEOUT;
+    assert!(confirmed_in_sent(async { Ok(true) }, limit).await);
+    assert!(!confirmed_in_sent(async { Ok(false) }, limit).await);
+    let failed = async { Err(crate::provider::ProviderError::transient("no")) };
+    assert!(!confirmed_in_sent(failed, limit).await);
+}

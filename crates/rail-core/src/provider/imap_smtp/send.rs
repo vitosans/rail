@@ -41,3 +41,16 @@ pub async fn check_sent_already(
         None => Ok(false),
     }
 }
+
+/// How long the one Sent lookup after an unconfirmed submission may take, from connecting to
+/// the search's answer.
+pub(super) const SENT_LOOKUP_TIMEOUT: std::time::Duration = super::client::IMAP_TIMEOUT;
+
+/// True only when `lookup` found the message within `limit`. A lookup that fails, or a
+/// server that stops answering part-way, confirms nothing.
+pub(super) async fn confirmed_in_sent(
+    lookup: impl Future<Output = Result<bool, ProviderError>>,
+    limit: std::time::Duration,
+) -> bool {
+    matches!(tokio::time::timeout(limit, lookup).await, Ok(Ok(true)))
+}

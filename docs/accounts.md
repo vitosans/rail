@@ -481,7 +481,8 @@ already has the message.
 
 If the connection breaks, or the server stops answering, once the message is on its way, Rail
 cannot know whether it was accepted. It then looks in Sent (which settles it on a server that
-files its own copy). If the message is not there, Rail does not send it again by itself: the
+files its own copy). If the message is not there, or the mail server does not answer that
+lookup within 30 seconds, Rail does not send it again by itself: the
 send fails with `the SMTP server did not confirm this message…`, the draft comes back, and you
 decide after a look at your Sent folder or a word with the recipient. A server that refuses the
 message, or cannot be reached at all, is an ordinary failure and is retried.

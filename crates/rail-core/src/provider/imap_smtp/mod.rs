@@ -141,7 +141,7 @@ impl ImapSmtpProvider {
         mail: &OutgoingMail,
         cause: ProviderError,
     ) -> Result<SentReceipt, ProviderError> {
-        if matches!(self.sent_already(mail).await, Ok(true)) {
+        if send::confirmed_in_sent(self.sent_already(mail), send::SENT_LOOKUP_TIMEOUT).await {
             return Ok(SentReceipt {
                 message_id: Some(mail.outgoing.message_id.clone()),
                 thread_id: None,
