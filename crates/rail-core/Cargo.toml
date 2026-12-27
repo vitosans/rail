@@ -23,7 +23,7 @@ rusqlite.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 directories.workspace = true
-keyring.workspace = true
+keyring-core.workspace = true
 oauth2.workspace = true
 reqwest.workspace = true
 url.workspace = true
@@ -45,6 +45,14 @@ lettre.workspace = true
 tokio-rustls.workspace = true
 rustls-pki-types.workspace = true
 webpki-roots.workspace = true
+
+# The OS keyring's store, one per platform: the Keychain on macOS, the Secret Service elsewhere on
+# Unix (the same split `keyring` 4 made). `auth/keyring.rs` installs it.
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store.workspace = true
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+zbus-secret-service-keyring-store.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

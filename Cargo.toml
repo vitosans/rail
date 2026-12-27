@@ -20,7 +20,10 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 toml = "1.1"
 toml_edit = "0.25"
 directories = "6.0"
-keyring = "4.2"
+# The OS keyring: `keyring-core` and one store per platform, chosen in rail-core's Cargo.toml.
+keyring-core = "1.0"
+zbus-secret-service-keyring-store = { version = "2.0", features = ["crypto-rust"] }
+apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
 oauth2 = "5.0"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "http2"] }
 async-trait = "0.1.92"
