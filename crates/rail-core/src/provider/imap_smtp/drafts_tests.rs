@@ -572,3 +572,22 @@ async fn a_placeholder_for_another_mailbox_or_without_a_message_id_is_refused_un
         assert!(seen.is_empty(), "{id}: {seen:?}");
     }
 }
+
+/// Review round 3, J1: a numeric id names its mailbox and UIDVALIDITY, so its delete needs no
+/// `LIST`. Before, a refused `LIST` failed the cleanup of a draft that could be removed.
+#[tokio::test]
+async fn a_numeric_draft_delete_does_not_depend_on_list() {
+    use super::test_server::{REFUSALS, refused};
+    let caps = ImapCapabilities::from_strs(["UIDPLUS"]);
+    for refusal in REFUSALS {
+        let (deleted, seen) = refused("LIST", refusal, drafts_mailbox, async |s| {
+            delete_draft_in_account(s, &caps, None, "Drafts:999:50").await
+        })
+        .await;
+        assert_eq!(deleted, Ok(()));
+        assert!(
+            seen.iter().any(|c| c.starts_with("UID EXPUNGE")),
+            "{seen:?}"
+        );
+    }
+}

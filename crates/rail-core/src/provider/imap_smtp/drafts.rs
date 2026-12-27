@@ -105,6 +105,24 @@ pub async fn delete_draft(
     }
 }
 
+/// [`delete_draft`] for an account: the Drafts mailbox is discovered (a `LIST`) only for a
+/// placeholder id. A real id names its own mailbox, so its delete does not depend on `LIST`.
+pub async fn delete_draft_in_account(
+    session: &mut Session<ImapStream>,
+    caps: &ImapCapabilities,
+    sent_mailbox: Option<&str>,
+    draft_id: &str,
+) -> Result<(), ProviderError> {
+    let drafts_mailbox = match ImapMessageId::parse(draft_id) {
+        Some(id) => id.mailbox,
+        None => {
+            let discovered = super::folders::discover_folders(session, sent_mailbox).await?;
+            discovered.drafts_mailbox_name().to_string()
+        }
+    };
+    delete_draft(session, caps, &drafts_mailbox, draft_id).await
+}
+
 /// Why Rail removes none of several drafts that carry one Message-ID.
 const SEVERAL_COPIES: &str = "several drafts on the server carry this draft's Message-ID, and Rail will not choose between them; remove the extra copies in another mail client";
 

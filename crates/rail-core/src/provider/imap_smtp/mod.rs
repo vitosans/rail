@@ -370,9 +370,8 @@ impl Provider for ImapSmtpProvider {
 
     async fn draft_delete(&self, draft_id: &str) -> Result<(), ProviderError> {
         let (mut session, caps) = self.connect_imap().await?;
-        let discovered = self.discover_folders(&mut session).await?;
-        let drafts_mailbox = discovered.drafts_mailbox_name();
-        drafts::delete_draft(&mut session, &caps, drafts_mailbox, draft_id).await
+        let sent = self.sent_mailbox_name.as_deref();
+        drafts::delete_draft_in_account(&mut session, &caps, sent, draft_id).await
     }
 
     async fn draft_find(&self, message_id: &str) -> Result<Option<RemoteId>, ProviderError> {
