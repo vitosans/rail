@@ -6,6 +6,12 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-27
+
+The login daemon keeps starting after a Homebrew or Nix profile upgrade (#295, reported by
+@chenrui333), Rail says when that daemon will not reach the 1Password CLI (#201), and the Linux
+keyring backend moves to `zbus` 6.9 for a security fix (#300).
+
 ### Fixed
 
 - `rail daemon install` records the `rail` on your `PATH` instead of the versioned directory it
