@@ -8,6 +8,10 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- An IMAP/SMTP account whose password could not be stored is taken back completely. Before, the
+  daemon could write the account's store row again just after `rail account add imapsmtp` had
+  removed it, when it had read `config.toml` a moment earlier; an empty row with no account
+  stayed in the store (#299).
 - `rail search` takes its flags before or after the query: `rail search plain --account alice`
   searched for the words `--account alice`. Only `--account`, `--limit` and `-h`/`--help` are
   flags; every other argument is part of the query, so `rail search invoice -has:attachment`

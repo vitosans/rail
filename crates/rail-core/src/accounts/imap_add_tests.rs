@@ -6,18 +6,17 @@ use std::sync::Arc;
 use super::*;
 use crate::auth::{FileSecretStore, SecretStore, password_key};
 use crate::config::AccountKind;
-use crate::daemon::ServeConfig;
+use crate::daemon::{DaemonContext, ServeConfig};
 use crate::test_support::{daemon_context, start_daemon};
 
 const FILE_BACKEND: &str = "[general]\nsecrets = \"file\"\n";
 
+/// A daemon on `tmp` whose providers need a stored IMAP password, as the real ones do. With
+/// the offline factory an account that never got its password would be synced all the same,
+/// against an empty mailbox (issue #299).
 async fn daemon(tmp: &tempfile::TempDir) -> (Paths, Connector) {
-    let paths = Paths::all_in(tmp.path());
-    crate::paths::create_private_dir(&paths.config_dir).unwrap();
-    std::fs::write(paths.config_file(), FILE_BACKEND).unwrap();
-    let (ctx, _) = daemon_context(&paths);
-    let _daemon = start_daemon(ctx, ServeConfig::default()).await;
-    (paths.clone(), Connector::new(paths, Arc::new(|| Ok(()))))
+    let (paths, connector, _) = daemon_recording_passwords(tmp).await;
+    (paths, connector)
 }
 
 fn account(name: &str, address: &str) -> AccountConfig {
@@ -269,15 +268,11 @@ async fn an_add_with_an_smtp_password_replaces_a_left_over_one() {
 /// built them.
 type Built = Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
 
-/// A daemon whose provider factory does what the real one does with passwords: read them
-/// when the provider is built, and refuse to build one without an IMAP password.
-async fn daemon_recording_passwords(tmp: &tempfile::TempDir) -> (Paths, Connector, Built) {
-    let paths = Paths::all_in(tmp.path());
-    crate::paths::create_private_dir(&paths.config_dir).unwrap();
-    std::fs::write(paths.config_file(), FILE_BACKEND).unwrap();
-    let built = Built::default();
-    let record = built.clone();
-    let factory: crate::sync::ProviderFactory = Arc::new(move |request| {
+/// A provider factory that does what the real one does with passwords: read them when the
+/// provider is built, and refuse to build one without an IMAP password. `built` gets the
+/// passwords of each provider built.
+fn factory_reading_passwords(built: Built) -> crate::sync::ProviderFactory {
+    Arc::new(move |request| {
         let store = crate::auth::open_secret_store(&request.config, &request.paths, &request.ids);
         let passwords =
             crate::auth::AccountPasswords::read(store.as_ref(), &request.account.address)?;
@@ -285,13 +280,22 @@ async fn daemon_recording_passwords(tmp: &tempfile::TempDir) -> (Paths, Connecto
         let Some(imap) = exposed(passwords.for_imap()) else {
             return Err(OpError::internal("no IMAP password"));
         };
-        record
+        built
             .lock()
             .unwrap()
             .push((imap, exposed(passwords.for_smtp())));
         let mock = crate::provider::mock::MockProvider::new();
         Ok(Arc::new(mock) as Arc<dyn crate::provider::Provider>)
-    });
+    })
+}
+
+/// `daemon`, also handing back the passwords each provider was built with.
+async fn daemon_recording_passwords(tmp: &tempfile::TempDir) -> (Paths, Connector, Built) {
+    let paths = Paths::all_in(tmp.path());
+    crate::paths::create_private_dir(&paths.config_dir).unwrap();
+    std::fs::write(paths.config_file(), FILE_BACKEND).unwrap();
+    let built = Built::default();
+    let factory = factory_reading_passwords(built.clone());
     let (ctx, _) = daemon_context(&paths);
     let _daemon = start_daemon(ctx.with_provider_factory(factory), ServeConfig::default()).await;
     let connector = Connector::new(paths.clone(), Arc::new(|| Ok(())));
@@ -377,4 +381,202 @@ fn a_store_row_that_cannot_be_written_takes_the_config_entry_back() {
 
     assert_eq!(refused.unwrap_err().code, crate::ops::ErrorCode::Store);
     assert_eq!(config_text(&paths), before);
+}
+
+/// A daemon context with no server around it, for a test that runs the reconcile itself.
+fn context(paths: &Paths, factory: crate::sync::ProviderFactory) -> Arc<DaemonContext> {
+    crate::paths::create_private_dir(&paths.config_dir).unwrap();
+    std::fs::write(paths.config_file(), FILE_BACKEND).unwrap();
+    Arc::new(daemon_context(paths).0.with_provider_factory(factory))
+}
+
+/// Issue #299, first shape. A reconcile reads `config.toml` while the new account is in it,
+/// is held up on an earlier account, and gets to the new one after it was taken back: it
+/// must not write the account's store row again.
+#[tokio::test]
+async fn a_reconcile_that_read_config_before_the_take_back_leaves_no_row_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let (factory, mut first_provider_asked, go_on) = factory_held_on_the_first_account();
+    let ctx = context(&paths, factory);
+    save(&paths, &account("first", "first@example.com")).unwrap();
+    let saved = save(&paths, &account("work", "new@example.com")).unwrap();
+
+    let body = async {
+        let reconciling = ctx.clone();
+        let reconcile = tokio::spawn(async move { reconciling.sync.reconcile(&reconciling).await });
+        first_provider_asked.recv().await.unwrap();
+        take_back(&saved).unwrap();
+        go_on.send(()).unwrap();
+        reconcile.await.unwrap();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), body)
+        .await
+        .expect("the reconcile finished");
+
+    assert_eq!(
+        count(&paths, "SELECT count(*) FROM accounts"),
+        1,
+        "only the first account's row is left"
+    );
+    ctx.sync.shutdown(std::time::Duration::from_secs(5)).await;
+}
+
+/// Issue #299, second shape. Re-adding the address of a removed account reuses its row,
+/// mail and all. While the new account has no password no provider can be built for it, so
+/// no engine syncs that mail against the new server, and taking the account back leaves it.
+#[tokio::test]
+async fn a_reused_row_keeps_its_mail_while_the_new_account_has_no_password() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let built = Built::default();
+    let ctx = context(&paths, factory_reading_passwords(built.clone()));
+    removed_account_with_mail(&paths, "work", "old@example.com");
+    let saved = save(&paths, &account("work", "old@example.com")).unwrap();
+    break_the_secret_store(&paths);
+
+    ctx.sync.reconcile(&ctx).await;
+    let status = ctx.sync.status(Some("work")).await.unwrap();
+    take_back(&saved).unwrap();
+    ctx.sync.reconcile(&ctx).await;
+
+    assert!(built.lock().unwrap().is_empty(), "no provider was built");
+    assert_eq!(
+        status[0].phase,
+        crate::ops::SyncPhase::Stopped,
+        "{status:?}"
+    );
+    assert_eq!(count(&paths, "SELECT count(*) FROM messages"), 1);
+    assert_eq!(count(&paths, "SELECT count(*) FROM accounts"), 1);
+    ctx.sync.shutdown(std::time::Duration::from_secs(5)).await;
+}
+
+/// A reconcile held on the account named "first" until `go_on` is sent to: `reached` hears
+/// when it got there. No provider is ever built.
+type Held = (
+    crate::sync::ProviderFactory,
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+    std::sync::mpsc::Sender<()>,
+);
+
+fn factory_held_on_the_first_account() -> Held {
+    let (reached, first_provider_asked) = tokio::sync::mpsc::unbounded_channel();
+    let (go_on, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let factory: crate::sync::ProviderFactory = Arc::new(move |request| {
+        if request.account.name == "first" {
+            let _ = reached.send(());
+            let _ = held.lock().unwrap().recv();
+        }
+        Err(OpError::internal("no provider in this test"))
+    });
+    (factory, first_provider_asked, go_on)
+}
+
+/// Review round 1, F2. The reconcile's second look at `config.toml` fails (the file is being
+/// edited and does not parse) after the account's row went: not knowing whether the account
+/// is still wanted is no reason to bring the row back.
+#[tokio::test]
+async fn a_config_that_cannot_be_read_again_brings_no_deleted_row_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let (factory, mut first_provider_asked, go_on) = factory_held_on_the_first_account();
+    let ctx = context(&paths, factory);
+    save(&paths, &account("first", "first@example.com")).unwrap();
+    let saved = save(&paths, &account("work", "new@example.com")).unwrap();
+
+    let body = async {
+        let reconciling = ctx.clone();
+        let reconcile = tokio::spawn(async move { reconciling.sync.reconcile(&reconciling).await });
+        first_provider_asked.recv().await.unwrap();
+        let row = saved.created_row.expect("the add inserted the row");
+        assert!(
+            Store::open(&paths.db_file())
+                .unwrap()
+                .remove_new_account(row)
+                .unwrap()
+        );
+        std::fs::write(paths.config_file(), "[general\nhalf an edit").unwrap();
+        go_on.send(()).unwrap();
+        reconcile.await.unwrap();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), body)
+        .await
+        .expect("the reconcile finished");
+
+    assert_eq!(
+        count(&paths, "SELECT count(*) FROM accounts"),
+        1,
+        "only the first account's row is left"
+    );
+    ctx.sync.shutdown(std::time::Duration::from_secs(5)).await;
+}
+
+/// Puts a directory's permissions back when the test ends, so the temp dir can be removed.
+#[cfg(unix)]
+struct ReadOnlyDir(std::path::PathBuf);
+
+#[cfg(unix)]
+impl ReadOnlyDir {
+    /// Make `dir` read-only. `None` when this process can write to it anyway (root).
+    fn new(dir: &std::path::Path) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let guard = Self(dir.to_path_buf());
+        let probe = dir.join("probe");
+        if std::fs::write(&probe, "").is_ok() {
+            std::fs::remove_file(probe).unwrap();
+            return None;
+        }
+        Some(guard)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReadOnlyDir {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+/// Review round 1, F1. A `config.toml` kept by Nix or a dotfile manager sits in a directory
+/// the daemon cannot write. Sync only ever read the config: the account still gets its store
+/// row and its provider.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_config_directory_that_cannot_be_written_still_syncs_its_account() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let factory: crate::sync::ProviderFactory = Arc::new({
+        let asked = asked.clone();
+        move |_| {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mock = crate::provider::mock::MockProvider::new();
+            Ok(Arc::new(mock) as Arc<dyn crate::provider::Provider>)
+        }
+    });
+    let ctx = context(&paths, factory);
+    let path = paths.config_file();
+    let text =
+        config::append_account(FILE_BACKEND, &path, &account("work", "me@example.com")).unwrap();
+    std::fs::write(&path, text).unwrap();
+    let Some(_read_only) = ReadOnlyDir::new(&paths.config_dir) else {
+        return;
+    };
+
+    tokio::time::timeout(std::time::Duration::from_secs(30), ctx.sync.reconcile(&ctx))
+        .await
+        .expect("the reconcile finished");
+    let status = ctx.sync.status(Some("work")).await.unwrap();
+    ctx.sync.shutdown(std::time::Duration::from_secs(5)).await;
+
+    assert_eq!(count(&paths, "SELECT count(*) FROM accounts"), 1);
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_ne!(
+        status[0].phase,
+        crate::ops::SyncPhase::Stopped,
+        "{status:?}"
+    );
 }
