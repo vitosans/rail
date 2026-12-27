@@ -3,10 +3,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use async_imap::Session;
-use async_imap::types::{Fetch, Flag};
-use futures_util::StreamExt;
+use async_imap::types::Flag;
 use mail_parser::{Address, HeaderValue, Message, MessageParser, MimeHeaders};
 
+use super::checked::{self, Record};
 use super::client::{ImapStream, classify_imap_error};
 use super::identity::{ImapMessageId, compute_thread_id};
 use crate::provider::gmail::body::{MAX_BODY_BYTES, TRUNCATED_MARKER};
@@ -273,12 +273,8 @@ pub async fn list_messages(
     };
 
     let query = build_search_query(window);
-    let uids_set = session
-        .uid_search(&query)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-
-    let mut uids: Vec<u32> = (uids_set.into_iter())
+    let found = checked::uid_search(session, &query).await?;
+    let mut uids: Vec<u32> = (found.into_iter())
         .filter(|uid| page.is_none() || *uid < below)
         .collect();
     uids.sort_unstable_by(|a, b| b.cmp(a));
@@ -356,10 +352,7 @@ pub async fn fetch_listed_envelopes(
             return Err(ProviderError::CursorExpired);
         }
         let set = (uids.iter().map(u32::to_string).collect::<Vec<_>>()).join(",");
-        let still_there = session
-            .uid_search(format!("UID {set}"))
-            .await
-            .map_err(|e| classify_imap_error(&e))?;
+        let still_there = checked::uid_search(session, &format!("UID {set}")).await?;
         if uids.iter().any(|uid| still_there.contains(uid)) {
             return Err(ProviderError::transient(
                 "the IMAP server did not return every message it lists; Rail will ask again",
@@ -395,30 +388,24 @@ async fn fetch_mailbox_envelopes(
             .map(u32::to_string)
             .collect::<Vec<_>>()
             .join(",");
-        let mut stream = session
-            .uid_fetch(
-                &uids_str,
-                "(UID INTERNALDATE RFC822.SIZE FLAGS BODY.PEEK[HEADER])",
-            )
-            .await
-            .map_err(|e| classify_imap_error(&e))?;
-
-        while let Some(fetch_res) = stream.next().await {
-            let fetch = fetch_res.map_err(|e| classify_imap_error(&e))?;
-            if let Some(env) = envelope_from_fetch(mailbox, uidvalidity, &fetch) {
-                envelopes.push(env);
-            }
-        }
+        let items = "(UID INTERNALDATE RFC822.SIZE FLAGS BODY.PEEK[HEADER])";
+        checked::uid_fetch(session, &uids_str, items, |record| {
+            envelopes.extend(envelope_from_fetch(mailbox, uidvalidity, &record));
+        })
+        .await?;
     }
     Ok(envelopes)
 }
 
-/// Builds an `Envelope` from one IMAP `FETCH` record.
-fn envelope_from_fetch(mailbox: &str, uidvalidity: u32, fetch: &Fetch) -> Option<Envelope> {
+/// Builds an `Envelope` from one IMAP `FETCH` record. A record without the header asked for
+/// is not the answer (a server may send a flag update for the same UID at any time): taken
+/// for one, it would be a blank envelope that moves the cursor past the message.
+fn envelope_from_fetch(mailbox: &str, uidvalidity: u32, fetch: &Record<'_>) -> Option<Envelope> {
+    let header = fetch.header()?;
     let mut fetched = Fetched {
-        uid: fetch.uid?,
-        internal_date_ms: (fetch.internal_date()).map_or(0, |dt| dt.timestamp_millis()),
-        size: i64::from(fetch.size.unwrap_or(0)),
+        uid: fetch.uid()?,
+        internal_date_ms: fetch.internal_date_ms().unwrap_or(0),
+        size: i64::from(fetch.size().unwrap_or(0)),
         ..Fetched::default()
     };
     for flag in fetch.flags() {
@@ -429,7 +416,6 @@ fn envelope_from_fetch(mailbox: &str, uidvalidity: u32, fetch: &Fetch) -> Option
             _ => {}
         }
     }
-    let header = fetch.header().unwrap_or_default();
     parse_envelope(mailbox, uidvalidity, &fetched, header)
 }
 
@@ -446,26 +432,31 @@ async fn message_size(
         return Err(ProviderError::NotFound);
     }
 
-    let mut stream = session
-        .uid_fetch(id.uid.to_string(), "(UID RFC822.SIZE)")
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
     let mut size = None;
-    while let Some(fetch_res) = stream.next().await {
-        let fetch = fetch_res.map_err(|e| classify_imap_error(&e))?;
-        if fetch.uid == Some(id.uid) {
-            size = fetch.size;
-            break;
-        }
-    }
+    checked::uid_fetch(
+        session,
+        &id.uid.to_string(),
+        "(UID RFC822.SIZE)",
+        |record| {
+            if record.uid() == Some(id.uid) {
+                size = size.or(record.size());
+            }
+        },
+    )
+    .await?;
     size.ok_or(ProviderError::NotFound)
 }
 
-/// Fetches the full message body for a given remote ID.
-pub async fn fetch_body(
+/// Checks a message's size, fetches it whole and hands its bytes to `read`. `NotFound` only
+/// when the server answered `OK` without the message.
+async fn with_whole_message<T>(
     session: &mut Session<ImapStream>,
     id: &RemoteId,
-) -> Result<Body, ProviderError> {
+    read: impl Fn(&[u8]) -> Result<T, ProviderError> + Send + Sync,
+) -> Result<T, ProviderError>
+where
+    T: Send,
+{
     let parsed_id = ImapMessageId::parse(id.as_str())
         .ok_or_else(|| ProviderError::permanent("invalid IMAP message ID"))?;
     let size = message_size(session, &parsed_id).await?;
@@ -474,21 +465,27 @@ pub async fn fetch_body(
             "this message is larger than Rail reads",
         ));
     }
-
-    let mut stream = session
-        .uid_fetch(parsed_id.uid.to_string(), "(BODY.PEEK[])")
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-
-    while let Some(fetch_res) = stream.next().await {
-        let fetch = fetch_res.map_err(|e| classify_imap_error(&e))?;
-        if fetch.uid == Some(parsed_id.uid) {
-            let body_bytes = fetch.body().unwrap_or_default();
-            return parse_body(body_bytes);
+    let mut message = None;
+    let uid = parsed_id.uid.to_string();
+    // Only a record that carries the body is the answer; a flag update for this UID is not.
+    checked::uid_fetch_sized(session, &uid, "(BODY.PEEK[])", size, |record| {
+        let body = record
+            .body()
+            .filter(|_| record.uid() == Some(parsed_id.uid));
+        if let (Some(body), None) = (body, &message) {
+            message = Some(read(body));
         }
-    }
+    })
+    .await?;
+    message.unwrap_or(Err(ProviderError::NotFound))
+}
 
-    Err(ProviderError::NotFound)
+/// Fetches the full message body for a given remote ID.
+pub async fn fetch_body(
+    session: &mut Session<ImapStream>,
+    id: &RemoteId,
+) -> Result<Body, ProviderError> {
+    with_whole_message(session, id, parse_body).await
 }
 
 /// Fetches raw attachment bytes for a message ID and part identifier.
@@ -497,29 +494,7 @@ pub async fn fetch_attachment(
     id: &RemoteId,
     part: &str,
 ) -> Result<Vec<u8>, ProviderError> {
-    let parsed_id = ImapMessageId::parse(id.as_str())
-        .ok_or_else(|| ProviderError::permanent("invalid IMAP message ID"))?;
-    let size = message_size(session, &parsed_id).await?;
-    if usize::try_from(size).unwrap_or(usize::MAX) > MAX_MESSAGE_BYTES {
-        return Err(ProviderError::permanent(
-            "this message is larger than Rail reads",
-        ));
-    }
-
-    let mut stream = session
-        .uid_fetch(parsed_id.uid.to_string(), "(BODY.PEEK[])")
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-
-    while let Some(fetch_res) = stream.next().await {
-        let fetch = fetch_res.map_err(|e| classify_imap_error(&e))?;
-        if fetch.uid == Some(parsed_id.uid) {
-            let body_bytes = fetch.body().unwrap_or_default();
-            return extract_attachment(body_bytes, part);
-        }
-    }
-
-    Err(ProviderError::NotFound)
+    with_whole_message(session, id, |raw| extract_attachment(raw, part)).await
 }
 
 /// Performs an IMAP search on the given mailbox matching text query terms. Hits carry the
@@ -534,12 +509,7 @@ pub async fn search_messages(
 
     let sanitized = query.replace(['\\', '"', '\r', '\n'], "");
     let criteria = format!("TEXT \"{sanitized}\"");
-    let uids_set = session
-        .uid_search(&criteria)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-
-    let mut uids: Vec<u32> = uids_set.into_iter().collect();
+    let mut uids = checked::uid_search(session, &criteria).await?;
     uids.sort_unstable_by(|a, b| b.cmp(a));
 
     let ids = uids

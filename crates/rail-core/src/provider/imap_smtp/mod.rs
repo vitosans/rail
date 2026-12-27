@@ -5,6 +5,9 @@ use async_imap::Session;
 pub mod actions;
 #[cfg(test)]
 mod actions_tests;
+mod checked;
+#[cfg(test)]
+mod checked_tests;
 pub mod client;
 #[cfg(test)]
 mod client_tests;
@@ -370,7 +373,8 @@ impl Provider for ImapSmtpProvider {
 
     async fn draft_delete(&self, draft_id: &str) -> Result<(), ProviderError> {
         let (mut session, caps) = self.connect_imap().await?;
-        drafts::delete_draft(&mut session, &caps, draft_id).await
+        let sent = self.sent_mailbox_name.as_deref();
+        drafts::delete_draft_in_account(&mut session, &caps, sent, draft_id).await
     }
 
     async fn draft_find(&self, message_id: &str) -> Result<Option<RemoteId>, ProviderError> {

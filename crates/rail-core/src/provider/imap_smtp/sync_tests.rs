@@ -1,5 +1,8 @@
 use super::sync::*;
-use super::test_server::{envelope_record, found, no, ok, selected, serve, session, within};
+use super::test_server::{
+    HANG_UP, REFUSALS, envelope_record, found, is_refusal, no, ok, refused, selected, serve,
+    session, within,
+};
 use crate::provider::{ChangeSet, SyncCursor};
 
 #[test]
@@ -144,4 +147,102 @@ async fn a_message_below_the_cursor_is_not_fetched_again() {
     assert!(changes.added.is_empty());
     assert_eq!(changes.cursor.0, "INBOX:100:42");
     assert!(!seen.iter().any(|c| c.contains("BODY.PEEK")), "{seen:?}");
+}
+
+/// A mailbox at UIDVALIDITY 100 where UID 5 is new and UID 4, already synced, is read.
+fn inbox(command: &str) -> String {
+    if command.starts_with("EXAMINE") {
+        selected(100)
+    } else if command.starts_with("UID SEARCH") {
+        found(&[5])
+    } else if command.contains("BODY.PEEK[HEADER]") {
+        format!("{}{}", envelope_record(5), ok())
+    } else {
+        format!("* 4 FETCH (UID 4 FLAGS (\\Seen))\r\n{}", ok())
+    }
+}
+
+#[tokio::test]
+async fn a_delta_pass_reads_new_mail_and_the_flags_below_the_cursor() {
+    let cursor = SyncCursor("INBOX:100:4".into());
+    let (changes, seen) = refused("nothing", no, inbox, async |session| {
+        sync_changes(session, &cursor, 10).await.unwrap()
+    })
+    .await;
+    assert_eq!(changes.cursor.0, "INBOX:100:5");
+    let new = &changes.added[0];
+    assert_eq!(new.remote_id, "INBOX:100:5");
+    assert_eq!(new.internal_date, 1_767_261_600_000, "01-Jan-2026 10:00");
+    assert!(new.is_read);
+    assert_eq!(changes.relabeled[0].remote_id, "INBOX:100:4");
+    assert_eq!(changes.relabeled[0].read, Some(true));
+    assert_eq!(changes.relabeled[0].starred, Some(false));
+    assert_eq!(seen.last().unwrap(), "UID FETCH 1:4 (FLAGS)");
+}
+
+/// #289: a `NO` or `BAD` to any read of a delta pass fails the pass. No change set comes
+/// back, so the cursor stays where it was and nothing reaches the store. Before, a refused
+/// search read as "nothing new" and a refused fetch as "no such messages".
+#[tokio::test]
+async fn a_refused_read_fails_the_delta_pass() {
+    let cursor = SyncCursor("INBOX:100:4".into());
+    for what in ["UID SEARCH", "BODY.PEEK[HEADER]", "(FLAGS)"] {
+        for refusal in REFUSALS {
+            let (pass, _) = refused(what, refusal, inbox, async |session| {
+                sync_changes(session, &cursor, 10).await
+            })
+            .await;
+            assert!(is_refusal(&pass), "{what}: {pass:?}");
+        }
+    }
+}
+
+/// A server that hangs up in the middle of an answer is an error too, not a short answer.
+#[tokio::test]
+async fn a_connection_lost_before_the_tagged_reply_fails_the_pass() {
+    let error = cut_short(&format!("* SEARCH 5\r\n{HANG_UP}")).await;
+    assert_eq!(error.to_string(), "IMAP connection lost");
+}
+
+/// A delta pass whose search is answered with `partial` and no tagged reply: its error,
+/// which is always one to try again.
+async fn cut_short(partial: &str) -> crate::provider::ProviderError {
+    let (mut session, io) = session().await;
+    let partial = partial.to_string();
+    let server = tokio::spawn(serve(io, move |command| {
+        if command.starts_with("EXAMINE") {
+            selected(100)
+        } else {
+            partial.clone()
+        }
+    }));
+    let cursor = SyncCursor("INBOX:100:4".into());
+    let error = sync_changes(&mut session, &cursor, 10).await.unwrap_err();
+    drop(session);
+    server.await.unwrap();
+    assert_eq!(
+        error.class(),
+        crate::error::ErrorClass::Transient,
+        "{error:?}"
+    );
+    error
+}
+
+/// Review of #289, F3: a read does not wait forever. A server that sends part of an answer
+/// and then nothing, says `BYE`, or asks for more of a command that has no more, fails the
+/// read for now. (Paused time: the wait is the limit itself, not a real one.)
+#[tokio::test(start_paused = true)]
+async fn a_read_the_server_never_finishes_fails_for_now() {
+    let started = tokio::time::Instant::now();
+    let stalled = cut_short("* SEARCH 5\r\n").await;
+    assert_eq!(stalled.to_string(), "the IMAP server stopped answering");
+    assert_eq!(started.elapsed(), super::client::IMAP_COMMAND_BUDGET);
+    let bye = cut_short("* BYE shutting down\r\n").await;
+    assert_eq!(bye.to_string(), "the IMAP server closed the connection");
+    assert!(bye.detail().is_some_and(|d| d.contains("shutting down")));
+    let more = cut_short("+ go on\r\n").await;
+    assert_eq!(
+        more.to_string(),
+        "the IMAP server gave an answer Rail did not ask for"
+    );
 }

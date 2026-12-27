@@ -320,4 +320,118 @@ mod wire {
         let (page, _) = backfill_page(false).await;
         assert_eq!(page.unwrap(), ["INBOX:100:101", "INBOX:100:103"]);
     }
+
+    /// #289: a refused search is an error for a listing, a search and the backfill's second
+    /// look at a message the fetch left out. Before, it read as "no messages": an empty
+    /// page, no hits, and a lost message taken for an expunged one.
+    #[tokio::test]
+    async fn a_refused_search_is_an_error_not_an_empty_answer() {
+        use super::super::read::fetch_listed_envelopes;
+        use super::super::test_server::{REFUSALS, is_refusal, refused};
+        let window = Window {
+            after_ms: None,
+            before_ms: None,
+        };
+        let ids = ["INBOX:100:7".to_string(), "INBOX:100:8".to_string()];
+        for refusal in REFUSALS {
+            let (listed, _) = refused("UID SEARCH", refusal, mailbox(100, &[7]), async |s| {
+                list_messages(s, "INBOX", &window, None, 2).await
+            })
+            .await;
+            assert!(is_refusal(&listed), "{listed:?}");
+            let (hits, _) = refused("UID SEARCH", refusal, mailbox(100, &[7]), async |s| {
+                search_messages(s, "INBOX", "hello", 2).await
+            })
+            .await;
+            assert!(is_refusal(&hits), "{hits:?}");
+            let (page, _) = refused("UID SEARCH", refusal, message, async |s| {
+                fetch_listed_envelopes(s, &ids).await
+            })
+            .await;
+            assert!(is_refusal(&page), "{page:?}");
+        }
+    }
+
+    /// `INBOX:100:7`, a 26-byte message: its envelope, its size and its body.
+    fn message(command: &str) -> String {
+        use super::super::test_server::envelope_record;
+        const RAW: &str = "Subject: hi\r\n\r\nhello there";
+        if command.starts_with("EXAMINE") {
+            selected(100)
+        } else if command.contains("BODY.PEEK[HEADER]") {
+            format!("{}{}", envelope_record(7), ok())
+        } else if command.contains("RFC822.SIZE") {
+            format!("* 1 FETCH (UID 7 RFC822.SIZE {})\r\n{}", RAW.len(), ok())
+        } else {
+            let literal = format!("{{{}}}\r\n{RAW}", RAW.len());
+            let update = "* 1 FETCH (UID 7 FLAGS (\\Seen))\r\n";
+            format!("{update}* 1 FETCH (UID 7 BODY[] {literal})\r\n{}", ok())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_body_is_read_after_its_size() {
+        use super::super::read::fetch_body;
+        use super::super::test_server::{no, refused};
+        let id = "INBOX:100:7".to_string();
+        let (body, seen) = refused("nothing", no, message, async |s| {
+            fetch_body(s, &id).await.unwrap()
+        })
+        .await;
+        assert_eq!(body.text.trim(), "hello there");
+        assert_eq!(
+            seen[1..],
+            ["UID FETCH 7 (UID RFC822.SIZE)", "UID FETCH 7 (BODY.PEEK[])"]
+        );
+    }
+
+    /// #289: a refused envelope, size or body fetch is the server's refusal. Before, a
+    /// refused envelope fetch read as "none of these exist" and a refused size or body
+    /// fetch as "the provider no longer has it".
+    #[tokio::test]
+    async fn a_refused_fetch_is_an_error_not_a_missing_message() {
+        use super::super::read::{fetch_attachment, fetch_body, fetch_envelopes};
+        use super::super::test_server::{REFUSALS, is_refusal, refused};
+        let id = "INBOX:100:7".to_string();
+        for refusal in REFUSALS {
+            let (page, _) = refused("BODY.PEEK[HEADER]", refusal, message, async |s| {
+                fetch_envelopes(s, std::slice::from_ref(&id)).await
+            })
+            .await;
+            assert!(is_refusal(&page), "{page:?}");
+            for what in ["RFC822.SIZE", "BODY.PEEK[]"] {
+                let (body, _) =
+                    refused(what, refusal, message, async |s| fetch_body(s, &id).await).await;
+                assert!(is_refusal(&body), "{what}: {body:?}");
+                let (part, _) = refused(what, refusal, message, async |s| {
+                    fetch_attachment(s, &id, "a.txt").await
+                })
+                .await;
+                assert!(is_refusal(&part), "{what}: {part:?}");
+            }
+        }
+    }
+
+    /// Review of #289, F2: a `NO` the server marks as its own trouble (RFC 5530) is tried
+    /// again. As a permanent error a body fetch would store the unreadable-body marker for
+    /// good. A bare `NO` or `BAD` stays permanent (the tests above).
+    #[tokio::test]
+    async fn a_temporary_refusal_of_a_read_is_transient() {
+        use super::super::read::fetch_body;
+        use super::super::test_server::refused;
+        let id = "INBOX:100:7".to_string();
+        let unavailable: fn() -> String = || "{tag} NO [UNAVAILABLE] later\r\n".into();
+        let in_use: fn() -> String = || "{tag} NO [INUSE] later\r\n".into();
+        for (what, refusal) in [("BODY.PEEK[]", unavailable), ("RFC822.SIZE", in_use)] {
+            let (body, _) =
+                refused(what, refusal, message, async |s| fetch_body(s, &id).await).await;
+            let error = body.unwrap_err();
+            assert!(
+                matches!(error, ProviderError::Transient { .. }),
+                "{error:?}"
+            );
+            assert_eq!(error.to_string(), "the IMAP server cannot answer right now");
+            assert!(error.detail().is_some_and(|d| d.contains("later")));
+        }
+    }
 }

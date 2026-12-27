@@ -26,6 +26,16 @@ use crate::provider::ProviderError;
 /// Default timeout for IMAP connect and handshakes.
 pub const IMAP_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long one command with a small answer (a search, a flag, envelope or size fetch, the
+/// mailbox list) may take from its first byte written to its tagged reply. async-imap has no
+/// timeout of its own, so without a limit a server that stops answering, or stops reading,
+/// holds the sync or outbox call for ever.
+pub const IMAP_COMMAND_BUDGET: Duration = Duration::from_secs(300);
+
+/// The slowest link a whole-message fetch allows for: on top of `IMAP_COMMAND_BUDGET` the
+/// fetch gets the time the message's size takes at this rate (8 KiB a second).
+pub const IMAP_MIN_BYTES_PER_SECOND: u64 = 8 * 1024;
+
 /// What Rail says instead of logging in when TLS is off and the server says `LOGINDISABLED`.
 pub const LOGIN_DISABLED: &str = "the IMAP server refuses passwords on an unencrypted connection; set imap_tls = \"required\" for this account";
 
@@ -502,6 +512,16 @@ fn classify_login_error(err: &ImapError) -> ProviderError {
     }
 }
 
+/// A tagged `NO` to a read. One the server marks as its own trouble is tried again: as a
+/// permanent error it would store an unreadable-body marker or fail an outbox row for good.
+pub(super) fn classify_refused_read(said: String) -> ProviderError {
+    if is_temporary_refusal(&said) {
+        return ProviderError::transient("the IMAP server cannot answer right now")
+            .with_detail(sanitize_detail(&said));
+    }
+    classify_imap_error(&ImapError::No(said))
+}
+
 /// The RFC 5530 response codes that say the password was not the problem: a subsystem is down
 /// (`UNAVAILABLE`), the mailbox is busy (`INUSE`), a limit such as connections was reached
 /// (`LIMIT`), or the server tripped over itself (`SERVERBUG`). imap-proto does not know these
@@ -522,7 +542,7 @@ fn is_auth_failure(lower: &str) -> bool {
         || lower.contains("logindisabled")
 }
 
-fn sanitize_detail(msg: &str) -> String {
+pub(super) fn sanitize_detail(msg: &str) -> String {
     let clean: String = msg
         .chars()
         .filter(|c| !c.is_control() || *c == ' ' || *c == '\t')

@@ -457,6 +457,13 @@ that clean-up fail too, the error names the command to run, `rail account remove
   Rail stops there and asks again on the next pass; it never moves past a message it has not
   received. The first sync holds to the same rule: a page of older mail is stored only when
   every message listed in it arrived or has been deleted on the server since.
+- When the server refuses a search, a fetch or the mailbox listing, Rail reports the refusal
+  and never reads it as an empty answer. A refusal the server marks as its own trouble
+  (`UNAVAILABLE`, `INUSE`, `LIMIT`, `SERVERBUG`) is tried again later; any other is final.
+- Each search, fetch or listing has five minutes from the moment Rail sends it, whatever else
+  the server reports meanwhile. Reading a whole message or an attachment gets more: the time
+  its size takes at 8 KiB a second, on top of the five minutes. After that, or when the server
+  says `BYE`, the read fails and is tried again on a new connection.
 - Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
   automatically using RFC 6154 special-use attributes.
 - You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`.
@@ -473,6 +480,15 @@ that clean-up fail too, the error names the command to run, `rail account remove
   - Saving a draft again replaces the copy in Drafts: Rail removes the old one, then adds the new
     one. Removing one message needs `UIDPLUS`; without it, or when the server refuses, the save
     fails and nothing is added, so saves never pile up copies. The first save needs neither.
+    When Rail cannot read back where the server put a draft it just saved, it finds the draft by
+    its `Message-ID` the next time you save or discard it. If the server refuses that search, the
+    save or discard fails and is reported; the draft is never taken for gone. Only the draft
+    whose `Message-ID` is exactly that one is removed; when several drafts carry it (another
+    mail client copied the draft), Rail removes none, the save or discard fails, and you delete
+    the extra copies in that client. If the server does not return the `Message-ID` header of
+    every draft that may be the one, Rail changes nothing and tries again later. A draft that
+    may be the one but has two `Message-ID` headers, or other text beside the id, is not
+    guessed at: the save or discard fails until you remove or fix it in another mail client.
   - Rail checks for new mail every `poll_interval`. It does not use `IDLE` yet, whether or not
     the server has it.
 
