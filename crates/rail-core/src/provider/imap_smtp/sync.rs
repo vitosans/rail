@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use async_imap::Session;
 use async_imap::types::Flag;
-use futures_util::StreamExt;
 
+use super::checked;
 use super::client::{ImapStream, classify_imap_error};
 use super::identity::ImapMessageId;
 use super::read::fetch_envelopes;
@@ -96,10 +96,7 @@ async fn uids_after_cursor(
     } else {
         "ALL".to_string()
     };
-    let found = session
-        .uid_search(&query)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
+    let found = checked::uid_search(session, &query).await?;
     let mut uids: Vec<u32> = (found.into_iter())
         .filter(|&uid| uid > parsed.last_uid)
         .collect();
@@ -173,36 +170,18 @@ async fn fetch_flag_updates(
     let query = format!("{start_uid}:{}", parsed.last_uid);
 
     let mut relabels = Vec::new();
-    let mut stream = session
-        .uid_fetch(&query, "(FLAGS)")
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-
-    while let Some(fetch_result) = stream.next().await {
-        let fetch = fetch_result.map_err(|e| classify_imap_error(&e))?;
-        let Some(uid) = fetch.uid else { continue };
-        if uid > parsed.last_uid {
-            continue;
-        }
-
-        let mut is_read = false;
-        let mut is_starred = false;
-        for flag in fetch.flags() {
-            match flag {
-                Flag::Seen => is_read = true,
-                Flag::Flagged => is_starred = true,
-                _ => {}
-            }
-        }
-
+    checked::uid_fetch(session, &query, "(FLAGS)", |record| {
+        let Some(uid) = record.uid().filter(|uid| *uid <= parsed.last_uid) else {
+            return;
+        };
         let remote_id = ImapMessageId::new(&parsed.mailbox, parsed.uidvalidity, uid).to_remote_id();
         relabels.push(Relabel {
             remote_id,
-            read: Some(is_read),
-            starred: Some(is_starred),
+            read: Some(record.flags().any(|flag| flag == Flag::Seen)),
+            starred: Some(record.flags().any(|flag| flag == Flag::Flagged)),
             ..Relabel::default()
         });
-    }
-
+    })
+    .await?;
     Ok(relabels)
 }

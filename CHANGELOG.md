@@ -49,6 +49,24 @@ All notable changes to Rail are recorded here. The format follows
   of splitting the row into stacked pieces. A link in a neighbouring cell of the folded row
   can still be followed, and when two cells of one row each hold a long quote, each gets a
   line of its own so `Enter` opens either (#226).
+- IMAP: when the server refuses a search, a fetch or the mailbox listing (`NO` or `BAD`), Rail
+  reports the refusal instead of reading it as an empty answer. Before, a refused search meant
+  "no new mail", a refused fetch "this message is gone", and a refused look in Sent "not sent",
+  which could let a message whose first submission was never confirmed go out a second time
+  A refusal the server marks as temporary (`UNAVAILABLE`, `INUSE`, `LIMIT`, `SERVERBUG`) is
+  tried again, and a server that stops in the middle of an answer no longer holds sync or the
+  outbox for ever: each read gives up five minutes after it was sent, with more time for a
+  whole message according to its size (#289).
+- IMAP: a flag update the server sends in the middle of a fetch is no longer taken for the
+  message asked for, which could store a blank message or an unreadable body (#289).
+- IMAP: a draft whose place on the server Rail could not read back after saving it is now found
+  by its `Message-ID` when it is saved again or discarded. Before, the next save added a second
+  copy to Drafts and a discard left the copy there. Only the draft with exactly that
+  `Message-ID` is removed, and when several drafts carry it Rail removes none and says so. When
+  the server does not show the `Message-ID` of every draft that may be the one, nothing is
+  removed or added and Rail tries again later. A comment after the `Message-ID` no longer hides
+  the draft, and a draft with two `Message-ID` headers, or other text beside the id, stops the
+  save or discard with nothing changed (#289).
 - `rail search` takes its flags before or after the query: `rail search plain --account alice`
   searched for the words `--account alice`. Only `--account`, `--limit` and `-h`/`--help` are
   flags; every other argument is part of the query, so `rail search invoice -has:attachment`
