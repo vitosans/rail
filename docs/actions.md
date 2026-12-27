@@ -251,8 +251,7 @@ one folder.
   folder list, an expired link), they are removed at once. One that had only moved comes back
   with the next listing, and its body is fetched again when you open it. When Outlook cannot
   say where the message is, Rail keeps its copy and asks again at each sync, for up to 100 such
-  messages an account; copies beyond that stay until a full resync. Rail stops asking about a
-  copy when it reads the whole account again: that full read settles it. [Microsoft 365 troubleshooting](troubleshooting.md#microsoft-365)
+  messages an account; copies beyond that stay until a full resync. Rail stops retrying these lookups when it starts a full resync. If Rail cannot confirm that a message is gone, its local copy may remain. [Microsoft 365 troubleshooting](troubleshooting.md#microsoft-365)
 - Opening an unread thread marks it read in Outlook (the status bar shows `1 queued` meanwhile).
 
 More on Microsoft 365 accounts: [Microsoft 365 mail](accounts.md#microsoft-365-mail).

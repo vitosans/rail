@@ -22,8 +22,7 @@ All notable changes to Rail are recorded here. The format follows
 - **Microsoft 365: a copy Rail kept because Outlook could not say where the message went is
   checked again.** Before, Rail kept the copy and never asked again, so it stayed until a full
   resync. Rail now asks at each sync, for up to 100 such messages an account, and moves or
-  removes the copy once Outlook answers. It stops asking when it reads the whole account
-  again: that full read settles those copies (#228).
+  removes the copy once Outlook answers. Rail stops retrying these lookups when it starts a full resync. If Rail cannot confirm that a message is gone, its local copy may remain. (#228)
 - Microsoft 365: the full check that follows a refused lookup of a removed message lists the
   folders three times instead of four, when it runs to its end with no new mail arriving
   meanwhile (#228).
