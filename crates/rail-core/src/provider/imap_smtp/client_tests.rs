@@ -2,7 +2,12 @@ use std::io::{Error as IoError, ErrorKind};
 
 use async_imap::error::Error as ImapError;
 
-use super::client::{ImapCapabilities, ImapStream, classify_imap_error, parse_server_name};
+use super::client::{
+    ImapCapabilities, ImapStream, LOGIN_DISABLED, classify_imap_error, login_imap, open_plain,
+    parse_server_name,
+};
+use super::test_server::{no, ok, serve, within};
+use crate::config::model::TlsMode;
 use crate::error::ErrorClass;
 use crate::ops::Secret;
 use crate::provider::ProviderError;
@@ -132,5 +137,100 @@ fn a_mailbox_name_that_would_break_out_of_the_command_is_refused() {
     use super::client::quoted;
     for name in ["Trash\r\nA1 DELETE INBOX", "a\nb", "a\0b"] {
         assert!(quoted(name).is_err(), "{name:?}");
+    }
+}
+
+/// Open a connection in `mode` to a scripted server that greets with `greeting` and answers
+/// with `answer`, try to log in, hang up, and return what happened and what the server saw.
+async fn open_and_login(
+    greeting: &str,
+    mode: TlsMode,
+    answer: impl FnMut(&str) -> String + Send + 'static,
+) -> (Result<(), ProviderError>, Vec<String>) {
+    use tokio::io::AsyncWriteExt;
+    let (client_io, mut server_io) = tokio::io::duplex(64 * 1024);
+    server_io.write_all(greeting.as_bytes()).await.unwrap();
+    let server = tokio::spawn(serve(server_io, answer));
+    let outcome = within(async {
+        let client = open_plain(ImapStream::Mock(client_io), "imap.example.com", mode).await?;
+        let password = Secret::new("s3cr3t".to_string());
+        login_imap(client, "user", &password).await.map(|_| ())
+    })
+    .await;
+    (outcome, within(server).await.unwrap())
+}
+
+/// Issue #293: RFC 3501 6.2.3 forbids `LOGIN` once the server says `LOGINDISABLED`. With TLS
+/// off the password would cross the wire in clear only to be refused, so Rail stops first.
+#[tokio::test]
+async fn tls_off_never_sends_login_when_the_greeting_says_logindisabled() {
+    let (outcome, seen) = open_and_login(
+        "* OK [CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED] ready\r\n",
+        TlsMode::Off,
+        |_| ok(),
+    )
+    .await;
+
+    assert_eq!(outcome, Err(ProviderError::permanent(LOGIN_DISABLED)));
+    assert_eq!(seen, Vec::<String>::new());
+}
+
+/// A greeting may carry no capabilities; then Rail asks before it logs in.
+#[tokio::test]
+async fn tls_off_asks_for_capabilities_when_the_greeting_has_none() {
+    let (outcome, seen) = open_and_login("* OK ready\r\n", TlsMode::Off, |command| match command {
+        "CAPABILITY" => {
+            "* CAPABILITY IMAP4rev1 STARTTLS logindisabled\r\n{tag} OK done\r\n".to_string()
+        }
+        _ => ok(),
+    })
+    .await;
+
+    assert_eq!(outcome, Err(ProviderError::permanent(LOGIN_DISABLED)));
+    assert_eq!(seen, ["CAPABILITY"]);
+}
+
+/// A server that takes passwords in clear still gets one when the user chose `off`.
+#[tokio::test]
+async fn tls_off_logs_in_when_the_server_allows_it() {
+    for greeting in [
+        "* OK ready\r\n",
+        "* OK [CAPABILITY IMAP4rev1 IDLE] ready\r\n",
+    ] {
+        let (outcome, seen) = open_and_login(greeting, TlsMode::Off, |command| match command {
+            "CAPABILITY" => "* CAPABILITY IMAP4rev1 IDLE\r\n{tag} OK done\r\n".to_string(),
+            _ => ok(),
+        })
+        .await;
+
+        assert_eq!(outcome, Ok(()), "{greeting}");
+        assert!(seen.iter().any(|c| c.starts_with("LOGIN ")), "{seen:?}");
+    }
+}
+
+/// A server that will not answer `CAPABILITY` has not said that it takes passwords in clear.
+#[tokio::test]
+async fn tls_off_does_not_log_in_when_capabilities_are_refused() {
+    let (outcome, seen) = open_and_login("* OK ready\r\n", TlsMode::Off, |_| no()).await;
+
+    let error = outcome.unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Permanent);
+    assert_eq!(seen, ["CAPABILITY"]);
+}
+
+/// `LOGINDISABLED` before STARTTLS is what every such server says: the modes that upgrade go
+/// on to STARTTLS and are not refused for it.
+#[tokio::test]
+async fn logindisabled_before_starttls_does_not_refuse_the_modes_that_upgrade() {
+    for mode in [TlsMode::Required, TlsMode::Opportunistic] {
+        let (outcome, seen) = open_and_login(
+            "* OK [CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED] ready\r\n",
+            mode,
+            |_| no(),
+        )
+        .await;
+
+        assert_eq!(seen, ["STARTTLS"], "{mode:?}");
+        assert_ne!(outcome, Err(ProviderError::permanent(LOGIN_DISABLED)));
     }
 }

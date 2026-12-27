@@ -197,3 +197,53 @@ async fn a_secret_store_that_cannot_be_read_is_an_error_for_check_and_delete() {
     );
     assert!(set.detail.is_some(), "{set:?}");
 }
+
+/// Issue #293, at add time: `account.validate` with TLS off against a server whose greeting
+/// says `LOGINDISABLED` is refused in Rail's words, and the typed password never leaves Rail.
+#[tokio::test]
+async fn validating_with_tls_off_sends_no_password_to_a_server_that_says_logindisabled() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let greeting = b"* OK [CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED] ready\r\n";
+        socket.write_all(greeting).await.unwrap();
+        let mut received = Vec::new();
+        socket.read_to_end(&mut received).await.unwrap();
+        String::from_utf8_lossy(&received).to_string()
+    });
+    let config = IMAP_CONFIG
+        .replace("imap_port = 9", &format!("imap_port = {port}"))
+        .replace("imap_tls = \"required\"", "imap_tls = \"off\"");
+    let tmp = tempfile::tempdir().unwrap();
+    let (_paths, client) = test_daemon(&tmp, &config).await;
+
+    let err = client
+        .call::<AccountValidate>(&AccountValidateRequest {
+            account: Some("mail".into()),
+            imap_host: None,
+            imap_port: None,
+            imap_tls: None,
+            username: None,
+            password: Some(Secret::new("testpass".to_string())),
+            smtp_host: None,
+            smtp_port: None,
+            smtp_tls: None,
+            smtp_username: None,
+            smtp_password: None,
+        })
+        .await
+        .unwrap_err();
+
+    let received = tokio::time::timeout(std::time::Duration::from_secs(5), server)
+        .await
+        .expect("the connection is closed")
+        .unwrap();
+    assert_eq!(
+        err.message,
+        crate::provider::imap_smtp::client::LOGIN_DISABLED
+    );
+    assert_eq!(err.class, crate::error::ErrorClass::Permanent);
+    assert_eq!(received, "", "nothing may be sent, least of all LOGIN");
+}

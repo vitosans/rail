@@ -7,10 +7,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_imap::error::Error as ImapError;
+use async_imap::imap_proto::{Capability, Response, ResponseCode, Status};
 use async_imap::types::Capabilities;
 use async_imap::{Client, Session};
 use rustls_pki_types::ServerName;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
@@ -22,6 +23,9 @@ use crate::provider::ProviderError;
 
 /// Default timeout for IMAP connect and handshakes.
 pub const IMAP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What Rail says instead of logging in when TLS is off and the server says `LOGINDISABLED`.
+pub const LOGIN_DISABLED: &str = "the IMAP server refuses passwords on an unencrypted connection; set imap_tls = \"required\" for this account";
 
 /// Stream abstraction supporting plain TCP, TLS, and mock streams for testing.
 pub enum ImapStream {
@@ -190,8 +194,18 @@ async fn connect_plain_and_upgrade(
     let tcp = TcpStream::connect((host, port)).await.map_err(|e| {
         ProviderError::transient("failed to connect to the IMAP server").with_detail(e.to_string())
     })?;
-    let mut client = Client::new(ImapStream::Plain(tcp));
-    read_greeting(&mut client).await?;
+    open_plain(ImapStream::Plain(tcp), host, tls_mode).await
+}
+
+/// Read the greeting of a connection that is not encrypted yet, then do what `tls_mode` says
+/// before any login.
+pub(super) async fn open_plain(
+    stream: ImapStream,
+    host: &str,
+    tls_mode: TlsMode,
+) -> Result<Client<ImapStream>, ProviderError> {
+    let mut client = Client::new(stream);
+    let greeting_says = read_greeting(&mut client).await?;
 
     match tls_mode {
         // Opportunistic means "use STARTTLS when the server offers it" only in the sense
@@ -199,7 +213,67 @@ async fn connect_plain_and_upgrade(
         // TLS unless the user explicitly chose Off. A failed STARTTLS is final, never a
         // reason to reconnect in clear.
         TlsMode::Required | TlsMode::Opportunistic => upgrade_starttls(client, host).await,
-        TlsMode::Off => Ok(client),
+        TlsMode::Off => {
+            refuse_disabled_login(&mut client, greeting_says).await?;
+            Ok(client)
+        }
+    }
+}
+
+/// RFC 3501 6.2.3: a server that says `LOGINDISABLED` must not be sent `LOGIN`. Only a
+/// connection that stays in clear asks; before STARTTLS the capability is the normal case.
+async fn refuse_disabled_login(
+    client: &mut Client<ImapStream>,
+    greeting_says: Option<bool>,
+) -> Result<(), ProviderError> {
+    let disabled = match greeting_says {
+        Some(disabled) => disabled,
+        None => ask_login_disabled(client).await?,
+    };
+    if disabled {
+        return Err(ProviderError::permanent(LOGIN_DISABLED));
+    }
+    Ok(())
+}
+
+fn says_login_disabled(caps: &[Capability<'_>]) -> bool {
+    (caps.iter()).any(
+        |cap| matches!(cap, Capability::Atom(name) if name.eq_ignore_ascii_case("LOGINDISABLED")),
+    )
+}
+
+/// Send `CAPABILITY` before any login and read whether the answer says `LOGINDISABLED`.
+/// async-imap only offers the command on a logged-in session, so Rail writes it with its own
+/// tag; nothing else is in flight on this connection yet.
+async fn ask_login_disabled(client: &mut Client<ImapStream>) -> Result<bool, ProviderError> {
+    const TAG: &str = "RAILCAP";
+    let network = |e: std::io::Error| {
+        ProviderError::transient("IMAP network error").with_detail(e.to_string())
+    };
+    let stream = client.get_mut();
+    let command = format!("{TAG} CAPABILITY\r\n");
+    stream
+        .write_all(command.as_bytes())
+        .await
+        .map_err(network)?;
+    stream.flush().await.map_err(network)?;
+
+    let mut disabled = false;
+    loop {
+        let response = (client.read_response().await.map_err(network)?)
+            .ok_or_else(|| ProviderError::transient("IMAP connection lost"))?;
+        match response.parsed() {
+            Response::Capabilities(caps) => disabled |= says_login_disabled(caps),
+            Response::Done { tag, status, .. } if tag.0 == TAG => {
+                return match status {
+                    Status::Ok => Ok(disabled),
+                    _ => Err(ProviderError::permanent(
+                        "the IMAP server did not list its capabilities",
+                    )),
+                };
+            }
+            _ => {}
+        }
     }
 }
 
@@ -230,8 +304,9 @@ async fn upgrade_starttls(
     Ok(Client::new(ImapStream::Tls(Box::new(tls))))
 }
 
-async fn read_greeting(client: &mut Client<ImapStream>) -> Result<(), ProviderError> {
-    client
+/// Read the greeting. `Some` when it lists capabilities: whether `LOGINDISABLED` is one.
+async fn read_greeting(client: &mut Client<ImapStream>) -> Result<Option<bool>, ProviderError> {
+    let greeting = client
         .read_response()
         .await
         .map_err(|e| {
@@ -239,7 +314,13 @@ async fn read_greeting(client: &mut Client<ImapStream>) -> Result<(), ProviderEr
                 .with_detail(e.to_string())
         })?
         .ok_or_else(|| ProviderError::transient("unexpected EOF waiting for IMAP greeting"))?;
-    Ok(())
+    Ok(match greeting.parsed() {
+        Response::Data { outcome, .. } => match &outcome.code {
+            Some(ResponseCode::Capabilities(caps)) => Some(says_login_disabled(caps)),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 /// Authenticate an IMAP client, returning the active session and capabilities.

@@ -507,7 +507,9 @@ Rail then submits the message but does not append a second copy.
 
 **TLS.** `required` is the default. `opportunistic` still refuses to send a password without
 TLS; it only chooses the usual STARTTLS port. `off` sends the password and mail in clear text
-and is meant only for a local test server.
+and is meant only for a local test server. A server that says it takes no password without TLS
+(`LOGINDISABLED`) is not sent one: the sync, or adding the account, fails with *the IMAP server
+refuses passwords on an unencrypted connection; set imap_tls = "required" for this account*.
 
 ## Presets for your organisation
 

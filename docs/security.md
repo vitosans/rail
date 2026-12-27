@@ -30,7 +30,8 @@ OAuth tokens and account passwords are never written to `config.toml`. They live
   be another company's relay.
 - TLS is required by default. `opportunistic` still refuses to authenticate without TLS; a failed
   STARTTLS handshake is final. `off` sends the password and mail in clear text, logs a warning
-  when the config is loaded, and is meant only for a trusted local server.
+  when the config is loaded, and is meant only for a trusted local server. Even then, an IMAP
+  server that advertises `LOGINDISABLED` is never sent the password.
 - Files that hold mail or credentials are created owner-only (0600 files, 0700 directories) and
   written atomically.
 - Stored credentials and tokens are removed when an account is removed (`rail account remove`).
