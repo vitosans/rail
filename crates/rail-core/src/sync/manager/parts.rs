@@ -13,6 +13,7 @@ use tokio::time::Instant;
 
 use super::ENGINE_STOP;
 use crate::auth::unix_now;
+use crate::config::lock::lock_config;
 use crate::config::{
     self, AccountConfig, Config, ConfigError, OnePasswordConfig, SecretsBackend, SyncSettings,
 };
@@ -391,6 +392,37 @@ pub(super) fn read_config(path: &std::path::Path) -> (ConfigStamp, Result<Config
         Err(error) => Err(error.into()),
     };
     (stamp, config)
+}
+
+/// Write `account`'s store row through the writer and give its id, on a blocking thread.
+/// Under the config lock, and refused when `config.toml` no longer has the account: a
+/// reconcile works from the file as it read it a while ago, and an add that failed since
+/// (`accounts::imap_add::take_back`) has removed its entry and its row under this lock; a
+/// row written after that would stay behind with nothing to remove it. A file that does not
+/// load counts as unchanged, as in `still_wanted`. The lock is never held across an await:
+/// a caller taking it on the runtime's own thread would wait for ever.
+pub(super) fn write_account_row(
+    path: &std::path::Path,
+    writer: &WriterHandle,
+    account: AccountConfig,
+) -> Result<i64, OpError> {
+    let _lock = lock_config(path)
+        .map_err(|e| OpError::io(ErrorCode::Config, "locking the config file", &e))?;
+    let (_, config) = read_config(path);
+    let gone = config.is_ok_and(|config| {
+        let mut addresses = config.accounts.iter().map(|a| &a.address);
+        !addresses.any(|a| a.eq_ignore_ascii_case(&account.address))
+    });
+    if gone {
+        return Err(OpError::not_found(format!(
+            "account '{}' is no longer in config.toml",
+            account.name
+        )));
+    }
+    let ids = writer.sync_accounts_blocking(vec![account])?;
+    ids.first()
+        .copied()
+        .ok_or_else(|| OpError::internal("account writer returned no row"))
 }
 
 /// The writer's restart count once it has run for `healthy_for`: a writer that stayed up an

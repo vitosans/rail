@@ -65,8 +65,9 @@ pub fn save(paths: &Paths, account: &AccountConfig) -> Result<SavedImapAccount, 
     let (text, parsed) = load_text_or_empty(&config_path)?;
     let new_text = config::append_account(&text, &config_path, account)?;
     clear_stale_passwords(&parsed, paths, &account.address)?;
-    // Looked up before config changes: once the entry is there the daemon may insert the
-    // row itself, and it would then pass for an older one.
+    // Looked up before the row is written: only a row that was not there is this add's to
+    // take back. The daemon writes a configured account's row under the same lock, so it
+    // cannot put one in between.
     let store = Store::open(&store_path)?;
     let before = store.account_id_for_address(&account.address)?;
     write_config_text(&config_path, &new_text)?;

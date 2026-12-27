@@ -53,8 +53,13 @@ fn stopped() -> OpError {
 }
 
 impl WriterHandle {
-    /// Synchronize at most one hundred account rows, using the same writer as mail.
-    pub async fn sync_accounts(&self, accounts: Vec<AccountConfig>) -> Result<Vec<i64>, OpError> {
+    /// Synchronize at most one hundred account rows, using the same writer as mail. For a
+    /// blocking thread, whose caller holds the config lock meanwhile; never on the runtime,
+    /// because it waits for the writer without yielding.
+    pub fn sync_accounts_blocking(
+        &self,
+        accounts: Vec<AccountConfig>,
+    ) -> Result<Vec<i64>, OpError> {
         if accounts.len() > 100 {
             return Err(OpError::invalid_input(
                 "account synchronization page is too large",
@@ -62,13 +67,11 @@ impl WriterHandle {
         }
         let (reply, answer) = oneshot::channel();
         self.jobs
-            .send(Job::Accounts(accounts, reply))
-            .await
+            .blocking_send(Job::Accounts(accounts, reply))
             .map_err(|_| stopped())?;
-        answer.await.map_err(|_| stopped())?
+        answer.blocking_recv().map_err(|_| stopped())?
     }
 
-    /// True once the writer thread is gone (it panicked, or it ended): every write fails.
     pub fn is_closed(&self) -> bool {
         self.jobs.is_closed()
     }

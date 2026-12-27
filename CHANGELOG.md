@@ -6,6 +6,13 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- An IMAP/SMTP account whose password could not be stored is taken back completely. Before, the
+  daemon could write the account's store row again just after `rail account add imapsmtp` had
+  removed it, when it had read `config.toml` a moment earlier; an empty row with no account
+  stayed in the store (#299).
+
 ## [0.12.1] - 2026-12-27
 
 The login daemon keeps starting after a Homebrew or Nix profile upgrade (#295, reported by
