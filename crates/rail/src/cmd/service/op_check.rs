@@ -74,24 +74,31 @@ pub(crate) fn missing_op(
 }
 
 impl MissingOp {
-    /// One line, in Rail's words: what is wrong, what it means, and the fix.
+    /// One line, in Rail's words: what is wrong, what it means, and the fix. With `op_path`
+    /// set the daemon runs nothing else, so installing another `op` is no fix while it stays.
     pub(crate) fn message(&self) -> String {
-        let cause = match &self.op_path {
-            Some(path) => format!(
-                "`op_path` under [onepassword] ({}) is refused: {}",
-                shown(path),
-                escape_field(
-                    self.reason.as_deref().unwrap_or("it cannot be run"),
-                    usize::MAX
-                )
+        let (cause, fix) = match &self.op_path {
+            Some(path) => (
+                format!(
+                    "`op_path` under [onepassword] ({}) is refused: {}",
+                    shown(path),
+                    escape_field(
+                        self.reason.as_deref().unwrap_or("it cannot be run"),
+                        usize::MAX
+                    )
+                ),
+                "remove `op_path` under [onepassword] when you switch to 1Password's own package (on macOS it puts a root-owned `op` in /usr/local/bin), or point it at an `op` in a directory only you can write",
             ),
-            None => format!(
-                "the login unit's PATH ({}) has no 1Password CLI (`op`)",
-                self.unit_path
+            None => (
+                format!(
+                    "the login unit's PATH ({}) has no 1Password CLI (`op`)",
+                    self.unit_path
+                ),
+                "install 1Password's own package (on macOS it puts a root-owned `op` in /usr/local/bin), or set `op_path` under [onepassword] to an `op` in a directory only you can write",
             ),
         };
         format!(
-            "{cause}, so the daemon started at login cannot read secrets from 1Password and the accounts that need them will not sync; install 1Password's own package (on macOS it puts a root-owned `op` in /usr/local/bin), or set `op_path` under [onepassword] to an `op` in a directory only you can write, then run `rail daemon install` again"
+            "{cause}, so the daemon started at login cannot read secrets from 1Password and the accounts that need them will not sync; {fix}, then run `rail daemon install` again"
         )
     }
 }
@@ -177,7 +184,10 @@ mod tests {
             message.contains("cannot read secrets from 1Password"),
             "{message}"
         );
-        assert!(message.contains("1Password's own package"), "{message}");
+        assert!(
+            message.contains("install 1Password's own package"),
+            "{message}"
+        );
         assert!(message.contains("/usr/local/bin"), "{message}");
         assert!(message.contains("op_path"), "{message}");
         assert!(!message.contains('\n'), "{message}");
@@ -228,7 +238,25 @@ mod tests {
             message.contains("cannot read secrets from 1Password"),
             "{message}"
         );
-        assert!(message.contains("1Password's own package"), "{message}");
+        // Installing 1Password's package is not enough: the daemon keeps running `op_path`.
+        assert!(
+            message.contains(
+                "remove `op_path` under [onepassword] when you switch to 1Password's own package"
+            ),
+            "{message}"
+        );
+        assert!(
+            message.contains("or point it at an `op` in a directory only you can write"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("install 1Password's own package"),
+            "{message}"
+        );
+        assert!(
+            message.ends_with("then run `rail daemon install` again"),
+            "{message}"
+        );
         assert!(!message.contains('\n'), "{message}");
     }
 

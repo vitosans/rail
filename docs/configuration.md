@@ -444,8 +444,11 @@ The login unit written by `rail daemon install`:
   in use (it is the secrets backend, or an account's client secret is an `op://` reference) and
   that daemon would find no `op`, or would refuse your `op_path` (the warning then gives the
   reason), `rail daemon install` still installs and prints a warning, and `rail doctor` repeats
-  it beside the login row. The fix is 1Password's own package, or an
-  `op_path` that passes the check above;
+  it beside the login row. With no `op_path`, the fix is 1Password's own package, or an
+  `op_path` that passes the check above. With an `op_path` the daemon refuses, installing the
+  package is not enough, because the daemon runs `op_path` and nothing else: remove `op_path`
+  when you switch to the package, or point it at an `op` in a directory only you can write.
+  Then run `rail daemon install` again;
 - on Linux, unsets display, browser, `RUST_LOG` and 1Password variables inherited from the user
   service manager.
 

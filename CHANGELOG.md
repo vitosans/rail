@@ -21,7 +21,7 @@ All notable changes to Rail are recorded here. The format follows
   1Password stopped syncing after a login with nothing said outside `rail.log`. The warning names
   the unit's `PATH`, or the `op_path` the daemon refuses and why (Homebrew's `op` is refused
   because its directory is group-writable), and the fix: 1Password's own package, or an `op_path` in a directory only you
-  can write. The docs now say that macOS Homebrew's `op` fails the `op_path` check like Linux
+  can write; for a refused `op_path`, removing it when you switch to the package. The docs now say that macOS Homebrew's `op` fails the `op_path` check like Linux
   Homebrew's (#201).
 
 ## [0.12.0] - 2026-12-27
