@@ -430,7 +430,11 @@ The login unit written by `rail daemon install`:
   first one on your `PATH`, the unit records the `PATH` entry itself, without following symlinks,
   so a Homebrew or Nix profile upgrade that replaces the versioned directory behind it needs no
   new install. Otherwise (and when that `PATH` entry holds a character the unit cannot hold,
-  such as a quote or `*` for systemd) it records the binary's resolved path;
+  such as a quote or `*` for systemd) it records the binary's resolved path. It also records
+  the resolved path when the `PATH` entry could be pointed elsewhere by someone who cannot
+  already replace the binary: a directory on the way to it, or to where a symlink on that way
+  leads, that is owned by another user, or writable by a group or by everyone, while no
+  directory above the binary itself is (a shared `bin` early on `PATH`, for example);
 - pins the `RAIL_*` directories your shell resolved at install time;
 - restarts the daemon if it fails, at most five times in five minutes, and not after a clean
   `rail daemon stop`;

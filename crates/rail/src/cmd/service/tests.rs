@@ -371,7 +371,7 @@ fn a_symlink_on_path_into_a_versioned_directory_is_what_the_unit_records() {
     let bin = dir_linking_to(dir.path(), "bin", &canonical);
     let path = path_of(&[Path::new("/nonexistent/bin"), &bin]);
 
-    let recorded = exe_to_record(&canonical, Some(&path));
+    let recorded = exe_to_record(&canonical, Some(&path), current_uid());
 
     let stable = bin.join("rail");
     assert_eq!(recorded, stable);
@@ -413,7 +413,7 @@ fn a_unit_installed_through_a_symlink_is_current_after_an_upgrade() {
         })
         .unwrap()
     };
-    let installed = unit_for(exe_to_record(&old, Some(&path)));
+    let installed = unit_for(exe_to_record(&old, Some(&path), current_uid()));
     std::fs::create_dir_all(installed.path.parent().unwrap()).unwrap();
     std::fs::write(&installed.path, &installed.text).unwrap();
 
@@ -421,7 +421,7 @@ fn a_unit_installed_through_a_symlink_is_current_after_an_upgrade() {
     std::fs::remove_file(bin.join("rail")).unwrap();
     std::os::unix::fs::symlink(&new, bin.join("rail")).unwrap();
     std::fs::remove_dir_all(dir.path().join("Cellar/rail/0.11.0")).unwrap();
-    let upgraded = unit_for(exe_to_record(&new, Some(&path)));
+    let upgraded = unit_for(exe_to_record(&new, Some(&path), current_uid()));
 
     assert!(matches!(
         autostart(&upgraded),
@@ -438,7 +438,7 @@ fn the_first_rail_on_path_being_another_binary_records_the_canonical_path() {
     let second = dir_linking_to(dir.path(), "second", &running);
     let path = path_of(&[&first, &second]);
 
-    assert_eq!(exe_to_record(&running, Some(&path)), running);
+    assert_eq!(exe_to_record(&running, Some(&path), current_uid()), running);
 }
 
 #[test]
@@ -448,9 +448,15 @@ fn no_rail_on_path_records_the_canonical_path() {
     let empty = dir.path().join("empty");
     std::fs::create_dir_all(&empty).unwrap();
 
-    assert_eq!(exe_to_record(&running, None), running);
-    assert_eq!(exe_to_record(&running, Some(OsStr::new(""))), running);
-    assert_eq!(exe_to_record(&running, Some(&path_of(&[&empty]))), running);
+    assert_eq!(exe_to_record(&running, None, current_uid()), running);
+    assert_eq!(
+        exe_to_record(&running, Some(OsStr::new("")), current_uid()),
+        running
+    );
+    assert_eq!(
+        exe_to_record(&running, Some(&path_of(&[&empty])), current_uid()),
+        running
+    );
 }
 
 /// A relative entry is never recorded, even when its `rail` is the running binary: the unit
@@ -462,12 +468,15 @@ fn a_relative_path_entry_is_skipped() {
     // Relative to the test's working directory, where no `rail` is; `.` and the empty entry
     // (which a shell reads as `.`) are the usual cases.
     let relative = path_of(&[Path::new("."), Path::new(""), Path::new("bin")]);
-    assert_eq!(exe_to_record(&running, Some(&relative)), running);
+    assert_eq!(
+        exe_to_record(&running, Some(&relative), current_uid()),
+        running
+    );
 
     let bin = dir_linking_to(dir.path(), "bin", &running);
     let then_absolute = path_of(&[Path::new("."), Path::new("bin"), &bin]);
     assert_eq!(
-        exe_to_record(&running, Some(&then_absolute)),
+        exe_to_record(&running, Some(&then_absolute), current_uid()),
         bin.join("rail")
     );
 }
@@ -487,7 +496,10 @@ fn a_rail_on_path_that_cannot_run_or_is_dangling_is_skipped() {
     let bin = dir_linking_to(dir.path(), "bin", &running);
     let path = path_of(&[&plain, &folder, &dangling, &bin]);
 
-    assert_eq!(exe_to_record(&running, Some(&path)), bin.join("rail"));
+    assert_eq!(
+        exe_to_record(&running, Some(&path), current_uid()),
+        bin.join("rail")
+    );
 }
 
 /// A `PATH` entry that cannot go into a unit must not make install fail where the canonical
@@ -499,7 +511,7 @@ fn a_path_entry_no_unit_can_hold_gives_way_to_the_canonical_path() {
     let bin = dir_linking_to(dir.path(), "new\nline", &running);
     let path = path_of(&[&bin]);
 
-    assert_eq!(exe_to_record(&running, Some(&path)), running);
+    assert_eq!(exe_to_record(&running, Some(&path), current_uid()), running);
 }
 
 /// systemd refuses quotes, backslashes and glob characters in a program path; launchd does not.
@@ -522,7 +534,11 @@ fn a_path_entry_systemd_refuses_gives_way_to_the_canonical_path_on_linux() {
         } else {
             running.clone()
         };
-        assert_eq!(exe_to_record(&running, Some(&path)), expected, "{name}");
+        assert_eq!(
+            exe_to_record(&running, Some(&path), current_uid()),
+            expected,
+            "{name}"
+        );
     }
 }
 
@@ -537,7 +553,30 @@ fn a_canonical_path_no_unit_can_hold_is_still_recorded_and_refused_by_the_unit()
     let path = path_of(&[&bin]);
 
     // The symlink fits, so it is recorded: the unit then never names the odd directory.
-    assert_eq!(exe_to_record(&running, Some(&path)), bin.join("rail"));
-    assert_eq!(exe_to_record(&running, None), running);
+    assert_eq!(
+        exe_to_record(&running, Some(&path), current_uid()),
+        bin.join("rail")
+    );
+    assert_eq!(exe_to_record(&running, None, current_uid()), running);
     assert!(text_of(&running).is_err());
+}
+
+/// A `rail` on `PATH` in a directory other people can write is not recorded: they could point
+/// it at their own program later, and the unit runs what it names at every login.
+#[test]
+fn a_path_entry_others_can_redirect_gives_way_to_the_canonical_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    let bin = dir_linking_to(dir.path(), "bin", &running);
+    let path = path_of(&[&bin]);
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        exe_to_record(&running, Some(&path), current_uid()),
+        bin.join("rail")
+    );
+
+    // Its group is not the group of any directory above the binary (the system temp
+    // directory, when group-writable, belongs to another group).
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o775)).unwrap();
+    assert_eq!(exe_to_record(&running, Some(&path), current_uid()), running);
 }

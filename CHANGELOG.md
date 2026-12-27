@@ -11,8 +11,10 @@ All notable changes to Rail are recorded here. The format follows
 - `rail daemon install` records the `rail` on your `PATH` instead of the versioned directory it
   links to, so the daemon still starts at login after a Homebrew or Nix profile upgrade. Before,
   the login unit pointed at a path the upgrade removed and `rail doctor` asked for a new install
-  each time. Run `rail daemon install` once more to rewrite a unit installed by an older Rail
-  (#295).
+  each time. The `PATH` entry is not recorded when someone who cannot already replace the binary
+  could point it elsewhere (it sits in, or links through, a directory another user, a group or
+  everyone can write); the unit then holds the resolved path as before. Run
+  `rail daemon install` once more to rewrite a unit installed by an older Rail (#295).
 - `rail daemon install` and `rail doctor` now warn when the daemon started at login will not find
   the 1Password CLI. The login unit's `PATH` has only system directories, so a Homebrew `op`
   (`/opt/homebrew/bin/op` on Apple Silicon) is not on it, and every account with secrets in

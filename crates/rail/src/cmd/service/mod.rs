@@ -5,6 +5,7 @@
 //! directories and a plain `PATH`. Both commands are idempotent and print what they did. Every service-manager command
 //! goes through a `Runner`, which the binary tests replace with a log.
 
+mod alias_trust;
 mod flow;
 pub mod launchd;
 mod op_check;
@@ -148,9 +149,10 @@ const BINARY_NAME: &str = "rail";
 /// `rail` on `PATH` is the running binary, the unit records that `PATH` entry unresolved: it
 /// still points at a binary after the upgrade. In every other case (no `rail` on `PATH`, or the
 /// first one is another binary, or the unit could not hold that `PATH` entry, see
-/// `fits_unit`) it records `canonical_exe`. Relative `PATH` entries are skipped, so the result
-/// is never relative.
-pub(crate) fn exe_to_record(canonical_exe: &Path, path: Option<&OsStr>) -> PathBuf {
+/// `fits_unit`, or the entry would let someone redirect it who cannot redirect `canonical_exe`,
+/// see `alias_trust`) it records `canonical_exe`. Relative `PATH` entries are skipped, so the
+/// result is never relative. `uid` is the installing user.
+pub(crate) fn exe_to_record(canonical_exe: &Path, path: Option<&OsStr>, uid: u32) -> PathBuf {
     let first_on_path = path.and_then(|path| {
         std::env::split_paths(path)
             .filter(|dir| dir.is_absolute())
@@ -160,7 +162,8 @@ pub(crate) fn exe_to_record(canonical_exe: &Path, path: Option<&OsStr>) -> PathB
     match first_on_path {
         Some(candidate)
             if fits_unit(&candidate)
-                && std::fs::canonicalize(&candidate).is_ok_and(|real| real == canonical_exe) =>
+                && std::fs::canonicalize(&candidate).is_ok_and(|real| real == canonical_exe)
+                && alias_trust::adds_no_writer(&candidate, canonical_exe, uid) =>
         {
             candidate
         }
@@ -189,7 +192,8 @@ fn setup_in(paths: &Paths, home: PathBuf, config_home: PathBuf) -> color_eyre::R
     let canonical_exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .wrap_err("finding the rail binary")?;
-    let exe = exe_to_record(&canonical_exe, std::env::var_os("PATH").as_deref());
+    let uid = current_uid();
+    let exe = exe_to_record(&canonical_exe, std::env::var_os("PATH").as_deref(), uid);
     let (_, config) = rail_core::config::load_text_or_empty(&paths.config_file())
         .map_err(|e| report(e.into()))?;
     let op_dir = config
@@ -203,7 +207,7 @@ fn setup_in(paths: &Paths, home: PathBuf, config_home: PathBuf) -> color_eyre::R
         op_dir,
         home,
         config_home,
-        uid: current_uid(),
+        uid,
     })
 }
 
