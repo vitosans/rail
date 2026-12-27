@@ -12,6 +12,16 @@ All notable changes to Rail are recorded here. The format follows
   daemon could write the account's store row again just after `rail account add imapsmtp` had
   removed it, when it had read `config.toml` a moment earlier; an empty row with no account
   stayed in the store (#299).
+- `rail search` takes its flags before or after the query: `rail search plain --account alice`
+  searched for the words `--account alice`. Only `--account`, `--limit` and `-h`/`--help` are
+  flags; every other argument is part of the query, so `rail search invoice -has:attachment`
+  works wherever the flags stand, and everything after `--` is the query (#292).
+- When a command such as `rail search` or `rail doctor` meets a closed pipe while printing
+  (`rail search … | head -3`, `rail doctor | head`), it exits quietly by `SIGPIPE` instead of
+  panicking with "failed printing to stdout: Broken pipe" (#292).
+- `rail search --help` names IMAP/SMTP accounts, and the help of `rail secrets`,
+  `rail account login`, `rail account list` and `rail account remove` says what they do with
+  passwords (#292).
 
 ## [0.12.1] - 2026-12-27
 

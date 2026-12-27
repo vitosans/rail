@@ -1,5 +1,6 @@
 //! `rail search <query> [--account <name>] [--limit N]`: the store and each account's
-//! mailbox on its server (Gmail or Microsoft 365), one line per thread (date, account, sender, subject), every mail field escaped.
+//! mailbox on its server (Gmail, Microsoft 365 or IMAP/SMTP), one line per thread (date,
+//! account, sender, subject), every mail field escaped.
 //! Envelope fields only: no snippet or body is ever printed.
 
 use std::process::ExitCode;
