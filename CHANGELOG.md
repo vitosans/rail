@@ -14,6 +14,13 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **IMAP: mail older than `body_cache_days` can be opened.** Sync stores such a message without
+  its body and the reader fetches it when the message is opened, but that fetch refused every
+  IMAP message id (`INBOX:1798391786:15` holds colons, and the mailbox's name may hold spaces
+  and more), so the reader showed `Could not fetch this message: a message id is 1 to 256
+  letters, digits, '-' or '_'`. Opening a draft kept in an IMAP Drafts mailbox whose body was
+  not stored failed the same way. The fetch now checks a message id by the rule saving an
+  attachment always used: 1 to 1,024 bytes with no control or format characters (#312).
 - **Microsoft 365: a moved message no longer loses its cached body when its new folder is read
   later.** When Outlook reported that a message left a folder and the lookup answered "not
   found" before Rail had read the folder it moved to, Rail deleted its copy and added it again

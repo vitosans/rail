@@ -33,7 +33,8 @@ crates/rail-core/        Library: paths, config, store, auth, onboarding, operat
   src/ops/               The operation layer: every request and response type, OpError, Untrusted
     ops/drafts.rs        The draft operations' types and the limits on a message
     ops/snooze.rs        `snooze.set`, `snooze.clear` and the `snooze.woke` notice, and a snooze's time limits
-    ops/attachments.rs   `attachment.save` and `attachment.open`: their types, the id rule both check, and the types Rail hands to the system opener
+    ops/ids.rs           The one rule for a provider's message id or part id in a request: a bound on length and no control or format characters, never a shape
+    ops/attachments.rs   `attachment.save` and `attachment.open`: their types and the types Rail hands to the system opener
     ops/attachment_image.rs  `attachment.image`: its types, the image types the reader draws, the size cap and how long a cached picture lives
     ops/remote_image.rs  `image.remote`: its types and the address length cap; which addresses are fetched is the daemon's guarded fetch's to decide
     ops/saved.rs         `saved_search.put` and `saved_search.remove`: their types, and why a saved query keeps `Debug` off all of them

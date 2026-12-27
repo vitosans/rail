@@ -11,8 +11,8 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::attachments::checked_message_id;
 use super::error::OpError;
+use super::ids::checked_message_id;
 use crate::provider::types::{MAX_CONTENT_ID_BYTES, content_id};
 
 /// The largest picture Rail fetches for the reader, in bytes.

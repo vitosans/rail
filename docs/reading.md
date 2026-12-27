@@ -510,7 +510,7 @@ Rail stored).
 ## Older messages
 
 Bodies of recent mail (`body_cache_days`) are already in the store. An older message shows
-**fetching…** while the daemon fetches its body from its account's server (Gmail or Microsoft 365).
+**fetching…** while the daemon fetches its body from its account's server (Gmail, Microsoft 365 or the IMAP server).
 
 The rest of the thread stays readable, and the text appears when it lands. If the fetch fails the
 message says why.

@@ -8,11 +8,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::error::OpError;
+use super::ids::checked_message_id;
 
 /// Message ids one `body.fetch` takes at most.
 pub const MAX_BODY_FETCH: usize = 50;
-/// The longest message id Rail sends.
-pub const MAX_MESSAGE_ID_CHARS: usize = 256;
 
 /// `body.fetch`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -54,8 +53,12 @@ pub struct BodyFetchResponse {
 
 impl BodyFetchRequest {
     /// The ids, each once, in order. Refused (never quoting an id) when there are more than
-    /// `MAX_BODY_FETCH` or one is not 1 to `MAX_MESSAGE_ID_CHARS` ASCII letters, digits, `-`
-    /// or `_`.
+    /// `MAX_BODY_FETCH`, or one breaks the rule every request's message id is held to
+    /// (`ids::checked_message_id`): the same one `attachment.save` checks, so a message that
+    /// can be named there can be opened here, whichever provider gave it its id (#312).
+    ///
+    /// # Errors
+    /// `InvalidInput`/`Permanent`.
     pub fn checked_ids(&self) -> Result<Vec<String>, OpError> {
         if self.message_ids.len() > MAX_BODY_FETCH {
             return Err(OpError::invalid_input(format!(
@@ -65,16 +68,7 @@ impl BodyFetchRequest {
         let mut seen = HashSet::new();
         let mut ids = Vec::new();
         for id in &self.message_ids {
-            let ok = !id.is_empty()
-                && id.len() <= MAX_MESSAGE_ID_CHARS
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-            if !ok {
-                return Err(OpError::invalid_input(format!(
-                    "a message id is 1 to {MAX_MESSAGE_ID_CHARS} letters, digits, '-' or '_'"
-                )));
-            }
+            checked_message_id(id)?;
             if seen.insert(id.as_str()) {
                 ids.push(id.clone());
             }
