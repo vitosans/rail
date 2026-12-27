@@ -115,7 +115,12 @@ rail search <query> [--account <account>] [--limit N]
 ```
 
 Searches the local store and each account's mailbox on its server (Gmail's search, Microsoft
-Graph's `$search`).
+Graph's `$search`, IMAP's `SEARCH` in the Inbox).
+
+- Flags go before or after the query: `rail search invoice --account work` and
+  `rail search --account work invoice` are the same search.
+- A query that starts with a hyphen goes after `--`, which ends the flags:
+  `rail search --account work -- -draft`.
 
 - One line per thread, newest first: date (UTC), account, sender, subject. Never a snippet or
   body.
@@ -123,10 +128,15 @@ Graph's `$search`).
 - Results go to stdout, notes to stderr.
 - Gmail's search syntax works for Gmail accounts. Microsoft 365 takes `from:`, `subject:`, `to:`,
   `body:` and plain words (see [Microsoft 365 mail](accounts.md#microsoft-365-mail)).
+  An IMAP/SMTP account is asked for the words as one phrase.
 - When a server is busy or refuses the connection (`not searched on Gmail` or
   `not searched on Microsoft 365` says which), it is asked once more after a short wait. The local
   results still print.
 - Exits 1 for an unknown account, or when nothing was found and a server search failed.
+
+Every command ends quietly when the reader of its output leaves, as in `rail search invoice |
+head -3` or `rail doctor | head`: by `SIGPIPE`, like any Unix filter (a shell reports 141), with
+no error message.
 
 ## `rail doctor`
 

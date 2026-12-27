@@ -207,6 +207,12 @@ async fn rail_search_finds_old_mail_through_gmail_and_escapes_it() {
     assert!(!text.contains('\u{1b}') && !text.contains('\u{202E}'));
     let none = sync_cmd(&dir, &server, &["search", "--account", "nobody", "budget"]);
     assert_eq!(none.status.code(), Some(1), "{none:?}");
+    // A flag after the query is a flag, not words to search for (#292).
+    let after = sync_cmd(&dir, &server, &["search", "budget", "--account", "nobody"]);
+    assert_eq!(after.status.code(), Some(1), "{after:?}");
+    assert!(stdout_of(&after).is_empty(), "{after:?}");
+    let one = sync_cmd(&dir, &server, &["search", "budget", "--limit", "1"]);
+    assert_eq!(stdout_of(&one).lines().count(), 1, "{one:?}");
 }
 
 /// A sync that stops changing is left to the daemon after the stall interval (one

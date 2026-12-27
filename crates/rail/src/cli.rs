@@ -11,6 +11,19 @@ pub struct Cli {
     pub panic_test: bool,
 }
 
+impl Cli {
+    /// Whether a closed stdout or stderr ends this command quietly (`closed_pipe`): every
+    /// command but the daemon itself, which must outlive whoever started it.
+    pub fn quits_on_a_closed_pipe(&self) -> bool {
+        !matches!(
+            self.command,
+            Some(Command::Daemon {
+                command: DaemonCommand::Run
+            })
+        )
+    }
+}
+
 /// `rail search`'s default `--limit`: the daemon's.
 const DEFAULT_LIMIT: u8 = 20;
 /// `rail search`'s largest `--limit`: the daemon's.
@@ -25,7 +38,7 @@ pub enum Command {
         #[command(subcommand)]
         command: AccountCommand,
     },
-    /// Choose where tokens are kept.
+    /// Choose where tokens and passwords are kept, or set an IMAP/SMTP account's password.
     Secrets {
         #[command(subcommand)]
         command: SecretsCommand,
@@ -39,10 +52,13 @@ pub enum Command {
         #[arg(long)]
         no_wait: bool,
     },
-    /// Search the local store and each account's mailbox on its server: one line per thread.
+    /// Search the local store and each account's mailbox on its server (Gmail, Microsoft 365,
+    /// IMAP/SMTP): one line per thread. Flags go before or after the query; put `--` before a
+    /// query that starts with a hyphen.
     Search {
-        /// What to look for (Gmail's search syntax for Gmail accounts; from:, subject:, to:, body: and words for Microsoft 365).
-        #[arg(required = true, num_args = 1.., allow_hyphen_values = true)]
+        /// What to look for (Gmail's search syntax for Gmail accounts; from:, subject:, to:,
+        /// body: and words for Microsoft 365; the words as one phrase in the Inbox for IMAP/SMTP).
+        #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
         /// Only this account (name or address).
         #[arg(long)]
@@ -84,11 +100,11 @@ pub enum DaemonCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum SecretsCommand {
-    /// Keep tokens in the OS keyring, a private file or 1Password, moving every account's
-    /// tokens there. Shows what changes and asks first, so it runs only on an interactive
+    /// Keep tokens and passwords in the OS keyring, a private file or 1Password, moving every
+    /// account's there. Shows what changes and asks first, so it runs only on an interactive
     /// terminal.
     Set(SecretsSetArgs),
-    /// Set or update the stored password for an account.
+    /// Set or update the stored password of an IMAP/SMTP account.
     Password {
         /// Account name or email address.
         account: String,
@@ -100,7 +116,7 @@ pub enum SecretsCommand {
 
 #[derive(Debug, clap::Args)]
 pub struct SecretsSetArgs {
-    /// Where tokens go from now on.
+    /// Where tokens and passwords go from now on.
     pub backend: BackendArg,
     /// 1Password only: the vault Rail keeps its items in (needed unless config.toml has one).
     #[arg(long)]
@@ -108,7 +124,8 @@ pub struct SecretsSetArgs {
     /// 1Password only: the account, when several are signed in.
     #[arg(long)]
     pub account: Option<String>,
-    /// Change the setting without moving tokens; each account then needs `rail account login`.
+    /// Change the setting without moving anything; each account then needs `rail account login`
+    /// (or `rail secrets password` for IMAP/SMTP).
     #[arg(long)]
     pub no_migrate: bool,
 }
@@ -125,14 +142,15 @@ pub enum BackendArg {
 pub enum AccountCommand {
     /// Add an account. With no arguments, or only a provider, the setup wizard opens.
     Add(Box<AddArgs>),
-    /// Log in again to an account already in config.toml and replace its tokens.
+    /// Log in again to an account already in config.toml and replace its tokens (for an
+    /// IMAP/SMTP account: ask for its password, test both servers and store it).
     Login {
         /// Account name or email address.
         account: String,
     },
-    /// List configured accounts and whether tokens are stored.
+    /// List configured accounts and whether their tokens or passwords are stored.
     List,
-    /// Remove an account's config entry and stored tokens. Its mail stays in the store.
+    /// Remove an account's config entry and stored tokens and passwords. Its mail stays in the store.
     /// Asks first, so it runs only on an interactive terminal.
     Remove {
         /// Account name or email address.
@@ -212,6 +230,80 @@ mod tests {
             usize::try_from(MAX_LIMIT).unwrap(),
             rail_core::ops::MAX_SEARCH_LIMIT
         );
+    }
+
+    fn search(args: &[&str]) -> Result<(String, Option<String>, u8), clap::Error> {
+        let args = ["rail", "search"].iter().chain(args);
+        match Cli::try_parse_from(args)?.command {
+            Some(Command::Search {
+                query,
+                account,
+                limit,
+            }) => Ok((query.join(" "), account, limit)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn search_flags_work_before_after_and_inside_the_query() {
+        let both = ("plain text".to_string(), Some("alice".to_string()), 5);
+        let orders: [&[&str]; 4] = [
+            &["plain", "text", "--account", "alice", "--limit", "5"],
+            &["--account", "alice", "--limit", "5", "plain", "text"],
+            &["plain", "--limit", "5", "text", "--account", "alice"],
+            &["--limit=5", "plain", "--account=alice", "text"],
+        ];
+        for args in orders {
+            assert_eq!(search(args).unwrap(), both, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn after_two_hyphens_everything_is_the_query() {
+        let found = search(&["--account", "alice", "--", "-draft", "--limit", "5"]).unwrap();
+        assert_eq!(
+            found,
+            (
+                "-draft --limit 5".to_string(),
+                Some("alice".to_string()),
+                20
+            )
+        );
+        let error = search(&["--draft"]).unwrap_err().to_string();
+        assert!(
+            error.contains("use '-- --draft'"),
+            "the error shows the way: {error}"
+        );
+        assert!(search(&["-draft"]).is_err());
+        assert!(search(&["--"]).is_err(), "a query is still needed");
+    }
+
+    #[test]
+    fn the_help_of_search_names_every_provider_and_the_two_hyphens() {
+        use clap::CommandFactory;
+        let mut root = Cli::command();
+        let help = root
+            .find_subcommand_mut("search")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        for needed in ["Gmail", "Microsoft 365", "IMAP/SMTP", "`--`"] {
+            assert!(help.contains(needed), "{needed} is missing: {help}");
+        }
+    }
+
+    #[test]
+    fn only_the_daemon_itself_outlives_a_closed_pipe() {
+        let quits = |args: &[&str]| Cli::try_parse_from(args).unwrap().quits_on_a_closed_pipe();
+        assert!(!quits(&["rail", "daemon", "run"]));
+        for args in [
+            &["rail"][..],
+            &["rail", "doctor"],
+            &["rail", "search", "x"],
+            &["rail", "daemon", "status"],
+        ] {
+            assert!(quits(args), "{args:?}");
+        }
     }
 
     #[test]

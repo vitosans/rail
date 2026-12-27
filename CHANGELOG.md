@@ -6,6 +6,18 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `rail search` takes its flags before or after the query: `rail search plain --account alice`
+  searched for the words `--account alice`. A query that starts with a hyphen now goes after
+  `--` (`rail search -- -draft`) (#292).
+- A command whose output is piped into a reader that leaves early (`rail search … | head -3`,
+  `rail doctor | head`) ends quietly by `SIGPIPE` instead of panicking with "failed printing to
+  stdout: Broken pipe" (#292).
+- `rail search --help` names IMAP/SMTP accounts, and the help of `rail secrets`,
+  `rail account login`, `rail account list` and `rail account remove` names their passwords
+  (#292).
+
 ## [0.12.1] - 2026-12-27
 
 The login daemon keeps starting after a Homebrew or Nix profile upgrade (#295, reported by

@@ -1,5 +1,6 @@
 mod browser;
 mod cli;
+mod closed_pipe;
 mod cmd;
 mod daemon_link;
 mod logging;
@@ -19,6 +20,9 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let cli = Cli::parse();
+    if cli.quits_on_a_closed_pipe() {
+        closed_pipe::quit_quietly();
+    }
     match run(cli).await {
         Ok(code) => code,
         Err(report) => {
