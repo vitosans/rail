@@ -357,3 +357,108 @@ async fn a_new_draft_whose_uid_lookup_is_refused_is_still_saved_once() {
         assert_eq!(seen.iter().filter(|c| c.starts_with("APPEND")).count(), 1);
     }
 }
+
+/// A Drafts mailbox that keeps what is appended. The search for a new draft's UID (the one
+/// after `EXAMINE`) answers `lookup`, so every save ends in the placeholder id; the search
+/// after `SELECT` answers `removal`, or the truth when that is `None`.
+async fn placeholder_draft<T>(
+    lookup: fn() -> String,
+    removal: Option<fn() -> String>,
+    work: impl AsyncFnOnce(&mut async_imap::Session<ImapStream>, &dyn Fn() -> usize) -> T,
+) -> T {
+    use super::test_server::{found, selected, serve, session, within};
+    let copies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u32>::new()));
+    let (held, mut read_only) = (copies.clone(), false);
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, move |command| {
+        let mut held = held.lock().unwrap();
+        let named = |uid: &u32| {
+            command
+                .split([' ', ','])
+                .any(|word| word == uid.to_string())
+        };
+        match command.split(' ').nth(1).unwrap_or_default() {
+            _ if command.starts_with("APPEND") => {
+                let next = held.last().map_or(1, |uid| uid + 1);
+                held.push(next);
+            }
+            _ if !command.starts_with("UID") => read_only = command.starts_with("EXAMINE"),
+            "SEARCH" if read_only => return lookup(),
+            "SEARCH" => return removal.map_or_else(|| found(&held), |answer| answer()),
+            "EXPUNGE" => held.retain(|uid| !named(uid)),
+            _ => {}
+        }
+        selected(999)
+    }));
+    let result = within(work(&mut session, &|| copies.lock().unwrap().len())).await;
+    drop(session);
+    server.await.unwrap();
+    result
+}
+
+/// Review of #289, F1: a draft saved under the placeholder id (its UID lookup failed or found
+/// nothing) is replaced by an update and removed by a delete. Before, the placeholder read as
+/// "no such draft": an update appended a second copy and a delete left the copy behind.
+#[tokio::test]
+async fn a_draft_saved_under_a_placeholder_id_is_replaced_and_deleted() {
+    use super::test_server::{bad, found, no};
+    const PLACEHOLDER: &str = "Drafts:0:<draft001@example.com>";
+    for (uidplus, lookup) in [
+        (true, no as fn() -> String),
+        (true, bad),
+        (true, || found(&[])),
+    ] {
+        let caps = ImapCapabilities {
+            uidplus_support: uidplus,
+            ..Default::default()
+        };
+        placeholder_draft(lookup, None, async |session, copies| {
+            let mut mail = sample_outgoing_mail("<draft001@example.com>");
+            let saved = save_draft(session, &caps, "Drafts", &mail).await.unwrap();
+            assert_eq!(saved.ids.draft_id, PLACEHOLDER);
+            mail.remote = Some(saved.ids);
+            let updated = save_draft(session, &caps, "Drafts", &mail).await.unwrap();
+            assert_eq!((updated.ids.draft_id.as_str(), copies()), (PLACEHOLDER, 1));
+            let deleted = delete_draft(session, &caps, PLACEHOLDER).await;
+            assert_eq!((deleted, copies()), (Ok(()), 0));
+            let again = delete_draft(session, &caps, PLACEHOLDER).await;
+            assert_eq!(again, Err(ProviderError::NotFound), "found nothing: gone");
+        })
+        .await;
+    }
+}
+
+/// Without UIDPLUS one message cannot be removed safely, and a lookup the server refuses says
+/// nothing about the draft: both are errors (never "already gone"), and nothing is appended.
+#[tokio::test]
+async fn a_placeholder_draft_that_cannot_be_looked_up_or_removed_is_an_error() {
+    use super::test_server::{REFUSALS, found, is_refusal};
+    const PLACEHOLDER: &str = "Drafts:0:<draft001@example.com>";
+    let cases = REFUSALS.map(|refusal| (true, Some(refusal)));
+    for (uidplus, removal) in cases.into_iter().chain([(false, None)]) {
+        let caps = ImapCapabilities {
+            uidplus_support: uidplus,
+            ..Default::default()
+        };
+        placeholder_draft(
+            || found(&[]),
+            removal,
+            async |session, copies| {
+                let mut mail = sample_outgoing_mail("<draft001@example.com>");
+                let saved = save_draft(session, &caps, "Drafts", &mail).await.unwrap();
+                mail.remote = Some(saved.ids);
+                let updated = save_draft(session, &caps, "Drafts", &mail).await;
+                let deleted = delete_draft(session, &caps, PLACEHOLDER).await;
+                for result in [updated.map(|_| ()), deleted] {
+                    assert!(
+                        matches!(result, Err(ProviderError::Permanent { .. })),
+                        "{result:?}"
+                    );
+                    assert_eq!(uidplus, is_refusal(&result), "{result:?}");
+                }
+                assert_eq!(copies(), 1);
+            },
+        )
+        .await;
+    }
+}
