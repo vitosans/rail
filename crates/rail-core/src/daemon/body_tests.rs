@@ -259,6 +259,8 @@ async fn bad_requests_are_refused_without_echo() {
         "",
         "\u{1b}[2J",
         "INBOX:1:2\r\nA1 LOGOUT",
+        "INBOX\u{0}:1:2",
+        "bell\u{7}",
         "zero\u{200b}width",
         &long,
     ] {

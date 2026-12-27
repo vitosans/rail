@@ -19,14 +19,17 @@ All notable changes to Rail are recorded here. The format follows
   IMAP message id (`INBOX:1798391786:15` holds colons, and the mailbox's name may hold spaces
   and more), so the reader showed `Could not fetch this message: a message id is 1 to 256
   letters, digits, '-' or '_'`. Opening a draft kept in an IMAP Drafts mailbox whose body was
-  not stored failed the same way. The fetch now checks a message id by the rule saving an
-  attachment always used: 1 to 1,024 bytes with no control or format characters (#312).
+  not stored failed the same way. The fetch now checks a message id by the rule the
+  attachment operations use: no control or format characters. Both now share one limit of
+  1,024 bytes (the attachment operations stopped at 512) (#312).
 - **IMAP: a mailbox with a non-ASCII name is shown by its name.** Servers list mailbox names in
   modified UTF-7, and Rail showed that text: `qa289 B&APw-ro &ZeVnLA-` in the sidebar and the
   header for a mailbox called `qa289 Büro 日本`. The name shown is now decoded; a name that
   does not decode is shown as the server sent it. Rail still names the mailbox to the server
-  in the server's own spelling, and `sent_folder` may be written either way. Mailboxes
-  already listed get their names at the next sync (#313).
+  in the server's own spelling. For a mailbox the server lists, `sent_folder` may be written
+  either way: the server's spelling is looked for first, then the name shown. A mailbox the
+  server does not list is named to it exactly as `sent_folder` is written, so write the
+  server's spelling there. Mailboxes already listed get their names at the next sync (#313).
 - **Microsoft 365: a moved message no longer loses its cached body when its new folder is read
   later.** When Outlook reported that a message left a folder and the lookup answered "not
   found" before Rail had read the folder it moved to, Rail deleted its copy and added it again

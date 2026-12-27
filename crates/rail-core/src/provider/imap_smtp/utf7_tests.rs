@@ -9,6 +9,8 @@ fn modified_utf7_is_decoded() {
         ("Entw&APw-rfe", "Entwürfe"),
         ("Tom &- Jerry", "Tom & Jerry"),
         ("&-&-", "&&"),
+        ("&APw-&-", "ü&"),
+        ("&U,BTFw-&-&ZeVnLIqe-", "台北&日本語"),
         ("INBOX", "INBOX"),
         ("Sent Items", "Sent Items"),
         ("", ""),
@@ -30,14 +32,18 @@ fn a_surrogate_pair_is_one_character() {
 #[test]
 fn a_name_that_does_not_decode_is_shown_as_it_is() {
     let bad = [
-        "&Jjo!",     // RFC 3501's example of a shift that never ends
-        "R&D",       // a bare ampersand
-        "&A-",       // six bits are no UTF-16 unit
-        "&AP-",      // twelve bits neither
-        "&APx-",     // bits left over that are not zero
-        "&AP/8-",    // `/` is not in the modified alphabet
-        "&AP w-",    // nor is a space
-        "&AAo-",     // decodes to a line feed
+        "&Jjo!",              // RFC 3501's example of a shift that never ends
+        "R&D",                // a bare ampersand
+        "&A-",                // six bits are no UTF-16 unit
+        "&AP-",               // twelve bits neither
+        "&APx-",              // bits left over that are not zero
+        "&AP/8-",             // `/` is not in the modified alphabet
+        "&AP w-",             // nor is a space
+        "&AAo-",              // decodes to a line feed
+        "&AFM-ent", // `S` shifted: printable ASCII stands for itself, so this is not `Sent`
+        "&ACY-",    // an ampersand is `&-`, never shifted
+        "&APwAUw-", // printable ASCII inside a longer run
+        "&U,BTFw-&ZeVnLIqe-", // two shifts with nothing between them are one shift
         "B\u{fc}ro", // not ASCII: this server does not send modified UTF-7
         "tab\there", // a control character sent as it is
     ];
