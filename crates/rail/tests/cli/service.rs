@@ -286,3 +286,40 @@ fn doctor_says_when_the_installed_units_daemon_will_not_find_the_1password_cli()
     assert!(row.starts_with("warn login    "), "{row}");
     assert!(row.contains(&op.display().to_string()), "{row}");
 }
+
+/// Secrets in a file, one account's client secret in 1Password, and an `op_path` the daemon
+/// refuses added after the install: the unit is no longer current (its `PATH` would change),
+/// and nothing else in doctor reports the refusal, so the row shows all the same.
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_shows_a_refused_op_path_beside_a_unit_that_is_not_current() {
+    let home = Home::new();
+    std::fs::create_dir_all(home.dir.path().join("home")).unwrap();
+    let _daemon = StopsDaemon(&home.dir);
+    let config = "[general]\nsecrets = \"file\"\n\n[[accounts]]\nname = \"work\"\nkind = \"gmail\"\naddress = \"me@example.com\"\nclient_id = \"cid\"\nclient_secret = \"op://Rail/google/client_secret\"\n";
+    write_config(&home.dir, config);
+    assert!(home.cmd(&["daemon", "install"]).status.success());
+    let op = home.dir.path().join("nowhere/op");
+    write_config(
+        &home.dir,
+        &format!(
+            "{config}\n[onepassword]\nvault = \"Rail\"\nop_path = \"{}\"\n",
+            op.display()
+        ),
+    );
+
+    let doctor = stdout_of(&home.cmd(&["doctor"]));
+
+    assert!(
+        doctor
+            .contains("warn login    rail.service differs from the unit this install would write"),
+        "{doctor}"
+    );
+    let row = doctor
+        .lines()
+        .find(|line| line.contains("cannot read secrets from 1Password"))
+        .unwrap_or_else(|| panic!("{doctor}"));
+    assert!(row.starts_with("warn login    `op_path`"), "{row}");
+    assert!(row.contains(&op.display().to_string()), "{row}");
+    assert!(row.contains("is refused"), "{row}");
+}

@@ -248,8 +248,8 @@ pub fn autostart(unit: &Unit) -> Autostart {
     }
 }
 
-/// The `rail doctor` row, and a second one when the unit is installed, current, and its daemon
-/// will not find the 1Password CLI it needs. Never a failure: starting at login is optional.
+/// The `rail doctor` row, and a second one when the unit is installed and its daemon will not
+/// find the 1Password CLI it needs. Never a failure: starting at login is optional.
 pub fn autostart_line(paths: &Paths) -> String {
     let checked = setup(paths).and_then(|setup| {
         let unit = unit(&setup)?;
@@ -266,10 +266,14 @@ pub fn autostart_line(paths: &Paths) -> String {
         }
     };
     let state = autostart(&unit);
-    // A unit that is not current is rewritten by the `rail daemon install` its own row asks
-    // for, which then says this itself.
+    // A refused `op_path` is a fact about the config, and no other row reports it, so it shows
+    // for any installed unit. A missing `op` is read off the `PATH` this install would write:
+    // a unit that is not current has another, and the `rail daemon install` its own row asks
+    // for says this itself.
     let op_row = match (&state, missing_op) {
-        (Autostart::Installed { current: true, .. }, Some(missing)) => {
+        (Autostart::Installed { current, .. }, Some(missing))
+            if *current || missing.reason.is_some() =>
+        {
             format!("\nwarn login    {}", missing.message())
         }
         _ => String::new(),
