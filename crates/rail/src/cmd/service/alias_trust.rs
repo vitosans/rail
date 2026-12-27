@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 const MAX_LINKS: usize = 40;
 const GROUP_WRITE: u32 = 0o020;
 const OTHER_WRITE: u32 = 0o002;
+const STICKY: u32 = 0o1000;
 const ROOT_UID: u32 = 0;
 
 /// Someone other than root and the installing user who can change where a path leads.
@@ -25,22 +26,17 @@ enum Writer {
 /// Whether everyone who can redirect `alias` can already redirect `canonical`, for the
 /// installing user `uid`. Refused as well when either path cannot be walked (a loop, an error).
 pub(super) fn adds_no_writer(alias: &Path, canonical: &Path, uid: u32) -> bool {
-    adds_no_writer_below(Path::new("/"), alias, canonical, uid)
-}
-
-/// `adds_no_writer` that does not count the directories above `base`. Tests give their own
-/// temporary directory, since a world-writable `/tmp` above both paths hides what they check.
-fn adds_no_writer_below(base: &Path, alias: &Path, canonical: &Path, uid: u32) -> bool {
-    match (writers(base, alias, uid), writers(base, canonical, uid)) {
+    match (writers(alias, uid), writers(canonical, uid)) {
         (Some(of_alias), Some(of_canonical)) => of_alias.is_subset(&of_canonical),
         _ => false,
     }
 }
 
 /// The writers of every directory walked when resolving `path`: each ancestor, and for each
-/// symlink met in any component its owner and the ancestors of where it points, hop by hop.
+/// symlink met in any component its owner and the ancestors of where it points, hop by hop
+/// (see `add_directory` for a sticky directory).
 /// `None` for a relative path, more than `MAX_LINKS` links, or a file-system error.
-fn writers(base: &Path, path: &Path, uid: u32) -> Option<BTreeSet<Writer>> {
+fn writers(path: &Path, uid: u32) -> Option<BTreeSet<Writer>> {
     if !path.is_absolute() {
         return None;
     }
@@ -54,12 +50,9 @@ fn writers(base: &Path, path: &Path, uid: u32) -> Option<BTreeSet<Writer>> {
             dir.pop();
             continue;
         }
-        let above_base = dir != base && base.starts_with(&dir);
-        if !above_base {
-            add_directory(&mut found, &std::fs::metadata(&dir).ok()?, uid);
-        }
         let entry = dir.join(&name);
         let meta = std::fs::symlink_metadata(&entry).ok()?;
+        add_directory(&mut found, &std::fs::metadata(&dir).ok()?, &meta, uid);
         if !meta.file_type().is_symlink() {
             dir = entry;
             continue;
@@ -90,10 +83,15 @@ fn names_reversed(path: &Path) -> Vec<OsString> {
         .collect()
 }
 
-/// A directory's writers: its owner, its group when group-writable, everyone when
-/// other-writable. A sticky directory counts the same: strict, and simple.
-fn add_directory(found: &mut BTreeSet<Writer>, meta: &Metadata, uid: u32) {
+/// Who can replace `entry` in the directory `meta`: the directory's owner, its group when
+/// group-writable, everyone when other-writable. In a sticky directory only its owner and the
+/// entry's owner can rename or remove the entry, so those two are added and no one else.
+fn add_directory(found: &mut BTreeSet<Writer>, meta: &Metadata, entry: &Metadata, uid: u32) {
     add_owner(found, meta, uid);
+    if meta.mode() & STICKY != 0 {
+        add_owner(found, entry, uid);
+        return;
+    }
     if meta.mode() & GROUP_WRITE != 0 {
         found.insert(Writer::Group(meta.gid()));
     }
@@ -150,7 +148,7 @@ mod tests {
 
     fn accepted(layout: &Layout, alias: &Path) -> bool {
         let uid = std::fs::metadata(&layout.root).unwrap().uid();
-        adds_no_writer_below(&layout.root, alias, &layout.canonical, uid)
+        adds_no_writer(alias, &layout.canonical, uid)
     }
 
     #[test]
@@ -178,13 +176,36 @@ mod tests {
         assert!(accepted(&l, &l.alias_dir.join("rail")));
     }
 
+    /// The system temp directory above both paths is sticky where it is world-writable, so it
+    /// adds no one: only the alias directory's own bits decide.
     #[test]
-    fn an_alias_in_a_world_writable_directory_is_refused_sticky_or_not() {
+    fn an_alias_in_a_world_writable_directory_is_refused() {
         let l = layout();
-        chmod(&l.alias_dir, 0o777);
-        assert!(!accepted(&l, &l.alias_dir.join("rail")));
+        for mode in [0o707, 0o777] {
+            chmod(&l.alias_dir, mode);
+            assert!(!accepted(&l, &l.alias_dir.join("rail")), "{mode:o}");
+        }
+    }
+
+    /// In a sticky directory only its owner and an entry's owner can replace that entry, and
+    /// here both are the installing user.
+    #[test]
+    fn an_own_alias_in_a_sticky_world_writable_directory_is_accepted() {
+        let l = layout();
         chmod(&l.alias_dir, 0o1777);
-        assert!(!accepted(&l, &l.alias_dir.join("rail")));
+        assert!(accepted(&l, &l.alias_dir.join("rail")));
+    }
+
+    /// A sticky directory above the binary gives its group and everyone no way to redirect the
+    /// binary, so it does not excuse an alias they can redirect.
+    #[test]
+    fn a_sticky_directory_above_the_binary_does_not_cover_a_writable_alias_directory() {
+        let l = layout();
+        chmod(&l.root.join("Cellar"), 0o1777);
+        for mode in [0o707, 0o775, 0o777] {
+            chmod(&l.alias_dir, mode);
+            assert!(!accepted(&l, &l.alias_dir.join("rail")), "{mode:o}");
+        }
     }
 
     /// The link is not the last component: `<root>/shared/current` -> `<root>/bin`.

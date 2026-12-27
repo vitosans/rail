@@ -575,8 +575,14 @@ fn a_path_entry_others_can_redirect_gives_way_to_the_canonical_path() {
         bin.join("rail")
     );
 
-    // Its group is not the group of any directory above the binary (the system temp
-    // directory, when group-writable, belongs to another group).
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o775)).unwrap();
-    assert_eq!(exe_to_record(&running, Some(&path), current_uid()), running);
+    // The binary is below the system temp directory, which is sticky where others can write
+    // it: that lets no one redirect the binary, so it covers none of these.
+    for mode in [0o775, 0o707, 0o777] {
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(mode)).unwrap();
+        assert_eq!(
+            exe_to_record(&running, Some(&path), current_uid()),
+            running,
+            "{mode:o}"
+        );
+    }
 }
