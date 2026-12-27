@@ -12,8 +12,8 @@ Its password is kept in the OS keyring, a private file or 1Password, never in `c
 ### Added
 
 - **IMAP and SMTP accounts** (`kind = "imapsmtp"`). Rail finds the Sent, Drafts, Trash and Archive
-  mailboxes by their RFC 6154 special-use attributes, syncs the inbox, and polls when the server
-  has no `IDLE`. This first version syncs **INBOX only**: other mailboxes are listed and can be
+  mailboxes by their RFC 6154 special-use attributes and syncs the inbox, checking for new mail
+  every `poll_interval` (it does not use `IDLE` yet). This first version syncs **INBOX only**: other mailboxes are listed and can be
   the target of a move, but their mail is not synced. Contributed by @danielmain (#192).
 - **Adding one.** The setup wizard (`rail setup`) and `rail account add imapsmtp` ask for the
   password without echo and test both servers before anything is saved. If the password then

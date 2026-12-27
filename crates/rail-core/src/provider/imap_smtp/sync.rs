@@ -1,7 +1,6 @@
-//! UID range backfill, delta sync loops, and IDLE/bounded polling for IMAP.
+//! The IMAP sync cursor and one delta pass: new mail above the cursor, and flag changes.
 
 use std::collections::HashSet;
-use std::time::Duration;
 
 use async_imap::Session;
 use async_imap::types::Flag;
@@ -206,22 +205,4 @@ async fn fetch_flag_updates(
     }
 
     Ok(relabels)
-}
-
-/// Waits for mailbox updates using IMAP IDLE when supported, or sleeps for `poll_interval`.
-pub async fn idle_wait(
-    session: Session<ImapStream>,
-    idle_supported: bool,
-    poll_interval: Duration,
-) -> Result<Session<ImapStream>, ProviderError> {
-    if !idle_supported {
-        tokio::time::sleep(poll_interval).await;
-        return Ok(session);
-    }
-
-    let mut idle = session.idle();
-    let (fut, _stop) = idle.wait_with_timeout(poll_interval);
-    let _ = fut.await;
-    let session = idle.done().await.map_err(|e| classify_imap_error(&e))?;
-    Ok(session)
 }

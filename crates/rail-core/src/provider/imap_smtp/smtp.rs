@@ -111,14 +111,6 @@ pub enum SendFailure {
     Unconfirmed(ProviderError),
 }
 
-impl From<SendFailure> for ProviderError {
-    fn from(failure: SendFailure) -> Self {
-        match failure {
-            SendFailure::NotSubmitted(error) | SendFailure::Unconfirmed(error) => error,
-        }
-    }
-}
-
 /// Submit an outgoing email to the SMTP server, in two steps so a failure can be placed.
 /// First connect and log in (a `NOOP` on the connection the send then uses): a failure
 /// there submitted nothing. Then the message: a reply from the server (4xx, 5xx) is a

@@ -1,6 +1,4 @@
-use super::identity::{
-    ImapMessageId, UidValidityCheck, check_uidvalidity, clean_message_id, compute_thread_id,
-};
+use super::identity::{ImapMessageId, clean_message_id, compute_thread_id};
 
 #[test]
 fn test_imap_message_id_formatting_and_parsing() {
@@ -82,23 +80,4 @@ fn test_compute_thread_id_threading_chains() {
     // Case-insensitivity in Message-IDs
     let root_upper_thread = compute_thread_id("<ROOT@EXAMPLE.COM>", None, &[]);
     assert_eq!(root_thread, root_upper_thread);
-}
-
-#[test]
-fn test_check_uidvalidity_epochs() {
-    assert_eq!(
-        check_uidvalidity(None, 12345),
-        UidValidityCheck::Initial(12345)
-    );
-    assert_eq!(
-        check_uidvalidity(Some(12345), 12345),
-        UidValidityCheck::Unchanged
-    );
-    assert_eq!(
-        check_uidvalidity(Some(12345), 67890),
-        UidValidityCheck::Reset {
-            previous: 12345,
-            current: 67890,
-        }
-    );
 }

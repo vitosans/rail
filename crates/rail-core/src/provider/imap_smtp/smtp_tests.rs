@@ -281,7 +281,11 @@ pub(crate) mod wire {
 
     pub(super) async fn send(port: u16, mail: &OutgoingMail) -> Result<SentReceipt, ProviderError> {
         let transport = build_smtp_transport("127.0.0.1", Some(port), TlsMode::Off, None, None)?;
-        Ok(send_smtp(&transport, mail).await?)
+        send_smtp(&transport, mail)
+            .await
+            .map_err(|failure| match failure {
+                SendFailure::NotSubmitted(error) | SendFailure::Unconfirmed(error) => error,
+            })
     }
 
     /// Brief 2, F1: SMTP delivers the bytes it is given to every recipient. The Bcc

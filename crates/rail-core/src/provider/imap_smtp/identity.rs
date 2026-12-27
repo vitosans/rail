@@ -47,29 +47,6 @@ impl ImapMessageId {
     }
 }
 
-/// Outcome of checking a mailbox's UIDVALIDITY against a stored epoch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UidValidityCheck {
-    /// Epoch is unchanged from previous sync.
-    Unchanged,
-    /// First time this mailbox's UIDVALIDITY is being recorded.
-    Initial(u32),
-    /// Server has reset UIDVALIDITY, requiring full re-identification by Message-ID.
-    Reset { previous: u32, current: u32 },
-}
-
-/// Compare a previous recorded UIDVALIDITY with the current value reported by IMAP.
-pub fn check_uidvalidity(previous: Option<u32>, current: u32) -> UidValidityCheck {
-    match previous {
-        None => UidValidityCheck::Initial(current),
-        Some(prev) if prev == current => UidValidityCheck::Unchanged,
-        Some(prev) => UidValidityCheck::Reset {
-            previous: prev,
-            current,
-        },
-    }
-}
-
 /// Clean a Message-ID header, removing enclosing angle brackets and whitespace.
 pub fn clean_message_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();

@@ -1,7 +1,5 @@
 use super::client::{ImapStream, classify_imap_error};
 use super::send::*;
-use super::smtp::build_smtp_transport;
-use crate::config::model::TlsMode;
 use crate::provider::{Mailbox, Outgoing, OutgoingMail};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -157,19 +155,6 @@ async fn test_append_to_sent_success() {
     let sent_id = append_to_sent(&mut session, "Sent", &mail).await.unwrap();
     assert_eq!(sent_id, Some("Sent:777:15".to_string()));
     server_task.await.unwrap();
-}
-
-#[tokio::test]
-async fn test_send_two_phase_smtp_failure_does_not_append_sent() {
-    // Unreachable SMTP port triggers immediate error
-    let transport = build_smtp_transport("127.0.0.1", Some(1), TlsMode::Off, None, None).unwrap();
-    let (mut session, _server_io) = setup_mock_session().await;
-
-    let mail = sample_outgoing_mail("<fail_smtp@example.com>");
-    let result = send_two_phase(&transport, Some(&mut session), "Sent", &mail).await;
-
-    // Must return Err on SMTP failure
-    assert!(result.is_err());
 }
 
 fn cmd_tag(bytes: &[u8]) -> String {

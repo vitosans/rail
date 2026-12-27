@@ -466,7 +466,8 @@ that clean-up fail too, the error names the command to run, `rail account remove
   - Saving a draft again replaces the copy in Drafts: Rail removes the old one, then adds the new
     one. Removing one message needs `UIDPLUS`; without it, or when the server refuses, the save
     fails and nothing is added, so saves never pile up copies. The first save needs neither.
-  - Without `IDLE`, Rail uses bounded polling to check for new mail.
+  - Rail checks for new mail every `poll_interval`. It does not use `IDLE` yet, whether or not
+    the server has it.
 
 ### Outbox delivery: two-phase send
 
