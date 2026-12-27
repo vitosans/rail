@@ -442,7 +442,9 @@ that clean-up fail too, the error names the command to run, `rail account remove
   account with only that one reads mail but refuses to send until an SMTP password is stored.
 - When the IMAP server refuses the login, Rail sends the password once and then stops: the
   account shows as needing a login, and sync waits until you store a new password (above) or run
-  `rail account login <account>`. It is not sent again on every poll.
+  `rail account login <account>`. It is not sent again on every poll. A server that says the
+  trouble is its own (the response codes `UNAVAILABLE`, `INUSE`, `LIMIT` and `SERVERBUG`) is
+  tried again on the next poll instead.
 
 ### Mailbox discovery and capabilities
 

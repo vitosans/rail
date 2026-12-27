@@ -262,3 +262,44 @@ async fn logindisabled_fails_every_poll_without_ever_sending_the_password() {
     assert!(connections.load(Ordering::SeqCst) >= 3);
     assert_eq!(*commands.lock().unwrap(), Vec::<String>::new());
 }
+
+/// Review of #293: a server that cannot take the login just now (RFC 5530 `UNAVAILABLE`,
+/// `INUSE`, `LIMIT`, `SERVERBUG`) has not refused the password. The account does not ask for
+/// a login; the next poll tries again without anyone waking it.
+#[tokio::test]
+async fn a_temporary_refusal_of_login_is_tried_again_on_the_next_poll() {
+    for refusal in [
+        "NO [UNAVAILABLE] Temporary authentication failure.",
+        "NO [INUSE] Mailbox is locked.",
+        "NO [LIMIT] Too many connections.",
+        "NO [SERVERBUG] Internal error.",
+    ] {
+        let h = harness();
+        let (port, commands, _) =
+            refusing_server("* OK [CAPABILITY IMAP4rev1] ready\r\n", refusal).await;
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let run = tokio::spawn(clear_text_engine(&h, port).run(stopped));
+
+        let board = h.board.clone();
+        wait_for(|| {
+            let status = board.get(ADDRESS);
+            status.is_some_and(|s| s.passes_completed >= 2 || s.needs_auth)
+        })
+        .await;
+        stop.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), run)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let status = board.get(ADDRESS).unwrap();
+        assert!(!status.needs_auth, "{refusal}");
+        let error = status.last_error.expect("the pass failed");
+        assert_eq!(
+            error.class,
+            Some(crate::error::ErrorClass::Transient),
+            "{refusal}"
+        );
+        assert!(logins(&commands) >= 2, "{refusal}");
+    }
+}

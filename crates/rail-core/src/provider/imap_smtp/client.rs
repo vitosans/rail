@@ -460,13 +460,28 @@ pub fn classify_imap_error(err: &ImapError) -> ProviderError {
 
 /// A `NO` to `LOGIN` is the server refusing these credentials, whatever words it uses: the
 /// account needs a login and waits for one, so the password is not sent again on every poll.
+/// The exception is a refusal the server marks as its own trouble, which the next poll retries.
 fn classify_login_error(err: &ImapError) -> ProviderError {
     match err {
+        ImapError::No(msg) if is_temporary_refusal(msg) => {
+            ProviderError::transient("the IMAP server cannot take the login right now")
+                .with_detail(sanitize_detail(msg))
+        }
         ImapError::No(msg) => ProviderError::NeedsAuth {
             detail: Some(sanitize_detail(msg)),
         },
         other => classify_imap_error(other),
     }
+}
+
+/// The RFC 5530 response codes that say the password was not the problem: a subsystem is down
+/// (`UNAVAILABLE`), the mailbox is busy (`INUSE`), a limit such as connections was reached
+/// (`LIMIT`), or the server tripped over itself (`SERVERBUG`). imap-proto does not know these
+/// codes, so async-imap hands them over at the start of the reply's text.
+fn is_temporary_refusal(msg: &str) -> bool {
+    const CODES: [&str; 4] = ["unavailable", "inuse", "limit", "serverbug"];
+    let lower = msg.to_lowercase();
+    (CODES.iter()).any(|code| lower.contains(&format!("info: some(\"[{code}]")))
 }
 
 fn is_auth_failure(lower: &str) -> bool {
