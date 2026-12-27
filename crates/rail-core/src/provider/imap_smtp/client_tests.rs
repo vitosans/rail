@@ -265,10 +265,17 @@ async fn clear_text_server(greeting: &'static [u8]) -> (u16, tokio::task::JoinHa
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         socket.write_all(greeting).await.unwrap();
-        let mut buf = vec![0u8; 1024];
-        let n = socket.read(&mut buf).await.unwrap_or(0);
-        buf.truncate(n);
-        buf
+        // A command can arrive in several writes: read to the end of its line. A TLS
+        // handshake record (0x16) is not a line, so its first bytes are enough.
+        let mut got = Vec::new();
+        let mut buf = [0u8; 1024];
+        loop {
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            got.extend_from_slice(&buf[..n]);
+            if n == 0 || got.first() == Some(&0x16) || got.ends_with(b"\r\n") {
+                return got;
+            }
+        }
     });
     (port, server)
 }
