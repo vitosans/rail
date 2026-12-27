@@ -107,7 +107,14 @@ async fn send_smtp_timed(
     transport: &SmtpTransport,
     mail: &OutgoingMail,
 ) -> Result<SentReceipt, ProviderError> {
-    let raw = crate::provider::gmail::mime::build(&mail.outgoing)?;
+    // SMTP delivers these bytes to every recipient, so they carry no `Bcc:` header: the Bcc
+    // addresses are in the envelope only. (Gmail's API strips the header itself; the draft
+    // and the Sent copy, built from the message as it is, keep it.)
+    let on_the_wire = crate::provider::Outgoing {
+        bcc: Vec::new(),
+        ..mail.outgoing.clone()
+    };
+    let raw = crate::provider::gmail::mime::build(&on_the_wire)?;
     let from_addr = Address::from_str(&mail.outgoing.from).map_err(|e| {
         ProviderError::permanent("the From address is not valid").with_detail(e.to_string())
     })?;

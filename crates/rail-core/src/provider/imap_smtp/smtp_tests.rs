@@ -155,3 +155,163 @@ async fn test_classify_smtp_connection_error() {
     let err = validate_smtp_connection(&transport).await.unwrap_err();
     assert_eq!(err.class(), ErrorClass::Transient);
 }
+
+mod wire {
+    //! Sends against a scripted SMTP server on a loopback port (no TLS, no network).
+
+    use std::sync::{Arc, Mutex};
+
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    use super::super::smtp::{build_smtp_transport, send_smtp};
+    use crate::config::model::TlsMode;
+    use crate::provider::types::{Mailbox, Outgoing, OutgoingMail};
+    use crate::provider::{ProviderError, SentReceipt};
+    use crate::store::drafts::DraftKind;
+
+    /// What the server does differently from a well-behaved one.
+    #[derive(Clone, Copy, PartialEq)]
+    pub(super) enum Quirk {
+        None,
+        /// Take the message, then close the connection without replying to it.
+        DropAfterData,
+        /// Answer `NOOP` with a 5xx.
+        RefuseNoop,
+        /// Answer `RCPT TO` with a 5xx.
+        RefuseRcpt,
+    }
+
+    /// What the server was sent: every `RCPT TO` argument, and each message's bytes.
+    #[derive(Default)]
+    pub(super) struct Seen {
+        pub(super) recipients: Vec<String>,
+        pub(super) messages: Vec<String>,
+    }
+
+    async fn serve_one(socket: tokio::net::TcpStream, quirk: Quirk, seen: Arc<Mutex<Seen>>) {
+        let (read, mut write) = socket.into_split();
+        let mut lines = BufReader::new(read).lines();
+        let _ = write.write_all(b"220 test ESMTP\r\n").await;
+        while let Ok(Some(line)) = lines.next_line().await {
+            let upper = line.to_uppercase();
+            let reply: &[u8] = if upper.starts_with("EHLO") {
+                b"250 test\r\n"
+            } else if upper.starts_with("RCPT TO") {
+                seen.lock().unwrap().recipients.push(line[8..].to_string());
+                if quirk == Quirk::RefuseRcpt {
+                    b"550 no such user\r\n"
+                } else {
+                    b"250 ok\r\n"
+                }
+            } else if upper.starts_with("DATA") {
+                let _ = write.write_all(b"354 go\r\n").await;
+                let mut message = String::new();
+                while let Ok(Some(body)) = lines.next_line().await {
+                    if body == "." {
+                        break;
+                    }
+                    message.push_str(&body);
+                    message.push('\n');
+                }
+                seen.lock().unwrap().messages.push(message);
+                if quirk == Quirk::DropAfterData {
+                    return;
+                }
+                b"250 queued\r\n"
+            } else if upper.starts_with("NOOP") && quirk == Quirk::RefuseNoop {
+                b"554 not today\r\n"
+            } else if upper.starts_with("QUIT") {
+                let _ = write.write_all(b"221 bye\r\n").await;
+                return;
+            } else {
+                b"250 ok\r\n"
+            };
+            if write.write_all(reply).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// A server on a loopback port; its port and what it has seen so far.
+    pub(super) async fn server(quirk: Quirk) -> (u16, Arc<Mutex<Seen>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let shared = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                tokio::spawn(serve_one(socket, quirk, shared.clone()));
+            }
+        });
+        (port, seen)
+    }
+
+    fn mailbox(address: &str) -> Mailbox {
+        Mailbox {
+            name: None,
+            address: address.into(),
+        }
+    }
+
+    pub(super) fn mail(to: &[&str], bcc: &[&str]) -> OutgoingMail {
+        OutgoingMail {
+            outgoing: Outgoing {
+                from_name: None,
+                from: "me@example.com".into(),
+                to: to.iter().map(|a| mailbox(a)).collect(),
+                cc: vec![],
+                bcc: bcc.iter().map(|a| mailbox(a)).collect(),
+                subject: "hello".into(),
+                message_id: "<m1@example.com>".into(),
+                in_reply_to: None,
+                references: vec![],
+                body: "hi there".into(),
+                attachments: vec![],
+            },
+            thread: None,
+            remote: None,
+            kind: DraftKind::New,
+            source: None,
+        }
+    }
+
+    pub(super) async fn send(port: u16, mail: &OutgoingMail) -> Result<SentReceipt, ProviderError> {
+        let transport = build_smtp_transport("127.0.0.1", Some(port), TlsMode::Off, None, None)?;
+        send_smtp(&transport, mail).await
+    }
+
+    /// Brief 2, F1: SMTP delivers the bytes it is given to every recipient. The Bcc
+    /// addresses are in the envelope and nowhere in what is transmitted.
+    #[tokio::test]
+    async fn a_bcc_recipient_is_in_the_envelope_and_not_in_the_message() {
+        let (port, seen) = server(Quirk::None).await;
+        let message = mail(&["to@example.com"], &["hidden@example.com"]);
+
+        send(port, &message).await.unwrap();
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            seen.recipients,
+            ["<to@example.com>", "<hidden@example.com>"]
+        );
+        let sent = &seen.messages[0];
+        assert!(
+            sent.contains("To: <to@example.com>") || sent.contains("To: to@example.com"),
+            "{sent}"
+        );
+        assert!(!sent.to_lowercase().contains("bcc"), "{sent}");
+        assert!(!sent.contains("hidden@example.com"), "{sent}");
+    }
+
+    /// The draft and the Sent copy are built from the same message and keep the header.
+    #[test]
+    fn the_message_built_for_drafts_and_sent_keeps_its_bcc_header() {
+        let message = mail(&["to@example.com"], &["hidden@example.com"]);
+        let raw = crate::provider::gmail::mime::build(&message.outgoing).unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(
+            text.contains("Bcc:") && text.contains("hidden@example.com"),
+            "{text}"
+        );
+    }
+}
