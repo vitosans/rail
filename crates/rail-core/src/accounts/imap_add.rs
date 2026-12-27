@@ -70,7 +70,17 @@ pub fn save(paths: &Paths, account: &AccountConfig) -> Result<SavedImapAccount, 
     let store = Store::open(&store_path)?;
     let before = store.account_id_for_address(&account.address)?;
     write_config_text(&config_path, &new_text)?;
-    let id = store.upsert_account(account)?;
+    let id = match store.upsert_account(account) {
+        Ok(id) => id,
+        Err(error) => {
+            // Still under the lock: put the file back as it was, or the entry would stay
+            // with no password and nothing to take it back.
+            if let Err(undo) = write_config_text(&config_path, &text) {
+                tracing::warn!(code = ?undo.code, "could not take a new account's config entry back");
+            }
+            return Err(error.into());
+        }
+    };
     Ok(SavedImapAccount {
         name: account.name.clone(),
         config_path,

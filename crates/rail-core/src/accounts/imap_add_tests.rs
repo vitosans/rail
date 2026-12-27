@@ -353,3 +353,28 @@ async fn an_unreachable_secret_store_stops_the_add_before_the_account_is_written
     assert_eq!(config_text(&paths), FILE_BACKEND);
     assert_eq!(count(&paths, "SELECT count(*) FROM accounts"), 0);
 }
+
+/// Brief 2, F8: the config entry is written before the store row. If the row cannot be
+/// written (a full or busy database), the entry must not stay behind without a password,
+/// where nothing would ever take it back.
+#[test]
+fn a_store_row_that_cannot_be_written_takes_the_config_entry_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    crate::paths::create_private_dir(&paths.config_dir).unwrap();
+    let before = format!("# mine\n{FILE_BACKEND}");
+    std::fs::write(paths.config_file(), &before).unwrap();
+    Store::open(&paths.db_file())
+        .unwrap()
+        .conn()
+        .execute_batch(
+            "CREATE TRIGGER no_room BEFORE INSERT ON accounts
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+        )
+        .unwrap();
+
+    let refused = save(&paths, &account("work", "me@example.com"));
+
+    assert_eq!(refused.unwrap_err().code, crate::ops::ErrorCode::Store);
+    assert_eq!(config_text(&paths), before);
+}
