@@ -1,6 +1,8 @@
 //! Compose adjacent cells of one HTML table row. The stored text still supplies every
 //! source line and link marker. A missing column never allocates space of its own.
 
+use std::collections::HashMap;
+
 use super::{Block, Layout, Line, LineKind, ReaderLine, Style, Tone, tag};
 use crate::tui::screens::reader::lines::RowPicture;
 use crate::tui::text;
@@ -48,7 +50,7 @@ impl Fragment {
 }
 
 /// The one cell every stretch of a quote stands in. A quote outside any table, or one that
-/// spans several cells, has none and keeps the full width.
+/// spans several cells, has none and keeps the full width (see also `stack_shared_quotes`).
 fn quote_cell(rows: &[Line]) -> Option<Address> {
     let mut cells = rows
         .iter()
@@ -83,12 +85,31 @@ pub(super) fn render(
         }
         number += usize::from(counted);
     }
+    stack_shared_quotes(&mut fragments);
     assign_blanks(&mut fragments);
     for row in fragments.chunk_by(|a, b| a.row() == b.row()) {
         if row[0].cell.is_some() {
             table_row(out, layout, row, width);
         } else {
             render_column(out, layout, row, width);
+        }
+    }
+}
+
+/// A joined row has one kind, so it can be the fold line of one quote only. A row with
+/// several quotes gives each the full width, on a line of its own, as a quote outside a table.
+fn stack_shared_quotes(fragments: &mut [Fragment]) {
+    let mut quotes: HashMap<u32, usize> = HashMap::new();
+    let quote_row = |part: &Fragment| match part.block {
+        Block::Quote(_) => part.row(),
+        _ => None,
+    };
+    for row in fragments.iter().filter_map(quote_row) {
+        *quotes.entry(row).or_default() += 1;
+    }
+    for part in fragments {
+        if quote_row(part).is_some_and(|row| quotes[&row] > 1) {
+            part.cell = None;
         }
     }
 }
