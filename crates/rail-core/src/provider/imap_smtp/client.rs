@@ -333,7 +333,7 @@ pub async fn login_imap(
         let (mut session, caps_opt) = client
             .login_with_capabilities(user, pass.expose())
             .await
-            .map_err(|(err, _)| classify_imap_error(&err))?;
+            .map_err(|(err, _)| classify_login_error(&err))?;
         let caps = match caps_opt {
             Some(c) => ImapCapabilities::from_capabilities(&c),
             None => query_session_capabilities(&mut session).await?,
@@ -435,6 +435,17 @@ pub fn classify_imap_error(err: &ImapError) -> ProviderError {
         }
         ImapError::Append => ProviderError::transient("failed to append message to IMAP mailbox"),
         _ => ProviderError::permanent("IMAP protocol error").with_detail(err.to_string()),
+    }
+}
+
+/// A `NO` to `LOGIN` is the server refusing these credentials, whatever words it uses: the
+/// account needs a login and waits for one, so the password is not sent again on every poll.
+fn classify_login_error(err: &ImapError) -> ProviderError {
+    match err {
+        ImapError::No(msg) => ProviderError::NeedsAuth {
+            detail: Some(sanitize_detail(msg)),
+        },
+        other => classify_imap_error(other),
     }
 }
 

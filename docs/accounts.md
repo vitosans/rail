@@ -440,6 +440,9 @@ that clean-up fail too, the error names the command to run, `rail account remove
   Each server gets its own password if one is stored, otherwise the one stored without
   `--service`. The password stored with `--service imap` is never sent to the SMTP server, so an
   account with only that one reads mail but refuses to send until an SMTP password is stored.
+- When the IMAP server refuses the login, Rail sends the password once and then stops: the
+  account shows as needing a login, and sync waits until you store a new password (above) or run
+  `rail account login <account>`. It is not sent again on every poll.
 
 ### Mailbox discovery and capabilities
 
