@@ -397,6 +397,11 @@ some text a browser shows:
   cell's tags count only inside a table.
 - A hidden `<b>`, `<i>`, `<a>`, `<font>` or other formatting element stays hidden after the
   element around it closes, until its own closing tag, as a browser opens it again there.
+- Tags inside `<textarea>`, `<xmp>`, `<iframe>` and the like are text to a browser and close
+  nothing, and no tag reaches out of an `<svg>` or `<math>` element.
+- A table that follows an unclosed hidden `<p>` stays hidden with it, as it does in a browser
+  for mail without a doctype.
+- A hidden element whose name is longer than ten letters hides the rest of the message.
 - In a message nested more than 128 elements deep, Rail stops matching closing tags: from
   there on the text has no table layout or colors, and text hidden after that point stays
   hidden to the end. Below 64 levels nothing changes; between 64 and 128 the text is plain

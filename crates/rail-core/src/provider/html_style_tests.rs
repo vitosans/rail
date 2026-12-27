@@ -331,6 +331,48 @@ fn an_end_tag_does_not_cut_through_an_element_a_browser_keeps_open() {
     }
 }
 
+/// Markup inside these elements is text to a browser, so it closes nothing around them.
+#[test]
+fn tags_inside_a_raw_text_element_close_nothing() {
+    for raw in ["textarea", "xmp", "iframe", "noembed", "noframes"] {
+        assert_paragraph_visibility(&format!(
+            "<div hidden>preview<{raw}></div><span></{raw}>secret</div>Visible"
+        ));
+    }
+    assert_hidden_to_the_end("<div hidden>preview<plaintext></div></plaintext>secret");
+}
+
+/// Inside `svg` and `math` a browser reads tags by other rules, and some of their elements
+/// stop an end tag as a table cell does: no tag reaches out of them.
+#[test]
+fn no_tag_reaches_out_of_foreign_content() {
+    for html in [
+        "<div hidden>preview<svg><foreignObject></div>secret</foreignObject></svg></div>Visible",
+        "<span hidden>preview<math><mi></span>secret</mi></math></span>Visible",
+        "<p hidden>preview<svg><section>secret</section></svg></p>Visible",
+    ] {
+        assert_paragraph_visibility(html);
+    }
+}
+
+/// Only the first bytes of a name are kept, so a long name's end tag cannot be told apart.
+#[test]
+fn a_hidden_element_with_a_long_name_hides_the_rest_of_the_message() {
+    assert_hidden_to_the_end("<my-custom-element hidden>preview</my-custom-elemenX>secret");
+    assert_paragraph_visibility("<div hidden>preview<my-custom-element></div>Visible");
+}
+
+/// Without a doctype a browser keeps a table inside the open paragraph.
+#[test]
+fn a_table_stays_inside_a_hidden_paragraph() {
+    assert_paragraph_visibility(
+        "<p hidden>preview<table><tr><td>secret</td></tr></table></p>Visible",
+    );
+    let rich = html_styled("<p style=color:red>one<table><tr><td>two</td></tr></table>");
+    let two = rich.runs.iter().find(|r| r.text.contains("two")).unwrap();
+    assert_eq!(two.style.foreground, None);
+}
+
 #[test]
 fn a_formatting_end_tag_across_a_block_ends_its_paint_with_the_block() {
     let html = "<font color=red><div>one</font>two</div>three";
@@ -368,6 +410,9 @@ fn a_hidden_formatting_element_stays_hidden_after_its_ancestor_closes() {
         "<b><i hidden>preview</b>secret</i>Visible",
         "<div><a hidden>preview</div>secret<a>Visible",
         "<div><b><div><b hidden>preview</div>secret</b>Visible</b>",
+        // Its end tag ends the newest of that name, which may be one that hides nothing.
+        "<div><b hidden>preview<b></div>one</b>secret</b>Visible",
+        "<div><b hidden>preview<i></div></i>secret</b>Visible",
         // A cell's end drops it, and an ancestor's own `hidden` ends with the ancestor.
         "<table><tr><td><b hidden>preview</td><td>Visible</td></tr></table>",
         "<div hidden><b>preview</div>Visible",

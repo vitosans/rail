@@ -70,6 +70,15 @@ const TABLE_PARTS: &[&[u8]] = &[
 ];
 /// Elements whose end makes a browser forget the formatting elements opened inside them.
 const MARKERS: &[&[u8]] = &[b"td", b"th", b"caption", b"object", b"marquee", b"applet"];
+/// Elements whose content a browser reads as text: no tag inside one opens or closes anything.
+const RAW_TEXT: &[&[u8]] = &[
+    b"iframe",
+    b"noembed",
+    b"noframes",
+    b"plaintext",
+    b"textarea",
+    b"xmp",
+];
 const HEADINGS: &[&[u8]] = &[b"h1", b"h2", b"h3", b"h4", b"h5", b"h6"];
 
 /// The HTML standard's two element classes that decide what an end tag may close.
@@ -113,6 +122,11 @@ enum Reach {
 impl Reach {
     /// Whether open element `tag` keeps a tag for `target` from closing anything below it.
     fn stops(self, kind: Kind, tag: &[u8], target: &[u8]) -> bool {
+        // Inside these a browser reads tags by other rules, and some of their elements
+        // (`foreignObject`, `mi`, `desc`) wall a scope off: nothing reaches out of them.
+        if matches!(tag, b"svg" | b"math") {
+            return true;
+        }
         let special = kind == Kind::Special;
         match self {
             Self::Scope => walls(tag, target),
@@ -160,6 +174,15 @@ struct RowShape {
     has_siblings: bool,
 }
 
+/// A formatting element an ancestor's end tag closed over. A browser opens it again around
+/// the text that follows, until an end tag of its name.
+struct Reopened {
+    name: Name,
+    /// How many scopes were open before it: scopes from there up are newer than it.
+    since: usize,
+    hides: bool,
+}
+
 struct Scope {
     name: Name,
     style: Style,
@@ -167,6 +190,8 @@ struct Scope {
     kind: Kind,
     /// Hidden by its own attributes, not only by an ancestor's.
     hides: bool,
+    /// A browser reads what follows as text, up to this element's own end tag.
+    raw: bool,
     /// A browser took it off its stack while elements inside it stayed open (a formatting
     /// end tag across a block, `</form>`): it ends when the last of them does.
     ended: bool,
@@ -179,10 +204,8 @@ pub(super) struct Layout {
     /// Open scopes per name slot: a tag whose slot is empty has nothing to close.
     open: [u16; SLOTS],
     tables: usize,
-    /// Hidden formatting elements whose ancestor closed first, oldest first. A browser opens
-    /// each again around the text that follows, until its own end tag. The number is the count
-    /// of scopes that were open before it: scopes from there up are newer than it.
-    reopened: Vec<(Name, usize)>,
+    /// Oldest first, from the oldest one that hides text: empty unless text is hidden by one.
+    reopened: Vec<Reopened>,
     /// More than `MAX_OPEN` elements were open: the scopes are frozen and tags unmatched.
     lost: bool,
     /// Hidden to the end of the body.
@@ -222,12 +245,19 @@ impl Layout {
     }
 
     pub(super) fn tag(&mut self, name: &Name, closing: bool, attrs: &[u8], offset: usize) {
-        let Some(tag) = name.get() else { return };
-        if self.lost {
+        // Past the cap, and for a name too long to keep whole, no end tag can be matched:
+        // such an element is not tracked, and one that hides text hides the rest.
+        let Some(tag) = name.get().filter(|_| !self.lost) else {
             if !closing && attrs.len() > 1 && paint::properties(attrs).2 {
                 self.hide_from(offset);
                 self.sealed = true;
             }
+            return;
+        };
+        if let Some(top) = self.scopes.last()
+            && top.raw
+            && !(closing && top.name == *name && tag != b"plaintext")
+        {
             return;
         }
         // The cheap answer for a flood of stray end tags: no open element can have that name.
@@ -243,8 +273,12 @@ impl Layout {
         }
         if closing {
             self.close(tag);
-            return;
+        } else {
+            self.open(name, tag, attrs, offset);
         }
+    }
+
+    fn open(&mut self, name: &Name, tag: &[u8], attrs: &[u8], offset: usize) {
         let (bg, fg, hidden) = if attrs.len() <= 1 {
             (None, None, false)
         } else {
@@ -334,6 +368,7 @@ impl Layout {
             row,
             kind: kind(tag),
             hides,
+            raw: RAW_TEXT.contains(&tag),
             ended: false,
         });
     }
@@ -441,7 +476,10 @@ impl Layout {
 
     // A following block or sibling can implicitly end an HTML element.
     fn close_sibling(&mut self, tag: &[u8]) {
-        if ENDS_PARAGRAPH.contains(&tag) {
+        // Without a doctype a browser keeps a table inside the open paragraph, so a hidden
+        // paragraph may hide it.
+        let stays_inside = tag == b"table" && self.top().hidden;
+        if ENDS_PARAGRAPH.contains(&tag) && !stays_inside {
             self.pop(&[b"p"], b"p", Reach::Scope);
         }
         match tag {
@@ -496,10 +534,11 @@ impl Layout {
         let reopened = self
             .reopened
             .iter()
-            .rposition(|&(name, since)| name.get() == Some(tag) && since >= newer_from);
+            .rposition(|entry| entry.name.get() == Some(tag) && entry.since >= newer_from);
         match (reopened, found) {
             (Some(entry), _) => {
                 self.reopened.remove(entry);
+                self.settle_reopened();
             }
             (None, Ok(at)) => {
                 let across_a_block = self.scopes[at + 1..]
@@ -527,7 +566,7 @@ impl Layout {
             .iter()
             .position(|scope| scope.name.is_in(MARKERS))
             .map_or(usize::MAX, |inside| at + inside);
-        self.reopened.retain(|&(_, since)| since <= marker);
+        self.reopened.retain(|entry| entry.since <= marker);
         let first = self.reopened.len();
         while self.scopes.len() > at {
             let Some(scope) = self.scopes.pop() else {
@@ -535,25 +574,36 @@ impl Layout {
             };
             self.forget(&scope);
             let index = self.scopes.len();
-            let stays_open =
-                index > at && index < marker && scope.hides && scope.kind == Kind::Formatting;
+            let stays_open = index > at && index < marker && scope.kind == Kind::Formatting;
             if stays_open && !scope.ended {
-                if self.reopened.len() < MAX_REOPENED {
-                    self.reopened.push((scope.name, at));
-                } else {
-                    self.sealed = true;
-                }
+                self.reopened.push(Reopened {
+                    name: scope.name,
+                    since: at,
+                    hides: scope.hides,
+                });
             }
         }
         self.reopened[first..].reverse();
+        self.settle_reopened();
         while self.scopes.last().is_some_and(|scope| scope.ended) {
             if let Some(scope) = self.scopes.pop() {
                 self.forget(&scope);
             }
         }
         let open = self.scopes.len();
-        for (_, since) in &mut self.reopened {
-            *since = (*since).min(open);
+        for entry in &mut self.reopened {
+            entry.since = entry.since.min(open);
+        }
+    }
+
+    /// Keep the reopened elements from the oldest that hides text: those before it change
+    /// nothing. More than Rail remembers hide the rest of the body.
+    fn settle_reopened(&mut self) {
+        let hiding = self.reopened.iter().position(|entry| entry.hides);
+        self.reopened.drain(..hiding.unwrap_or(self.reopened.len()));
+        if self.reopened.len() > MAX_REOPENED {
+            self.reopened.clear();
+            self.sealed = true;
         }
     }
 
