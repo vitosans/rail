@@ -123,6 +123,33 @@ fn install_does_not_warn_when_op_path_is_an_executable_file_or_1password_is_not_
     assert!(!stderr.contains("1Password"), "{stderr}");
 }
 
+/// Issue #201: an `op` that runs, in a directory the group can write to (as Homebrew's is). The
+/// daemon refuses that `op_path`, so install warns and gives the daemon's reason.
+#[test]
+fn install_warns_when_the_daemon_would_refuse_op_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    std::fs::create_dir_all(home.dir.path().join("home")).unwrap();
+    let shared = home.dir.path().join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o775)).unwrap();
+    let op = shared.join("op");
+    std::fs::write(&op, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&op, std::fs::Permissions::from_mode(0o700)).unwrap();
+    write_config(&home.dir, &onepassword_config(&op));
+    let out = home.cmd(&["daemon", "install"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(home.unit().exists(), "the unit is still written");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("warning: "), "{stderr}");
+    assert!(stderr.contains(&op.display().to_string()), "{stderr}");
+    assert!(stderr.contains("is refused"), "{stderr}");
+    assert!(
+        stderr.contains("is writable by group or others"),
+        "{stderr}"
+    );
+}
+
 fn onepassword_config(op: &std::path::Path) -> String {
     format!(
         "[general]\nsecrets = \"1password\"\n\n[onepassword]\nvault = \"Rail\"\nop_path = \"{}\"\n",

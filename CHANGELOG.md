@@ -17,7 +17,8 @@ All notable changes to Rail are recorded here. The format follows
   the 1Password CLI. The login unit's `PATH` has only system directories, so a Homebrew `op`
   (`/opt/homebrew/bin/op` on Apple Silicon) is not on it, and every account with secrets in
   1Password stopped syncing after a login with nothing said outside `rail.log`. The warning names
-  the unit's `PATH` and the fix: 1Password's own package, or an `op_path` in a directory only you
+  the unit's `PATH`, or the `op_path` the daemon refuses and why (Homebrew's `op` is refused
+  because its directory is group-writable), and the fix: 1Password's own package, or an `op_path` in a directory only you
   can write. The docs now say that macOS Homebrew's `op` fails the `op_path` check like Linux
   Homebrew's (#201).
 

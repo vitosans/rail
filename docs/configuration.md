@@ -438,8 +438,9 @@ The login unit written by `rail daemon install`:
   `/sbin`) plus the directory of `op_path` if you set one. Homebrew's directory is not on it, so a
   daemon started at login does not find a Homebrew `op` that your shell finds. When 1Password is
   in use (it is the secrets backend, or an account's client secret is an `op://` reference) and
-  that daemon would find no `op`, `rail daemon install` still installs and prints a warning, and
-  `rail doctor` repeats it beside the login row. The fix is 1Password's own package, or an
+  that daemon would find no `op`, or would refuse your `op_path` (the warning then gives the
+  reason), `rail daemon install` still installs and prints a warning, and `rail doctor` repeats
+  it beside the login row. The fix is 1Password's own package, or an
   `op_path` that passes the check above;
 - on Linux, unsets display, browser, `RUST_LOG` and 1Password variables inherited from the user
   service manager.

@@ -4,11 +4,13 @@
 
 use std::path::{Path, PathBuf};
 
+use rail_core::auth::onepassword::check_op_path;
 use rail_core::config::{Config, SecretsBackend};
 use rail_core::ops::OP_REFERENCE_PREFIX;
 
 use super::{Setup, environment, is_executable_file, shown};
 use crate::cmd::account::report;
+use crate::cmd::text::escape_field;
 
 /// The program the daemon runs when `op_path` is not set.
 const OP: &str = "op";
@@ -18,8 +20,10 @@ const OP: &str = "op";
 pub(crate) struct MissingOp {
     /// The unit's `PATH`.
     pub unit_path: String,
-    /// The configured `op_path`, when it is the one that cannot be run.
+    /// The configured `op_path`, when the daemon refuses it.
     pub op_path: Option<PathBuf>,
+    /// Why the daemon refuses `op_path`.
+    pub reason: Option<String>,
 }
 
 /// Whether `config` needs the 1Password CLI: it is the secrets backend, or an account's client
@@ -34,12 +38,14 @@ pub(crate) fn uses_onepassword(config: &Config) -> bool {
         })
 }
 
-/// `None` when 1Password is not in use, or the CLI the daemon will run is an executable file:
-/// the configured `op_path` if set, else the first `op` in the `PATH` of `unit_environment`.
+/// `None` when 1Password is not in use, or the daemon will find the CLI it runs: the configured
+/// `op_path` if set, which must pass `check_op_path` (the daemon's own check; `Err` is its
+/// reason), else an executable `op` in the `PATH` of `unit_environment`.
 pub(crate) fn missing_op(
     unit_environment: &[(String, String)],
     config: &Config,
     is_executable: &dyn Fn(&Path) -> bool,
+    check_op_path: &dyn Fn(&Path) -> Result<(), String>,
 ) -> Option<MissingOp> {
     if !uses_onepassword(config) {
         return None;
@@ -49,13 +55,22 @@ pub(crate) fn missing_op(
         .find(|(key, _)| key == "PATH")
         .map(|(_, value)| value.clone())
         .unwrap_or_default();
-    let op_path = config.onepassword.as_ref().and_then(|o| o.op_path.clone());
-    let found = match &op_path {
-        // The daemon runs `op_path` and nothing else (and refuses a relative one).
-        Some(path) => path.is_absolute() && is_executable(path),
-        None => std::env::split_paths(&unit_path).any(|dir| is_executable(&dir.join(OP))),
-    };
-    (!found).then_some(MissingOp { unit_path, op_path })
+    match config.onepassword.as_ref().and_then(|o| o.op_path.clone()) {
+        // The daemon runs `op_path` and nothing else, and only when it passes its check.
+        Some(path) => check_op_path(&path).err().map(|reason| MissingOp {
+            unit_path,
+            op_path: Some(path),
+            reason: Some(reason),
+        }),
+        None => {
+            let found = std::env::split_paths(&unit_path).any(|dir| is_executable(&dir.join(OP)));
+            (!found).then_some(MissingOp {
+                unit_path,
+                op_path: None,
+                reason: None,
+            })
+        }
+    }
 }
 
 impl MissingOp {
@@ -63,8 +78,12 @@ impl MissingOp {
     pub(crate) fn message(&self) -> String {
         let cause = match &self.op_path {
             Some(path) => format!(
-                "`op_path` under [onepassword] ({}) is not an executable file",
-                shown(path)
+                "`op_path` under [onepassword] ({}) is refused: {}",
+                shown(path),
+                escape_field(
+                    self.reason.as_deref().unwrap_or("it cannot be run"),
+                    usize::MAX
+                )
             ),
             None => format!(
                 "the login unit's PATH ({}) has no 1Password CLI (`op`)",
@@ -77,7 +96,8 @@ impl MissingOp {
     }
 }
 
-/// `missing_op` for the unit `setup` gives, the config on disk and the real file system.
+/// `missing_op` for the unit `setup` gives, the config on disk, the real file system and the
+/// daemon's check of `op_path` for the installing user.
 pub(super) fn for_setup(setup: &Setup) -> color_eyre::Result<Option<MissingOp>> {
     let (_, config) = rail_core::config::load_text_or_empty(&setup.paths.config_file())
         .map_err(|e| report(e.into()))?;
@@ -85,6 +105,7 @@ pub(super) fn for_setup(setup: &Setup) -> color_eyre::Result<Option<MissingOp>> 
         &environment(setup)?,
         &config,
         &is_executable_file,
+        &|path| check_op_path(path, setup.uid).map(drop),
     ))
 }
 
@@ -110,10 +131,22 @@ mod tests {
         ]
     }
 
-    /// `missing_op` on a file system whose only executable files are `executables`.
+    /// `missing_op` on a file system whose only executable files are `executables`, with a
+    /// daemon that accepts no `op_path`.
     fn check(text: &str, executables: &[&str]) -> Option<MissingOp> {
+        check_with(text, executables, Err("it is refused".to_string()))
+    }
+
+    /// The same, with the daemon's verdict on a configured `op_path`.
+    fn check_with(
+        text: &str,
+        executables: &[&str],
+        verdict: Result<(), String>,
+    ) -> Option<MissingOp> {
         let is_executable = |path: &Path| executables.iter().any(|e| Path::new(e) == path);
-        missing_op(&unit_environment(), &config(text), &is_executable)
+        missing_op(&unit_environment(), &config(text), &is_executable, &|_| {
+            verdict.clone()
+        })
     }
 
     #[test]
@@ -134,7 +167,8 @@ mod tests {
             missing,
             MissingOp {
                 unit_path: UNIT_PATH.to_string(),
-                op_path: None
+                op_path: None,
+                reason: None
             }
         );
         let message = missing.message();
@@ -161,31 +195,51 @@ mod tests {
         assert_eq!(check(ONEPASSWORD, &["/usr/local/bin/op"]), None);
     }
 
+    /// The daemon's own check decides, not whether the file can be run.
     #[test]
-    fn an_op_path_that_is_an_executable_file_is_nothing_to_report() {
+    fn an_op_path_the_daemon_accepts_is_nothing_to_report() {
         let text = format!("{ONEPASSWORD}op_path = \"/home/me/bin/op\"\n");
-        assert_eq!(check(&text, &["/home/me/bin/op"]), None);
+        assert_eq!(check_with(&text, &[], Ok(())), None);
     }
 
-    /// The daemon runs `op_path` and nothing else, so an `op` on the unit's `PATH` does not help.
+    /// Issue #201: Homebrew's `op` is an executable file, and the daemon refuses it because a
+    /// directory above it is group-writable. An `op` on the unit's `PATH` does not help: the
+    /// daemon runs `op_path` and nothing else.
     #[test]
-    fn an_op_path_that_is_not_an_executable_file_is_reported_by_name() {
-        let text = format!("{ONEPASSWORD}op_path = \"/home/me/bin/op\"\n");
-        let missing = check(&text, &["/usr/bin/op"]).unwrap();
+    fn an_op_path_the_daemon_refuses_is_reported_with_the_reason() {
+        let text = format!("{ONEPASSWORD}op_path = \"/opt/homebrew/bin/op\"\n");
+        let reason = "the directory /opt/homebrew/Caskroom is writable by group or others";
+        let missing = check_with(
+            &text,
+            &["/opt/homebrew/bin/op", "/usr/bin/op"],
+            Err(reason.to_string()),
+        )
+        .unwrap();
         assert_eq!(
             missing.op_path.as_deref(),
-            Some(Path::new("/home/me/bin/op"))
+            Some(Path::new("/opt/homebrew/bin/op"))
         );
+        assert_eq!(missing.reason.as_deref(), Some(reason));
         let message = missing.message();
-        assert!(message.contains("/home/me/bin/op"), "{message}");
+        assert!(message.contains("/opt/homebrew/bin/op"), "{message}");
+        assert!(message.contains("is refused"), "{message}");
+        assert!(message.contains(reason), "{message}");
         assert!(
             message.contains("cannot read secrets from 1Password"),
             "{message}"
         );
+        assert!(message.contains("1Password's own package"), "{message}");
         assert!(!message.contains('\n'), "{message}");
+    }
 
-        let relative = format!("{ONEPASSWORD}op_path = \"op\"\n");
-        assert!(check(&relative, &["op", "/usr/bin/op"]).is_some());
+    /// The reason is the system's words in part (an error from the file system, a path).
+    #[test]
+    fn a_reason_with_a_control_character_is_shown_escaped() {
+        let text = format!("{ONEPASSWORD}op_path = \"/home/me/bin/op\"\n");
+        let missing = check_with(&text, &[], Err("the directory /a\nb is bad".to_string()));
+        let message = missing.unwrap().message();
+        assert!(message.contains("/a\\nb"), "{message}");
+        assert!(!message.contains('\n'), "{message}");
     }
 
     #[test]
