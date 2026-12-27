@@ -3,16 +3,13 @@
 use crossterm::event::KeyCode;
 use image::{Rgba, RgbaImage};
 use rail_core::ops::AttachmentImageResponse;
-use rail_core::provider::Body;
-use rail_core::provider::html::html_styled;
-use rail_core::store::Store;
-use rail_core::sync::Batch;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
-use super::{BASE_MS, FakeCall, Fixture, cursor_to, draw, fetch_calls, fixture, keys, press};
+use super::quote_cells::open_html;
+use super::{FakeCall, Fixture, cursor_to, draw, fetch_calls, keys, press};
 use crate::tui::app::Msg;
 use crate::tui::screen::Screen;
 use crate::tui::test_util::settle;
@@ -22,37 +19,7 @@ use crate::tui::theme::Theme;
 const NEWSLETTER: &str = include_str!("newsletter.html");
 
 async fn open_newsletter() -> Fixture {
-    let mut f = fixture(false).await;
-    let paths = f.paths.clone();
-    *f.fake.on_fetch.lock().unwrap() = Some(Box::new(move |ids| {
-        let bodies = ids
-            .iter()
-            .map(|id| {
-                let mut body = Body::default();
-                if id == "m3" {
-                    let styled = html_styled(NEWSLETTER);
-                    body.text = styled.runs.into_iter().map(|run| run.text).collect();
-                    body.html = Some(NEWSLETTER.into());
-                    body.links = styled.links;
-                    body.vouched_domains = vec!["example.com".into()];
-                } else {
-                    body.text = format!("body of {id}");
-                }
-                (id.clone(), body)
-            })
-            .collect();
-        Store::open(&paths.db_file())
-            .unwrap()
-            .apply(
-                &Batch {
-                    bodies,
-                    ..Batch::new(1)
-                },
-                BASE_MS / 1000,
-            )
-            .unwrap();
-    }));
-    press(&mut f, KeyCode::Enter).await;
+    let f = open_html(NEWSLETTER, false).await;
     assert!(
         matches!(&fetch_calls(&f)[..], [FakeCall::Fetch { ids, .. }] if ids.iter().any(|id| id == "m3"))
     );

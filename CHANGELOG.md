@@ -12,9 +12,17 @@ All notable changes to Rail are recorded here. The format follows
   only by the end of the unstyled element around it, as in `<div><span hidden>…</div>` or
   `<b><span hidden>…</b>`: the text after it is shown, as in a browser, and the
   `Hidden text omitted` line no longer appears there (#249).
+- The rich reader no longer shows text that a browser keeps hidden in badly nested HTML: a
+  closing tag that a browser ignores (`</span>` across a `<div>`, `</body>`, a table cell's tag
+  outside a table) does not end a hidden element, a hidden `<b>` or `<i>` stays hidden after
+  the element around it closes, and stray closing tags in a message nested more than 64
+  elements deep no longer reveal hidden text. Where the nesting leaves it unclear, the text
+  stays hidden (#249).
 - A long quote inside a table cell of an HTML mail stays in its column: the folded
   `[n quoted lines]` line, and the quote once opened, sit beside the neighbouring cells instead
-  of splitting the row into stacked pieces (#226).
+  of splitting the row into stacked pieces. A link in a neighbouring cell of the folded row
+  can still be followed, and when two cells of one row each hold a long quote, each gets a
+  line of its own so `Enter` opens either (#226).
 - `rail search` takes its flags before or after the query: `rail search plain --account alice`
   searched for the words `--account alice`. Only `--account`, `--limit` and `-h`/`--help` are
   flags; every other argument is part of the query, so `rail search invoice -has:attachment`

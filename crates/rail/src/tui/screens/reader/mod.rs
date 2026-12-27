@@ -603,7 +603,8 @@ impl Reader {
             return None;
         }
         let numbers = match line.kind {
-            LineKind::Body { .. } | LineKind::Quote { .. } => {
+            // A fold line can stand beside other cells of its table row, links included.
+            LineKind::Body { .. } | LineKind::Quote { .. } | LineKind::Fold { .. } => {
                 markers(line.text(), message.links.len())
                     .into_iter()
                     .map(|m| m.number)
