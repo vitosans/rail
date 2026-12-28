@@ -542,17 +542,35 @@ fn a_style_color_is_read_from_css_tokens() {
 }
 
 /// Reading a style takes time in line with its length and no stack in line with its
-/// nesting, whatever it opens and never closes.
+/// nesting, whatever it opens and never closes, and however many declarations it holds.
+/// Each style here is 100,000 repeats: read in line with its length that is about a second
+/// in a debug build, and read once for each repeat it is hours.
 #[test]
 fn deep_nesting_in_a_style_costs_no_stack_and_little_time() {
-    let started = std::time::Instant::now();
-    for open in ["(", "[", "{", "rgb(", "x{", "}", "{}", "x:(;"] {
+    // The last four are declarations Rail reads with no `;` between them, each of which a
+    // browser that knows nested rules ends after its block.
+    for open in [
+        "(",
+        "[",
+        "{",
+        "rgb(",
+        "x{",
+        "}",
+        "{}",
+        "x:(;",
+        "display:x{}",
+        "display:var(--x){} ",
+        "color:x{}",
+        "display:none}",
+    ] {
         for prefix in ["", "color:", "x "] {
             let style = format!("display:none;{prefix}{}", open.repeat(100_000));
+            let started = std::time::Instant::now();
             let _ = read(None, None, Some(&style), false);
+            let taken = started.elapsed();
+            assert!(taken < std::time::Duration::from_secs(5), "{prefix}{open}");
         }
     }
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
 
 #[test]

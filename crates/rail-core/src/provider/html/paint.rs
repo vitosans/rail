@@ -191,12 +191,18 @@ impl<'i> DeclarationParser<'i> for Reader {
         input: &mut Parser<'i>,
         _: &ParserState,
     ) -> Result<(), ParseError<()>> {
-        let declared = &mut self.declared;
+        let (declared, nested) = (&mut self.declared, self.nested);
         if name.eq_ignore_ascii_case("display") {
             let start = input.state();
             // `next` steps over a function's arguments: this looks at the value's own tokens.
+            // With nested rules a `{}` block ends what is then no declaration, and what
+            // follows is read on its own: looking past the block would read it twice, and a
+            // style of many such blocks once for each.
             while let Ok(token) = input.next() {
                 declared.computed |= matches!(token, Token::Function(_));
+                if nested && *token == Token::CurlyBracketBlock {
+                    break;
+                }
             }
             input.reset(&start);
             let display = shown(input.expect_ident()?);
