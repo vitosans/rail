@@ -241,9 +241,14 @@ impl Connector {
 
     /// Ask `client`'s daemon to stop and wait until both its socket stops answering and
     /// `daemon.lock` is released (so a successor or service manager can start immediately).
+    /// The exit timeout covers the request as well as the wait: a daemon that never answers
+    /// the request cannot hold the caller longer than one that never exits.
     pub async fn stop(&self, client: DaemonClient) -> Result<(), OpError> {
-        // The daemon may close the connection before it answers; either way it is stopping.
-        let _ = client.call::<DaemonStop>(&DaemonStopRequest {}).await;
+        let deadline = tokio::time::Instant::now() + self.exit_timeout;
+        // The daemon may close the connection before it answers, or not answer in time;
+        // either way the wait below says whether it stopped.
+        let request = DaemonStopRequest {};
+        let _ = tokio::time::timeout_at(deadline, client.call::<DaemonStop>(&request)).await;
         drop(client);
         let runtime = self.paths.runtime_dir.clone();
         let lock_path = self.paths.daemon_lock_file();
@@ -251,7 +256,6 @@ impl Connector {
             .await
             .map_err(|e| OpError::internal(format!("lock task failed: {e}")))?
             .map_err(|e| exit_io_error(&e))?;
-        let deadline = tokio::time::Instant::now() + self.exit_timeout;
         while tokio::time::Instant::now() < deadline {
             if !socket_answers(&self.paths.socket_file()).await && try_take_lock(&lock_file)? {
                 return Ok(());

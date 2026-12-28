@@ -15,6 +15,11 @@ encodes pictures less often. No store migration.
 
 ### Fixed
 
+- **`rail daemon stop` always returns within its 35 seconds.** The limit covered only the wait
+  for the daemon to exit, not the stop request before it, so a daemon that took the request
+  and never answered held the command for good. The request now counts against the same
+  limit, and a daemon still running at the end is reported as before. Replacing an older
+  daemon and `rail daemon install` stop one the same way and are bounded the same way (#318).
 - **A draft cannot be pointed at another message while it keeps the first one's attachments.**
   An update through `draft.save` could name message B in `reply_to` and keep attachments
   forwarded from message A; on Microsoft 365 the forward was then built from B. Such an update
