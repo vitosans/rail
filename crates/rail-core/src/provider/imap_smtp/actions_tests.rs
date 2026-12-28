@@ -685,3 +685,23 @@ async fn a_copy_without_copyuid_still_removes_every_original() {
         ]
     );
 }
+
+/// #334: a `COPYUID` Rail cannot read (sets of different sizes, a range far larger than the
+/// request) is not the same as none: it confirms nothing, so nothing is removed.
+#[tokio::test]
+async fn a_copyuid_rail_cannot_use_removes_nothing() {
+    for code in [
+        "[COPYUID 777 42,43 1042] ",
+        "[COPYUID 777 1:4294967295 1:4294967295] ",
+    ] {
+        let (applied, seen) = copy_answered(code).await;
+        assert_eq!(
+            seen,
+            ["SELECT \"INBOX\"", "UID COPY 42,43 \"Trash\""],
+            "{code}"
+        );
+        let error = applied.result.expect_err("nothing was confirmed");
+        assert_eq!(error.class(), ErrorClass::Permanent, "{code}: {error:?}");
+        assert!(applied.moves.is_empty(), "{code}");
+    }
+}

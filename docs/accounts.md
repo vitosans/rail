@@ -517,8 +517,8 @@ that clean-up fail too, the error names the command to run, `rail account remove
     a move that was made finds its mail gone.
   - Rail removes only the originals the server's answer to the copy (`COPYUID`) names. Should
     a server copy part of what was asked, the messages it did not name stay where they were,
-    and the move fails with the same error and is not retried. A server that sends no
-    `COPYUID` confirms the whole copy with its `OK`.
+    and the move fails with the same error and is not retried. A `COPYUID` Rail cannot read
+    names none. A server that sends no `COPYUID` confirms the whole copy with its `OK`.
   - A move or a copy the server refuses as its own trouble (`UNAVAILABLE`, `INUSE`, `LIMIT`,
     `SERVERBUG`) is tried again later; any other refusal is final.
   - Mail that is already in the mailbox it is moved to is left alone.

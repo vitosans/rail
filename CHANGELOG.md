@@ -12,7 +12,8 @@ All notable changes to Rail are recorded here. The format follows
   server without `MOVE`, Rail removed every message it had asked to copy once the copy was
   answered `OK`. It now removes only those the answer's `COPYUID` names; any other stays in
   its mailbox, and the move fails with `the IMAP server did not confirm the copy, so Rail
-  will not repeat it`. A server that sends no `COPYUID` is handled as before (#334).
+  will not repeat it`. A `COPYUID` Rail cannot read confirms nothing. A server that sends no
+  `COPYUID` is handled as before (#334).
 - **`rail daemon stop` always returns within its 35 seconds.** The limit covered only the wait
   for the daemon to exit, not the stop request before it, so a daemon that took the request
   and never answered held the command for good. The request now counts against the same

@@ -28,6 +28,35 @@ use crate::provider::{Applied, Change, FolderKind, ProviderError, RemoteId, Thre
 
 type MoveMap = Vec<(RemoteId, RemoteId)>;
 
+/// What a copy's or a move's answer said of the UIDs it made.
+enum CopyUid {
+    /// No `COPYUID` at all: the destination keeps no stable UIDs, say.
+    Absent,
+    /// One Rail cannot read: sets of different sizes, or more UIDs than it asked to move.
+    Unusable,
+    /// The destination's UIDVALIDITY and each (old UID, new UID).
+    Pairs(u32, Vec<(u32, u32)>),
+}
+
+impl CopyUid {
+    /// This answer, or `earlier` when this one is no answer. One that cannot be read is kept
+    /// whatever the other says.
+    fn or(self, earlier: Self) -> Self {
+        match (self, earlier) {
+            (Self::Absent, said) | (said, Self::Absent) => said,
+            (Self::Unusable, _) | (_, Self::Unusable) => Self::Unusable,
+            (said, _) => said,
+        }
+    }
+
+    fn pairs(self) -> Option<(u32, Vec<(u32, u32)>)> {
+        match self {
+            Self::Pairs(uidvalidity, pairs) => Some((uidvalidity, pairs)),
+            Self::Absent | Self::Unusable => None,
+        }
+    }
+}
+
 /// The messages one command acts on: UIDs of one mailbox, selected and checked.
 struct Source<'a> {
     mailbox: &'a str,
@@ -165,7 +194,7 @@ async fn move_uids(
     if caps.move_support {
         let command = format!("UID MOVE {} {to}", source.uids);
         return match command_copyuid(session, &command, source.wanted.len()).await {
-            Ok(copyuid) => Applied::moved(moves_from_copyuid(source, destination, copyuid)),
+            Ok(copyuid) => Applied::moved(moves_from_copyuid(source, destination, copyuid.pairs())),
             // Sent again, a move that was made finds its mail gone from the source: no harm.
             Err(Unfinished::Refused(error) | Unfinished::Unknown(error)) => Applied::failed(error),
         };
@@ -231,13 +260,18 @@ struct Copied {
 /// The originals a copy's answer confirms. A server with UIDPLUS says in `COPYUID` what it
 /// copied; RFC 3501 makes `COPY` all or nothing, but should a server copy only part, only the
 /// originals it names (and Rail asked for) are removed. Without a `COPYUID` (the destination
-/// keeps no stable UIDs, say) the tagged `OK` is all there is, and it confirms every one.
-fn confirmed(source: &Source<'_>, copyuid: Option<(u32, Vec<(u32, u32)>)>) -> Copied {
-    let Some((uidvalidity, pairs)) = copyuid else {
-        return Copied {
-            originals: source.wanted.clone(),
-            pairs: None,
-        };
+/// keeps no stable UIDs, say) the tagged `OK` is all there is, and it confirms every one. A
+/// `COPYUID` Rail cannot read confirms none.
+fn confirmed(source: &Source<'_>, copyuid: CopyUid) -> Copied {
+    let (uidvalidity, pairs) = match copyuid {
+        CopyUid::Pairs(uidvalidity, pairs) => (uidvalidity, pairs),
+        CopyUid::Absent | CopyUid::Unusable => {
+            let all = matches!(copyuid, CopyUid::Absent);
+            return Copied {
+                originals: (all.then(|| source.wanted.clone())).unwrap_or_default(),
+                pairs: None,
+            };
+        }
     };
     let pairs: Vec<(u32, u32)> = (pairs.into_iter())
         .filter(|(old, _)| source.wanted.contains(old))
@@ -299,7 +333,7 @@ async fn command_copyuid(
     session: &mut Session<ImapStream>,
     command: &str,
     limit: usize,
-) -> Result<Option<(u32, Vec<(u32, u32)>)>, Unfinished> {
+) -> Result<CopyUid, Unfinished> {
     let stopped = || {
         Unfinished::Unknown(ProviderError::transient(
             "the IMAP server stopped answering",
@@ -317,14 +351,14 @@ async fn exchange_copyuid(
     session: &mut Session<ImapStream>,
     command: &str,
     limit: usize,
-) -> Result<Option<(u32, Vec<(u32, u32)>)>, Unfinished> {
+) -> Result<CopyUid, Unfinished> {
     let lost = || Unfinished::Unknown(ProviderError::transient("IMAP connection lost"));
     // A write that failed may still have reached the server whole.
     let id = session
         .run_command(command)
         .await
         .map_err(|e| Unfinished::Unknown(classify_imap_error(&e)))?;
-    let mut untagged = None;
+    let mut untagged = CopyUid::Absent;
     loop {
         let Some(response) = session.read_response().await.map_err(|e| {
             let error = ProviderError::transient("IMAP network error");
@@ -357,16 +391,19 @@ async fn exchange_copyuid(
     }
 }
 
-fn copyuid_of(code: Option<&ResponseCode<'_>>, limit: usize) -> Option<(u32, Vec<(u32, u32)>)> {
-    let ResponseCode::CopyUid(uidvalidity, source, destination) = code? else {
-        return None;
+fn copyuid_of(code: Option<&ResponseCode<'_>>, limit: usize) -> CopyUid {
+    let Some(ResponseCode::CopyUid(uidvalidity, source, destination)) = code else {
+        return CopyUid::Absent;
     };
-    let source = expand_uid_set(source, limit)?;
-    let destination = expand_uid_set(destination, limit)?;
-    if source.len() != destination.len() {
-        return None;
+    match (
+        expand_uid_set(source, limit),
+        expand_uid_set(destination, limit),
+    ) {
+        (Some(source), Some(destination)) if source.len() == destination.len() => {
+            CopyUid::Pairs(*uidvalidity, source.into_iter().zip(destination).collect())
+        }
+        _ => CopyUid::Unusable,
     }
-    Some((*uidvalidity, source.into_iter().zip(destination).collect()))
 }
 
 /// The UIDs of a set the server sent, or `None` when it names more than `limit` (Rail asked
