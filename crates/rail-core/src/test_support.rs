@@ -224,13 +224,23 @@ const FAKE_OP: &str = r#"#!/bin/sh
 state='@STATE@'
 printf '%s\n' "$*" >> "$state/argv.log"
 printf '%s\n' "$0" > "$state/program"
-vault=none; acct=main; prev=''
+vault=none; acct=main; prev=''; debug=''
 for a in "$@"; do
+  [ "$a" = --debug ] && debug=1
   [ "$prev" = --vault ] && vault=$(printf %s "$a" | tr A-Z a-z)
   [ "$prev" = --account ] && acct=$a
   prev=$a
 done
 dir="$state/items/$acct/$vault"
+if [ -f "$state/app_data_denied" ]; then
+  if [ -n "$debug" ]; then
+    echo '8:00AM DBG session token candidate: @DEBUG_SECRET@' >&2
+    echo '8:00AM DBG Skipped loading desktop app settings file. The desktop app might not be installed: read file: open /Users/me/Library/Group Containers/2BUA8C4S2C.com.1password/Library/Application Support/1Password/Data/settings/settings.json: operation not permitted' >&2
+    echo '8:00AM DBG not signed in reason: session token not set in environment' >&2
+  fi
+  echo '[ERROR] 2026/10/10 08:00:00 You are not currently signed in. Please run `op signin --help` for instructions' >&2
+  exit 1
+fi
 if [ -f "$state/locked" ]; then
   echo '[ERROR] 2026/10/10 08:00:00 You are not currently signed in. Please run `op signin --help` for instructions' >&2
   exit 1
@@ -281,12 +291,17 @@ esac
 "#;
 
 impl FakeOp {
+    /// What the fake prints among its `--debug` lines: text Rail must never keep.
+    pub(crate) const DEBUG_SECRET: &'static str = "ops_debug-only-secret";
+
     pub(crate) fn install(dir: &std::path::Path) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let state = dir.join("opstate");
         std::fs::create_dir_all(&state).unwrap();
         let path = dir.join("op");
-        let script = FAKE_OP.replace("@STATE@", &state.display().to_string());
+        let script = FAKE_OP
+            .replace("@STATE@", &state.display().to_string())
+            .replace("@DEBUG_SECRET@", Self::DEBUG_SECRET);
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         Self {
@@ -331,6 +346,12 @@ impl FakeOp {
 
     pub(crate) fn lock(&self) {
         std::fs::write(self.state.join("locked"), "").unwrap();
+    }
+
+    /// Answer as `op` does when macOS keeps it from the 1Password app's data: "not signed in",
+    /// and with `--debug` the settings file it was not permitted to open.
+    pub(crate) fn deny_app_data(&self) {
+        std::fs::write(self.state.join("app_data_denied"), "").unwrap();
     }
 
     /// Make `item edit` read its template and keep the old item, answering as if it worked:

@@ -37,6 +37,7 @@ const SPAWN_ATTEMPTS: usize = 5;
 /// The most of stdout or stderr Rail reads from one `op` call.
 const MAX_OUTPUT: u64 = 1024 * 1024;
 
+mod app_data;
 mod process;
 use process::classify;
 #[cfg(test)]
@@ -50,6 +51,8 @@ pub struct OpCli {
     timeout: Duration,
     /// Why a configured `op_path` may not be run; every call then fails with it.
     refused: Option<String>,
+    /// Whether a "not signed in" failure is looked into once more (see `app_data`): macOS only.
+    app_data_probe: bool,
 }
 
 impl OpCli {
@@ -72,7 +75,15 @@ impl OpCli {
             account: config.and_then(|c| c.account.clone()),
             timeout: OP_TIMEOUT,
             refused,
+            app_data_probe: cfg!(target_os = "macos"),
         }
+    }
+
+    /// Turn the macOS-only second look on or off, so its tests run on every platform.
+    #[cfg(test)]
+    pub(crate) fn with_app_data_probe(mut self, on: bool) -> Self {
+        self.app_data_probe = on;
+        self
     }
 
     /// The `--account` Rail passes, if one is configured.
@@ -93,12 +104,23 @@ impl OpCli {
         stdin: Option<&[u8]>,
         redact: &[&str],
     ) -> Result<Vec<u8>, SecretError> {
+        let mut command = self.command(args, stdin.is_some());
+        let child = self.spawn(&mut command)?;
+        let (status, stdout, stderr) = process::run_child(child, stdin, self.timeout)?;
+        if status.success() {
+            return Ok(stdout);
+        }
+        Err(self.second_look(classify(&stderr, redact)))
+    }
+
+    /// `op args [--account ...]` with its output piped, and its input only when there is some.
+    fn command(&self, args: &[&str], with_stdin: bool) -> Command {
         let mut command = Command::new(&self.program);
         command.args(args);
         if let Some(account) = &self.account {
             command.args(["--account", account.as_str()]);
         }
-        let input = if stdin.is_some() {
+        let input = if with_stdin {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -107,12 +129,42 @@ impl OpCli {
             .stdin(input)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let child = self.spawn(&mut command)?;
-        let (status, stdout, stderr) = process::run_child(child, stdin, self.timeout)?;
-        if status.success() {
-            return Ok(stdout);
+        command
+    }
+
+    /// A "not signed in" answer can mean macOS kept `op` from the 1Password app's data. Where
+    /// the probe is on, ask once more to tell the two apart; every other error passes through.
+    fn second_look(&self, error: SecretError) -> SecretError {
+        match error {
+            SecretError::OnePasswordLocked(text)
+                if self.app_data_probe
+                    && app_data::reads_as_signed_out(&text)
+                    && self.app_data_denied() =>
+            {
+                SecretError::OnePasswordAppDataDenied(text)
+            }
+            other => other,
         }
-        Err(classify(&stderr, redact))
+    }
+
+    /// One `op whoami --debug`: read-only, no input, no secret in its arguments. Its stderr
+    /// is scanned for the refused settings file and dropped. A probe that cannot run, or
+    /// that succeeds, proves nothing and leaves the first error as it was.
+    fn app_data_denied(&self) -> bool {
+        let mut command = self.command(&["whoami", "--format", "json", "--debug"], false);
+        let timeout = self.timeout.min(app_data::PROBE_TIMEOUT);
+        let ran = self
+            .spawn(&mut command)
+            .and_then(|child| process::run_child(child, None, timeout));
+        match ran {
+            Ok((status, _, stderr)) => {
+                !status.success() && app_data::names_denied_app_data(&stderr)
+            }
+            Err(e) => {
+                tracing::debug!(class = ?e.class(), "the second look at op's sign-in failed");
+                false
+            }
+        }
     }
 
     fn spawn(&self, command: &mut Command) -> Result<Child, SecretError> {

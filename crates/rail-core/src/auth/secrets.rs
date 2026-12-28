@@ -58,6 +58,12 @@ pub enum SecretError {
         "1Password is locked or not signed in ({0}); unlock the 1Password app or run `op signin`, then try again"
     )]
     OnePasswordLocked(String),
+    /// macOS refused `op` the 1Password app's data, so `op` saw no app and answered "not
+    /// signed in" (its text is kept). Happens to a daemon launchd started.
+    #[error(
+        "macOS is keeping Rail's daemon from the 1Password app's data, so the 1Password CLI cannot reach the app ({0}); run `rail daemon uninstall` and start Rail from a terminal, or give the `rail` binary Full Disk Access in System Settings > Privacy & Security and restart the daemon"
+    )]
+    OnePasswordAppDataDenied(String),
     #[error(
         "1Password did not answer in time; if it is waiting for you to unlock it, unlock it and try again"
     )]
@@ -102,6 +108,7 @@ impl SecretError {
             | Self::Corrupt { .. }
             | Self::Encoding(_)
             | Self::OnePasswordLocked(_)
+            | Self::OnePasswordAppDataDenied(_)
             | Self::OnePasswordMissing { .. }
             | Self::OnePasswordUnsafe { .. }
             | Self::OnePasswordNoItem(_)
@@ -731,6 +738,10 @@ mod tests {
         );
         assert_eq!(
             SecretError::OnePasswordLocked("x".into()).class(),
+            ErrorClass::Permanent
+        );
+        assert_eq!(
+            SecretError::OnePasswordAppDataDenied("x".into()).class(),
             ErrorClass::Permanent
         );
         let permanent = [

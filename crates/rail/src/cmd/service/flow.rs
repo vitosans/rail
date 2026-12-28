@@ -27,6 +27,7 @@ pub async fn install(paths: &Paths) -> color_eyre::Result<ExitCode> {
     let setup = setup(paths)?;
     let unit = unit(&setup)?;
     let missing_op = op_check::for_setup(&setup)?;
+    let login_block = op_check::login_block_warning_for(&setup)?;
     // The test log starts nothing, so there is no daemon to wait for.
     let wait = (!runner::logging_only()).then_some(START_WAIT);
     let code = install_with(paths, &unit, &*runner::runner(), wait).await?;
@@ -34,6 +35,9 @@ pub async fn install(paths: &Paths) -> color_eyre::Result<ExitCode> {
     // the same: mail that needs no 1Password secret still syncs.
     if let Some(missing) = missing_op {
         eprintln!("warning: {}", missing.message());
+    }
+    if let Some(warning) = login_block {
+        eprintln!("warning: {warning}");
     }
     Ok(code)
 }

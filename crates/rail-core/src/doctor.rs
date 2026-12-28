@@ -308,6 +308,29 @@ mod tests {
         assert!(report.secrets_error.unwrap().get().contains("op signin"));
     }
 
+    /// Issue #324: the secrets line names macOS's block, not "locked or not signed in".
+    #[test]
+    fn the_secrets_line_names_macos_keeping_the_daemon_from_1password() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::all_in(dir.path());
+        write_config(&paths, "[general]\nsecrets = \"file\"\n");
+        let mut report = gather(&paths, &ItemIdCache::default());
+        assert!(report.secrets_error.is_none(), "{report:?}");
+        let fake = crate::test_support::FakeOp::install(dir.path());
+        fake.deny_app_data();
+        let blocked = crate::auth::OnePasswordSecretStore::new(
+            fake.cli().with_app_data_probe(true),
+            "Rail".to_string(),
+            ItemIdCache::default(),
+        );
+        check_secrets(&mut report, &blocked);
+        let line = report.secrets_error.unwrap().get().to_string();
+        assert!(line.contains("macOS is keeping Rail's daemon"), "{line}");
+        assert!(line.contains("rail daemon uninstall"), "{line}");
+        assert!(line.contains("Full Disk Access"), "{line}");
+        assert!(!line.contains("locked or not signed in"), "{line}");
+    }
+
     #[test]
     fn two_accounts_showing_one_label_are_noted() {
         let dir = tempfile::tempdir().unwrap();
