@@ -12,7 +12,8 @@ All notable changes to Rail are recorded here. The format follows
   - A server that greets with `PREAUTH` (the connection is logged in already, as a user the
     server chose) is refused with a message of Rail's own; Rail no longer sends `LOGIN` on it.
   - After STARTTLS Rail reads the server's capabilities again before it logs in, and sends no
-    password to a server that still says `LOGINDISABLED`.
+    password to a server that still says `LOGINDISABLED`. A connection with TLS from the first
+    byte (port 993, or `imap_tls = "implicit"`) follows the same rule.
   - An account with `imap_tls = "off"` on a server that says `LOGINDISABLED` no longer opens a
     connection on every poll. Its sync pauses with the same message until the account's
     configuration changes, and `rail sync` reports the failure without connecting.

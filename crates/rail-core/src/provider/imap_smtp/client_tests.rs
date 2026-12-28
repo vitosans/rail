@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use super::client::{
     IMAP_TRY_IMPLICIT, IMAP_TRY_STARTTLS, ImapCapabilities, ImapStream, LOGIN_DISABLED,
     LOGIN_DISABLED_HINT, LOGIN_DISABLED_OVER_TLS, NO_CAPABILITIES, PREAUTH_HINT, PREAUTH_REFUSED,
-    classify_imap_error, connect_imap, login_allowed_over_tls, login_imap, open_plain,
+    classify_imap_error, connect_imap, login_allowed_over_tls, login_imap, open_plain, open_tls,
     parse_server_name, timed,
 };
 use super::test_server::{no, ok, serve, within};
@@ -442,4 +442,53 @@ async fn logindisabled_in_a_refusal_is_not_what_asks_for_a_login() {
     let (outcome, seen) = open_and_login(greeting, TlsStart::Clear, |_| no()).await;
     assert!(matches!(outcome, Err(ProviderError::NeedsAuth { .. })));
     assert_eq!(seen.len(), 1, "one LOGIN and nothing else");
+}
+
+/// Issue #294: implicit TLS follows the rule STARTTLS does. A greeting that says
+/// `LOGINDISABLED` is refused with nothing sent; one without a list makes Rail ask first; one
+/// that lists other capabilities is logged in to without asking.
+#[tokio::test]
+async fn implicit_tls_sends_no_login_to_a_server_that_says_logindisabled() {
+    use tokio::io::AsyncWriteExt;
+    let disabled = "* CAPABILITY IMAP4rev1 LOGINDISABLED\r\n{tag} OK done\r\n";
+    let refused = ProviderError::permanent(LOGIN_DISABLED_OVER_TLS).with_hint(LOGIN_DISABLED_HINT);
+    for (greeting, answer, expected) in [
+        (
+            "* OK [CAPABILITY IMAP4rev1 LOGINDISABLED] ready\r\n",
+            "{tag} OK done\r\n",
+            vec![],
+        ),
+        ("* OK ready\r\n", disabled, vec!["CAPABILITY"]),
+        (
+            "* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] ready\r\n",
+            "{tag} OK done\r\n",
+            vec!["LOGIN"],
+        ),
+        (
+            "* OK ready\r\n",
+            "{tag} OK done\r\n",
+            vec!["CAPABILITY", "LOGIN"],
+        ),
+    ] {
+        let (client_io, mut server_io) = tokio::io::duplex(64 * 1024);
+        server_io.write_all(greeting.as_bytes()).await.unwrap();
+        let server = tokio::spawn(serve(server_io, move |_| answer.to_string()));
+        let outcome = within(async {
+            let client = open_tls(ImapStream::Mock(client_io)).await?;
+            let password = Secret::new("s3cr3t".to_string());
+            login_imap(client, "user", &password).await.map(|_| ())
+        })
+        .await;
+        let seen = within(server).await.unwrap();
+
+        let verbs: Vec<&str> = (seen.iter())
+            .map(|command| command.split(' ').next().unwrap_or(""))
+            .collect();
+        if expected.contains(&"LOGIN") {
+            assert_eq!(verbs[..expected.len()], expected[..], "{greeting}");
+        } else {
+            assert_eq!(verbs, expected, "{greeting}");
+            assert_eq!(outcome, Err(refused.clone()), "{greeting}");
+        }
+    }
 }

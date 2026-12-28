@@ -238,9 +238,23 @@ async fn connect_direct_tls(host: &str, port: u16) -> Result<Client<ImapStream>,
             false => error,
         }
     })?;
-    let mut client = Client::new(ImapStream::Tls(Box::new(tls)));
-    read_greeting(&mut client).await?;
+    open_tls(ImapStream::Tls(Box::new(tls))).await
+}
+
+/// Read the greeting of a connection that is encrypted from the start, and send no `LOGIN`
+/// to a server that says `LOGINDISABLED`: the rule a connection follows after STARTTLS.
+pub(super) async fn open_tls(stream: ImapStream) -> Result<Client<ImapStream>, ProviderError> {
+    let mut client = Client::new(stream);
+    match read_greeting(&mut client).await? {
+        Some(true) => return Err(login_disabled_over_tls()),
+        Some(false) => {}
+        None => login_allowed_over_tls(&mut client).await?,
+    }
     Ok(client)
+}
+
+fn login_disabled_over_tls() -> ProviderError {
+    ProviderError::permanent(LOGIN_DISABLED_OVER_TLS).with_hint(LOGIN_DISABLED_HINT)
 }
 
 async fn connect_plain_and_upgrade(
@@ -309,9 +323,7 @@ pub(super) async fn login_allowed_over_tls(
     client: &mut Client<ImapStream>,
 ) -> Result<(), ProviderError> {
     match ask_login_disabled(client).await? {
-        Some(true) => {
-            Err(ProviderError::permanent(LOGIN_DISABLED_OVER_TLS).with_hint(LOGIN_DISABLED_HINT))
-        }
+        Some(true) => Err(login_disabled_over_tls()),
         Some(false) | None => Ok(()),
     }
 }

@@ -604,7 +604,9 @@ when the account's entry in `config.toml` changes.
 A server that does not list its capabilities at all is not sent one either. After STARTTLS Rail
 reads the server's capabilities again, as what it listed before TLS no longer counts; a server
 that still says `LOGINDISABLED` is not sent the password, and the error says *the IMAP server
-takes no password login, even over TLS (LOGINDISABLED)*.
+takes no password login, even over TLS (LOGINDISABLED)*. A connection with TLS from the first
+byte follows the same rule: Rail reads the greeting, asks for the capabilities if the greeting
+lists none, and sends no password to a server that says `LOGINDISABLED`.
 
 A server that greets with `PREAUTH` has logged the connection in already, as a user it chose.
 Rail does not use such a connection and sends nothing on it: the sync, or adding the account,
