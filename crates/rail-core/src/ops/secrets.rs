@@ -24,6 +24,12 @@ pub struct SecretsConfigureRequest {
     /// old copies. A failure part way leaves the old copies and the config as they were.
     #[serde(default = "yes")]
     pub migrate: bool,
+    /// With `migrate`: also delete, from the new backend, every entry (tokens or a password)
+    /// it already holds for a configured account that the current backend does not. Without
+    /// it a move into a backend that holds such entries is refused, because they would win
+    /// over, or add to, what is moved. The confirmation lists what is deleted.
+    #[serde(default)]
+    pub replace_destination: bool,
     /// Set only by a trusted front end after the user confirmed the change (see
     /// `auth::migrate::describe_switch` for the text to show). The daemon refuses any request
     /// that changes the backend, vault or account without it. Never offered to an agent.

@@ -37,6 +37,8 @@ mod draft_files_tests;
 #[cfg(test)]
 mod draft_gmail_tests;
 #[cfg(test)]
+mod draft_parts_tests;
+#[cfg(test)]
 mod draft_tests;
 #[cfg(test)]
 mod imap_tests;

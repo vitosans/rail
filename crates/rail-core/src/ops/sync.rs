@@ -46,10 +46,14 @@ impl SyncPhase {
     }
 }
 
+/// The `SyncErrorInfo.code` of a pass that failed on the account's configuration: sync is
+/// paused until `config.toml` changes for the account.
+pub const NEEDS_CONFIG: &str = "needs_config";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SyncErrorInfo {
-    /// `transient`, `permanent`, `not_found`, `cursor_expired`, `needs_auth`, `store` or
-    /// `start` (the engine could not start).
+    /// `transient`, `permanent`, `not_found`, `cursor_expired`, `needs_auth`, `needs_config`,
+    /// `store` or `start` (the engine could not start).
     pub code: String,
     /// Whether retrying can help; absent from a status that only remembers the code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +98,12 @@ pub struct AccountSyncStatus {
 }
 
 impl AccountSyncStatus {
+    /// True while sync waits for the user: for a login, or to fix the configuration (the last
+    /// error's code is `needs_config`). Neither a poll nor `sync.now` tries the account.
+    pub fn paused(&self) -> bool {
+        self.needs_auth || (self.last_error.as_ref()).is_some_and(|e| e.code == NEEDS_CONFIG)
+    }
+
     pub fn new(name: &str, address: &str, kind: AccountKind) -> Self {
         Self {
             name: name.to_string(),

@@ -112,6 +112,34 @@ fn same_part(stored: &Attachment, written: &Attachment) -> bool {
     }
 }
 
+/// Whether `stored` is a part with the part id, name and size of the part `written`.
+fn alike(stored: &Attachment, written: &Attachment) -> bool {
+    match (stored, written) {
+        (
+            Attachment::Part {
+                part: p,
+                name: n,
+                size: s,
+                ..
+            },
+            Attachment::Part {
+                part, name, size, ..
+            },
+        ) => p == part && n == name && s == size,
+        _ => false,
+    }
+}
+
+/// The stored part a save means by `written` when neither its row nor its provider id
+/// matches one (`same_part`): a move dropped the row after the save read the draft, and a
+/// part saved before Rail kept the provider id has nothing else to follow. Exactly one
+/// stored part must be `alike`; with none or several the save's own part stands.
+fn moved_part<'a>(stored: &'a [Attachment], written: &Attachment) -> Option<&'a Attachment> {
+    let mut alike = stored.iter().filter(|s| alike(s, written));
+    let only = alike.next()?;
+    alike.next().is_none().then_some(only)
+}
+
 /// One attachment of a save as the writer stores it. The save was put together outside the
 /// writer, and a move may have landed since: a part the draft already holds is kept as the
 /// store has it now (the move brought its row and provider id up to date); any other part
@@ -122,7 +150,8 @@ fn settled_one(
     stored: &[Attachment],
     written: &Attachment,
 ) -> Result<Attachment, StoreError> {
-    if let Some(current) = stored.iter().find(|s| same_part(s, written)) {
+    let held = stored.iter().find(|s| same_part(s, written));
+    if let Some(current) = held.or_else(|| moved_part(stored, written)) {
         return Ok(current.clone());
     }
     let mut settled = written.clone();

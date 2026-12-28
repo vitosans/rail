@@ -594,17 +594,26 @@ impl SyncManager {
     }
 
     /// Wake the named account's engine (or every engine) and say which pass to wait for.
-    /// `notify_one` keeps a permit, so a wake that arrives during a pass is not lost. An
-    /// account named here whose engine failed is tried again first, inline (the caller asked
-    /// for that account); a wake of every account retries, in the background, only the failed
-    /// accounts whose backoff has passed, so running engines are woken at once even while a
-    /// build waits on 1Password, and repeated wakes never prompt for 1Password again and again.
+    /// `notify_one` keeps a permit, so a wake that arrives during a pass is not lost. A paused
+    /// account is not woken: its target names a pass that is over, so the caller reports the
+    /// pause at once, and what ends the pause wakes the engine itself (a login) or restarts it
+    /// (a changed password or configuration). `config.toml` is read first when an account
+    /// asked for is paused, so a change made a moment ago has restarted its engine and that
+    /// engine's first pass is the target. An account named here whose engine failed is
+    /// tried again first, inline (the caller asked for that account); a wake of every account
+    /// retries, in the background, only the failed accounts whose backoff has passed, so
+    /// running engines are woken at once even while a build waits on 1Password, and repeated
+    /// wakes never prompt for 1Password again and again.
     pub async fn wake(
         &self,
         ctx: &Arc<DaemonContext>,
         who: Option<&str>,
     ) -> Result<Vec<SyncTarget>, OpError> {
         self.settled().await;
+        if self.waits_for_the_user(who) {
+            // What the user changed may be `config.toml`: read it before the answer.
+            self.refresh_if_changed(ctx).await;
+        }
         match who {
             Some(who) if self.has_failed(Some(who)).await => self.reconcile_now(ctx, who).await,
             Some(_) => {}
@@ -625,8 +634,15 @@ impl SyncManager {
             if who.is_some_and(|who| !named(&status, who)) {
                 continue;
             }
-            let pass = status.passes_completed + if status.pass_running { 2 } else { 1 };
-            running.wake.notify_one();
+            let running_pass = u64::from(status.pass_running);
+            let pass = if status.paused() {
+                // A status that only remembers a pause belongs to an engine that has not
+                // finished its first pass: that pass is the answer, not one already over.
+                (status.passes_completed + running_pass).max(1)
+            } else {
+                running.wake.notify_one();
+                status.passes_completed + running_pass + 1
+            };
             targets.push(SyncTarget {
                 name: status.name,
                 address: address.clone(),
@@ -730,7 +746,7 @@ impl SyncManager {
             return Err(not_syncing(who));
         };
         if status.needs_auth {
-            return Ok(Reach::Unavailable(needs_login(&status.name)));
+            return Ok(Reach::Unavailable(needs_login(status.kind, &status.name)));
         }
         Ok(match engines.running.get(&status.address) {
             Some(running) => Reach::Ready(SearchTarget {
@@ -770,6 +786,8 @@ impl SyncManager {
 mod outbox_tests;
 #[cfg(test)]
 mod password_tests;
+#[cfg(test)]
+mod pause_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

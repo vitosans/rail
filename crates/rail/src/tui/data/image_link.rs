@@ -115,7 +115,7 @@ async fn decoded(
         Ok(Ok(image)) => Ok(image),
         Ok(Err(_)) | Err(_) => {
             tracing::warn!("a picture could not be decoded");
-            Err(PictureFailure::Unavailable)
+            Err(PictureFailure::Undecodable)
         }
     }
 }

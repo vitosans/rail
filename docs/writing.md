@@ -346,6 +346,11 @@ keeps in the `draft-files` folder of the data directory (folders 0700, files 060
   synced window), or Rail cannot show that the mail it holds is still that message, the send
   fails (`Could not send: the message an attachment was forwarded from is no longer in the
   store`) and the review opens again: remove the attachment, or forward the message again.
+- A draft's forwarded attachments stay with the message they were forwarded from. A save that
+  makes the draft answer another message while it keeps them is refused
+  (`reply_to: this draft keeps attachments forwarded from another message`), before anything
+  is stored or sent to the provider. Rail's own composer never does this; another client of
+  the daemon's `draft.save` can.
 
 ## Your address and signature
 

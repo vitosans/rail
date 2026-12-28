@@ -37,7 +37,8 @@ use ratatui::style::Color;
 pub use lines::{LineKind, ReaderLine, Tone};
 pub(crate) use picture_protocols::{EncodedPicture, PictureEncoding};
 pub use pictures::{
-    DecodedPicture, Source as PictureSource, decode as decode_picture, domain_entry,
+    DecodedPicture, Failure as PictureFailed, Source as PictureSource, decode as decode_picture,
+    domain_entry,
 };
 pub use rich::{RichBody, from_html};
 

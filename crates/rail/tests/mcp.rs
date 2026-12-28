@@ -290,7 +290,7 @@ async fn the_tools_carry_their_hints_and_no_raw_secret_input() {
         writes("rail_admin_consent", false, true),
         read_only("rail_wait", false),
         writes("rail_cancel", false, false),
-        writes("rail_secrets_configure", false, false),
+        writes("rail_secrets_configure", true, false),
         writes("rail_account_remove", true, false),
         read_only("rail_sync_status", false),
         writes("rail_sync_now", false, true),

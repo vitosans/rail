@@ -58,12 +58,18 @@ Where the `--client-id` and the rest come from: [Account setup](accounts.md).
 ## `rail secrets set`
 
 ```sh
-rail secrets set <keyring|file|1password> [--vault <vault>] [--account <account>] [--no-migrate]
+rail secrets set <keyring|file|1password> [--vault <vault>] [--account <account>] [--no-migrate | --replace-destination]
 ```
 
 Changes where tokens and passwords are kept and moves them there.
 
 - `--no-migrate` changes the setting only; each account then needs `rail account login` or `rail secrets password`.
+- A move is refused, before anything is copied, when the new store already holds tokens or a
+  password for one of your accounts that the current store does not: left there, it would win
+  over, or add to, what is moved. The refusal lists them by account and kind.
+- `--replace-destination` deletes those entries from the new store as part of the move. The
+  question lists each one before you answer. Entries of accounts that are not in `config.toml`
+  are never touched.
 - Asks `Change? [y/N]`; interactive only.
 
 See [Tokens and passwords](security.md#tokens-and-passwords) and [Tokens in 1Password](configuration.md#tokens-in-1password).
@@ -102,6 +108,11 @@ up.
 - If the daemon restarts, or restarts its sync, during the watch, it says which and waits for the
   new pass.
 - `--no-wait` wakes it and exits 0.
+- An account that needs a login is not tried again with the password or token Rail already
+  has: `rail sync` reports `needs a login` at once. A new login, or a changed password, starts
+  its sync again. An account paused for its configuration is reported the same way, with its
+  error, until `config.toml` changes for it. `rail sync` reads `config.toml` first, so a run
+  right after the change waits for the sync that the change started.
 
 | Exit code | Meaning |
 |---|---|

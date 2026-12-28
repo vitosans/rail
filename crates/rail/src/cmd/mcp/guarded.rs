@@ -42,6 +42,11 @@ pub struct AgentSecretsConfigure {
     /// old copies (default true). A failure part way leaves everything as it was.
     #[serde(default = "yes")]
     pub migrate: bool,
+    /// With `migrate`: also delete, from the new backend, the tokens and passwords it already
+    /// holds for a configured account that the current backend does not (default false).
+    /// Without it such a move is refused. The user is shown each entry before it is deleted.
+    #[serde(default)]
+    pub replace_destination: bool,
 }
 
 fn yes() -> bool {
@@ -57,6 +62,7 @@ impl AgentSecretsConfigure {
             vault: self.vault.clone(),
             op_account: self.op_account.clone(),
             migrate: self.migrate,
+            replace_destination: self.replace_destination,
             confirm: plan.is_some(),
             plan,
         }
@@ -89,6 +95,9 @@ impl AgentSecretsConfigure {
         }
         if !self.migrate {
             line.push_str(" --no-migrate");
+        }
+        if self.replace_destination {
+            line.push_str(" --replace-destination");
         }
         line
     }
@@ -247,6 +256,7 @@ mod tests {
             vault: Some(vault.into()),
             op_account: account.map(Into::into),
             migrate: true,
+            replace_destination: false,
         }
     }
 
@@ -273,6 +283,13 @@ mod tests {
             "rail secrets set 1password --vault 'My Vault' --account me@x.com --no-migrate"
         );
         assert!(text.contains("do not edit config.toml yourself"), "{text}");
+        let mut replacing = onepassword("Rail", None);
+        replacing.replace_destination = true;
+        assert_eq!(
+            replacing.command(),
+            "rail secrets set 1password --vault Rail --replace-destination"
+        );
+        assert!(replacing.request(None).replace_destination);
     }
 
     #[test]

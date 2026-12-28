@@ -295,7 +295,9 @@ The policy will cover sending, replying, forwarding and deleting.
 
 The operations that save, send and discard a draft, save one to the account's Drafts and import
 one from there exist (`draft.save`, `draft.send`, `draft.discard`, `draft.push`, `draft.import`),
-and Rail's own terminal uses them. They are not offered over MCP: no agent tool for mail exists
+and Rail's own terminal uses them. An update through `draft.save` keeps the forwarded
+attachments it lists only while it names no other message than the one they come from
+(see [Limits](writing.md#limits)). They are not offered over MCP: no agent tool for mail exists
 yet, so today the key is only recorded and reported (`rail doctor`, `rail_status`,
 `rail_accounts_list`).
 
@@ -324,6 +326,15 @@ concealed fields. Values reach `op` only on its standard input, never as command
   reads them back to verify, updates `config.toml`, and only then deletes the old copies. A
   failure part way leaves the old copies in charge. The same command moves them back to `keyring`
   or `file`.
+- **Entries already in the new store.** After a move the new store holds exactly what the old
+  one held for each account. When the new store already holds something the old one does not
+  (after `--no-migrate` and a move back, say: an old IMAP-only password that would be used in
+  place of the new shared one, a shared password that would turn SMTP on for an IMAP-only
+  account, the tokens of an earlier login), the move is refused before anything is copied and
+  lists those entries by account and kind. `rail secrets set <backend> --replace-destination`
+  deletes them from the new store as part of the move, and says which in the question it asks;
+  `--no-migrate` switches without moving and keeps what the new store holds. Either way the
+  old copies are deleted only once the new store has been checked to hold nothing more.
 - **Client secret in 1Password.** Give `client_secret = "op://Rail/Google client/client_secret"`
   (or pass an `op://` reference to `--client-secret`), or let Rail store it with
   `rail account add ... --client-secret <secret> --store-secret-in-1password`. Rail reads it with

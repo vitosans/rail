@@ -375,9 +375,8 @@ pub fn progress_line(status: &AccountSyncStatus, now: i64) -> String {
 pub fn final_lines(status: &AccountSyncStatus) -> Vec<String> {
     let name = &escaped(&status.name);
     if status.needs_auth {
-        return vec![format!(
-            "{name}: needs a login; run `rail account login {name}`"
-        )];
+        let commands = status.kind.login_commands(name);
+        return vec![format!("{name}: needs a login; run {commands}")];
     }
     if !status.last_pass_failed {
         return vec![format!("{name}: up to date ({})", stored(status))];
@@ -496,6 +495,13 @@ mod tests {
         assert_eq!(
             final_lines(&needs_login("work"))[0],
             "work: needs a login; run `rail account login work`"
+        );
+        // Issue #294: an IMAP/SMTP account's login is its password, so both commands are named.
+        let mut imap = needs_login("mail");
+        imap.kind = AccountKind::ImapSmtp;
+        assert_eq!(
+            final_lines(&imap)[0],
+            "mail: needs a login; run `rail secrets password mail` or `rail account login mail`"
         );
     }
 

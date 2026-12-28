@@ -6,6 +6,59 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A draft cannot be pointed at another message while it keeps the first one's attachments.**
+  An update through `draft.save` could name message B in `reply_to` and keep attachments
+  forwarded from message A; on Microsoft 365 the forward was then built from B. Such an update
+  is now refused before anything is stored or created at the provider, with
+  `reply_to: this draft keeps attachments forwarded from another message` and the hint to
+  remove the forwarded attachments or keep the original message. Rail's own composer never
+  sent one; updates that leave `reply_to` out, repeat it, or keep no forwarded attachment are
+  unchanged (#328).
+- **A forward open in the composer keeps saving after its original moved.** When a move met a
+  copy of the message that sync had already stored, the forward's attachments followed the
+  copy that stayed, but an open composer still named them by the one dropped, and its next
+  save was refused with `attachments: not an attachment of this draft`. The save now keeps
+  the draft's own attachment with that part id, as the store holds it. A forward saved by an
+  older Rail no longer gets the dropped copy written back by a save that raced the move
+  (#327).
+- **A move between secret stores no longer leaves older entries in charge.** After
+  `rail secrets set <backend> --no-migrate`, a new password and a move back, the store moved
+  to could still hold an old IMAP-only or SMTP-only password, which Rail then used in place of
+  the new shared one; a leftover shared password could turn SMTP on for an IMAP-only account,
+  and leftover tokens stayed behind the same way. `rail secrets set` (and
+  `rail_secrets_configure`) now refuses such a move before copying anything and lists the
+  entries by account and kind. The new `--replace-destination` flag (`replace_destination` for
+  an agent) deletes them from the new store as part of the move, and the confirmation names
+  each one. The old copies are deleted only after the new store is checked to hold nothing
+  more for those accounts, and an entry the current store gains while the move runs is never
+  deleted: the move stops instead. `rail_secrets_configure` is now marked destructive for agent
+  clients, since it can delete entries. A locked or unreachable store is now reported before the question
+  rather than after it (#287).
+- **Reader: `i` downloads again only the pictures whose download failed.** A remote picture
+  that arrived but could not be decoded or drawn was fetched from its host again on every
+  press, to fail the same way. It now keeps its `[image unavailable]` placeholder and is not
+  asked for again (#225).
+- **Reader: a picture scrolled off screen and back is not encoded again.** Rail kept a
+  picture's terminal encoding only while it was on screen, so scrolling through a long mail
+  encoded the same pictures over and over. An open message's encodings are now kept (up to 12
+  per reader) until the message is closed or the pane changes width (#225).
+- **IMAP logins: fewer connections, and no password where it cannot help (#294).**
+  - A server that greets with `PREAUTH` (the connection is logged in already, as a user the
+    server chose) is refused with a message of Rail's own; Rail no longer sends `LOGIN` on it.
+  - After STARTTLS Rail reads the server's capabilities again before it logs in, and sends no
+    password to a server that still says `LOGINDISABLED`. A connection with TLS from the first
+    byte (port 993, or `imap_tls = "implicit"`) follows the same rule.
+  - An account with `imap_tls = "off"` on a server that says `LOGINDISABLED` no longer opens a
+    connection on every poll. Its sync pauses with the same message until the account's
+    configuration changes, and `rail sync` reports the failure without connecting. `rail sync`
+    right after the change waits for the new sync instead of repeating the old failure.
+  - `rail sync` of an account that needs a login no longer tries the stored password or token
+    once more: it reports `needs a login` at once. A new login or password starts the sync.
+  - For an IMAP/SMTP account, the `needs a login` hint of `rail sync` and `rail doctor` names
+    `rail secrets password <name>` as well as `rail account login <name>`.
+
 ## [0.14.1] - 2026-12-28
 
 Three fixes. IMAP mail deleted or moved in another mail client now leaves Rail. A saved forward

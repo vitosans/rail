@@ -11,7 +11,7 @@ use ratatui_image::picker::Picker;
 
 use super::lines::{LineKind, ReaderLine};
 use super::pictures::{
-    DecodedPicture, MAX_KEPT_PIXELS, MAX_PICTURE_ROWS, MAX_PICTURES_IN_FLIGHT,
+    DecodedPicture, Failure, MAX_KEPT_PIXELS, MAX_PICTURE_ROWS, MAX_PICTURES_IN_FLIGHT,
     MAX_PICTURES_PER_READER, Picture, Pictures, Source, content_id, decode, domain_entry, fit,
 };
 use super::rich::{Placing, from_html, lines};
@@ -127,7 +127,7 @@ fn a_picture_shows_its_alt_text_until_read_then_its_rows_where_it_stood() {
     assert_eq!(texts(&out)[0], "Before");
     assert_eq!(texts(&out)[6], "After");
 
-    let failed = HashMap::from([(cid("logo@x"), Picture::Failed)]);
+    let failed = HashMap::from([(cid("logo@x"), Picture::Failed(Failure::Download))]);
     assert_eq!(texts(&built(html, Some(&failed)))[1], "[image: Logo]");
 }
 
@@ -213,7 +213,7 @@ fn a_reader_asks_for_a_few_pictures_at_a_time_and_no_more_than_its_cap() {
         );
         asked += wanted.len();
         for (id, _, source) in wanted {
-            reader.picture_read(id, source, None);
+            reader.picture_read(id, source, Err(Failure::Download));
         }
     }
     assert_eq!(asked, MAX_PICTURES_PER_READER);
@@ -227,7 +227,7 @@ async fn a_frame_only_requests_visible_sizes_and_reuses_their_completed_encoding
         image: DynamicImage::ImageRgba8(RgbaImage::new(160, 64)),
         natural: (160, 64),
     };
-    reader.picture_read(4, Source::Inline("p0@x".into()), Some(decoded));
+    reader.picture_read(4, Source::Inline("p0@x".into()), Ok(decoded));
     reader.begin_picture_frame();
     assert!(reader.protocol(3, 0, 20, 4).is_none());
     assert!(reader.protocol(3, 0, 10, 2).is_none());
