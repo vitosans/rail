@@ -310,7 +310,6 @@ fn a_declaration_right_after_a_brace_block_makes_the_style_unreadable() {
 fn a_display_not_known_everywhere_does_not_unhide_and_a_column_is_unreadable() {
     for style in [
         "display:none; display:flow",
-        "display:none; display:revert-layer",
         "display:none; display:block flow",
         "display:none; display:-webkit-box",
         "display:table-column; display:none",
@@ -325,6 +324,28 @@ fn a_display_not_known_everywhere_does_not_unhide_and_a_column_is_unreadable() {
         "display:table-column; display:block",
     ] {
         assert!(!decoded(None, None, Some(style), false).2, "{style}");
+    }
+    // A browser that knows `revert-layer` shows these, one that does not hides them.
+    for style in [
+        "display:none; display:revert-layer",
+        "display:none; display:Revert-Layer !important; display:block x",
+        "display:block; display:none; display:revert-layer",
+    ] {
+        assert_eq!(read(None, None, Some(style), false), None, "{style}");
+    }
+    for (style, hidden) in [
+        ("display:revert-layer", false),
+        ("display:block; display:revert-layer", false),
+        ("display:none !important; display:revert-layer", true),
+        ("display:none; display:revert-layer; display:none", true),
+        ("display:none; display:revert-layer; display:block", false),
+        ("display:none; display:revert-layer x", true),
+        ("display:none; display:revert", false),
+        ("display:none; display:initial", false),
+        ("display:none; display:unset", false),
+    ] {
+        let paint = read(None, None, Some(style), false);
+        assert_eq!(paint.map(|p| p.2), Some(hidden), "{style}");
     }
     for style in [
         "display:table-column",
@@ -379,6 +400,8 @@ fn a_display_not_known_everywhere_does_not_unhide_and_a_column_is_unreadable() {
         for contents in [Unboxed::Children, Unboxed::Nothing] {
             let read = super::read(None, None, Some(style), false, contents);
             let hidden = hidden || (winning == Winning::Contents && contents == Unboxed::Nothing);
+            // A hidden element is not walked: it hands nothing down.
+            let winning = if hidden { Winning::Other } else { winning };
             assert_eq!(read, Some(((None, None, hidden), winning)), "{style}");
         }
     }

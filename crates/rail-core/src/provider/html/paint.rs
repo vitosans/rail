@@ -71,7 +71,8 @@ pub(super) enum Unboxed {
 /// there is a `hidden` attribute; with it the winning display the children may inherit. `None` when Rail cannot say what a browser draws: browsers
 /// do not agree on what the style says (`readings`), or its display is a column's
 /// (`Display::Column`), or is `contents` on an element of which `contents` cannot say, or
-/// is what a function gives (`Declared::computed`).
+/// is what a function gives (`Declared::computed`), or goes by whether the browser knows
+/// `revert-layer` (`Declared::rolled`).
 pub(super) fn read(
     bgcolor: Option<&str>,
     color: Option<&str>,
@@ -84,31 +85,33 @@ pub(super) fn read(
         background: (bgcolor.and_then(solid), false),
         foreground: (color.and_then(solid), false),
         display: (None, false),
+        rolled: (None, false),
         computed: false,
     };
     let declared = attributes.with(style, false);
     let alike = readings(style)
         .iter()
         .all(|(style, nested)| attributes.with(style, *nested) == declared);
-    let display = match (declared.display.0, contents) {
-        (Some(Display::Contents), Unboxed::Children) => Some(Display::Shown),
-        (Some(Display::Contents), Unboxed::Nothing) => Some(Display::None),
-        (Some(Display::Contents), Unboxed::Unknown) => Some(Display::Column),
+    // What a display that won makes of the element: hidden or not, and what its children
+    // inherit. `None` where Rail cannot say. A hidden element hands nothing down.
+    let outcome = |display: Option<Display>| match (display, contents) {
+        _ if hidden => Some((true, Winning::Other)),
+        (Some(Display::None), _) | (Some(Display::Contents), Unboxed::Nothing) => {
+            Some((true, Winning::Other))
+        }
+        (Some(Display::Column), _) | (Some(Display::Contents), Unboxed::Unknown) => None,
+        (Some(Display::Contents), Unboxed::Children) => Some((false, Winning::Contents)),
         // The parent's display: shown here, and hidden by the walk where the parent hands
-        // down a `contents` that draws nothing of this element (`Winning::Inherit`).
-        (Some(Display::Inherit), _) => Some(Display::Shown),
-        (display, _) => display,
+        // down a `contents` that draws nothing of this element.
+        (Some(Display::Inherit), _) => Some((false, Winning::Inherit)),
+        (Some(Display::Shown) | None, _) => Some((false, Winning::Other)),
     };
-    let unknown = declared.computed || display == Some(Display::Column);
-    if !alike || (!hidden && unknown) {
+    // A browser that knows `revert-layer` and one that does not must draw the same.
+    let (ignored, rolled) = (outcome(declared.display.0), outcome(declared.rolled.0));
+    if !alike || (!hidden && declared.computed) || ignored != rolled {
         return None;
     }
-    let hidden = hidden || display == Some(Display::None);
-    let winning = match declared.display.0 {
-        Some(Display::Contents) => Winning::Contents,
-        Some(Display::Inherit) => Winning::Inherit,
-        _ => Winning::Other,
-    };
+    let (hidden, winning) = ignored?;
     let paint = (declared.background.0, declared.foreground.0, hidden);
     Some((paint, winning))
 }
@@ -170,7 +173,12 @@ fn stray_braces(style: &str) -> Option<(String, usize)> {
 struct Declared {
     background: Property<Rgb>,
     foreground: Property<Rgb>,
+    /// The display as a browser that does not know `revert-layer` has it: such a
+    /// declaration is ignored, and the one before it stands.
     display: Property<Display>,
+    /// The display as a browser that knows `revert-layer` has it: rolled back to its own
+    /// sheet's, which shows (what the sheet hides, or makes `contents`, is the tree's to say).
+    rolled: Property<Display>,
     /// A `display` declaration holds a function (`var(`, `env(`, `attr(`, any other): a
     /// browser reads the value the function gives, `none` perhaps, and Rail does not know
     /// it. Whatever else is declared, the display is not known.
@@ -224,8 +232,21 @@ impl<'i> DeclarationParser<'i> for Reader {
                 }
             }
             input.reset(&start);
-            let display = shown(input.expect_ident()?);
-            set_property(&mut declared.display, display, input)
+            let keyword = input.expect_ident()?;
+            // Only a browser that knows `revert-layer` takes it, for its own sheet's display.
+            let layer = keyword.eq_ignore_ascii_case("revert-layer");
+            let display = if layer {
+                Some(Display::Shown)
+            } else {
+                shown(keyword)
+            };
+            let after = input.state();
+            set_property(&mut declared.rolled, display, input)?;
+            if !layer {
+                input.reset(&after);
+                set_property(&mut declared.display, display, input)?;
+            }
+            Ok(())
         } else if name.eq_ignore_ascii_case("color") {
             let color = style_color(input)?;
             set_property(&mut declared.foreground, color, input)
@@ -329,8 +350,11 @@ enum Display {
 
 /// Honor literal display keywords in source order. Unknown declarations leave the last
 /// recognized value in force. `VISIBLE` holds only keywords every browser in use knows:
-/// one that some do not (`flow`, `revert-layer`, two keywords together) would leave an
-/// earlier `none` standing there.
+/// one that some do not (`flow`, two keywords together) would leave an earlier `none`
+/// standing there. `revert-layer` is such a one too, and is read both ways
+/// (`Declared::rolled`). `initial` and `unset` are `inline`, and `revert` the browser's own
+/// sheet's display: all three show, and what that sheet hides the tree hides whatever the
+/// style says.
 fn shown(value: &str) -> Option<Display> {
     if value.eq_ignore_ascii_case("none") {
         return Some(Display::None);

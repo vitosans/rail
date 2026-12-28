@@ -456,6 +456,39 @@ fn what_a_browsers_own_sheet_does_not_draw_is_not_drawn() {
     assert_only_visible(&format!("<dialog{crowd}>secret</dialog>Visible"));
 }
 
+/// `revert` gives an element the display of the browser's own sheet. `revert-layer` does
+/// the same in a browser that knows it and is ignored by one that does not, leaving the
+/// display before it: where the two differ in what is drawn, there is no reading.
+#[test]
+fn revert_and_revert_layer_give_the_browsers_own_display() {
+    for html in [
+        "<div style=\"display:revert-layer\">Visible</div>",
+        "<span style=\"display:none;display:revert\">Visible</span>",
+        "<div style=\"display:block; display:REVERT-LAYER !important\">Visible</div>",
+        "<div style=\"display:none !important; display:revert-layer\">secret</div>Visible",
+        "<div hidden style=\"display:revert\">secret</div>Visible",
+        "<div hidden style=\"display:none; display:revert-layer\">secret</div>Visible",
+        "<dialog style=\"display:revert-layer\">secret</dialog>Visible",
+        // The sheet's display of a `slot` is `contents`, which it hands down.
+        "<slot style=\"display:block;display:revert\"><textarea style=\"display:inherit\">secret\
+         </textarea></slot>Visible",
+        "<slot style=\"display:revert-layer\"><textarea style=\"display:inherit\">secret</textarea>\
+         </slot>Visible",
+    ] {
+        assert_only_visible(html);
+    }
+    for html in [
+        "<slot style=\"display:inherit;display:revert-layer\"><textarea style=\"display:inherit\">\
+         secret</textarea></slot>",
+        "<div style=\"display:none; display:revert-layer\">secret</div>",
+        "<div style=\"display:contents; display:revert-layer\"><img style=\"display:inherit\" \
+         src=\"cid:x\"></div>",
+        "<img style=\"display:contents; display:revert-layer\" src=\"cid:x\">",
+    ] {
+        assert_falls_back(html, Fallback::Deviation);
+    }
+}
+
 /// A popover is not displayed until something opens it, and nothing in mail can: the
 /// browser's own sheet hides every HTML element with a `popover` attribute, whatever its
 /// value, but a `dialog` that is open.
