@@ -8,6 +8,8 @@
 //!
 //! Every function here answers with an `Applied`: the ids that changed and whether the change
 //! finished. A move that was made is reported even when a later step fails.
+//! A `UID COPY` that got no tagged answer may have been made, so it fails for good: sent again
+//! it would leave a second copy.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -158,7 +160,8 @@ async fn move_uids(
         let command = format!("UID MOVE {} {to}", source.uids);
         return match command_copyuid(session, &command, source.count).await {
             Ok(copyuid) => Applied::moved(moves_from_copyuid(source, destination, copyuid)),
-            Err(error) => Applied::failed(error),
+            // Sent again, a move that was made finds its mail gone from the source: no harm.
+            Err(Unfinished::Refused(error) | Unfinished::Unknown(error)) => Applied::failed(error),
         };
     }
     if !caps.uidplus_support {
@@ -169,7 +172,8 @@ async fn move_uids(
     let command = format!("UID COPY {} {to}", source.uids);
     let copyuid = match command_copyuid(session, &command, source.count).await {
         Ok(copyuid) => copyuid,
-        Err(error) => return Applied::failed(error),
+        Err(Unfinished::Refused(error)) => return Applied::failed(error),
+        Err(Unfinished::Unknown(error)) => return Applied::failed(copy_unconfirmed(&error)),
     };
     // The copy exists from here on. Its ids are reported whatever the delete does: a retry
     // that still held the old ids would copy the mail a second time.
@@ -182,6 +186,28 @@ async fn move_uids(
         );
     }
     Applied { moves, result }
+}
+
+/// Why a copy or a move gave no result.
+enum Unfinished {
+    /// The server's tagged answer refused it: nothing was done.
+    Refused(ProviderError),
+    /// No tagged answer came (silence past the deadline, a lost connection, a `BYE`): the
+    /// server may have done it.
+    Unknown(ProviderError),
+}
+
+/// A copy the server may have made is not sent again: the outbox would repeat it with the
+/// same UIDs and leave a second copy. It fails for good and the next sync shows what is there.
+fn copy_unconfirmed(cause: &ProviderError) -> ProviderError {
+    let error = ProviderError::permanent(
+        "the IMAP server did not confirm the copy, so Rail will not repeat it",
+    );
+    let cause = match cause.detail() {
+        Some(detail) => format!("{cause}: {detail}"),
+        None => cause.to_string(),
+    };
+    error.with_detail(cause)
 }
 
 fn moves_from_copyuid(
@@ -213,37 +239,45 @@ async fn command_copyuid(
     session: &mut Session<ImapStream>,
     command: &str,
     limit: usize,
-) -> Result<Option<(u32, Vec<(u32, u32)>)>, ProviderError> {
+) -> Result<Option<(u32, Vec<(u32, u32)>)>, Unfinished> {
+    let stopped = || {
+        Unfinished::Unknown(ProviderError::transient(
+            "the IMAP server stopped answering",
+        ))
+    };
     tokio::time::timeout(
         super::client::IMAP_COMMAND_BUDGET,
         exchange_copyuid(session, command, limit),
     )
     .await
-    .map_err(|_| ProviderError::transient("the IMAP server stopped answering"))?
+    .map_err(|_| stopped())?
 }
 
 async fn exchange_copyuid(
     session: &mut Session<ImapStream>,
     command: &str,
     limit: usize,
-) -> Result<Option<(u32, Vec<(u32, u32)>)>, ProviderError> {
+) -> Result<Option<(u32, Vec<(u32, u32)>)>, Unfinished> {
+    let lost = || Unfinished::Unknown(ProviderError::transient("IMAP connection lost"));
+    // A write that failed may still have reached the server whole.
     let id = session
         .run_command(command)
         .await
-        .map_err(|e| classify_imap_error(&e))?;
+        .map_err(|e| Unfinished::Unknown(classify_imap_error(&e)))?;
     let mut untagged = None;
     loop {
         let Some(response) = session.read_response().await.map_err(|e| {
-            ProviderError::transient("IMAP network error").with_detail(e.to_string())
+            let error = ProviderError::transient("IMAP network error");
+            Unfinished::Unknown(error.with_detail(e.to_string()))
         })?
         else {
-            return Err(ProviderError::transient("IMAP connection lost"));
+            return Err(lost());
         };
         match response.parsed() {
             Response::Data {
                 status: Status::Bye,
                 ..
-            } => return Err(ProviderError::transient("IMAP connection lost")),
+            } => return Err(lost()),
             Response::Data { outcome, .. } => {
                 untagged = copyuid_of(outcome.code.as_ref(), limit).or(untagged);
             }
@@ -257,7 +291,8 @@ async fn exchange_copyuid(
                         .information
                         .as_ref()
                         .map_or_else(String::new, ToString::to_string);
-                    return Err(super::client::classify_refused_read(text));
+                    let refused = super::client::classify_refused_read(text);
+                    return Err(Unfinished::Refused(refused));
                 }
                 return Ok(copyuid_of(outcome.code.as_ref(), limit).or(untagged));
             }
