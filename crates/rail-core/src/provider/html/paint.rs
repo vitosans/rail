@@ -104,17 +104,13 @@ fn readings(style: &str) -> Vec<(String, bool)> {
     let strays = stray_braces(style);
     let modes: &[bool] = match style.contains('{') {
         true => &[false, true],
-        false if strays.is_empty() => &[],
+        false if strays.is_none() => &[],
         false => &[false],
     };
     let mut texts = vec![style.to_string()];
-    if let Some(&first) = strays.first() {
-        let swallowed = |(at, c)| match strays.binary_search(&at) {
-            Ok(_) => '?',
-            Err(_) => c,
-        };
-        texts.push(style.char_indices().map(swallowed).collect());
+    if let Some((swallowed, first)) = strays {
         texts.push(style[..first].to_string());
+        texts.push(swallowed);
     }
     let mut readings = Vec::new();
     for text in texts {
@@ -123,20 +119,26 @@ fn readings(style: &str) -> Vec<(String, bool)> {
     readings
 }
 
-/// Where each `}` that closes nothing stands in `style`, outside every block.
-fn stray_braces(style: &str) -> Vec<usize> {
-    let mut strays = Vec::new();
+/// `style` with a `?` for each `}` that closes nothing outside every block, and where the
+/// first of them stands. `None` when there is none.
+fn stray_braces(style: &str) -> Option<(String, usize)> {
     if !style.contains('}') {
-        return strays;
+        return None;
     }
+    let (mut swallowed, mut copied, mut first) = (String::new(), 0, None);
     let mut parser = Parser::new(style);
     // `next` steps over a whole block, and gives a closing bracket only when it closes none.
     while let Ok(token) = parser.next() {
         if *token == Token::CloseCurlyBracket {
-            strays.push(parser.position().byte_index() - 1);
+            let at = parser.position().byte_index() - 1;
+            swallowed.push_str(&style[copied..at]);
+            swallowed.push('?');
+            copied = at + 1;
+            first.get_or_insert(at);
         }
     }
-    strays
+    swallowed.push_str(&style[copied..]);
+    first.map(|first| (swallowed, first))
 }
 
 /// What an element's attributes and style declare of the properties Rail reads.
