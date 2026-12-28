@@ -6,6 +6,60 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **`rail daemon stop` always returns within its 35 seconds.** The limit covered only the wait
+  for the daemon to exit, not the stop request before it, so a daemon that took the request
+  and never answered held the command for good. The request now counts against the same
+  limit, and a daemon still running at the end is reported as before. Replacing an older
+  daemon and `rail daemon install` stop one the same way and are bounded the same way (#318).
+- **`rail daemon install` is stricter about which `rail` on `PATH` the login unit records.**
+  A directory above the binary now counts as writable by everyone only when its group can
+  write and search it too: with two `0757` directories of different groups, the members of
+  one group could redirect the `PATH` entry and not the binary. And a directory with an
+  extended ACL (`setfacl` on Linux, an entry that allows on macOS) on the way to the `PATH`
+  entry or to the binary is no longer judged by its mode bits, which do not show whom the ACL
+  lets write.
+  In both cases the unit records the binary's resolved path, as it does whenever the `PATH`
+  entry could be pointed elsewhere. The `rail` looked for on `PATH` is now the first one
+  you can execute, as your shell picks it, not the first with an execute bit for anyone
+  (#297).
+- **`rail doctor` no longer blames the login daemon for another configuration's `op_path`.**
+  Beside an installed login unit that pins another `RAIL_CONFIG_DIR`, the warning about a
+  refused `op_path` now says that a daemon started with this configuration cannot read
+  secrets from 1Password; the unit's own daemon reads another config (#297).
+- **Small IMAP/SMTP fixes** (#291):
+  - The setup wizard no longer drops the warnings of its connection test. An account added
+    with TLS `off` for a server shows the clear-text warning on a `Warning` line of the last
+    step, as `rail account add imapsmtp` prints it.
+  - A failed connection test in the wizard reads as three lines: Rail's message, the server's
+    answer after `from outside Rail`, and the hint. The answer of an IMAP server is its own
+    words (`[AUTHENTICATIONFAILED] Authentication failed.`), no longer wrapped in
+    `code: None, info: Some("...")`, here and in `rail sync`, `rail doctor` and the mail
+    screen. A refused login for an account that is being added, in the wizard or with
+    `rail account add imapsmtp`, has the hint `check the username and the password, then try
+    again` in place of `rail account login <name>`, which names an account that does not
+    exist yet.
+  - The password prompt of `rail secrets password`, `rail account add imapsmtp` and
+    `rail account login` ends the line on `Ctrl-J` as on `Enter`, clears it on `Ctrl-U`, and
+    never appends a control character to the password, however the terminal reports the key.
+  - `TLS is off` is logged once per account and server for each run of the daemon, and again
+    only after the setting was changed and set back. It was logged on every read of
+    `config.toml`, which the daemon does every few seconds.
+  - The refusal an agent gets for sending a password (`Rail does not take passwords from
+    agents`) names commands that exist: `rail setup` or `rail account add imapsmtp` to add the
+    account, `rail secrets password <account>` to change a password. It named a `--kind` flag
+    that `rail account add` does not have. The two refusals of a browser login for an
+    IMAP/SMTP account (`IMAP/SMTP accounts do not use OAuth browser login` and `… sign-in`)
+    named the same flag and now name `rail setup` and `rail account add imapsmtp`.
+  - With `sent_folder` set, the sidebar shows one Sent row. The server's own Sent mailbox kept
+    the Sent kind beside the configured one; it is now an ordinary folder, from the next sync
+    on.
+  - At `RUST_LOG=rail_core=debug` the IMAP removal check logs one line a sync,
+    `IMAP removal check: listed` (with the counts `held`, `listed` and `gone`) or
+    `IMAP removal check: skipped, mailbox unchanged`, so a pass that removes nothing can be
+    confirmed from the log. It logged nothing unless mail was removed.
+
 ## [0.14.2] - 2026-12-28
 
 Five fixes. A draft keeps the right attachments when its original moves or its `reply_to`
@@ -15,11 +69,6 @@ encodes pictures less often. No store migration.
 
 ### Fixed
 
-- **`rail daemon stop` always returns within its 35 seconds.** The limit covered only the wait
-  for the daemon to exit, not the stop request before it, so a daemon that took the request
-  and never answered held the command for good. The request now counts against the same
-  limit, and a daemon still running at the end is reported as before. Replacing an older
-  daemon and `rail daemon install` stop one the same way and are bounded the same way (#318).
 - **A draft cannot be pointed at another message while it keeps the first one's attachments.**
   An update through `draft.save` could name message B in `reply_to` and keep attachments
   forwarded from message A; on Microsoft 365 the forward was then built from B. Such an update
@@ -70,37 +119,6 @@ encodes pictures less often. No store migration.
     once more: it reports `needs a login` at once. A new login or password starts the sync.
   - For an IMAP/SMTP account, the `needs a login` hint of `rail sync` and `rail doctor` names
     `rail secrets password <name>` as well as `rail account login <name>`.
-- **Small IMAP/SMTP fixes** (#291):
-  - The setup wizard no longer drops the warnings of its connection test. An account added
-    with TLS `off` for a server shows the clear-text warning on a `Warning` line of the last
-    step, as `rail account add imapsmtp` prints it.
-  - A failed connection test in the wizard reads as three lines: Rail's message, the server's
-    answer after `from outside Rail`, and the hint. The answer of an IMAP server is its own
-    words (`[AUTHENTICATIONFAILED] Authentication failed.`), no longer wrapped in
-    `code: None, info: Some("...")`, here and in `rail sync`, `rail doctor` and the mail
-    screen. A refused login for an account that is being added, in the wizard or with
-    `rail account add imapsmtp`, has the hint `check the username and the password, then try
-    again` in place of `rail account login <name>`, which names an account that does not
-    exist yet.
-  - The password prompt of `rail secrets password`, `rail account add imapsmtp` and
-    `rail account login` ends the line on `Ctrl-J` as on `Enter`, clears it on `Ctrl-U`, and
-    never appends a control character to the password, however the terminal reports the key.
-  - `TLS is off` is logged once per account and server for each run of the daemon, and again
-    only after the setting was changed and set back. It was logged on every read of
-    `config.toml`, which the daemon does every few seconds.
-  - The refusal an agent gets for sending a password (`Rail does not take passwords from
-    agents`) names commands that exist: `rail setup` or `rail account add imapsmtp` to add the
-    account, `rail secrets password <account>` to change a password. It named a `--kind` flag
-    that `rail account add` does not have. The two refusals of a browser login for an
-    IMAP/SMTP account (`IMAP/SMTP accounts do not use OAuth browser login` and `… sign-in`)
-    named the same flag and now name `rail setup` and `rail account add imapsmtp`.
-  - With `sent_folder` set, the sidebar shows one Sent row. The server's own Sent mailbox kept
-    the Sent kind beside the configured one; it is now an ordinary folder, from the next sync
-    on.
-  - At `RUST_LOG=rail_core=debug` the IMAP removal check logs one line a sync,
-    `IMAP removal check: listed` (with the counts `held`, `listed` and `gone`) or
-    `IMAP removal check: skipped, mailbox unchanged`, so a pass that removes nothing can be
-    confirmed from the log. It logged nothing unless mail was removed.
 
 ## [0.14.1] - 2026-12-28
 
