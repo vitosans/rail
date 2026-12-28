@@ -427,7 +427,8 @@ impl Reader {
         self.detail = detail;
         self.changed();
         self.restore(anchor);
-        self.scroll = crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
+        self.scroll =
+            crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
     }
 
     /// The id of the message under the cursor and the cursor's offset from its first line.

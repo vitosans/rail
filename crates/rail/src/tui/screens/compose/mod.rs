@@ -142,7 +142,7 @@ impl Composer {
     }
 
     /// Cached laid-out rows for `(cols, attachment_glyph, generation)`.
-    pub(super) fn cached_rows(&self, cols: usize, attachment_glyph: &'static str) -> Rc<[review::Row]> {
+    fn cached_rows(&self, cols: usize, attachment_glyph: &'static str) -> Rc<[review::Row]> {
         if let Some((w, g, generation, rows)) = self.row_cache.borrow().as_ref()
             && *w == cols
             && *g == attachment_glyph
@@ -151,7 +151,8 @@ impl Composer {
             return rows.clone();
         }
         let rows: Rc<[review::Row]> = review::rows(&self.composing, cols, attachment_glyph).into();
-        *self.row_cache.borrow_mut() = Some((cols, attachment_glyph, self.generation, rows.clone()));
+        *self.row_cache.borrow_mut() =
+            Some((cols, attachment_glyph, self.generation, rows.clone()));
         rows
     }
 

@@ -106,7 +106,10 @@ mod tests {
     #[test]
     fn image_extension_strips_mime_parameters() {
         assert_eq!(image_extension("image/png; name=\"logo.png\""), Some("png"));
-        assert_eq!(image_extension(" IMAGE/JPEG ; charset=binary "), Some("jpg"));
+        assert_eq!(
+            image_extension(" IMAGE/JPEG ; charset=binary "),
+            Some("jpg")
+        );
         assert_eq!(image_extension("image/svg+xml; charset=utf-8"), None);
     }
 }

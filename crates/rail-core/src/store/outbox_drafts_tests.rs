@@ -684,7 +684,13 @@ fn completing_a_send_does_not_collide_with_an_existing_after_send_token() {
     let (mut store, account) = store_with_account();
     let d = draft_in(&mut store, account, 1);
     store.draft_set_remote(d, "gd-1", "gm-1").unwrap();
-    let id = enqueue(&mut store, account, Action::Send { draft: d }, "send-tok", 100)[0];
+    let id = enqueue(
+        &mut store,
+        account,
+        Action::Send { draft: d },
+        "send-tok",
+        100,
+    )[0];
     // Another row already holds the predictable token `after-send-{id}`.
     store
         .conn()

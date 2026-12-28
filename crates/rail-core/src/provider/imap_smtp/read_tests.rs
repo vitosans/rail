@@ -162,9 +162,19 @@ Content-Disposition: attachment; filename=\"report.html\"\r\n\
 <p>attached</p>\r\n\
 --b1--\r\n";
     let body = parse_body(raw).unwrap();
-    assert!(body.text.contains("Hello"), "body text must not be empty: {:?}", body.text);
-    assert!(!body.text.contains('\x1b'), "ESC control char must be stripped");
-    assert!(body.html.is_none(), "attached html file is not the message body");
+    assert!(
+        body.text.contains("Hello"),
+        "body text must not be empty: {:?}",
+        body.text
+    );
+    assert!(
+        !body.text.contains('\x1b'),
+        "ESC control char must be stripped"
+    );
+    assert!(
+        body.html.is_none(),
+        "attached html file is not the message body"
+    );
     assert_eq!(body.attachments.len(), 1);
 }
 

@@ -216,7 +216,10 @@ pub fn build(
     let mut by_account: std::collections::HashMap<i64, Vec<&FolderCount>> =
         std::collections::HashMap::with_capacity(accounts.len());
     for folder in &outcome.counts.folders {
-        by_account.entry(folder.account_id).or_default().push(folder);
+        by_account
+            .entry(folder.account_id)
+            .or_default()
+            .push(folder);
     }
     for (index, account) in accounts.iter().enumerate() {
         let owner = Owner {

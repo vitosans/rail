@@ -137,7 +137,15 @@ fn write_messages(
     let account = batch.account_id;
     let mut cache = BatchCache::default();
     for envelope in &batch.upserts {
-        upsert(tx, account, envelope, batch.origin, now, touched, &mut cache)?;
+        upsert(
+            tx,
+            account,
+            envelope,
+            batch.origin,
+            now,
+            touched,
+            &mut cache,
+        )?;
     }
     for (old, new) in &batch.moves {
         move_message(tx, account, old, new, touched)?;

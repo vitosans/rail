@@ -340,9 +340,12 @@ impl FileSecretStore {
         write_private_atomic(&self.path, &json).map_err(|e| self.io_err(e))
     }
 
-    /// Exclusive advisory lock on `secrets.lock` beside `self.path`, so concurrent token
-    /// refreshes and password updates cannot lose each other's writes.
-    fn lock_write(&self) -> Result<SecretsLock, SecretError> {
+    /// Run `f` under an exclusive lock on `secrets.lock` beside `self.path`, so concurrent
+    /// token refreshes and password updates cannot lose each other's writes.
+    fn edit<F>(&self, f: F) -> Result<(), SecretError>
+    where
+        F: FnOnce(&mut FileSecrets) -> bool,
+    {
         let lock_path = self.path.with_file_name("secrets.lock");
         if let Some(dir) = lock_path
             .parent()
@@ -356,17 +359,20 @@ impl FileSecretStore {
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.open(&lock_path).map_err(|e| self.io_err(e))?;
         fs4::FileExt::lock(&file).map_err(|e| self.io_err(e))?;
-        Ok(SecretsLock { file })
+        let _guard = SecretsLock(file);
+        let mut secrets = self.read_all()?;
+        if f(&mut secrets) {
+            self.write_all(&secrets)?;
+        }
+        Ok(())
     }
 }
 
-struct SecretsLock {
-    file: std::fs::File,
-}
+struct SecretsLock(std::fs::File);
 
 impl Drop for SecretsLock {
     fn drop(&mut self) {
-        let _ = fs4::FileExt::unlock(&self.file);
+        let _ = fs4::FileExt::unlock(&self.0);
     }
 }
 
@@ -376,19 +382,14 @@ impl SecretStore for FileSecretStore {
     }
 
     fn set_tokens(&self, address: &str, tokens: &TokenSet) -> Result<(), SecretError> {
-        let _guard = self.lock_write()?;
-        let mut secrets = self.read_all()?;
-        secrets.tokens.insert(address.to_string(), tokens.clone());
-        self.write_all(&secrets)
+        self.edit(|s| {
+            s.tokens.insert(address.to_string(), tokens.clone());
+            true
+        })
     }
 
     fn delete_tokens(&self, address: &str) -> Result<(), SecretError> {
-        let _guard = self.lock_write()?;
-        let mut secrets = self.read_all()?;
-        if secrets.tokens.remove(address).is_some() {
-            self.write_all(&secrets)?;
-        }
-        Ok(())
+        self.edit(|s| s.tokens.remove(address).is_some())
     }
 
     fn get_password(&self, key: &str) -> Result<Option<Secret<String>>, SecretError> {
@@ -396,21 +397,15 @@ impl SecretStore for FileSecretStore {
     }
 
     fn set_password(&self, key: &str, password: &Secret<String>) -> Result<(), SecretError> {
-        let _guard = self.lock_write()?;
-        let mut secrets = self.read_all()?;
-        secrets
-            .passwords
-            .insert(key.to_string(), password.expose().to_string());
-        self.write_all(&secrets)
+        self.edit(|s| {
+            s.passwords
+                .insert(key.to_string(), password.expose().to_string());
+            true
+        })
     }
 
     fn delete_password(&self, key: &str) -> Result<(), SecretError> {
-        let _guard = self.lock_write()?;
-        let mut secrets = self.read_all()?;
-        if secrets.passwords.remove(key).is_some() {
-            self.write_all(&secrets)?;
-        }
-        Ok(())
+        self.edit(|s| s.passwords.remove(key).is_some())
     }
 
     fn backend_name(&self) -> &'static str {
@@ -780,7 +775,12 @@ mod tests {
         });
         let store = FileSecretStore::new(path);
         for i in 0..8 {
-            assert!(store.get_tokens(&format!("u{i}@example.com")).unwrap().is_some());
+            assert!(
+                store
+                    .get_tokens(&format!("u{i}@example.com"))
+                    .unwrap()
+                    .is_some()
+            );
         }
     }
 

@@ -85,13 +85,12 @@ fn matches(entry: &AddressEntry, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
     }
-    let address: Cow<'_, str> = if entry.address.is_ascii()
-        && !entry.address.bytes().any(|b| b.is_ascii_uppercase())
-    {
-        Cow::Borrowed(&entry.address)
-    } else {
-        Cow::Owned(entry.address.to_lowercase())
-    };
+    let address: Cow<'_, str> =
+        if entry.address.is_ascii() && !entry.address.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Borrowed(&entry.address)
+        } else {
+            Cow::Owned(entry.address.to_lowercase())
+        };
     if address.starts_with(needle) {
         return true;
     }
