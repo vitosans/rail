@@ -1,8 +1,10 @@
-//! Frame layout records the visible picture sizes. Encoding runs on the blocking pool.
+//! Frame layout records the visible picture sizes. Encoding runs on the blocking pool, and an
+//! encoding is kept while its message is open and the pane keeps its width, within
+//! `MAX_KEPT_ENCODINGS`, so scrolling a picture off screen and back encodes nothing.
 //! A completion belongs to one request even when the reader closes or changes its picker.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use ratatui::layout::{Rect, Size};
@@ -12,11 +14,20 @@ use ratatui_image::{FilterType, Resize};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 use super::Reader;
-use super::pictures::{DecodedPicture, Failure, MAX_PICTURES_IN_FLIGHT, Picture, Source};
+use super::pictures::{
+    DecodedPicture, Failure, MAX_PICTURES_IN_FLIGHT, MAX_PICTURES_PER_READER, Picture, Source,
+};
 use crate::tui::classic_kitty::{Bitmap, Placement as ClassicPlacement, in_zellij_kitty};
 
 // Old blocking work can finish after its reader closes. All reader sessions share these slots.
 static ENCODERS: Semaphore = Semaphore::const_new(MAX_PICTURES_IN_FLIGHT);
+
+/// The most encodings one reader keeps, the ones on screen first: a picture scrolled off screen
+/// and back is then drawn without being encoded again. Counted, not weighed, because a
+/// `SlicedProtocol` does not say how many bytes it holds. One for each picture a reader asks
+/// for (`MAX_PICTURES_PER_READER`), so a whole message's pictures at the pane's width fit;
+/// none is larger than the pane's width by `MAX_PICTURE_ROWS`.
+const MAX_KEPT_ENCODINGS: usize = MAX_PICTURES_PER_READER;
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct Placement {
@@ -30,7 +41,49 @@ pub(super) struct Protocols {
     visible: RefCell<Vec<Placement>>,
     classic: RefCell<Vec<ClassicPlacement>>,
     pending: HashMap<Placement, Arc<()>>,
-    ready: HashMap<Placement, PictureProtocol>,
+    ready: HashMap<Placement, Kept>,
+    /// Counts the looks at what is on screen: an encoding's `seen` is the last it was in.
+    look: u64,
+    /// The pane's width at the last look. Pictures are sized to it, so at another width the
+    /// encodings off screen fit nothing.
+    width: u16,
+}
+
+/// An encoding, and the last look it was on screen in.
+struct Kept {
+    protocol: PictureProtocol,
+    seen: u64,
+}
+
+impl Protocols {
+    /// Keep the encodings on screen and, up to `MAX_KEPT_ENCODINGS` in all, those last on
+    /// screen most recently: none of a message not in `open`, and none from off screen once
+    /// the pane's `width` has changed. Work in flight for a size no longer on screen is let go.
+    /// An encoding that lands between two looks is counted at the next one.
+    fn prune(&mut self, open: &HashSet<i64>, width: u16) {
+        let visible = self.visible.get_mut();
+        self.look += 1;
+        let look = self.look;
+        let resized = std::mem::replace(&mut self.width, width) != width;
+        for (placement, kept) in &mut self.ready {
+            if visible.contains(placement) {
+                kept.seen = look;
+            }
+        }
+        self.ready.retain(|placement, kept| {
+            kept.seen == look || (!resized && open.contains(&placement.message))
+        });
+        while self.ready.len() > MAX_KEPT_ENCODINGS {
+            let oldest = self.ready.iter().filter(|(_, kept)| kept.seen != look);
+            let Some(oldest) = oldest.min_by_key(|(_, kept)| kept.seen) else {
+                break;
+            };
+            let oldest = oldest.0.clone();
+            self.ready.remove(&oldest);
+        }
+        self.pending
+            .retain(|placement, _| visible.contains(placement));
+    }
 }
 
 pub(super) enum PictureProtocol {
@@ -135,7 +188,8 @@ impl Reader {
         if !visible.contains(&placement) {
             visible.push(placement.clone());
         }
-        self.protocols.ready.get(&placement)
+        let kept = self.protocols.ready.get(&placement)?;
+        Some(&kept.protocol)
     }
 
     pub(crate) fn picture_encodings(&mut self) -> Vec<PictureEncoding> {
@@ -157,12 +211,12 @@ impl Reader {
         let Some(picker) = self.picker.as_ref().filter(|_| self.rich) else {
             return Vec::new();
         };
+        let open = self.detail.messages.iter().zip(&self.expanded);
+        let open = open.filter(|(_, open)| **open).map(|(m, _)| m.id).collect();
         let cache = &mut self.protocols;
-        let visible = cache.visible.get_mut();
-        cache.ready.retain(|key, _| visible.contains(key));
-        cache.pending.retain(|key, _| visible.contains(key));
+        cache.prune(&open, self.size.get().0);
         let mut work = Vec::new();
-        for placement in visible.iter() {
+        for placement in cache.visible.get_mut().iter() {
             if cache.pending.len() >= MAX_PICTURES_IN_FLIGHT {
                 break;
             }
@@ -202,7 +256,10 @@ impl Reader {
             cache.pending.remove(&answer.placement);
             if cache.visible.get_mut().contains(&answer.placement) {
                 if let Some(protocol) = answer.protocol {
-                    cache.ready.insert(answer.placement, protocol);
+                    let seen = cache.look;
+                    cache
+                        .ready
+                        .insert(answer.placement, Kept { protocol, seen });
                 } else {
                     let key = (answer.placement.message, answer.placement.source.clone());
                     self.pictures
@@ -307,7 +364,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn repeated_source_at_two_sizes_reuses_both_encodings_until_offscreen() {
+    async fn repeated_source_at_two_sizes_keeps_both_encodings_off_screen_and_back() {
         use super::super::rich::from_html;
         use crate::tui::classic_kitty::Layer;
 
@@ -347,8 +404,60 @@ mod tests {
         assert!(reader.picture_encodings_for(&SLOTS, true).is_empty());
         reader.scroll = 0;
         reader.cursor = 0;
-        assert!(draw(&reader).is_empty());
-        assert_eq!(reader.picture_encodings_for(&SLOTS, true).len(), 2);
+        assert_eq!(draw(&reader), first, "drawn from the kept encodings");
+        assert!(reader.picture_encodings_for(&SLOTS, true).is_empty());
+    }
+
+    /// One picture encoded at each of `widths`, a frame per width: all but the last are then
+    /// off screen.
+    async fn encoded_at(
+        reader: &mut Reader,
+        slots: &'static Semaphore,
+        widths: impl Iterator<Item = u16>,
+    ) {
+        for width in widths {
+            reader.begin_picture_frame();
+            assert!(reader.protocol(3, 0, width, 3).is_none());
+            let job = reader.picture_encodings_in(slots).remove(0);
+            reader.picture_encoded(job.encode().await);
+        }
+    }
+
+    fn kept(reader: &mut Reader, width: u16) -> bool {
+        reader.begin_picture_frame();
+        reader.protocol(3, 0, width, 3).is_some()
+    }
+
+    #[tokio::test]
+    async fn off_screen_encodings_are_kept_up_to_the_bound_the_oldest_dropped_first() {
+        static SLOTS: Semaphore = Semaphore::const_new(1);
+        let mut reader = ready_reader(ProtocolType::Halfblocks);
+        let last = 10 + MAX_KEPT_ENCODINGS as u16 + 1;
+        encoded_at(&mut reader, &SLOTS, 10..=last).await;
+        // The screen looks again after every event, an encoding's arrival among them.
+        assert!(reader.picture_encodings_in(&SLOTS).is_empty());
+        assert_eq!(reader.protocols.ready.len(), MAX_KEPT_ENCODINGS);
+        assert!(!kept(&mut reader, 10), "the one longest off screen went");
+        assert!(kept(&mut reader, last - 1));
+        assert!(kept(&mut reader, last));
+    }
+
+    #[tokio::test]
+    async fn off_screen_encodings_go_when_their_message_closes_or_the_pane_changes_width() {
+        static SLOTS: Semaphore = Semaphore::const_new(1);
+        let mut resized = ready_reader(ProtocolType::Halfblocks);
+        encoded_at(&mut resized, &SLOTS, 10..=12).await;
+        resized.size.set((40, 20));
+        assert!(resized.picture_encodings_in(&SLOTS).is_empty());
+        assert_eq!(resized.protocols.ready.len(), 1, "the one on screen stays");
+        assert!(kept(&mut resized, 12));
+
+        let mut closed = ready_reader(ProtocolType::Halfblocks);
+        encoded_at(&mut closed, &SLOTS, 10..=12).await;
+        closed.expanded[3] = false;
+        closed.begin_picture_frame();
+        assert!(closed.picture_encodings_in(&SLOTS).is_empty());
+        assert!(closed.protocols.ready.is_empty());
     }
 
     #[tokio::test]
