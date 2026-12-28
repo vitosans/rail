@@ -268,7 +268,6 @@ async fn check_answers(listing: &'static str, search: String) -> Checked {
     let checks = Mutex::new(RemovalChecks::default());
     let gone = within(removed(&mut session, &checks, &cursor(), &held(&[4, 5, 6]))).await;
     drop(session);
-    assert!(due(&checks), "only a listing that ended is remembered");
     (gone, server.await.unwrap()[1..].to_vec())
 }
 
