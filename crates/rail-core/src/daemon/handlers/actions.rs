@@ -2,7 +2,6 @@
 //! reaches them. Ids are checked against the store before anything is written; errors never
 //! quote an id.
 
-
 use crate::auth::unix_now;
 use crate::config::FolderModel;
 use crate::daemon::registry::Call;

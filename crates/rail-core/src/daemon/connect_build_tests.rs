@@ -223,8 +223,8 @@ async fn stop_waits_until_daemon_lock_is_released() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::all_in(tmp.path());
     running(&paths, Some(OURS)).await;
-    let lock_file = super::connect::open_lock_file(&paths.runtime_dir, &paths.daemon_lock_file())
-        .unwrap();
+    let lock_file =
+        super::connect::open_lock_file(&paths.runtime_dir, &paths.daemon_lock_file()).unwrap();
     fs4::FileExt::lock(&lock_file).unwrap();
 
     let (connector, _) = connector(&paths);

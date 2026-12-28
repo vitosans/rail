@@ -38,18 +38,12 @@ async fn read_store_pools_readers_and_invalidates_when_db_is_replaced() {
     let ctx = daemon_context(&paths).0;
     assert_eq!(ctx.pooled_readers(), 0);
 
-    let first = ctx
-        .read_store(|s| Ok(s.schema_version()?))
-        .await
-        .unwrap();
+    let first = ctx.read_store(|s| Ok(s.schema_version()?)).await.unwrap();
     assert_eq!(first, crate::store::migrations::LATEST_VERSION);
     assert_eq!(ctx.pooled_readers(), 1);
 
     // Second sequential read reuses the single idle handle instead of growing the pool.
-    let second = ctx
-        .read_store(|s| Ok(s.schema_version()?))
-        .await
-        .unwrap();
+    let second = ctx.read_store(|s| Ok(s.schema_version()?)).await.unwrap();
     assert_eq!(second, first);
     assert_eq!(ctx.pooled_readers(), 1);
 
@@ -66,10 +60,7 @@ async fn read_store_pools_readers_and_invalidates_when_db_is_replaced() {
     drop(fresh);
     std::fs::rename(&replacement, paths.db_file()).unwrap();
 
-    let accounts = ctx
-        .read_store(|s| Ok(s.list_accounts()?))
-        .await
-        .unwrap();
+    let accounts = ctx.read_store(|s| Ok(s.list_accounts()?)).await.unwrap();
     assert_eq!(accounts.len(), 1);
     assert_eq!(accounts[0].address, "new@example.com");
 }

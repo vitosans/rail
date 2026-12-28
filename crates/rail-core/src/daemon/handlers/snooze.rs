@@ -3,7 +3,6 @@
 //! snooze takes the threads with mail in the inbox, or snoozed already, and leaves the others
 //! out; it is refused only when it has none to take. Errors never quote an id.
 
-
 use super::actions::check_in_store;
 use crate::auth::unix_now;
 use crate::daemon::registry::Call;
