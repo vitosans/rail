@@ -308,6 +308,11 @@ impl DraftSaveRequest {
             self.kind,
             DraftKind::Reply | DraftKind::ReplyAll | DraftKind::Forward
         );
+        // A new message answers nothing: `threading_for` would drop the reply_to and clear the
+        // draft's threading and source, so refuse the pair instead.
+        if matches!(self.kind, DraftKind::New) && self.reply_to.is_some() {
+            return Err(invalid("reply_to", "a new message answers no message"));
+        }
         // An update without `reply_to` keeps the threading the draft was created with.
         if answers && self.reply_to.is_none() && self.draft.is_none() {
             return Err(invalid(
