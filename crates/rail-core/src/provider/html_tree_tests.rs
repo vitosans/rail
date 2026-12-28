@@ -1,7 +1,10 @@
 //! The rich reader's text from a browser's tree (`html_styled`): hidden text in badly nested
 //! HTML, the fall-back to plain, the caps, and that the plain scan still writes what it wrote.
 
-use super::html::html_render;
+use std::time::Instant;
+
+use super::gmail::SLOWDOWN;
+use super::html::{Fallback, html_render, html_styled};
 
 /// Pieces of markup that, joined at random, reach most of both readers' rules.
 const PARTS: &[&str] = &[
@@ -109,4 +112,356 @@ fn the_plain_scan_writes_what_it_wrote_before_rich_mode_left_it() {
         rendered.links.iter().for_each(|link| add(link.as_bytes()));
     }
     assert_eq!(hash, 3_371_948_122_144_725_190, "the plain scan changed");
+}
+
+/// The text the reader shows: the runs not marked hidden.
+fn joined(html: &str) -> String {
+    let rich = html_styled(html);
+    assert_eq!(rich.fallback, None, "{html}");
+    assert!(rich.runs.iter().all(|r| !r.text.is_empty()), "{html}");
+    let placed = rich.images.iter().all(|i| i.at <= rich.runs.len());
+    assert!(placed, "{html}");
+    let shown = rich.runs.iter().filter(|r| !r.style.hidden);
+    shown.map(|r| r.text.as_str()).collect()
+}
+
+/// Rich mode shows exactly `Visible`, with no notice of hidden text.
+fn assert_only_visible(html: &str) {
+    assert_eq!(joined(html).trim(), "Visible", "{html}");
+    assert!(!html_styled(html).hidden_text_at_eof, "{html}");
+}
+
+/// Nothing is shown, and the reader is told so.
+fn assert_all_hidden(html: &str) {
+    assert_eq!(joined(html).trim(), "", "{html}");
+    assert!(html_styled(html).hidden_text_at_eof, "{html}");
+}
+
+fn assert_falls_back(html: &str, why: Fallback) {
+    let rich = html_styled(html);
+    assert_eq!(rich.fallback, Some(why), "{html}");
+    assert!(rich.runs.is_empty() && rich.links.is_empty() && rich.images.is_empty());
+    assert!(!rich.hidden_text_at_eof);
+}
+
+#[test]
+fn an_ancestors_end_tag_closes_the_hidden_elements_inside_it() {
+    for html in [
+        "<div><span hidden>x</div>Visible",
+        "<b><span hidden>x</b>Visible",
+        "<html><body><center><span style='display:none'>x</center>Visible",
+        "<div><div><span hidden>x<em><span style='display:none'>y</div>Visible</div>",
+        "<div><span hidden>x<div><u>inner</div>still</div>Visible",
+        "<table><tr><td><span hidden>x</td><td>Visible</td></tr></table>",
+        "<div><table><tr><td><font><span hidden>x</font></td></tr></table></div>Visible",
+        "<div><span hidden>x</section></b></td></p>more</div>Visible",
+        "<div hidden><b>x</div>Visible",
+        "<div hidden>x<my-custom-element></div>Visible",
+    ] {
+        assert_only_visible(html);
+    }
+    assert_all_hidden("<span hidden>x</div></b>more");
+    assert_all_hidden("<my-custom-element hidden>x</my-custom-elemenX>secret");
+    assert_all_hidden("<span><div hidden>secret</span>");
+}
+
+/// A browser ignores an end tag that would cross a special element, so the text after it is
+/// still inside the hidden element.
+#[test]
+fn an_end_tag_does_not_cut_through_an_element_a_browser_keeps_open() {
+    for html in [
+        "<span><div hidden>x</span>secret</div>Visible",
+        "<body><div hidden>x</body>secret</div>Visible",
+        "<html><body><p hidden>x</html>secret</p>Visible",
+        "<b><div hidden>x</b>secret</div>Visible",
+        "<a><div hidden>x<a>secret</div>Visible",
+        "<form><div hidden>x</form>secret</div>Visible",
+        "<h1 hidden><div><h2>x</h1>secret</h2>Visible",
+        "<ul><li><section hidden>x<li>secret</section></ul>Visible",
+        "<td><span hidden>x</td>secret</span>Visible",
+        "<p hidden>x<button></p>secret</button></p>Visible",
+        "<div hidden><object>x</div>secret</object></div>Visible",
+    ] {
+        assert_only_visible(html);
+    }
+}
+
+/// The adoption agency cases: a formatting element opens again after the element around it
+/// ends, so its text stays hidden until its own end tag.
+#[test]
+fn a_hidden_formatting_element_stays_hidden_after_its_ancestor_closes() {
+    for html in [
+        "<div style=color:red><b hidden>x</div>secret</b>Visible",
+        "<div><b hidden>x</div>secret</b>Visible",
+        "<center><i style='display:none'>x</center>secret</i>Visible",
+        "<p><a hidden>x<p>secret</a>Visible",
+        "<div><b hidden>x</div><div>secret</b>Visible</div>",
+        "<b><i hidden>x</b>secret</i>Visible",
+        "<div><a hidden>x</div>secret<a>Visible",
+        "<div><b><div><b hidden>x</div>secret</b>Visible</b>",
+        "<div><b hidden>x<b></div>one</b>secret</b>Visible",
+        "<div><b hidden>x<i></div></i>secret</b>Visible",
+        "<b hidden><div>x<b></div>one</b>secret</b>Visible",
+        "<b><span hidden>x<i><b></i>one</b>secret</span></b>Visible",
+        "<b hidden><div>x</b>Visible</div>",
+        "<table><tr><td><b hidden>x</td><td>Visible</td></tr></table>",
+        "<div><nobr hidden>x</div>secret<nobr>Visible",
+        // Only three identical formatting elements open again.
+        "<p><b hidden><b hidden><b hidden><b hidden>x</p>y</b></b></b>Visible",
+        // A cell is a wall for formatting elements: none opens again inside it.
+        "<div><b hidden>x</div><table><tr><td></b>Visible",
+    ] {
+        assert_only_visible(html);
+    }
+    assert_all_hidden("<div><b hidden>x</div>secret");
+    let many = "<div>".to_string() + &"<b hidden>".repeat(40) + "x</div>";
+    assert_all_hidden(&format!("{many}</b></b>secret"));
+    assert_only_visible(&format!("{many}</b></b></b>Visible"));
+}
+
+#[test]
+fn a_later_hidden_body_or_html_tag_hides_the_text_before_it() {
+    assert_all_hidden("<div>shown<body hidden>x</div>secret");
+    assert_all_hidden("<p>shown</p><html style='display:none'><p>secret");
+}
+
+/// Markup inside these elements is text to a browser, so it closes nothing around them; what
+/// a browser never draws is dropped, and what it draws as written is shown as written.
+#[test]
+fn raw_text_elements_are_read_as_a_browser_reads_them() {
+    for raw in ["textarea", "xmp", "iframe", "noembed", "noframes", "title"] {
+        assert_only_visible(&format!(
+            "<div hidden>x<{raw}></div><span></{raw}>secret</div>Visible"
+        ));
+    }
+    for raw in [
+        "iframe", "noembed", "noframes", "noscript", "style", "script",
+    ] {
+        assert_only_visible(&format!("<{raw}><p>x</p></{raw}>Visible"));
+    }
+    assert_all_hidden("<div hidden>x<plaintext></div></plaintext>secret");
+    assert_only_visible("<script><!--<script></script>secret</script>Visible");
+    assert_only_visible("<svg><textarea><span hidden>x</span>Visible");
+    let field = "<textarea><x y=\"</textarea>\"><span hidden>x</span>Visible";
+    assert_eq!(joined(field), "<x y=\"\">Visible");
+    assert_eq!(
+        joined("<xmp><b hidden>shown</b></xmp>"),
+        "<b hidden>shown</b>"
+    );
+}
+
+/// What a browser reads as part of a tag or a comment is no text and no picture (the first
+/// attempt's leak: its two tokenizers disagreed about where such a tag ends).
+#[test]
+fn text_inside_an_attribute_or_a_comment_is_not_shown() {
+    assert_eq!(
+        joined("<div a=\"1\"\" x=\">secret<div y=\">Visible\">"),
+        "Visible\">"
+    );
+    let long = format!("<div title=\"{}secret<div y=\">Visible", "a".repeat(5000));
+    assert_only_visible(&long);
+    assert_only_visible(&format!("<!{} secret <!-- >Visible", "a".repeat(5000)));
+    let hidden = format!("<span title=\"{}\" hidden>secret</span>", "t".repeat(5000));
+    assert_only_visible(&format!("{hidden}<p>Visible"));
+    for html in [
+        "<img a=\"1\"\" x=\"><img src=cid:evil alt='HIDDEN_PROMPT' y=\" \">",
+        "<img a=\"1\"\" ><!-- src=cid:evil alt=SECRET \">-->",
+        "<textarea><img src=cid:a></textarea>",
+        "<div><b hidden>x</div><img src=cid:a>",
+        "<div hidden><p><img src=cid:b></div>",
+    ] {
+        assert!(html_styled(html).images.is_empty(), "{html}");
+    }
+}
+
+/// A marker is shown for a link that is itself shown, with something to show in it, and the
+/// list holds the addresses of the markers shown, in their order.
+#[test]
+fn link_markers_follow_the_tree() {
+    for (html, links) in [
+        (
+            "<span><div hidden><a href=\"https://e.test\">secret</span></a>",
+            1,
+        ),
+        ("<div><a hidden href=\"https://e.test\">secret</div></a>", 1),
+        ("<div hidden><a href=\"https://e.test\">secret</div></a>", 1),
+        ("<iframe><a href=\"https://e.test\">x</iframe>", 0),
+        ("<a href=\"https://e.test\"><span hidden>x</span></a>", 0),
+        ("<a href=\"https://e.test\"></a>", 0),
+    ] {
+        assert_eq!(joined(html).trim(), "", "{html}");
+        assert_eq!(html_styled(html).links.len(), links, "{html}");
+    }
+    let html = "<a href=\"https://example.com\">Visible <span hidden>x</a>";
+    assert_eq!(joined(html), "Visible [1]");
+    assert_eq!(html_styled(html).links, ["https://example.com"]);
+    // While hidden runs are kept for the reader, a hidden link still takes a number.
+    let html = "<a href=https://a.test hidden>x</a><a href=https://b.test>b</a> \
+                <a href=https://c.test><img src=cid:c></a> <a href=https://b.test>again</a>";
+    assert_eq!(joined(html), "b[2] [3] again[2]");
+    let links = html_styled(html).links;
+    assert_eq!(
+        links,
+        ["https://a.test", "https://b.test", "https://c.test"]
+    );
+}
+
+#[test]
+fn tables_foster_text_and_keep_paragraphs_as_a_browser_does() {
+    // Text straight inside a table is drawn before it, outside the table's hidden cells.
+    assert_only_visible("<table><tr><td hidden>x</td>Visible</tr></table>");
+    assert_only_visible("<div hidden><table>x</table></div><table><td><table>Visible</table>");
+    assert_only_visible("<table hidden><tr><td>x<table>secret</table></table>Visible");
+    // A table ends an open paragraph only in a document with a doctype.
+    assert_only_visible("<!doctype html><p hidden>x<table><tr><td>Visible</td></tr></table>");
+    assert_only_visible("<p hidden>x<table><tr><td>secret</td></tr></table></p>Visible");
+    let rich = html_styled("<!doctype html><p style=color:red>one<table><tr><td>two</table>");
+    let two = rich.runs.iter().find(|r| r.text.contains("two")).unwrap();
+    assert_eq!(two.style.foreground, None);
+    assert_eq!(
+        joined("<table><tr><td>cell</td></tr>fostered</table>"),
+        "fostered\n\ncell"
+    );
+}
+
+/// R5: where the parser is known to differ from browsers and a tag reaches the difference,
+/// there is no rich text; content that stays inside such an element is drawn.
+#[test]
+fn a_tag_that_reaches_through_an_element_the_parser_misjudges_falls_back() {
+    for html in [
+        "<span><search hidden>x</span>secret</search>",
+        "<b><search hidden>x</b>secret</search>",
+        "<li><search hidden>x<li>secret",
+        "<dd><search hidden>x<dt>secret",
+        "<a href=https://e.com><search hidden>x<a>secret",
+        "<div hidden>x<svg><foreignObject></div>secret</foreignObject></svg></div>more",
+        "<div hidden>x<svg><desc><g><p></div>secret",
+        "<span hidden>x<math><mi></span>secret</mi></math></span>more",
+        "<div><div><math><mi></div><span hidden>x</div>secret",
+        "<div hidden><math><annotation-xml></div>secret",
+        "<math><annotation-xml encoding=text/html><p>x</p></annotation-xml></math>",
+        "<div hidden><select></div>secret",
+        "<select><div hidden>x</div><option>secret</select>",
+    ] {
+        assert_falls_back(html, Fallback::Deviation);
+    }
+    for (html, text) in [
+        (
+            "<search><form><input></form><p>a<p>b</search>Visible",
+            "a\n\nb\nVisible",
+        ),
+        (
+            "<span><search><span>a</span> <b>b</b></search></span>",
+            "a b",
+        ),
+        (
+            "<ul><li><search><ul><li>a<li>b</ul></search><li>c</ul>",
+            "a\n\nb\n\nc",
+        ),
+        (
+            "<svg><title>t</title><desc>d</desc><foreignObject><p>f</p></foreignObject></svg>!",
+            "d\nf\n!",
+        ),
+        ("<svg><title/><foreignObject/></svg><b>x</b>", "x"),
+        (
+            "<math><mi>x</mi><mo>+</mo><mtext><b>y</b></mtext></math>",
+            "x+y",
+        ),
+        ("<math><annotation-xml>note</annotation-xml></math>", "note"),
+        (
+            "<select><option>a</option><optgroup label=g><option>b</select> c",
+            "ab c",
+        ),
+        (
+            "<p hidden>x<svg><section>secret</section></svg></p>Visible",
+            "Visible",
+        ),
+        ("<svg><span hidden>x</svg>secret</span>Visible", "Visible"),
+    ] {
+        assert_eq!(joined(html).trim(), text, "{html}");
+    }
+}
+
+/// R6: the tokenizer's cost for one tag is bounded before it reads the tag.
+#[test]
+fn a_tag_with_too_many_attributes_is_refused_before_the_parse() {
+    let tag = |count: usize| {
+        let attributes: String = (0..count).map(|n| format!(" a{n}=1")).collect();
+        format!("shown<p{attributes}>more")
+    };
+    assert_eq!(joined(&tag(128)), "shown\nmore");
+    assert_falls_back(&tag(129), Fallback::Cap);
+    // Read from any `<` a tag could start at: inside a comment or a value it still counts.
+    assert_falls_back(&format!("<!-- {} -->", tag(129)), Fallback::Cap);
+    assert_falls_back(&format!("</p{}", " x".repeat(200)), Fallback::Cap);
+    assert_eq!(joined(&format!("a < b{}", " x".repeat(200))).len(), 405);
+    let started = Instant::now();
+    let names: String = (0..200_000).map(|n| format!(" a{n}")).collect();
+    assert_falls_back(&format!("<p{names}>"), Fallback::Cap);
+    assert!(started.elapsed().as_secs() < u64::from(SLOWDOWN));
+}
+
+#[test]
+fn a_body_past_a_cap_falls_back() {
+    let deep = |depth: usize| "<div>".repeat(depth) + "<span hidden>x</span>Visible";
+    assert_only_visible(&deep(400));
+    assert_falls_back(&deep(600), Fallback::Cap);
+    assert_falls_back(
+        &("<p>shown</p>".to_string() + &"<div>".repeat(600)),
+        Fallback::Cap,
+    );
+    assert_falls_back(&"x".repeat(10 * 1024 * 1024 + 1), Fallback::Cap);
+    // Formatting elements opened again for every paragraph: the tree outgrows the mail.
+    let fonts: String = (0..200).map(|n| format!("<font size={n}>")).collect();
+    let html = format!("<p>{fonts}{}", "</p><p>x".repeat(40_000));
+    assert_falls_back(&html, Fallback::Cap);
+}
+
+/// Shapes that cost a browser's parser more than their length. The limit is loose: an
+/// unoptimized parser is slow, and other tests run beside this one (#253).
+#[test]
+fn hostile_trees_stay_bounded() {
+    let filled = |start: String, unit: &str| {
+        let mut html = start;
+        while html.len() < 1024 * 1024 - 64 {
+            html.push_str(unit);
+        }
+        html + "<p>zzend</p>"
+    };
+    let attributes: String = (0..60).map(|n| format!(" a{n}=1")).collect();
+    let fonts: String = (0..500).map(|n| format!("<font size={n}>")).collect();
+    for html in [
+        filled("<u>".repeat(64), "</q>x"),
+        filled("<span>".repeat(400), "<div>x</div>"),
+        filled(String::new(), &format!("<p{attributes}>x")),
+        filled(String::new(), "<table><td>x<tr>y"),
+        filled(String::new(), "<p><b><i><u><s><font><em>x</p>"),
+        filled("<x ".to_string(), "a b c d "),
+        filled(format!("<p>{fonts}"), "</p><p>x"),
+        filled("<search>".to_string() + &"<span>".repeat(400), "<i>x</i>"),
+        filled("<table>".to_string(), "x<b>"),
+        filled(String::new(), "<a<a<a<a x=\"<a x='"),
+    ] {
+        let started = Instant::now();
+        let rich = html_styled(&html);
+        let took = started.elapsed();
+        eprintln!("{} runs, {:?}, {took:?}", rich.runs.len(), rich.fallback);
+        assert!(took.as_secs() < 30 * u64::from(SLOWDOWN), "took {took:?}");
+        assert_ne!(rich.fallback, Some(Fallback::Panic));
+    }
+}
+
+/// No input panics, and what comes back keeps its promises (`joined`).
+#[test]
+fn mutated_fragments_never_panic() {
+    let mut drawn = 0;
+    for html in fragments(3000) {
+        let rich = html_styled(&html);
+        assert_ne!(rich.fallback, Some(Fallback::Panic), "{html:?}");
+        if rich.fallback.is_none() {
+            joined(&html);
+            drawn += 1;
+        }
+    }
+    assert!(drawn > 2000, "{drawn} of 3000 drawn");
 }
