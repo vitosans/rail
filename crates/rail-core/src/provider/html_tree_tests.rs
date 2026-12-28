@@ -416,6 +416,42 @@ fn display_contents_hides_what_cannot_be_unboxed() {
     assert_only_visible("<svg hidden style=\"display:contents\"><text>x</text></svg>Visible");
 }
 
+/// A browser's own sheet draws nothing of some elements, and the children of others are
+/// only what a browser that could not play or draw the element would show instead.
+#[test]
+fn what_a_browsers_own_sheet_does_not_draw_is_not_drawn() {
+    for html in [
+        "<datalist><option>secret</option></datalist>Visible",
+        "<ruby>Visible<rp>secret</rp><rt></rt><rp>secret</rp></ruby>",
+        "<dialog>secret</dialog>Visible",
+        "<audio controls>secret <a href=\"https://e.test/a\">secret</a></audio>Visible",
+        "<video>secret<img src=\"cid:x\" alt=\"secret\"></video>Visible",
+        "<canvas><p>secret</p></canvas>Visible",
+        // An inline display does not bring them back: Rail shows less than a browser here.
+        "<datalist style=\"display:block\">secret</datalist>Visible",
+        "<rp style=\"display:inline\">secret</rp>Visible",
+        "<dialog style=\"display:block\">secret</dialog>Visible",
+        "<video style=\"display:block\">secret</video>Visible",
+        // Nothing of these was drawn before either.
+        "<noembed>secret</noembed><noframes>secret</noframes><noscript>secret</noscript>Visible",
+        "<iframe>secret</iframe><template>secret</template><input type=hidden value=secret>Visible",
+        "<area href=\"https://e.test/b\" alt=\"secret\"><param name=secret value=secret>Visible",
+    ] {
+        assert_only_visible(html);
+        let rich = html_styled(html);
+        assert!(rich.links.is_empty() && rich.images.is_empty(), "{html}");
+    }
+    for html in [
+        "<dialog open>Visible</dialog>",
+        "<dialog OPEN=no>Visible</dialog>",
+        // An object that loads nothing, as in mail, shows its children.
+        "<object data=\"cid:x\">Visible</object>",
+        "<ruby>Visible<rt></rt></ruby>",
+    ] {
+        assert_only_visible(html);
+    }
+}
+
 /// `display: inherit` takes the parent's display, which can be `contents`: on an element
 /// `contents` draws nothing of, or Rail cannot say what, the style has no reading. On any
 /// other element what the parent's display does to it, the tree already does.

@@ -6,9 +6,12 @@
 //!   dropped (as `clean` drops them from stored text) and leave pending white space pending;
 //! - a block element breaks the line where it starts and where it ends (`br` and `hr` once),
 //!   at most two breaks in a row and none at either end; a cell makes a space;
-//! - `script`, `style`, `title`, `head`, `noscript`, `template`, `iframe`, `noembed` and
-//!   `noframes` content is dropped, as a browser draws none of it; `textarea`, `xmp` and
-//!   `plaintext` content is text, tags and all;
+//! - what a browser draws none of is dropped, whatever its inline style (`UNDRAWN`): the
+//!   content of `script`, `style`, `title`, `head`, `noscript`, `template`, `noembed`,
+//!   `noframes`, `datalist` and `rp`, which a browser's own sheet does not display, and of
+//!   `iframe`, `audio`, `video` and `canvas`, whose children are only what a browser that
+//!   could not show the element would show instead. A `dialog` without `open` is hidden by
+//!   the tree. `textarea`, `xmp` and `plaintext` content is text, tags and all;
 //! - an `a` with an address Rail keeps gets a marker after its content, only if that content
 //!   showed something (text or a picture). Links are numbered by their first marker, the same
 //!   address the same number, so an empty or hidden link takes none. The list is the rich
@@ -51,9 +54,12 @@ const BLOCK: &[&str] = &[
     "footer",
 ];
 const STRONG: &[&str] = &["b", "strong", "h1", "h2", "h3", "h4", "h5", "h6"];
-/// Elements whose content a browser never draws.
+/// Elements whose content a browser does not draw: its own sheet gives them
+/// `display: none`, or (the last four) their children are fallback content. An inline
+/// `display` can show one of the first kind in a browser; here it cannot, which shows less.
 const UNDRAWN: &[&str] = &[
-    "script", "style", "title", "head", "noscript", "template", "iframe", "noembed", "noframes",
+    "script", "style", "title", "head", "noscript", "template", "noembed", "noframes", "datalist",
+    "rp", "iframe", "audio", "video", "canvas",
 ];
 
 /// The nearest enclosing cell: its address, its paint and its column's paint.

@@ -382,7 +382,9 @@ Rail renders HTML mail in rich mode by default.
   and other format characters) take no room.
 
 Rich mode omits text, pictures and links inside elements with the HTML `hidden` attribute or
-an inline `display: none` style. It reads the HTML as a browser does, so badly nested tags
+an inline `display: none` style. It also omits what a browser never draws: a `dialog` that
+is not open, `datalist` and `rp` content, and the fallback content inside `audio`, `video`,
+`canvas` and `iframe`. It reads the HTML as a browser does, so badly nested tags
 hide what a browser would hide and nothing more. Text hidden only by `visibility: hidden`,
 `font-size: 0`, `mso-hide` or a CSS class stays visible. If a hidden element extends to the
 end of the message without a closing tag and text was omitted there, a muted line reads

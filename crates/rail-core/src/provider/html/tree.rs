@@ -271,7 +271,9 @@ fn element(name: QualName, attrs: &[Attribute], integration_point: bool) -> Elem
     };
     let is = |local: &str| name.ns == ns!(html) && &*name.local == local;
     let address = |v: &str| (v.len() <= 2 * MAX_LINK_BYTES).then(|| v.trim().to_string());
-    let paint = own_paint(&value, unboxed(&name));
+    // A browser's own sheet displays no `dialog` that is not open, as if it were `hidden`.
+    let closed = is("dialog") && value("open").is_none();
+    let paint = own_paint(&value, unboxed(&name), closed);
     Element {
         unread: paint.is_none(),
         paint: paint.unwrap_or_default(),
@@ -309,12 +311,13 @@ fn unboxed(name: &QualName) -> paint::Unboxed {
 fn own_paint<'a>(
     value: &impl Fn(&str) -> Option<&'a str>,
     contents: paint::Unboxed,
+    closed: bool,
 ) -> Option<(Option<Rgb>, Option<Rgb>, bool)> {
     paint::read(
         value("bgcolor"),
         value("color"),
         value("style"),
-        value("hidden").is_some(),
+        value("hidden").is_some() || closed,
         contents,
     )
 }
