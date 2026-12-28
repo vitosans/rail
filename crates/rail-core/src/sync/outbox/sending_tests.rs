@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 use super::Worker;
-use super::tests::{ADDRESS, Rig, rig};
+use super::tests::{ADDRESS, Rig, WAIT, rig};
 use crate::ops::{Action, ActionFailed, DraftId, OutboxDepth, OutboxId};
 use crate::provider::ProviderError;
 use crate::provider::mock::{Call, MockProvider};
@@ -529,12 +529,18 @@ async fn a_reply_whose_thread_gmail_no_longer_has_is_sent_once_without_it() {
 #[tokio::test]
 async fn sending_shows_in_the_depth_while_a_send_is_in_flight() {
     let h = Harness::new().await;
-    h.mock.with(|m| m.action_delay = Duration::from_millis(200));
+    let hold = h.mock.hold_sends();
     let (_, _) = queued_draft(&h, 10, vec![]).await;
     let step = tokio::spawn(h.worker_step());
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::timeout(WAIT, hold.started.notified())
+        .await
+        .expect("the send reached the provider");
     assert_eq!(h.depth().await.sending, 1);
-    step.await.unwrap();
+    hold.release.notify_one();
+    tokio::time::timeout(WAIT, step)
+        .await
+        .expect("the step ended")
+        .unwrap();
     assert_eq!(h.depth().await.sending, 0);
 }
 

@@ -120,6 +120,8 @@ pub(crate) struct Mailbox {
     pub move_answers: std::collections::VecDeque<super::Applied>,
     /// How long each modify or trash call takes.
     pub action_delay: Duration,
+    /// Set by `hold_sends`: every send says it started, then waits to be released.
+    pub send_hold: Option<Arc<SendHold>>,
     /// Every `send` call, in order.
     pub sent: Vec<SentRaw>,
     /// `Message-ID` headers the mailbox holds (`<id>`): a send adds its own.
@@ -192,6 +194,7 @@ impl Default for Mailbox {
             applied: Vec::new(),
             move_answers: std::collections::VecDeque::new(),
             action_delay: Duration::ZERO,
+            send_hold: None,
             sent: Vec::new(),
             known_header_ids: HashSet::new(),
             attachment_bytes: HashMap::new(),
@@ -224,6 +227,14 @@ pub(crate) fn envelope(id: &str, thread: &str, internal_ms: i64) -> Envelope {
         folders: vec!["INBOX".into()],
         ..Envelope::default()
     }
+}
+
+/// A send kept in flight for a test: the mock notifies `started` when a send reaches it,
+/// and the send goes on once `release` is notified.
+#[derive(Default)]
+pub(crate) struct SendHold {
+    pub started: tokio::sync::Notify,
+    pub release: tokio::sync::Notify,
 }
 
 #[derive(Clone, Default)]

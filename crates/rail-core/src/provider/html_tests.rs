@@ -1,16 +1,24 @@
 //! Rail's HTML-to-text scanner: hostile shapes from both reviews at 256 KiB and 10 MiB, each
 //! timed and size-checked, and what ordinary mail reads like.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use super::cpu_clock::CpuClock;
 use super::html::{MAX_TAG_BYTES, html_render, html_text};
 use crate::provider::gmail::SLOWDOWN;
 
 const SMALL: usize = 256 * 1024;
 const LARGE: usize = 10 * 1024 * 1024;
-/// Generous for a debug build on a loaded CI machine.
+/// CPU time of the test's thread (`CpuClock`), so other tests running beside this one do not
+/// count (#253). Generous for a debug build on a busy machine: the slowest shape takes about
+/// 65 ms at `SMALL` and 2.7 s at `LARGE`, and would take over 100 s there if quadratic.
 const SMALL_LIMIT: Duration = Duration::from_secs(1).saturating_mul(SLOWDOWN);
-const LARGE_LIMIT: Duration = Duration::from_secs(5).saturating_mul(SLOWDOWN);
+const LARGE_LIMIT: Duration = Duration::from_secs(20).saturating_mul(SLOWDOWN);
+/// `LARGE` is 40 times `SMALL`: a linear scan takes 40 times as long (27 to 42 measured) and
+/// a quadratic one 1600 times. Eight times linear leaves room for caches and a busy machine.
+const MOST_GROWTH: u32 = 8 * 40;
+/// A small time below this is too short to scale from.
+const TIMER_FLOOR: Duration = Duration::from_millis(1);
 const TAIL: &str = "<p>zzend</p>";
 
 /// `prefix`, then `pattern` repeated to about `size` bytes, then `TAIL`.
@@ -28,7 +36,12 @@ fn build(prefix: &str, pattern: &str, size: usize) -> String {
 /// Convert `html`, print the time and sizes, and check the bounds: in time, never longer
 /// than the input (plus 4), and the text after the hostile part still there.
 fn bounded(name: &str, html: &str, limit: Duration) -> String {
-    let started = Instant::now();
+    timed(name, html, limit).0
+}
+
+/// `bounded`, with the CPU time the conversion took.
+fn timed(name: &str, html: &str, limit: Duration) -> (String, Duration) {
+    let started = CpuClock::start();
     let text = html_text(html);
     let took = started.elapsed();
     eprintln!(
@@ -38,17 +51,28 @@ fn bounded(name: &str, html: &str, limit: Duration) -> String {
     );
     assert!(took < limit, "{name} took {took:?}");
     assert!(text.len() <= html.len() + 4, "{name}: {} bytes", text.len());
-    text
+    (text, took)
 }
 
+/// Both sizes within their limits, and the large one within `MOST_GROWTH` times the small
+/// one's time: the check that catches a quadratic shape too quick to reach `LARGE_LIMIT`.
 fn both_sizes(name: &str, prefix: &str, pattern: &str, ends_visible: bool) {
+    let mut times = Vec::new();
     for (size, limit) in [(SMALL, SMALL_LIMIT), (LARGE, LARGE_LIMIT)] {
         let html = build(prefix, pattern, size);
-        let text = bounded(&format!("{name} @{size}"), &html, limit);
+        let (text, took) = timed(&format!("{name} @{size}"), &html, limit);
         if ends_visible {
             assert!(text.ends_with("zzend"), "{name}: {:?}", tail(&text));
         }
+        times.push(took);
     }
+    let most = times[0].max(TIMER_FLOOR) * MOST_GROWTH;
+    assert!(
+        times[1] <= most,
+        "{name}: {:?} then {:?}",
+        times[0],
+        times[1]
+    );
 }
 
 fn tail(text: &str) -> &str {

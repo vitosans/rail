@@ -596,7 +596,7 @@ fn deep_nesting_in_a_style_costs_no_stack_and_little_time() {
     ] {
         for prefix in ["", "color:", "x "] {
             let style = format!("display:none;{prefix}{}", open.repeat(100_000));
-            let started = std::time::Instant::now();
+            let started = crate::provider::cpu_clock::CpuClock::start();
             let _ = read(None, None, Some(&style), false);
             let taken = started.elapsed();
             assert!(taken < std::time::Duration::from_secs(5), "{prefix}{open}");

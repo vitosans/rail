@@ -1,8 +1,7 @@
 //! The rich text's styles: which stretches are strong, emphasised, linked or quoted, cells
 //! and paint, that hidden text is left out, and that hostile nesting stays bounded.
 
-use std::time::Instant;
-
+use super::cpu_clock::CpuClock;
 use super::gmail::SLOWDOWN;
 use super::html::{Fallback, Run, Style, html_styled, html_text};
 
@@ -324,7 +323,7 @@ fn deep_style_nesting_falls_back_in_bounded_time() {
     while html.len() < 10 * 1024 * 1024 {
         html.push_str("<b><i><blockquote>x");
     }
-    let started = Instant::now();
+    let started = CpuClock::start();
     let styled_text = html_styled(&html);
     let took = started.elapsed();
     assert!(took.as_secs() < 5 * u64::from(SLOWDOWN), "took {took:?}");
