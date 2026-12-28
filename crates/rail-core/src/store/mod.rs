@@ -11,6 +11,7 @@ mod apply_local_tests;
 mod apply_single;
 #[cfg(test)]
 mod apply_single_tests;
+mod draft_parts;
 pub mod drafts;
 pub mod drafts_folder;
 #[cfg(test)]

@@ -167,13 +167,14 @@ pub(super) fn header_id(id: &str) -> Option<String> {
 /// The parts a forward of `message` carries: only plain files. Graph's `createForward` copies
 /// inline pictures (which the reconcile then deletes), attached messages and links itself;
 /// every Gmail part is a plain file.
-fn forwarded_parts(message: i64, attachments: &[ReplyAttachment]) -> Vec<Attachment> {
+fn forwarded_parts(message: i64, remote: &str, attachments: &[ReplyAttachment]) -> Vec<Attachment> {
     attachments
         .iter()
         .filter(|a| a.plain_file)
         .map(|a| Attachment::Part {
             message,
             part: a.part_id.clone(),
+            source: Some(remote.to_string()),
             name: a.filename.clone(),
             mime: a.mime_type.clone(),
             size: a.size,
@@ -205,7 +206,9 @@ fn threading_for(
         .collect();
     references.extend(in_reply_to.clone());
     let parts = match kind {
-        DraftKind::Forward => forwarded_parts(reply.message, &source.attachments),
+        DraftKind::Forward => {
+            forwarded_parts(reply.message, &source.remote_id, &source.attachments)
+        }
         _ => Vec::new(),
     };
     Ok(Threading {

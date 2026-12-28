@@ -348,7 +348,10 @@ async fn a_reply_gets_its_headers_from_the_store_and_a_forward_its_parts() {
     let forward = h.call::<DraftSave>(&forward).await.unwrap();
     let draft = h.store(|s| s.draft(forward.draft).unwrap().unwrap());
     assert_eq!(draft.source_remote_id.as_deref(), Some("m1"));
-    assert!(matches!(draft.attachments[0], Attachment::Part { ref part, .. } if part == "p1"));
+    assert!(matches!(
+        draft.attachments[0],
+        Attachment::Part { ref part, source: Some(ref source), .. } if part == "p1" && source == "m1"
+    ));
     assert_eq!(
         (
             forward.attachments[0].name.as_str(),
