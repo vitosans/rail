@@ -397,7 +397,9 @@ The wizard guides you through:
    `implicit`, `starttls`, `opportunistic` or `off`), username (defaults to your email address), and password.
 3. **SMTP settings**: hostname (required), port (default 465), TLS mode, username (defaults to
    your email address), and an optional separate password.
-4. Rail tests the IMAP and SMTP connections and credentials immediately.
+4. Rail tests the IMAP and SMTP connections and credentials immediately. If the test passes with
+   a warning (TLS is `off` for a server, so the password and mail travel in clear text), the
+   last step shows it on a `Warning` line, as `rail account add imapsmtp` prints it.
 
 Alternatively, add the account with flags from your terminal:
 
@@ -464,6 +466,10 @@ that clean-up fail too, the error names the command to run, `rail account remove
     nothing was missing, so a mailbox nobody touched costs nothing extra. After the daemon
     starts it asks once. A server that does not send the next UID (`UIDNEXT`) is asked on
     every sync, because new mail cannot be told from no change there.
+  - With `RUST_LOG=rail_core=debug` each sync leaves one line for it in the log:
+    `IMAP removal check: listed` with three counts (`held`, `listed`, `gone`), or
+    `IMAP removal check: skipped, mailbox unchanged`. The lines carry counts and the kind of
+    mailbox (`inbox`), never a subject, an address, a folder name or a UID.
   - Nothing is removed on an answer Rail cannot trust whole: a refused command, a connection
     that ends, a listing that skips a message, a search the server does not answer, or a
     search that returns anything but the one message it should fails the sync with its
@@ -491,7 +497,9 @@ that clean-up fail too, the error names the command to run, `rail account remove
   change and a removal have the same five minutes.
 - Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
   automatically using RFC 6154 special-use attributes.
-- You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`.
+- You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`. The
+  mailbox it names is then the only Sent folder in the sidebar: the one the server itself marks
+  as Sent is listed as an ordinary folder.
 - Rail detects server capabilities dynamically:
   - If the server has `MOVE`, Rail uses it. Without `MOVE`, Rail copies and deletes with `UID
     EXPUNGE`, which needs `UIDPLUS`; without both it refuses the move rather than remove mail

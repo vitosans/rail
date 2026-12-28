@@ -70,6 +70,37 @@ encodes pictures less often. No store migration.
     once more: it reports `needs a login` at once. A new login or password starts the sync.
   - For an IMAP/SMTP account, the `needs a login` hint of `rail sync` and `rail doctor` names
     `rail secrets password <name>` as well as `rail account login <name>`.
+- **Small IMAP/SMTP fixes** (#291):
+  - The setup wizard no longer drops the warnings of its connection test. An account added
+    with TLS `off` for a server shows the clear-text warning on a `Warning` line of the last
+    step, as `rail account add imapsmtp` prints it.
+  - A failed connection test in the wizard reads as three lines: Rail's message, the server's
+    answer after `from outside Rail`, and the hint. The answer of an IMAP server is its own
+    words (`[AUTHENTICATIONFAILED] Authentication failed.`), no longer wrapped in
+    `code: None, info: Some("...")`, here and in `rail sync`, `rail doctor` and the mail
+    screen. A refused login for an account that is being added, in the wizard or with
+    `rail account add imapsmtp`, has the hint `check the username and the password, then try
+    again` in place of `rail account login <name>`, which names an account that does not
+    exist yet.
+  - The password prompt of `rail secrets password`, `rail account add imapsmtp` and
+    `rail account login` ends the line on `Ctrl-J` as on `Enter`, clears it on `Ctrl-U`, and
+    never appends a control character to the password, however the terminal reports the key.
+  - `TLS is off` is logged once per account and server for each run of the daemon, and again
+    only after the setting was changed and set back. It was logged on every read of
+    `config.toml`, which the daemon does every few seconds.
+  - The refusal an agent gets for sending a password (`Rail does not take passwords from
+    agents`) names commands that exist: `rail setup` or `rail account add imapsmtp` to add the
+    account, `rail secrets password <account>` to change a password. It named a `--kind` flag
+    that `rail account add` does not have. The two refusals of a browser login for an
+    IMAP/SMTP account (`IMAP/SMTP accounts do not use OAuth browser login` and `… sign-in`)
+    named the same flag and now name `rail setup` and `rail account add imapsmtp`.
+  - With `sent_folder` set, the sidebar shows one Sent row. The server's own Sent mailbox kept
+    the Sent kind beside the configured one; it is now an ordinary folder, from the next sync
+    on.
+  - At `RUST_LOG=rail_core=debug` the IMAP removal check logs one line a sync,
+    `IMAP removal check: listed` (with the counts `held`, `listed` and `gone`) or
+    `IMAP removal check: skipped, mailbox unchanged`, so a pass that removes nothing can be
+    confirmed from the log. It logged nothing unless mail was removed.
 
 ## [0.14.1] - 2026-12-28
 

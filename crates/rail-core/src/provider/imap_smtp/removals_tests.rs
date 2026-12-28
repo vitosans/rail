@@ -3,7 +3,9 @@
 
 use std::sync::Mutex;
 
-use super::removals::{CONFIRM_GROUP, LISTING_GAP, LISTING_UNCONFIRMED, RemovalChecks, removed};
+use super::removals::{
+    CONFIRM_GROUP, LISTING_GAP, LISTING_UNCONFIRMED, RemovalChecks, check_due, removed,
+};
 use super::sync::{ImapSyncCursor, sync_changes_for};
 use super::test_server::{
     HANG_UP, REFUSALS, found, is_refusal, ok, refused, serve, session, within,
@@ -469,4 +471,32 @@ async fn a_server_without_uidnext_is_listed_every_pass() {
         server.await.unwrap();
         assert!(due(&checks));
     }
+}
+
+/// Issue #291: at debug level a pass that removes nothing still leaves a line, so a quiet
+/// check can be told from none: one for a listing, one for a skip. Counts and the kind of
+/// mailbox only: no mailbox name, no ids.
+#[test]
+fn a_listing_and_a_skip_each_log_one_debug_line() {
+    const TWO: &[(u32, u32)] = &[(1, 4), (2, 5)];
+    let ((), log) = crate::test_support::logged(async {
+        let checks = Mutex::new(RemovalChecks::default());
+        delta(&checks, 2, 50).await;
+        assert!(check_due(&checks, &cursor()).is_some());
+        let (gone, _) = check_with(&checks, TWO, 50, &held(&[4, 5])).await;
+        assert_eq!(gone.unwrap(), Vec::<String>::new());
+        delta(&checks, 2, 50).await;
+        assert_eq!(check_due(&checks, &cursor()), None);
+    });
+
+    let lines = |what: &str| -> Vec<&str> { log.lines().filter(|l| l.contains(what)).collect() };
+    let listed = lines("IMAP removal check: listed");
+    assert_eq!(listed.len(), 1, "{log}");
+    for field in ["DEBUG", "mailbox=\"inbox\"", "held=2", "listed=2", "gone=0"] {
+        assert!(listed[0].contains(field), "{field}: {}", listed[0]);
+    }
+    let skipped = lines("IMAP removal check: skipped, mailbox unchanged");
+    assert_eq!(skipped.len(), 1, "{log}");
+    assert!(skipped[0].contains("mailbox=\"inbox\""), "{}", skipped[0]);
+    assert!(!log.contains("INBOX"), "{log}");
 }

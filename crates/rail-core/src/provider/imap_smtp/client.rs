@@ -537,17 +537,17 @@ pub fn classify_imap_error(err: &ImapError) -> ProviderError {
         ImapError::ConnectionLost => ProviderError::transient("IMAP connection lost"),
         ImapError::No(msg) if is_temporary_refusal(msg) => {
             ProviderError::transient("the IMAP server cannot answer right now")
-                .with_detail(sanitize_detail(msg))
+                .with_detail(server_words(msg))
         }
         ImapError::No(msg) | ImapError::Bad(msg) => {
             let lower = msg.to_lowercase();
             if is_auth_failure(&lower) {
                 ProviderError::NeedsAuth {
-                    detail: Some(sanitize_detail(msg)),
+                    detail: Some(server_words(msg)),
                 }
             } else {
                 ProviderError::permanent("the IMAP server refused the command")
-                    .with_detail(sanitize_detail(msg))
+                    .with_detail(server_words(msg))
             }
         }
         ImapError::Parse(e) => ProviderError::permanent("the IMAP response could not be parsed")
@@ -567,10 +567,10 @@ fn classify_login_error(err: &ImapError) -> ProviderError {
     match err {
         ImapError::No(msg) if is_temporary_refusal(msg) => {
             ProviderError::transient("the IMAP server cannot take the login right now")
-                .with_detail(sanitize_detail(msg))
+                .with_detail(server_words(msg))
         }
         ImapError::No(msg) => ProviderError::NeedsAuth {
-            detail: Some(sanitize_detail(msg)),
+            detail: Some(server_words(msg)),
         },
         other => classify_imap_error(other),
     }
@@ -604,6 +604,36 @@ fn is_auth_failure(lower: &str) -> bool {
         || lower.contains("login failed")
         || lower.contains("invalid user")
         || lower.contains("bad username or password")
+}
+
+/// The server's own words out of async-imap's rendering of a refusal
+/// (`code: None, info: Some("[AUTHENTICATIONFAILED] Authentication failed.")`), as a detail:
+/// the text with its quoting undone, after any code imap-proto took out of it. An answer of
+/// another shape is kept as it came.
+fn server_words(msg: &str) -> String {
+    let shaped = msg
+        .strip_prefix("code: ")
+        .and_then(|rest| rest.split_once(", info: Some(\""))
+        .and_then(|(code, quoted)| Some((code, quoted.strip_suffix("\")")?)));
+    let Some((code, quoted)) = shaped else {
+        return sanitize_detail(msg);
+    };
+    let mut words = String::with_capacity(quoted.len());
+    if let Some(code) = code.strip_prefix("Some(").and_then(|c| c.strip_suffix(')')) {
+        words.push_str(&format!("[{code}] "));
+    }
+    let mut chars = quoted.chars();
+    while let Some(c) = chars.next() {
+        match (c, chars.clone().next()) {
+            // `escape_debug` wrote these three with a backslash; any other escape stays visible.
+            ('\\', Some(next @ ('"' | '\'' | '\\'))) => {
+                words.push(next);
+                chars.next();
+            }
+            _ => words.push(c),
+        }
+    }
+    sanitize_detail(&words)
 }
 
 pub(super) fn sanitize_detail(msg: &str) -> String {

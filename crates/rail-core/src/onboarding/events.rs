@@ -163,7 +163,8 @@ pub enum Event {
     /// The login URL, as soon as the browser is asked to open it.
     LoginUrl(Url),
     LoginFinished(Result<TokenSet, Failure>),
-    ImapSmtpValidated(Result<(), Failure>),
+    /// The checks passed; what the user should still read (TLS is off), which may be nothing.
+    ImapSmtpValidated(Result<Vec<String>, Failure>),
     Persisted(Result<DoneReport, Failure>),
     KeymapSaved(Result<(), Failure>),
 }

@@ -560,7 +560,7 @@ fn imapsmtp_ui_walk_and_validation() {
     assert!(!effects.is_empty());
 
     // Validate feedback
-    feed(&mut screen, Event::ImapSmtpValidated(Ok(())));
+    feed(&mut screen, Event::ImapSmtpValidated(Ok(Vec::new())));
     assert_eq!(screen.wizard.busy(), Some(Busy::Persisting));
 
     // Persisted feedback

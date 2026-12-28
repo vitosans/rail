@@ -1,5 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::model::{Config, SecretsBackend};
@@ -248,6 +249,27 @@ fn validate_name_and_address(
     Ok(())
 }
 
+/// The account servers whose "TLS is off" line this process has logged. The daemon reads the
+/// config every few seconds, and the line is for the first of those reads.
+static TLS_OFF_LOGGED: Mutex<BTreeSet<(String, &'static str)>> = Mutex::new(BTreeSet::new());
+
+/// Log that `what` (IMAP or SMTP) of `account` has TLS off, once per process. A server whose
+/// TLS is on again is forgotten, so turning it off a second time is logged a second time.
+fn warn_tls_off_once(account: &str, what: &'static str, off: bool) {
+    let mut logged = TLS_OFF_LOGGED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let server = (account.to_ascii_lowercase(), what);
+    if !off {
+        logged.remove(&server);
+    } else if logged.insert(server) {
+        tracing::warn!(
+            %account,
+            "{what} TLS is off: the password and mail will travel in clear text"
+        );
+    }
+}
+
 /// What the account needs to connect: both hosts for IMAP/SMTP (with a warning in the log
 /// when TLS is off), a client id for the others.
 fn validate_connection(account: &super::model::AccountConfig) -> Result<(), String> {
@@ -262,12 +284,7 @@ fn validate_connection(account: &super::model::AccountConfig) -> Result<(), Stri
         return Ok(());
     }
     for (what, tls) in [("IMAP", account.imap_tls()), ("SMTP", account.smtp_tls())] {
-        if tls == TlsMode::Off {
-            tracing::warn!(
-                account = %account.name,
-                "{what} TLS is off: the password and mail will travel in clear text"
-            );
-        }
+        warn_tls_off_once(&account.name, what, tls == TlsMode::Off);
     }
     for (key, host) in [
         ("imap_host", &account.imap_host),
