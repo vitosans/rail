@@ -44,15 +44,6 @@ All notable changes to Rail are recorded here. The format follows
   picture's terminal encoding only while it was on screen, so scrolling through a long mail
   encoded the same pictures over and over. An open message's encodings are now kept (up to 12
   per reader) until the message is closed or the pane changes width (#225).
-
-## [0.14.1] - 2026-12-28
-
-Three fixes. IMAP mail deleted or moved in another mail client now leaves Rail. A saved forward
-can no longer send an attachment taken from other mail. On macOS, Rail says when the system is
-keeping its login daemon from 1Password. No store migration.
-
-### Fixed
-
 - **IMAP logins: fewer connections, and no password where it cannot help (#294).**
   - A server that greets with `PREAUTH` (the connection is logged in already, as a user the
     server chose) is refused with a message of Rail's own; Rail no longer sends `LOGIN` on it.
@@ -67,6 +58,15 @@ keeping its login daemon from 1Password. No store migration.
     once more: it reports `needs a login` at once. A new login or password starts the sync.
   - For an IMAP/SMTP account, the `needs a login` hint of `rail sync` and `rail doctor` names
     `rail secrets password <name>` as well as `rail account login <name>`.
+
+## [0.14.1] - 2026-12-28
+
+Three fixes. IMAP mail deleted or moved in another mail client now leaves Rail. A saved forward
+can no longer send an attachment taken from other mail. On macOS, Rail says when the system is
+keeping its login daemon from 1Password. No store migration.
+
+### Fixed
+
 - **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
   new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
   without asking. `op` then answered "not signed in" and Rail reported "1Password is locked
