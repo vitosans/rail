@@ -17,7 +17,7 @@ use async_imap::Session;
 use async_imap::types::Mailbox;
 
 use super::checked;
-use super::client::{ImapStream, classify_imap_error};
+use super::client::ImapStream;
 use super::identity::ImapMessageId;
 use super::sync::ImapSyncCursor;
 use crate::provider::{ProviderError, RemoteId};
@@ -40,19 +40,20 @@ pub(super) const LISTING_UNCONFIRMED: &str = "the IMAP server gave two different
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailboxState {
     mailbox: String,
-    uidvalidity: u32,
+    pub(super) uidvalidity: u32,
     exists: u32,
     uid_next: Option<u32>,
 }
 
 impl MailboxState {
-    pub(super) fn of(mailbox: &str, status: &Mailbox) -> Self {
-        Self {
+    /// An answer without a UIDVALIDITY describes no mailbox Rail can compare: an error.
+    pub(super) fn of(mailbox: &str, status: &Mailbox) -> Result<Self, ProviderError> {
+        Ok(Self {
             mailbox: mailbox.to_string(),
-            uidvalidity: status.uid_validity.unwrap_or(0),
+            uidvalidity: checked::uidvalidity(status)?,
             exists: status.exists,
             uid_next: status.uid_next,
-        }
+        })
     }
 }
 
@@ -91,6 +92,24 @@ pub(super) fn id_prefix(mailbox: &str, uidvalidity: u32) -> String {
     format!("{mailbox}:{uidvalidity}:")
 }
 
+/// The id prefix of the cursor's mailbox while a listing is due; `None` skips this pass.
+pub(super) fn check_due(checks: &Mutex<RemovalChecks>, cursor: &ImapSyncCursor) -> Option<String> {
+    let due = (checks.lock().unwrap_or_else(PoisonError::into_inner)).due();
+    if !due {
+        let mailbox = logged_kind(&cursor.mailbox);
+        tracing::debug!(mailbox, "IMAP removal check: skipped, mailbox unchanged");
+    }
+    due.then(|| id_prefix(&cursor.mailbox, cursor.uidvalidity))
+}
+
+/// A mailbox as the debug lines name it: by kind, since a folder's name is the user's own.
+fn logged_kind(mailbox: &str) -> &'static str {
+    match mailbox.eq_ignore_ascii_case("INBOX") {
+        true => "inbox",
+        false => "other",
+    }
+}
+
 /// Which of `held` the cursor's mailbox no longer has; ids of another mailbox or UIDVALIDITY
 /// are not looked at. `checks` remembers a listing that found nothing gone.
 pub(super) async fn removed(
@@ -105,8 +124,8 @@ pub(super) async fn removed(
         .map(|id| id.uid)
         .filter(|uid| *uid > 0)
         .collect();
-    let status = (session.examine(&cursor.mailbox).await).map_err(|e| classify_imap_error(&e))?;
-    let state = MailboxState::of(&cursor.mailbox, &status);
+    let status = checked::examine(session, &cursor.mailbox).await?;
+    let state = MailboxState::of(&cursor.mailbox, &status)?;
     if state.uidvalidity != cursor.uidvalidity {
         return Err(ProviderError::CursorExpired);
     }
@@ -121,6 +140,14 @@ pub(super) async fn removed(
         .map(|uid| ImapMessageId::new(&cursor.mailbox, cursor.uidvalidity, *uid).to_remote_id())
         .collect();
     (checks.lock().unwrap_or_else(PoisonError::into_inner)).listed(state, !gone.is_empty());
+    // Counts only: a quiet pass can be confirmed from the log, and no id reaches it.
+    tracing::debug!(
+        mailbox = logged_kind(&cursor.mailbox),
+        held = held.len(),
+        listed = present.len(),
+        gone = gone.len(),
+        "IMAP removal check: listed"
+    );
     Ok(gone)
 }
 

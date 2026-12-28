@@ -238,6 +238,58 @@ fn a_daemon_with_other_directories_is_refused_and_nothing_changes() {
     );
 }
 
+/// #343: a daemon in another runtime directory may not share this data directory. Whatever
+/// the command, the refusal is the same three lines, and the first daemon is left running.
+#[test]
+fn a_second_runtime_directory_over_one_data_directory_is_refused_everywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let _daemon = StopsDaemon(&dir);
+    write_config(&dir, "[general]\nsecrets = \"file\"\n");
+    let first = rail_cmd(&dir).args(["account", "list"]).output().unwrap();
+    assert!(first.status.success(), "{first:?}");
+    let other = dir.path().join("run2");
+    for args in [
+        &["doctor"][..],
+        &["account", "list"],
+        &["daemon", "status"],
+        &["daemon", "run"],
+    ] {
+        let mut cmd = rail_cmd(&dir);
+        cmd.env("RAIL_RUNTIME_DIR", &other).args(args);
+        let child = cmd
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = finish_within(child, std::time::Duration::from_secs(20));
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("another Rail daemon is using this mail store"),
+            "{args:?}: {stderr}"
+        );
+        let holder = dir.path().join("run");
+        assert!(
+            stderr.contains(&format!(
+                "that daemon's runtime directory is {}",
+                holder.display()
+            )),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("hint: stop it with `rail daemon stop` run with RAIL_RUNTIME_DIR"),
+            "{args:?}: {stderr}"
+        );
+        assert!(!stderr.contains("did not start"), "{args:?}: {stderr}");
+    }
+    assert!(!other.join("rail.sock").exists(), "no second daemon ran");
+    let status = rail_cmd(&dir).args(["daemon", "status"]).output().unwrap();
+    assert!(
+        status.status.success(),
+        "the first daemon still runs: {status:?}"
+    );
+}
+
 /// SIGTERM or SIGINT to a foreground `rail daemon run` shuts it down like
 /// `rail daemon stop`: exit 0, the socket removed and `daemon.lock` released.
 #[cfg(unix)]

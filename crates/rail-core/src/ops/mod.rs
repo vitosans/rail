@@ -102,8 +102,9 @@ pub use status::{
 };
 pub use sync::{
     AccountSyncStatus, AgentSyncNow, DEFAULT_SEARCH_LIMIT, HitSource, MAX_QUERY_CHARS,
-    MAX_SEARCH_LIMIT, SearchFailure, SearchHit, SearchRequest, SearchResponse, SyncErrorInfo,
-    SyncNowRequest, SyncNowResponse, SyncPhase, SyncStatusRequest, SyncStatusResponse, SyncTarget,
+    MAX_SEARCH_LIMIT, NEEDS_CONFIG, SearchFailure, SearchHit, SearchRequest, SearchResponse,
+    SyncErrorInfo, SyncNowRequest, SyncNowResponse, SyncPhase, SyncStatusRequest,
+    SyncStatusResponse, SyncTarget,
 };
 pub use untrusted::{Secret, Untrusted};
 

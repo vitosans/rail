@@ -214,7 +214,7 @@ host to the capture in each.
 | `smtp_port` | no | SMTP port (default `465` for `required` and `implicit`, `587` for `starttls`, `opportunistic` and `off`). |
 | `smtp_tls` | no | SMTP TLS mode: `"required"` (default), `"implicit"`, `"starttls"`, `"opportunistic"`, or `"off"`. See [TLS modes](accounts.md#tls-modes). |
 | `smtp_user` | no | SMTP username when different from `address`. |
-| `sent_folder` | no | Sent mailbox name override for `imapsmtp` accounts (discovered automatically by default). For a mailbox the server lists, a name outside ASCII may be written as Rail shows it or as the server spells it (modified UTF-7); the server's spelling is looked for first. A mailbox the server does not list is named to it exactly as written here, so write the server's spelling. |
+| `sent_folder` | no | Sent mailbox name override for `imapsmtp` accounts (discovered automatically by default). For a mailbox the server lists, a name outside ASCII may be written as Rail shows it or as the server spells it (modified UTF-7); the server's spelling is looked for first. A mailbox the server does not list is named to it exactly as written here, so write the server's spelling. A listed mailbox named here is the only Sent folder: any other the server marks as Sent, or whose name reads like one, becomes an ordinary folder. |
 | `append_to_sent` | no | Whether to append sent mail to the IMAP Sent mailbox. Defaults to `true`; set `false` for servers such as Gmail or iCloud that already file their own copy. |
 | `color` | no | Account colour in the UI. |
 | `label` | no | The account's name on screen: the sidebar, the header, `Write from`, the account states and the palette (at most 40 characters; `name` stays what commands, `--account` and `account:` use). `rail doctor` warns when two accounts show the same one. |
@@ -295,7 +295,9 @@ The policy will cover sending, replying, forwarding and deleting.
 
 The operations that save, send and discard a draft, save one to the account's Drafts and import
 one from there exist (`draft.save`, `draft.send`, `draft.discard`, `draft.push`, `draft.import`),
-and Rail's own terminal uses them. They are not offered over MCP: no agent tool for mail exists
+and Rail's own terminal uses them. An update through `draft.save` keeps the forwarded
+attachments it lists only while it names no other message than the one they come from
+(see [Limits](writing.md#limits)). They are not offered over MCP: no agent tool for mail exists
 yet, so today the key is only recorded and reported (`rail doctor`, `rail_status`,
 `rail_accounts_list`).
 
@@ -324,6 +326,15 @@ concealed fields. Values reach `op` only on its standard input, never as command
   reads them back to verify, updates `config.toml`, and only then deletes the old copies. A
   failure part way leaves the old copies in charge. The same command moves them back to `keyring`
   or `file`.
+- **Entries already in the new store.** After a move the new store holds exactly what the old
+  one held for each account. When the new store already holds something the old one does not
+  (after `--no-migrate` and a move back, say: an old IMAP-only password that would be used in
+  place of the new shared one, a shared password that would turn SMTP on for an IMAP-only
+  account, the tokens of an earlier login), the move is refused before anything is copied and
+  lists those entries by account and kind. `rail secrets set <backend> --replace-destination`
+  deletes them from the new store as part of the move, and says which in the question it asks;
+  `--no-migrate` switches without moving and keeps what the new store holds. Either way the
+  old copies are deleted only once the new store has been checked to hold nothing more.
 - **Client secret in 1Password.** Give `client_secret = "op://Rail/Google client/client_secret"`
   (or pass an `op://` reference to `--client-secret`), or let Rail store it with
   `rail account add ... --client-secret <secret> --store-secret-in-1password`. Rail reads it with
@@ -375,6 +386,7 @@ concealed fields. Values reach `op` only on its standard input, never as command
 | Config lock (held while Rail edits the config) | `~/.config/rail/config.lock` | `~/Library/Application Support/rail/config.lock` |
 | Presets | `~/.config/rail/presets/*.toml`, `/etc/rail/presets/*.toml` | `~/Library/Application Support/rail/presets/*.toml`, `/etc/rail/presets/*.toml` |
 | Store | `~/.local/share/rail/rail.db` | `~/Library/Application Support/rail/rail.db` |
+| Store lock (held by the running daemon; names its runtime directory and its process id) | `~/.local/share/rail/store.lock` | `~/Library/Application Support/rail/store.lock` |
 | Token file (`secrets = "file"`) | `~/.local/share/rail/secrets.json` | `~/Library/Application Support/rail/secrets.json` |
 | Attachments of imported Gmail drafts | `~/.local/share/rail/draft-files/` | `~/Library/Application Support/rail/draft-files/` |
 | Attachments opened from the reader | `~/.cache/rail/attachments/` | `~/Library/Caches/rail/attachments/` |
@@ -393,7 +405,10 @@ Override any location with these variables:
 | `RAIL_STATE_DIR` | State |
 | `RAIL_RUNTIME_DIR` | The directory that holds the daemon's socket |
 
-Give each setup its own `RAIL_RUNTIME_DIR` to run two side by side.
+Give each setup its own `RAIL_RUNTIME_DIR` to run two side by side, and its own `RAIL_DATA_DIR`
+too: one mail store has one daemon. A daemon holds `store.lock` beside `rail.db` while it runs, and
+a second one started over the same data directory from another runtime directory refuses with
+"another Rail daemon is using this mail store".
 
 ## The background daemon
 
@@ -445,7 +460,7 @@ reinstalling `rail` while a daemon runs is enough.
 The login unit written by `rail daemon install`:
 
 - runs the `rail` you installed it with (install again after moving it). When that `rail` is the
-  first one on your `PATH`, the unit records the `PATH` entry itself, without following symlinks,
+  first one on your `PATH` that you can run (as your shell picks it), the unit records the `PATH` entry itself, without following symlinks,
   so a Homebrew or Nix profile upgrade that replaces the versioned directory behind it needs no
   new install. Otherwise (and when that `PATH` entry holds a character the unit cannot hold,
   such as a quote or `*` for systemd) it records the binary's resolved path. It also records
@@ -455,7 +470,15 @@ The login unit written by `rail daemon install`:
   directory above the binary itself is (a shared `bin` early on `PATH`, for example). A sticky
   directory such as `/tmp` counts only for its owner and the owner of the entry in it, and a
   directory above the binary counts only when everyone can traverse every directory above it
-  (a group-writable `~/bin` in a home closed to others covers nothing);
+  (a group-writable `~/bin` in a home closed to others covers nothing), and as writable by
+  everyone only when its group can write and search it too (mode `0757` shuts the group out).
+  When a directory on either way carries an extended ACL (`setfacl` on Linux; on macOS an
+  entry that allows something, as `chmod +a "… allow …"` adds, while entries that only deny,
+  like the one macOS puts on your home directory, only stop the directories above the binary
+  from covering a `PATH` entry someone else can write), or Rail cannot tell
+  whether it does (a file system that does not answer the question, such as NFSv4), the unit
+  records the resolved path as well: the owner, group and mode no longer say who can write
+  there;
 - pins the `RAIL_*` directories your shell resolved at install time;
 - restarts the daemon if it fails, at most five times in five minutes, and not after a clean
   `rail daemon stop`;

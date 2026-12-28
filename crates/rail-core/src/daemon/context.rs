@@ -44,8 +44,8 @@ struct ReaderPoolState {
 }
 
 /// Bounded pool of warm `query_only` `Store` connections for daemon read handlers.
-/// Stale handles are discarded automatically if the database file is replaced on disk or if a
-/// read fails.
+/// Stale handles are discarded automatically if the database file is replaced on disk, if its
+/// schema version is no longer the one this build expects, or if a read fails.
 #[derive(Default)]
 struct ReaderPool {
     state: Mutex<ReaderPoolState>,
@@ -66,7 +66,10 @@ impl ReaderPool {
             }
             guard.idle.pop()
         };
-        let store = match store {
+        // A reader kept from an earlier call is checked like a fresh one: a second daemon over
+        // this data directory (another runtime directory) can migrate the file under this one.
+        // A reader that fails the check is dropped, and the fresh open reports the mismatch.
+        let store = match store.filter(|store| store.check_schema().is_ok()) {
             Some(store) => store,
             None => Store::open_reader(db)?,
         };

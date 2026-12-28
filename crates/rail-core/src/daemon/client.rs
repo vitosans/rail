@@ -271,9 +271,11 @@ async fn write_loop(
 ) {
     while let Some(frame) = frames.recv().await {
         if write.write_all(&frame).await.is_err() {
-            let mut waiting = state(&waiting);
-            waiting.closed = true;
-            waiting.calls.clear();
+            // No new call may start, but the waiting ones are left to the reader: the daemon
+            // may have answered some of them before it closed, and those replies are still in
+            // the socket. The reader hands them out, then fails the rest when it reaches the
+            // end of the stream, which the shutdown below makes the daemon send if it has not.
+            state(&waiting).closed = true;
             break;
         }
     }
@@ -324,5 +326,37 @@ mod tests {
             matches!(outcome, Err(CallError::App(ref e)) if e.code == ErrorCode::InvalidInput),
             "expected CallError::App(InvalidInput)"
         );
+    }
+
+    /// The daemon answered call 1 and closed; call 2's frame then fails to write. The reply
+    /// to call 1 is already in the socket and must still reach its caller.
+    #[tokio::test]
+    async fn a_failed_write_does_not_discard_a_reply_waiting_to_be_read() {
+        // Arrange
+        let (client_stream, mut server_stream) = UnixStream::pair().unwrap();
+        let (read, write) = client_stream.into_split();
+        let waiting = Arc::new(Mutex::new(Waiting::default()));
+        let (answered, first) = oneshot::channel();
+        let (unsent, second) = oneshot::channel();
+        state(&waiting).calls.insert(1, answered);
+        state(&waiting).calls.insert(2, unsent);
+        let reply = encode_frame(&Response::ok(1, serde_json::json!({"n": 1}))).unwrap();
+        server_stream.write_all(&reply).await.unwrap();
+        drop(server_stream);
+        let (frames, outgoing) = mpsc::unbounded_channel();
+        frames.send(b"{}\n".to_vec()).unwrap();
+        let (notifications, _) = broadcast::channel(NOTIFICATION_BUFFER);
+
+        // Act: the write fails first, then the reader gets to the buffered reply.
+        write_loop(write, outgoing, waiting.clone()).await;
+        let closed_by_writer = state(&waiting).closed;
+        read_loop(read, waiting.clone(), notifications).await;
+
+        // Assert
+        assert!(closed_by_writer, "a failed write closes the connection");
+        let response = first.await.expect("the buffered reply reaches its caller");
+        assert_eq!(response.into_result().unwrap()["n"], 1);
+        assert!(second.await.is_err(), "the unsent call fails as closed");
+        assert!(state(&waiting).calls.is_empty());
     }
 }

@@ -292,6 +292,35 @@ async fn pressing_i_again_retries_a_failed_remote_picture_and_draws_it() {
 }
 
 #[tokio::test]
+async fn pressing_i_again_does_not_download_a_picture_that_could_not_be_decoded() {
+    let (mut f, dir) = with_a_remote_picture().await;
+    let not_a_picture = dir.path().join("sale.png");
+    std::fs::write(&not_a_picture, b"<html>not a picture</html>").unwrap();
+    f.fake.image_answers.lock().unwrap().insert(
+        SALE.into(),
+        Ok(AttachmentImageResponse {
+            path: not_a_picture.display().to_string(),
+            mime_type: "image/png".into(),
+        }),
+    );
+    press(&mut f, KeyCode::Enter).await;
+    open_toms_card(&mut f).await;
+    press(&mut f, KeyCode::Char('i')).await;
+    let unavailable = |f: &Fixture| {
+        let lines = f.screen.reader().unwrap().lines(80);
+        lines
+            .iter()
+            .any(|line| line.text() == "[image unavailable: Sale]")
+    };
+    assert!(unavailable(&f));
+    assert_eq!(remote_calls(&f).len(), 1);
+
+    press(&mut f, KeyCode::Char('i')).await;
+    assert_eq!(remote_calls(&f).len(), 1, "its bytes had arrived");
+    assert!(unavailable(&f));
+}
+
+#[tokio::test]
 async fn shift_i_reported_as_a_base_letter_requires_the_trust_chooser() {
     let (mut f, _dir) = with_a_remote_picture().await;
     press(&mut f, KeyCode::Enter).await;

@@ -38,6 +38,7 @@ pub(crate) fn request(args: &SecretsSetArgs) -> SecretsConfigureRequest {
         vault: args.vault.clone(),
         op_account: args.account.clone(),
         migrate: !args.no_migrate,
+        replace_destination: args.replace_destination,
         confirm: false,
         plan: None,
     }
@@ -132,6 +133,15 @@ mod tests {
         assert!(!to_file.migrate);
         assert_eq!(to_file.vault, None);
         assert_eq!(parse(&["keyring"]).backend, SecretsBackend::Keyring);
+        assert!(!to_op.replace_destination, "never deleted from unasked");
+        assert!(parse(&["file", "--replace-destination"]).replace_destination);
+        let both = ["rail", "secrets", "set", "file"]
+            .into_iter()
+            .chain(["--no-migrate", "--replace-destination"]);
+        assert!(
+            Cli::try_parse_from(both).is_err(),
+            "nothing moves, so nothing to replace"
+        );
     }
 
     #[test]

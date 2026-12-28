@@ -145,6 +145,10 @@ pub struct SecretsSetArgs {
     /// (or `rail secrets password` for IMAP/SMTP).
     #[arg(long)]
     pub no_migrate: bool,
+    /// Also delete, from the new store, the tokens and passwords it already holds for your
+    /// accounts that the current store does not. Without this such a move is refused.
+    #[arg(long, conflicts_with = "no_migrate")]
+    pub replace_destination: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

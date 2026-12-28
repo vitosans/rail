@@ -6,6 +6,170 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-28
+
+Fixes only. One mail store now has one daemon: a second one over the same store refuses to
+start and says where the first is running. IMAP moves on servers without `MOVE` remove only
+what the server confirmed copying. A new password followed by `rail sync` waits for the new
+login. `rail daemon stop` always returns within its limit, and `rail daemon install` is
+stricter about which `rail` on `PATH` the login unit records. No store migration; a new file,
+`store.lock`, appears beside the mail store.
+
+### Fixed
+
+- **One mail store has one daemon.** Two daemons started with different `RAIL_RUNTIME_DIR`s
+  and the same data directory both ran, and both wrote `rail.db`. The daemon now holds
+  `store.lock` beside `rail.db` for as long as it runs, and a second one over the same data
+  directory refuses to start: "another Rail daemon is using this mail store", with the other
+  daemon's runtime directory and how to stop it. The command that would have started it
+  shows that at once instead of "the daemon did not start within 5s", and `rail daemon status`
+  says the same. A daemon that outlived its runtime directory (a logout removed it and left
+  the process) is named too, with its process id and a hint to stop it, instead of the bare
+  timeout. Replacing a daemon from an older build is unchanged (#343).
+- **IMAP: a mailbox that reports no `UIDVALIDITY` is an error, not validity 0.** When a
+  server's answer to `SELECT` or `EXAMINE` left it out, Rail went on as if it were 0, which
+  an id or a sync position that says 0 matches. Actions, drafts, sync, the removal check and
+  reads now fail with `the IMAP server gave no UIDVALIDITY for this mailbox` and do nothing
+  further in that mailbox (#334).
+- **IMAP: opening a mailbox has a time limit.** `SELECT` and `EXAMINE` were the only commands
+  without one, so a server that stopped answering there held a sync pass or the account's
+  queued actions for good. They now get the five minutes every other command has, and fail
+  with `the IMAP server stopped answering`, to be tried again (#334).
+- **IMAP: a move by copy-then-delete removes only the originals the server confirmed.** On a
+  server without `MOVE`, Rail removed every message it had asked to copy once the copy was
+  answered `OK`. It now removes only those the answer's `COPYUID` names; any other stays in
+  its mailbox, and the move fails with `the IMAP server did not confirm the copy, so Rail
+  will not repeat it`. A message left out because another client had already deleted it is
+  no error: Rail asks the server which of them it still holds before it removes anything,
+  and removes nothing if that question fails. A `COPYUID` Rail cannot read confirms nothing. A server that sends no `COPYUID` is handled
+  as before (#334).
+- **`rail daemon stop` always returns within its 35 seconds.** The limit covered only the wait
+  for the daemon to exit, not the stop request before it, so a daemon that took the request
+  and never answered held the command for good. The request now counts against the same
+  limit, and a daemon still running at the end is reported as before. Replacing an older
+  daemon and `rail daemon install` stop one the same way and are bounded the same way (#318).
+- **`rail daemon install` is stricter about which `rail` on `PATH` the login unit records.**
+  A directory above the binary now counts as writable by everyone only when its group can
+  write and search it too: with two `0757` directories of different groups, the members of
+  one group could redirect the `PATH` entry and not the binary. And a directory with an
+  extended ACL (`setfacl` on Linux, an entry that allows on macOS) on the way to the `PATH`
+  entry or to the binary is no longer judged by its mode bits, which do not show whom the ACL
+  lets write.
+  In both cases the unit records the binary's resolved path, as it does whenever the `PATH`
+  entry could be pointed elsewhere. The `rail` looked for on `PATH` is now the first one
+  you can execute, as your shell picks it, not the first with an execute bit for anyone
+  (#297).
+- **`rail doctor` no longer blames the login daemon for another configuration's `op_path`.**
+  Beside an installed login unit that pins another `RAIL_CONFIG_DIR`, the warning about a
+  refused `op_path` now says that a daemon started with this configuration cannot read
+  secrets from 1Password; the unit's own daemon reads another config (#297).
+- **Paused accounts** (#339):
+  - `rail secrets password <name> && rail sync <name>` waits for the login the new password
+    makes. For an account that needed a login it printed `needs a login` and exited 2 while
+    that login was still in flight, and so did a `rail sync` right after a change to the
+    account in `config.toml`. The new login is made once: if the server refuses it too,
+    `rail sync` says `needs a login` then, and the actions queued for the account still
+    wait (they are sent only after that login has worked).
+  - Actions, drafts and sends queued for an account whose sync is paused for its
+    configuration wait for the pause to end, as they do for an account that needs a login.
+    Rail connected once for each of them (no password was sent) and recorded each as failed,
+    and one that landed made the paused sync connect once more.
+  - The docs say what makes Rail try a paused account again when it is the server's
+    administrator, not your configuration, that fixed the cause: `rail secrets password
+    <name>`, a changed value in the account's entry in `config.toml`, or a daemon restart
+    (`rail daemon stop`).
+- **Small IMAP/SMTP fixes** (#291):
+  - The setup wizard no longer drops the warnings of its connection test. An account added
+    with TLS `off` for a server shows the clear-text warning on a `Warning` line of the last
+    step, as `rail account add imapsmtp` prints it.
+  - A failed connection test in the wizard reads as three lines: Rail's message, the server's
+    answer after `from outside Rail`, and the hint. The answer of an IMAP server is its own
+    words (`[AUTHENTICATIONFAILED] Authentication failed.`), no longer wrapped in
+    `code: None, info: Some("...")`, here and in `rail sync`, `rail doctor` and the mail
+    screen. A refused login for an account that is being added, in the wizard or with
+    `rail account add imapsmtp`, has the hint `check the username and the password, then try
+    again` in place of `rail account login <name>`, which names an account that does not
+    exist yet.
+  - The password prompt of `rail secrets password`, `rail account add imapsmtp` and
+    `rail account login` ends the line on `Ctrl-J` as on `Enter`, clears it on `Ctrl-U`, and
+    never appends a control character to the password, however the terminal reports the key.
+  - `TLS is off` is logged once per account and server for each run of the daemon, and again
+    only after the setting was changed and set back. It was logged on every read of
+    `config.toml`, which the daemon does every few seconds.
+  - The refusal an agent gets for sending a password (`Rail does not take passwords from
+    agents`) names commands that exist: `rail setup` or `rail account add imapsmtp` to add the
+    account, `rail secrets password <account>` to change a password. It named a `--kind` flag
+    that `rail account add` does not have. The two refusals of a browser login for an
+    IMAP/SMTP account (`IMAP/SMTP accounts do not use OAuth browser login` and `… sign-in`)
+    named the same flag and now name `rail setup` and `rail account add imapsmtp`.
+  - With `sent_folder` set, the sidebar shows one Sent row. The server's own Sent mailbox kept
+    the Sent kind beside the configured one; it is now an ordinary folder, from the next sync
+    on.
+  - At `RUST_LOG=rail_core=debug` the IMAP removal check logs one line a sync,
+    `IMAP removal check: listed` (with the counts `held`, `listed` and `gone`) or
+    `IMAP removal check: skipped, mailbox unchanged`, so a pass that removes nothing can be
+    confirmed from the log. It logged nothing unless mail was removed.
+
+## [0.14.2] - 2026-12-28
+
+Five fixes. A draft keeps the right attachments when its original moves or its `reply_to`
+changes. A move between secret stores no longer leaves older entries in charge. IMAP logins
+open fewer connections and send no password where it cannot help. The reader fetches and
+encodes pictures less often. No store migration.
+
+### Fixed
+
+- **A draft cannot be pointed at another message while it keeps the first one's attachments.**
+  An update through `draft.save` could name message B in `reply_to` and keep attachments
+  forwarded from message A; on Microsoft 365 the forward was then built from B. Such an update
+  is now refused before anything is stored or created at the provider, with
+  `reply_to: this draft keeps attachments forwarded from another message` and the hint to
+  remove the forwarded attachments or keep the original message. Rail's own composer never
+  sent one; updates that leave `reply_to` out, repeat it, or keep no forwarded attachment are
+  unchanged (#328).
+- **A forward open in the composer keeps saving after its original moved.** When a move met a
+  copy of the message that sync had already stored, the forward's attachments followed the
+  copy that stayed, but an open composer still named them by the one dropped, and its next
+  save was refused with `attachments: not an attachment of this draft`. The save now keeps
+  the draft's own attachment with that part id, as the store holds it. A forward saved by an
+  older Rail no longer gets the dropped copy written back by a save that raced the move
+  (#327).
+- **A move between secret stores no longer leaves older entries in charge.** After
+  `rail secrets set <backend> --no-migrate`, a new password and a move back, the store moved
+  to could still hold an old IMAP-only or SMTP-only password, which Rail then used in place of
+  the new shared one; a leftover shared password could turn SMTP on for an IMAP-only account,
+  and leftover tokens stayed behind the same way. `rail secrets set` (and
+  `rail_secrets_configure`) now refuses such a move before copying anything and lists the
+  entries by account and kind. The new `--replace-destination` flag (`replace_destination` for
+  an agent) deletes them from the new store as part of the move, and the confirmation names
+  each one. The old copies are deleted only after the new store is checked to hold nothing
+  more for those accounts, and an entry the current store gains while the move runs is never
+  deleted: the move stops instead. `rail_secrets_configure` is now marked destructive for agent
+  clients, since it can delete entries. A locked or unreachable store is now reported before the question
+  rather than after it (#287).
+- **Reader: `i` downloads again only the pictures whose download failed.** A remote picture
+  that arrived but could not be decoded or drawn was fetched from its host again on every
+  press, to fail the same way. It now keeps its `[image unavailable]` placeholder and is not
+  asked for again (#225).
+- **Reader: a picture scrolled off screen and back is not encoded again.** Rail kept a
+  picture's terminal encoding only while it was on screen, so scrolling through a long mail
+  encoded the same pictures over and over. An open message's encodings are now kept (up to 12
+  per reader) until the message is closed or the pane changes width (#225).
+- **IMAP logins: fewer connections, and no password where it cannot help (#294).**
+  - A server that greets with `PREAUTH` (the connection is logged in already, as a user the
+    server chose) is refused with a message of Rail's own; Rail no longer sends `LOGIN` on it.
+  - After STARTTLS Rail reads the server's capabilities again before it logs in, and sends no
+    password to a server that still says `LOGINDISABLED`. A connection with TLS from the first
+    byte (port 993, or `imap_tls = "implicit"`) follows the same rule.
+  - An account with `imap_tls = "off"` on a server that says `LOGINDISABLED` no longer opens a
+    connection on every poll. Its sync pauses with the same message until the account's
+    configuration changes, and `rail sync` reports the failure without connecting. `rail sync`
+    right after the change waits for the new sync instead of repeating the old failure.
+  - `rail sync` of an account that needs a login no longer tries the stored password or token
+    once more: it reports `needs a login` at once. A new login or password starts the sync.
+  - For an IMAP/SMTP account, the `needs a login` hint of `rail sync` and `rail doctor` names
+    `rail secrets password <name>` as well as `rail account login <name>`.
+
 ## [0.14.1] - 2026-12-28
 
 Three fixes. IMAP mail deleted or moved in another mail client now leaves Rail. A saved forward

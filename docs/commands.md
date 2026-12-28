@@ -58,12 +58,18 @@ Where the `--client-id` and the rest come from: [Account setup](accounts.md).
 ## `rail secrets set`
 
 ```sh
-rail secrets set <keyring|file|1password> [--vault <vault>] [--account <account>] [--no-migrate]
+rail secrets set <keyring|file|1password> [--vault <vault>] [--account <account>] [--no-migrate | --replace-destination]
 ```
 
 Changes where tokens and passwords are kept and moves them there.
 
 - `--no-migrate` changes the setting only; each account then needs `rail account login` or `rail secrets password`.
+- A move is refused, before anything is copied, when the new store already holds tokens or a
+  password for one of your accounts that the current store does not: left there, it would win
+  over, or add to, what is moved. The refusal lists them by account and kind.
+- `--replace-destination` deletes those entries from the new store as part of the move. The
+  question lists each one before you answer. Entries of accounts that are not in `config.toml`
+  are never touched.
 - Asks `Change? [y/N]`; interactive only.
 
 See [Tokens and passwords](security.md#tokens-and-passwords) and [Tokens in 1Password](configuration.md#tokens-in-1password).
@@ -76,7 +82,9 @@ rail secrets password <account> [--service <imap|smtp>]
 
 Prompts for and saves the password for an IMAP/SMTP account in the configured secret store.
 
-- Password entry is non-echoing and secure. `Esc`, `Ctrl-C` and `Ctrl-D` cancel.
+- Password entry is non-echoing and secure. `Enter` or `Ctrl-J` ends the line, `Ctrl-U` clears
+  it, and `Esc`, `Ctrl-C` and `Ctrl-D` cancel. Other control keys are ignored. The same prompt
+  serves `rail account add imapsmtp` and `rail account login`.
 - A password piped in is read as one line of at most 4,096 bytes; a longer line, or input that
   ends before any line, is refused.
 - Without `--service`, sets the password used for both IMAP and SMTP.
@@ -102,6 +110,12 @@ up.
 - If the daemon restarts, or restarts its sync, during the watch, it says which and waits for the
   new pass.
 - `--no-wait` wakes it and exits 0.
+- An account that needs a login is not tried again with the password or token Rail already
+  has: `rail sync` reports `needs a login` at once. A new login, or a changed password, starts
+  its sync again, and a `rail sync` right after it (`rail secrets password <name> && rail sync
+  <name>`) waits for that one new login. An account paused for its configuration is reported the same way, with its
+  error, until `config.toml` changes for it. `rail sync` reads `config.toml` first, so a run
+  right after the change waits for the sync that the change started.
 
 | Exit code | Meaning |
 |---|---|
@@ -155,13 +169,15 @@ tokens, `ai_send` and sync, the daemon and the login unit.
 - It exits non-zero for config, store, token-backend and token-read errors, and for an account
   that needs a login or whose sync failed for good.
 - Warnings and the login-unit lines (a second one warns when the daemon started at login will not
-  find the 1Password CLI) do not change the status.
+  find the 1Password CLI) do not change the status. When the installed unit pins another
+  `RAIL_CONFIG_DIR` than the one `rail doctor` runs with, its daemon reads another config, so
+  a refused `op_path` is reported for "a daemon started with this configuration".
 
 ## The daemon
 
 | Command | What it does |
 |---|---|
-| `rail daemon status` | Shows whether the daemon runs, with pid, version and build, load and socket. Exits 1 when none runs; never starts one. |
+| `rail daemon status` | Shows whether the daemon runs, with pid, version and build, load and socket. Exits 1 when none runs; never starts one. When none runs here because a daemon in another runtime directory holds this mail store, it says so instead (and exits 1). |
 | `rail daemon stop` | Asks the daemon to exit once any save in flight is written; waits up to 35 seconds. |
 | `rail daemon run` | Runs the daemon in the foreground (Ctrl-C or SIGTERM stops it cleanly). Rarely needed. |
 | `rail daemon install` | Writes and enables a systemd user unit (Linux) or launchd agent (macOS) for the user running it that starts the daemon at login; stops a daemon already running first. The unit runs the first `rail` on `PATH` when that is the binary you ran (so a package manager's symlink keeps working after an upgrade), and the binary's resolved path otherwise. When 1Password is in use and the unit's daemon would not find `op` or would refuse `op_path`, it installs all the same and prints a warning with the fix; `rail doctor` shows the same warning on a `login` row. If enabling fails it puts the previous state back and exits 1; if the daemon does not answer within 10 seconds it exits 1 with the unit's state (the unit stays installed). |

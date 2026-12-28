@@ -264,7 +264,7 @@ fn picture(
         }
         return;
     }
-    let label = if matches!(placing.states.get(&key), Some(Picture::Failed))
+    let label = if matches!(placing.states.get(&key), Some(Picture::Failed(_)))
         && matches!(inline.source, Source::Remote(_))
     {
         if inline.alt.is_empty() {

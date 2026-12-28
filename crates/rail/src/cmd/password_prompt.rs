@@ -2,7 +2,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, read};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, read};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 
 /// Maximum bytes accepted for a single password line read from piped stdin.
@@ -44,28 +44,49 @@ pub fn read_password(prompt: &str) -> io::Result<String> {
 fn read_tty_password() -> io::Result<String> {
     let mut password = String::new();
     loop {
-        match read()? {
-            Event::Key(key_event) if key_event.kind != KeyEventKind::Release => {
-                let ctrl = key_event.modifiers.contains(KeyModifiers::CONTROL);
-                let alt = key_event.modifiers.contains(KeyModifiers::ALT);
-                match key_event.code {
-                    KeyCode::Enter => return Ok(password),
-                    KeyCode::Esc => {
-                        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
-                    }
-                    KeyCode::Char('c' | 'd') if ctrl => {
-                        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
-                    }
-                    KeyCode::Char(c) if !ctrl && !alt => password.push(c),
-                    KeyCode::Backspace => {
-                        password.pop();
-                    }
-                    _ => {}
-                }
+        let Event::Key(key) = read()? else { continue };
+        match type_key(&mut password, &key) {
+            Typed::More => {}
+            Typed::Done => return Ok(password),
+            Typed::Cancelled => {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
             }
-            _ => {}
         }
     }
+}
+
+/// What one key did to the line being typed.
+#[derive(Debug, PartialEq, Eq)]
+enum Typed {
+    More,
+    Done,
+    Cancelled,
+}
+
+/// One key of the prompt, as a shell's own password prompt takes it: Enter or Ctrl-J ends the
+/// line, Ctrl-U clears it, Backspace takes one character back, Esc, Ctrl-C and Ctrl-D cancel.
+/// Any other control key, and a control character however the terminal reports it, is
+/// ignored: only what was typed as text is appended. Nothing here echoes or logs the line.
+fn type_key(password: &mut String, key: &KeyEvent) -> Typed {
+    if key.kind == KeyEventKind::Release {
+        return Typed::More;
+    }
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Enter | KeyCode::Char('\n' | '\r') => return Typed::Done,
+        KeyCode::Char('j') if ctrl => return Typed::Done,
+        KeyCode::Esc | KeyCode::Char('\u{3}' | '\u{4}') => return Typed::Cancelled,
+        KeyCode::Char('c' | 'd') if ctrl => return Typed::Cancelled,
+        KeyCode::Char('\u{15}') => password.clear(),
+        KeyCode::Char('u') if ctrl => password.clear(),
+        KeyCode::Backspace => {
+            password.pop();
+        }
+        KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => password.push(c),
+        _ => {}
+    }
+    Typed::More
 }
 
 /// Read a bounded line from a reader, trimming trailing newline.
@@ -101,6 +122,78 @@ pub fn read_password_from<R: BufRead>(prompt: &str, reader: R) -> io::Result<Str
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    /// The line after `keys`, and what the last key did.
+    fn typed(keys: &[(KeyCode, KeyModifiers)]) -> (String, Typed) {
+        let mut password = String::new();
+        let mut last = Typed::More;
+        for (code, modifiers) in keys {
+            last = type_key(&mut password, &KeyEvent::new(*code, *modifiers));
+        }
+        (password, last)
+    }
+
+    const NONE: KeyModifiers = KeyModifiers::NONE;
+    const CTRL: KeyModifiers = KeyModifiers::CONTROL;
+
+    /// Issue #291: Ctrl-J ends the line as Enter does, in either form a terminal reports it.
+    #[test]
+    fn ctrl_j_ends_the_line_like_enter() {
+        for end in [
+            (KeyCode::Enter, NONE),
+            (KeyCode::Char('j'), CTRL),
+            (KeyCode::Char('\n'), NONE),
+        ] {
+            let (password, last) = typed(&[(KeyCode::Char('p'), NONE), end]);
+            assert_eq!((password.as_str(), last), ("p", Typed::Done), "{end:?}");
+        }
+    }
+
+    #[test]
+    fn ctrl_u_clears_the_line_and_typing_goes_on() {
+        for clear in [(KeyCode::Char('u'), CTRL), (KeyCode::Char('\u{15}'), NONE)] {
+            let keys = [
+                (KeyCode::Char('o'), NONE),
+                (KeyCode::Char('l'), NONE),
+                clear,
+                (KeyCode::Char('n'), NONE),
+            ];
+            assert_eq!(typed(&keys), ("n".to_string(), Typed::More), "{clear:?}");
+        }
+    }
+
+    #[test]
+    fn other_control_keys_are_ignored_and_never_appended() {
+        let keys = [
+            (KeyCode::Char('a'), NONE),
+            (KeyCode::Char('w'), CTRL),
+            (KeyCode::Char('a'), CTRL),
+            (KeyCode::Char('x'), KeyModifiers::ALT),
+            (KeyCode::Char('\u{17}'), NONE),
+            (KeyCode::Char('\u{1b}'), CTRL),
+            (KeyCode::Tab, NONE),
+            (KeyCode::Left, NONE),
+            (KeyCode::Char('É'), KeyModifiers::SHIFT),
+            (KeyCode::Char('b'), NONE),
+            (KeyCode::Char('z'), NONE),
+            (KeyCode::Backspace, NONE),
+        ];
+        assert_eq!(typed(&keys), ("aÉb".to_string(), Typed::More));
+    }
+
+    #[test]
+    fn escape_ctrl_c_and_ctrl_d_cancel_and_a_key_release_does_nothing() {
+        for cancel in [
+            (KeyCode::Esc, NONE),
+            (KeyCode::Char('c'), CTRL),
+            (KeyCode::Char('d'), CTRL),
+        ] {
+            assert_eq!(typed(&[cancel]).1, Typed::Cancelled, "{cancel:?}");
+        }
+        let mut password = String::new();
+        let release = KeyEvent::new_with_kind(KeyCode::Enter, NONE, KeyEventKind::Release);
+        assert_eq!(type_key(&mut password, &release), Typed::More);
+    }
 
     #[test]
     fn non_tty_stdin_reads_line() {

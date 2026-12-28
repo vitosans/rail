@@ -712,6 +712,17 @@ impl AccountKind {
         }
     }
 
+    /// The commands that end "needs a login" for the account `name`, as Rail's hints write
+    /// them. An IMAP/SMTP account's login is its stored password, so both ways are named.
+    pub fn login_commands(self, name: &str) -> String {
+        match self {
+            Self::ImapSmtp => {
+                format!("`rail secrets password {name}` or `rail account login {name}`")
+            }
+            Self::Gmail | Self::M365 => format!("`rail account login {name}`"),
+        }
+    }
+
     /// How this provider's mail sits in folders.
     pub fn folder_model(self) -> FolderModel {
         match self {

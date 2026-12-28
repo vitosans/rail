@@ -537,7 +537,7 @@ fn imapsmtp_validation_success_persists_account() {
     walk(&mut w, imapsmtp_details("alice@example.com", "topsecret"));
     w.handle(Input::Next);
 
-    let persist = w.apply(crate::onboarding::Event::ImapSmtpValidated(Ok(())));
+    let persist = w.apply(crate::onboarding::Event::ImapSmtpValidated(Ok(Vec::new())));
     assert_eq!(w.busy(), Some(Busy::Persisting));
     assert_eq!(persist.len(), 1);
     match &persist[0] {
@@ -560,6 +560,33 @@ fn imapsmtp_validation_success_persists_account() {
     assert_eq!(w.added(), &["alice"]);
     assert_eq!(w.existing().accounts.len(), 2);
     assert!(w.existing().accounts.iter().any(|a| a.name == "alice"));
+}
+
+/// A working account can still carry something to read (TLS is off): the Done step shows it.
+#[test]
+fn imapsmtp_validation_warnings_reach_the_done_report() {
+    let mut w = wizard();
+    walk(&mut w, own_app(2));
+    walk(&mut w, imapsmtp_details("alice@example.com", "topsecret"));
+    w.handle(Input::Next);
+    let warning = "IMAP TLS is off: your password and mail travel in clear text.";
+
+    w.apply(crate::onboarding::Event::ImapSmtpValidated(Ok(vec![
+        warning.to_string(),
+    ])));
+    w.apply(crate::onboarding::Event::Persisted(Ok(done_report())));
+
+    assert_eq!(w.step(), Step::Done);
+    let crate::onboarding::Body::Report { lines, .. } = w.view_model().body else {
+        panic!("expected the report");
+    };
+    assert!(
+        lines.contains(&("Warning".to_string(), warning.to_string())),
+        "{lines:?}"
+    );
+    // The next account starts without it.
+    w.handle(Input::Choose(0));
+    assert!(w.warnings.is_empty());
 }
 
 #[test]

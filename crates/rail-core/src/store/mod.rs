@@ -187,14 +187,24 @@ impl Store {
         conn.busy_timeout(BUSY_TIMEOUT)?;
         tune_connection(&conn)?;
         conn.pragma_update(None, "query_only", "ON")?;
-        let found: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let store = Self { conn };
+        store.check_schema()?;
+        Ok(store)
+    }
+
+    /// Fail unless the database is at the schema version this build expects: one `PRAGMA
+    /// user_version`, which reads the file header and no table. A connection kept open is
+    /// checked again with this before it is reused, since another Rail may have migrated the
+    /// file since.
+    pub(crate) fn check_schema(&self) -> Result<(), StoreError> {
+        let found = self.schema_version()?;
         if found != migrations::LATEST_VERSION {
             return Err(StoreError::NotSetUp {
                 found,
                 expected: migrations::LATEST_VERSION,
             });
         }
-        Ok(Self { conn })
+        Ok(())
     }
 
     fn init(mut conn: Connection) -> Result<Self, StoreError> {

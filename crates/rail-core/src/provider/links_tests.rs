@@ -107,9 +107,11 @@ fn plain_text_without_addresses_is_unchanged_and_long_ones_get_no_marker() {
 #[test]
 fn a_flood_of_addresses_stays_linear() {
     let text = "https://e.com/x ".repeat(700_000);
-    let started = std::time::Instant::now();
+    let started = super::cpu_clock::CpuClock::start();
     let rendered = plain_links(&text);
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    let took = started.elapsed();
+    eprintln!("{} bytes of addresses: {took:?}", text.len());
+    assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
     assert_eq!(rendered.links.len(), 1);
     assert!(
         rendered

@@ -728,3 +728,30 @@ fn imapsmtp_account_takes_the_explicit_tls_values_and_refuses_an_unknown_one() {
         assert!(refused.contains(mode.as_str()), "{refused}");
     }
 }
+
+/// Issue #291: the daemon reads the config again and again; "TLS is off" is logged once for an
+/// account's server, and once more only after the setting was something else in between.
+#[test]
+fn tls_off_is_logged_once_per_account_until_the_setting_changes() {
+    let account = |imap_tls: &str| {
+        format!(
+            "[[accounts]]\nname = \"once-only\"\nkind = \"imapsmtp\"\naddress = \"o@example.org\"\n\
+             imap_host = \"mail.example.org\"\nimap_tls = \"{imap_tls}\"\n\
+             smtp_host = \"mail.example.org\"\nsmtp_tls = \"off\"\n"
+        )
+    };
+    let loads = |modes: &'static [&'static str]| {
+        let ((), log) = crate::test_support::logged(async {
+            for mode in modes {
+                p(&account(mode)).unwrap();
+            }
+        });
+        let count = |what: &str| log.matches(&format!("{what} TLS is off")).count();
+        assert!(!log.contains("TLS is off") || log.contains("once-only"));
+        (count("IMAP"), count("SMTP"))
+    };
+
+    assert_eq!(loads(&["off", "off", "off"]), (1, 1));
+    assert_eq!(loads(&["off"]), (0, 0), "a later load says nothing new");
+    assert_eq!(loads(&["required", "off", "off"]), (1, 0));
+}

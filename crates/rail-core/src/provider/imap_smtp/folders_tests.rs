@@ -137,6 +137,34 @@ async fn the_configured_sent_folder_wins_over_a_special_use_one() {
     );
 }
 
+/// Issue #291: the listed mailbox `sent_folder` names is the only Sent mailbox, so the sidebar
+/// has one Sent row. The server's own `\\Sent` mailbox is then an ordinary folder. A setting
+/// that names no listed mailbox takes nothing from the server's.
+#[tokio::test]
+async fn the_configured_sent_folder_is_the_only_sent_mailbox() {
+    let sent = |discovered: &DiscoveredFolders| -> Vec<String> {
+        (discovered.folders.iter())
+            .filter(|f| f.kind == FolderKind::Sent)
+            .map(|f| f.remote_id.to_string())
+            .collect()
+    };
+
+    let configured = discovered_with(Some("R&-D")).await;
+    assert_eq!(sent(&configured), ["R&-D"]);
+    assert_eq!(
+        configured.find_by_id("Sent").unwrap().kind,
+        FolderKind::User
+    );
+    assert_eq!(
+        sent(&discovered_with(Some("sent items")).await),
+        ["Sent Items"]
+    );
+
+    let unlisted = discovered_with(Some("Outbox Copies")).await;
+    assert_eq!(sent(&unlisted), sent(&discovered_with(None).await));
+    assert!(sent(&unlisted).contains(&"Sent".to_string()));
+}
+
 /// `sent_folder` names one mailbox: the one the server spells that way, before one that only
 /// reads that way, wherever each stands in the listing. Only that one is the Sent mailbox,
 /// whatever the server marks it as.

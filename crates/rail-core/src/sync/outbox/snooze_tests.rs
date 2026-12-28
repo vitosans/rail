@@ -147,6 +147,7 @@ fn worker_at(rig: &Rig, at: Arc<AtomicI64>) -> super::Worker {
         sync_wake: Arc::new(tokio::sync::Notify::new()),
         draft_files_dir: rig.draft_files_dir(),
         kind: crate::config::AccountKind::Gmail,
+        new_login: false,
     })
 }
 

@@ -77,7 +77,10 @@ impl WizardScreen {
                 .map(|text| Line::styled(text.as_str(), theme.error))
                 .collect();
         };
-        let mut lines = vec![Line::styled(view.text.as_str(), theme.error)];
+        // The message, the outside text and the hint each come on a line of their own.
+        let mut lines: Vec<Line> = (view.text.lines())
+            .map(|line| Line::styled(line, theme.error))
+            .collect();
         match &view.primary {
             Primary::Retry => lines.push(Line::styled(
                 format!("Press {} to retry.", self.keymap.label(Action::WizardRetry)),

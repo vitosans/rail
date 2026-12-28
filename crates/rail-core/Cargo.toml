@@ -57,6 +57,8 @@ apple-native-keyring-store.workspace = true
 zbus-secret-service-keyring-store.workspace = true
 
 [dev-dependencies]
+# Thread CPU time for the budget tests (`provider/cpu_clock.rs`).
+rustix = { workspace = true, features = ["time"] }
 tempfile.workspace = true
 # Paused time for the idle tests.
 tokio = { workspace = true, features = ["test-util"] }

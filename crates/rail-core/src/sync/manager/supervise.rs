@@ -5,11 +5,14 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::parts::{
-    Checked, ConfigStamp, engine_ended, finish_writer, restarts_after, stop_engine, stopped_by,
+    Checked, ConfigStamp, engine_ended, finish_writer, named, restarts_after, stop_engine,
+    stopped_by,
 };
 use super::{MAX_WRITER_RESTARTS, SyncManager, lock};
 use crate::daemon::DaemonContext;
-use crate::ops::{ErrorCode, OpError};
+use crate::ops::{AccountSyncStatus, ErrorCode, OpError};
+use crate::store::SyncStateRow;
+use crate::sync::batch::{Batch, StateUpdate};
 
 /// How long a dead writer's task is given to report how it ended.
 const DEAD_WRITER_GRACE: Duration = Duration::from_secs(1);
@@ -46,6 +49,51 @@ impl SyncManager {
         if now != seen || due {
             self.reconcile(ctx).await;
         }
+    }
+
+    /// Forget that the account needed a login: the store's flag, as a good pass would clear it.
+    pub(super) async fn clear_needs_auth(&self, ctx: &DaemonContext, account_id: i64) {
+        let clear = Batch {
+            state: StateUpdate {
+                needs_auth: Some(false),
+                ..StateUpdate::default()
+            },
+            ..Batch::new(account_id)
+        };
+        let written = match self.writer(ctx).await {
+            Ok(writer) => writer.write(clear).await.map(|_| ()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = written {
+            tracing::warn!(error = %error.message, "could not clear needs_auth");
+        }
+    }
+
+    /// The state a restarted engine starts from. With `new_login` (the account needed a login
+    /// and its password or configuration changed since), the pause is forgotten first, as
+    /// `logged_in` forgets it: the status then shows the new login in flight, not the old
+    /// refusal, and `rail sync` waits for it (issue #339). A login refused again sets it back.
+    pub(super) async fn before_a_new_login(
+        &self,
+        ctx: &DaemonContext,
+        account_id: i64,
+        state: SyncStateRow,
+        new_login: bool,
+    ) -> SyncStateRow {
+        if !new_login {
+            return state;
+        }
+        self.clear_needs_auth(ctx, account_id).await;
+        SyncStateRow {
+            needs_auth: false,
+            ..state
+        }
+    }
+
+    /// True when an account `who` names (any, when `None`) is paused: only the user ends that.
+    pub(super) fn waits_for_the_user(&self, who: Option<&str>) -> bool {
+        let named = |s: &AccountSyncStatus| who.is_none_or(|who| named(s, who));
+        self.board.all().iter().any(|s| s.paused() && named(s))
     }
 
     /// Notice engines whose task ended on its own (a panic): their status says so, and they

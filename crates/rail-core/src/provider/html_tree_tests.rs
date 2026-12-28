@@ -1,8 +1,7 @@
 //! The rich reader's text from a browser's tree (`html_styled`): hidden text in badly nested
 //! HTML, the fall-back to plain, the caps, and that the plain scan still writes what it wrote.
 
-use std::time::Instant;
-
+use super::cpu_clock::CpuClock;
 use super::gmail::SLOWDOWN;
 use super::html::{Fallback, html_render, html_styled};
 
@@ -765,17 +764,18 @@ fn attributes_past_the_budget_are_refused_before_the_parse() {
         joined(&format!("a < b{}", " x".repeat(20_000))).len(),
         40_005
     );
-    let started = Instant::now();
+    let started = CpuClock::start();
     let names: String = (0..200_000).map(|n| format!(" a{n}")).collect();
     assert_falls_back(&format!("<p{names}>"), Fallback::Cap);
     assert!(started.elapsed().as_secs() < u64::from(SLOWDOWN));
 }
 
-/// The most the budget allows: one tag that spends all of it. The limit is loose (#253).
+/// The most the budget allows: one tag that spends all of it. The limit is CPU time of this
+/// thread and loose (#253): about 0.5 s alone, 0.8 s with every core busy.
 #[test]
 fn the_costliest_attributes_the_budget_allows_stay_bounded() {
     let html = with_attributes(MOST_ATTRIBUTES);
-    let started = Instant::now();
+    let started = CpuClock::start();
     let rich = html_styled(&html);
     let took = started.elapsed();
     eprintln!("{MOST_ATTRIBUTES} attributes on one tag: {took:?}");
@@ -805,8 +805,9 @@ fn a_body_past_a_cap_falls_back() {
     assert_falls_back(&html, Fallback::Cap);
 }
 
-/// Shapes that cost a browser's parser more than their length. The limit is loose: an
-/// unoptimized parser is slow, and other tests run beside this one (#253).
+/// Shapes that cost a browser's parser more than their length. The limit is CPU time of
+/// this thread (#253) and loose: in a debug build the costliest shape takes 12 s alone and
+/// 20 s with every core busy, and the work cap (`MAX_WORK`) is what keeps it there.
 #[test]
 fn hostile_trees_stay_bounded() {
     let filled = |start: String, unit: &str| {
@@ -848,11 +849,11 @@ fn hostile_trees_stay_bounded() {
         ),
         filled(format!("<p><b{crowd}>"), "</p><p>x"),
     ] {
-        let started = Instant::now();
+        let started = CpuClock::start();
         let rich = html_styled(&html);
         let took = started.elapsed();
         eprintln!("{} runs, {:?}, {took:?}", rich.runs.len(), rich.fallback);
-        assert!(took.as_secs() < 30 * u64::from(SLOWDOWN), "took {took:?}");
+        assert!(took.as_secs() < 60 * u64::from(SLOWDOWN), "took {took:?}");
         assert_ne!(rich.fallback, Some(Fallback::Panic));
     }
 }

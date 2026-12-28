@@ -132,12 +132,15 @@ impl Wizard {
         }
     }
 
-    fn imapsmtp_validated(&mut self, result: Result<(), Failure>) -> Vec<Action> {
+    fn imapsmtp_validated(&mut self, result: Result<Vec<String>, Failure>) -> Vec<Action> {
         if !self.finish(Busy::Login) {
             return Vec::new();
         }
         match result {
-            Ok(()) => self.start_persist_imapsmtp(),
+            Ok(warnings) => {
+                self.warnings = warnings;
+                self.start_persist_imapsmtp()
+            }
             Err(failure) => {
                 self.failure = Some((failure, Remedy::Retry));
                 Vec::new()

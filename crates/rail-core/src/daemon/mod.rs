@@ -11,6 +11,7 @@ mod pending;
 mod registry;
 mod remote_fetch;
 pub mod server;
+mod store_lock;
 mod version;
 pub mod wire;
 
@@ -29,6 +30,8 @@ mod body_tests;
 #[cfg(test)]
 mod connect_build_tests;
 #[cfg(test)]
+mod connect_stop_tests;
+#[cfg(test)]
 mod connect_tests;
 #[cfg(test)]
 mod context_tests;
@@ -36,6 +39,8 @@ mod context_tests;
 mod draft_files_tests;
 #[cfg(test)]
 mod draft_gmail_tests;
+#[cfg(test)]
+mod draft_parts_tests;
 #[cfg(test)]
 mod draft_tests;
 #[cfg(test)]
@@ -63,6 +68,8 @@ mod saved_tests;
 #[cfg(test)]
 mod snooze_tests;
 #[cfg(test)]
+mod store_lock_tests;
+#[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
 mod tests;
@@ -77,4 +84,5 @@ pub use context::{BeginGate, SaveGate};
 pub use context::{DaemonContext, Opener};
 pub use remote_fetch::{Ipv6, RemoteFetch};
 pub use server::{IDLE_TIMEOUT, SAVE_GRACE, ServeConfig, Server, peer_allowed};
+pub use store_lock::store_in_use;
 pub use wire::{MAX_FRAME_BYTES, PROTOCOL_VERSION};

@@ -5,6 +5,7 @@
 //! directories and a plain `PATH`. Both commands are idempotent and print what they did. Every service-manager command
 //! goes through a `Runner`, which the binary tests replace with a log.
 
+mod acl;
 mod alias_trust;
 mod flow;
 pub mod launchd;
@@ -181,10 +182,12 @@ fn fits_unit(exe: &Path) -> bool {
     }
 }
 
-/// Whether `path` is (or links to) a regular file with an execute bit; a dangling link is not.
+/// Whether `path` is (or links to) a regular file the user running Rail may execute, by the
+/// system's own answer (`access(2)`): an execute bit for someone else does not count. A
+/// dangling link is not.
 pub(super) fn is_executable_file(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    std::fs::metadata(path).is_ok_and(|m| m.is_file())
+        && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
 /// `setup` for a given `HOME` and config home.
@@ -266,19 +269,55 @@ pub fn autostart_line(paths: &Paths) -> String {
         }
     };
     let state = autostart(&unit);
-    // A refused `op_path` is a fact about the config, and no other row reports it, so it shows
-    // for any installed unit. A missing `op` is read off the `PATH` this install would write:
-    // a unit that is not current has another, and the `rail daemon install` its own row asks
-    // for says this itself.
-    let op_row = match (&state, missing_op) {
+    let op_row = op_row(&unit, &state, missing_op);
+    format!("{}{op_row}", login_row(&setup, &unit, state))
+}
+
+/// The second `login` row, or nothing. A refused `op_path` is a fact about the config, and no
+/// other row reports it, so it shows for any installed unit. A missing `op` is read off the
+/// `PATH` this install would write: a unit that is not current has another, and the
+/// `rail daemon install` its own row asks for says this itself.
+fn op_row(unit: &Unit, state: &Autostart, missing_op: Option<op_check::MissingOp>) -> String {
+    match (state, missing_op) {
         (Autostart::Installed { current, .. }, Some(missing))
             if *current || missing.reason.is_some() =>
         {
-            format!("\nwarn login    {}", missing.message())
+            let message = if !*current && pins_another_config_dir(unit) {
+                missing.message_for_this_configuration()
+            } else {
+                missing.message()
+            };
+            format!("\nwarn login    {message}")
         }
         _ => String::new(),
+    }
+}
+
+/// Whether the unit on disk pins a config directory other than the one `unit` (what this
+/// install would write) pins. A unit that cannot be read, or pins none, is not known to.
+fn pins_another_config_dir(unit: &Unit) -> bool {
+    let Ok(installed) = std::fs::read_to_string(&unit.path) else {
+        return false;
     };
-    format!("{}{op_row}", login_row(&setup, &unit, state))
+    match (pinned_config_dir(&installed), pinned_config_dir(&unit.text)) {
+        (Some(theirs), Some(ours)) => theirs != ours,
+        _ => false,
+    }
+}
+
+/// The variable a unit pins the config directory with.
+const CONFIG_DIR_KEY: &str = "RAIL_CONFIG_DIR";
+
+/// The config directory a unit's text pins, as the unit spells it: the `Environment=` line of
+/// a systemd unit, or the `<string>` line after the key in a launchd agent.
+fn pinned_config_dir(text: &str) -> Option<&str> {
+    let mut lines = text.lines();
+    let line = lines.find(|line| line.contains(CONFIG_DIR_KEY))?;
+    if line.contains(&format!("{CONFIG_DIR_KEY}=")) {
+        Some(line.trim())
+    } else {
+        lines.next().map(str::trim)
+    }
 }
 
 fn login_row(setup: &Setup, unit: &Unit, state: Autostart) -> String {
