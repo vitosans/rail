@@ -3,6 +3,9 @@
 //! holds `daemon.lock` for its whole life and releases it only after removing its socket, so a
 //! client that finds the daemon silent waits on that lock before it clears the socket and
 //! spawns a successor, unless the socket answers meanwhile: then the daemon was only starting.
+//! A daemon in another runtime directory that holds this data directory's store lock
+//! (`store_lock`) is never replaced: the client says so instead of starting one that must
+//! refuse.
 
 use std::cmp::Ordering;
 use std::fs::File;
@@ -14,6 +17,7 @@ use tokio::net::UnixStream;
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::client::{CallError, DaemonClient};
+use super::store_lock::store_in_use;
 use super::version;
 use super::wire::PROTOCOL_VERSION;
 use crate::error::ErrorClass;
@@ -368,6 +372,10 @@ impl Connector {
         if let Some(client) = self.wait_for_exit_or_answer().await? {
             return Ok(client);
         }
+        // No daemon in this runtime directory; one in another may still hold the mail store.
+        if let Some(refusal) = self.store_holder().await? {
+            return Err(refusal);
+        }
         remove_stale_socket(&self.paths.socket_file())?;
         (self.spawn)()?;
         let client = self.wait_for_daemon().await;
@@ -448,6 +456,11 @@ impl Connector {
                 return Ok(client);
             }
             if tokio::time::Instant::now() >= deadline {
+                // The daemon may have lost the mail store to one that started meanwhile in
+                // another runtime directory; its own words went to rail.log only.
+                if let Some(refusal) = self.store_holder().await? {
+                    return Err(refusal);
+                }
                 return Err(OpError::new(
                     ErrorCode::Daemon,
                     ErrorClass::Transient,
@@ -457,6 +470,14 @@ impl Connector {
             }
             tokio::time::sleep(POLL).await;
         }
+    }
+
+    /// `store_in_use` for this connector's directories, on the blocking pool.
+    async fn store_holder(&self) -> Result<Option<OpError>, OpError> {
+        let paths = self.paths.clone();
+        tokio::task::spawn_blocking(move || store_in_use(&paths))
+            .await
+            .map_err(|e| OpError::internal(format!("lock task failed: {e}")))
     }
 
     /// The start lock, held until dropped. Taken on the blocking pool: `flock` blocks.
@@ -539,7 +560,8 @@ pub(crate) fn open_lock_file(dir: &Path, path: &Path) -> std::io::Result<File> {
 
 fn lock_file(dir: &Path, path: &Path) -> std::io::Result<File> {
     let file = open_lock_file(dir, path)?;
-    // By path: `file.lock()` would resolve to `std::fs::File::lock`, newer than our MSRV.
+    // By path, to say which `lock` is meant: `file.lock()` resolves to `std::fs::File::lock`
+    // (in std since Rust 1.89, so within our MSRV), not to the `fs4` one used everywhere else.
     fs4::FileExt::lock(&file)?;
     Ok(file)
 }
