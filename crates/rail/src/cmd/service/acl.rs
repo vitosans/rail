@@ -3,7 +3,8 @@
 //!
 //! Linux keeps a POSIX ACL in two extended attributes, read here with `getxattr`. macOS keeps
 //! its ACLs out of the attributes a process may read, and its ACL calls need `unsafe`, so
-//! there `/bin/ls -lde` is asked: it prints one more line for each ACL entry. Entries that
+//! there `/bin/ls -ldeq` is asked: it prints one more line for each ACL entry, and `-q` keeps
+//! the directory's name on the first line by printing a newline in it as `?`. Entries that
 //! only deny are told apart there: macOS puts one on every home directory.
 
 use std::path::Path;
@@ -53,10 +54,12 @@ fn attribute_is_set(read: Result<usize, Errno>) -> Option<bool> {
     }
 }
 
-/// `ls -lde <dir>` on macOS, read by `listing_shows_acl`.
+/// `ls -ldeq <dir>` on macOS, read by `listing_shows_acl`. `-q` prints a character of the name
+/// that is not graphic, a newline above all, as `?`: without it such a name would add a line
+/// that is no ACL entry.
 fn listed_acl(dir: &Path) -> Option<Acl> {
     let output = Command::new(LS)
-        .arg("-lde")
+        .arg("-ldeq")
         .arg(dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -131,7 +134,7 @@ mod tests {
         assert_eq!(listing_shows_acl(b"\n"), None);
     }
 
-    /// A macOS home directory, as `/bin/ls -lde` prints it: its one entry denies, so it lets
+    /// A macOS home directory, as `/bin/ls -ldeq` prints it: its one entry denies, so it lets
     /// no one write who could not by the mode bits.
     #[test]
     fn a_listing_whose_entries_all_deny_has_no_acl_that_grants() {
