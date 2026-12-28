@@ -327,6 +327,30 @@ fn tables_foster_text_and_keep_paragraphs_as_a_browser_does() {
     );
 }
 
+/// A `template` with `shadowrootmode` is a shadow root in a browser, which puts the host's
+/// own children where its `slot` stands. The parser builds none.
+#[test]
+fn a_declarative_shadow_root_falls_back_and_a_plain_template_is_dropped() {
+    for mode in ["open", "closed", "OPEN", "\"Closed\""] {
+        let html = format!(
+            "<div><template shadowrootmode={mode}><span hidden><slot></slot></span>\
+             </template>secret</div>"
+        );
+        assert_falls_back(&html, Fallback::Deviation);
+    }
+    let crowd: String = (0..100).map(|n| format!(" a{n}=1")).collect();
+    let crowded = format!("<template{crowd} shadowrootmode=open><slot></slot></template>x");
+    assert_falls_back(&crowded, Fallback::Deviation);
+    for html in [
+        "<div><template><span>x</span></template>Visible</div>",
+        "<div><template shadowrootmode=none><span>x</span></template>Visible</div>",
+        "<div><template shadowrootmode><span>x</span></template>Visible</div>",
+        "<div shadowrootmode=open>Visible</div>",
+    ] {
+        assert_only_visible(html);
+    }
+}
+
 /// R5: where the parser is known to differ from browsers and a tag reaches the difference,
 /// there is no rich text; content that stays inside such an element is drawn.
 #[test]

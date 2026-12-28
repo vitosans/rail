@@ -20,9 +20,9 @@
 //! start tag spends the attributes of the elements of its name the builder holds, so many
 //! formatting tags that each stay under the cap cannot multiply the cost either.
 //!
-//! **During the parse** (`deviates`): the parser differs from browsers in three known ways.
+//! **During the parse** (`deviates`): the parser differs from browsers in four known ways.
 //! Each is checked on every tag met while such an element is open, against the parser's own
-//! stack of open elements.
+//! stack of open elements; the third on the tag that would make it.
 //!
 //! 1. Its "special" elements lack `search`, MathML `mi`, `mo`, `mn`, `ms`, `mtext` and SVG
 //!    `foreignObject`, `desc`, `title`. A browser never lets a tag reach through one of them;
@@ -37,7 +37,10 @@
 //!    Tags that stay above the wall are safe, so well-nested content is.
 //! 2. MathML `annotation-xml` is missing from the special elements and from the scopes: any
 //!    tag but its own end tag deviates while one is open.
-//! 3. There is no "in select" mode: while a `select` is open, any tag but `option`,
+//! 3. A `template` start tag with `shadowrootmode` `open` or `closed` makes a shadow root in
+//!    a browser, where the host's own children are drawn in the root's `slot`. The parser
+//!    builds an ordinary template: such a tag deviates wherever it stands (`shadow`).
+//! 4. There is no "in select" mode: while a `select` is open, any tag but `option`,
 //!    `optgroup`, `hr` and `</select>` deviates.
 
 use html5ever::tokenizer::{Tag, TagKind};
@@ -61,6 +64,18 @@ const READ: &[&str] = &[
 pub(super) const FORMATTING: &[&str] = &[
     "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u",
 ];
+
+/// Whether `tag` starts a declarative shadow root: a `template` whose `shadowrootmode` is
+/// `open` or `closed` in any case. Asked before `thin`, which could drop the attribute.
+pub(super) fn shadow(tag: &Tag) -> bool {
+    let mode = |a: &html5ever::Attribute| {
+        &*a.name.local == "shadowrootmode"
+            && ["open", "closed"]
+                .iter()
+                .any(|mode| a.value.eq_ignore_ascii_case(mode))
+    };
+    tag.kind == TagKind::StartTag && &*tag.name == "template" && tag.attrs.iter().any(mode)
+}
 
 /// Bound what `tag` costs the tree builder. `false` when it cannot be: a formatting tag with
 /// more than `MAX_ATTRIBUTES`. Any other such tag keeps only the attributes in `READ`.

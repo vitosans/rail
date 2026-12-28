@@ -404,6 +404,10 @@ impl TokenSink for Watch {
 
     fn process_token(&self, mut token: Token, line: u64) -> TokenSinkResult<u32> {
         if let Token::TagToken(tag) = &mut token {
+            if guard::shadow(tag) {
+                self.0.sink.stop(Fallback::Deviation);
+                return TokenSinkResult::Continue;
+            }
             if !guard::thin(tag) {
                 // Not handed on: the parse stops with this piece.
                 self.0.sink.stop(Fallback::Cap);
