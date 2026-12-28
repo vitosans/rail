@@ -269,7 +269,8 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The stored messages among `remote_ids`, in no particular order.
+    /// The stored messages among `remote_ids`, in that order: a provider's search lists its
+    /// hits best first, and hits of one date keep that order when they are merged.
     pub fn hits_for(
         &self,
         account_id: i64,
@@ -279,8 +280,8 @@ impl Store {
             return Ok(Vec::new());
         }
         let sql = format!(
-            "SELECT {HIT_COLUMNS} WHERE m.account_id = ?1
-             AND m.remote_id IN (SELECT value FROM json_each(?2))"
+            "SELECT {HIT_COLUMNS} JOIN json_each(?2) j ON j.value = m.remote_id
+             WHERE m.account_id = ?1 ORDER BY j.key"
         );
         let ids = serde_json::Value::from(remote_ids.to_vec()).to_string();
         let mut stmt = self.conn.prepare_cached(&sql)?;
@@ -454,10 +455,12 @@ mod tests {
                 bodies: 0
             }
         );
-        let hits = store.hits_for(1, &ids).unwrap();
-        let mut found: Vec<&str> = hits.iter().map(|h| h.remote_id.as_str()).collect();
-        found.sort_unstable();
-        assert_eq!(found, ["m1", "m3"]);
+        // The provider's order, whatever order the rows are stored in (review round 1, S7).
+        for order in [["m3", "zz", "m1"], ["m1", "zz", "m3"]] {
+            let hits = store.hits_for(1, &order.map(String::from)).unwrap();
+            let found: Vec<&str> = hits.iter().map(|h| h.remote_id.as_str()).collect();
+            assert_eq!(found, [order[0], order[2]]);
+        }
     }
 
     #[test]
