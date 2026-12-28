@@ -273,8 +273,11 @@ fn element(name: QualName, attrs: &[Attribute], integration_point: bool) -> Elem
     };
     let is = |local: &str| name.ns == ns!(html) && &*name.local == local;
     let address = |v: &str| (v.len() <= 2 * MAX_LINK_BYTES).then(|| v.trim().to_string());
-    // A browser's own sheet displays no `dialog` that is not open, as if it were `hidden`.
-    let closed = is("dialog") && value("open").is_none();
+    // A browser's own sheet displays no `dialog` that is not open and no popover, which
+    // nothing in mail can open, but a `dialog` that is open: as if they were `hidden`.
+    let open = is("dialog") && value("open").is_some();
+    let popover = name.ns == ns!(html) && value("popover").is_some();
+    let closed = !open && (is("dialog") || popover);
     let paint = own_paint(&value, unboxed(&name), closed);
     let (own, display) = paint.unwrap_or_default();
     Element {
@@ -418,11 +421,12 @@ impl TreeSink for Sink {
     /// A later `<html>` or `<body>` tag adds what the element lacks; `hidden` always counts.
     fn add_attrs_if_missing(&self, target: &u32, attrs: Vec<Attribute>) {
         self.spend(8 + attrs.iter().map(|a| a.value.len()).sum::<usize>() / 16);
-        let added = element(
-            QualName::new(None, ns!(), LocalName::from("")),
-            &attrs,
-            false,
-        );
+        // Read as the target's own: `popover` counts on an HTML element only.
+        let name = match &self.nodes.borrow()[*target as usize].kind {
+            Kind::Element(element) => element.name.clone(),
+            _ => QualName::new(None, ns!(), LocalName::from("")),
+        };
+        let added = element(name, &attrs, false);
         if added.unread {
             self.stop(Fallback::Deviation);
         }

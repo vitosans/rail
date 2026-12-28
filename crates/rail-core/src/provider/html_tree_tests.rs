@@ -456,6 +456,46 @@ fn what_a_browsers_own_sheet_does_not_draw_is_not_drawn() {
     assert_only_visible(&format!("<dialog{crowd}>secret</dialog>Visible"));
 }
 
+/// A popover is not displayed until something opens it, and nothing in mail can: the
+/// browser's own sheet hides every HTML element with a `popover` attribute, whatever its
+/// value, but a `dialog` that is open.
+#[test]
+fn a_popover_is_not_drawn() {
+    let crowd: String = (0..100).map(|n| format!(" a{n}=1")).collect();
+    for html in [
+        "<div popover>secret</div>Visible".to_string(),
+        "<div POPOVER=\"\">secret</div>Visible".to_string(),
+        "<p popover=manual>secret <a href=\"https://e.test/a\">secret</a>\
+         <img src=\"cid:x\" alt=\"secret\"></p>Visible"
+            .to_string(),
+        "<span popover=nonsense>secret</span>Visible".to_string(),
+        "<dialog popover>secret</dialog>Visible".to_string(),
+        // An inline display does not bring it back: Rail shows less than a browser here.
+        "<div popover style=\"display:block\">secret</div>Visible".to_string(),
+        // A tag of many attributes keeps the attribute.
+        format!("<div{crowd} popover>secret</div>Visible"),
+    ] {
+        assert_only_visible(&html);
+        let rich = html_styled(&html);
+        assert!(rich.links.is_empty() && rich.images.is_empty(), "{html}");
+    }
+    // A second `<body>` or `<html>` tag gives the element the attributes it lacks.
+    for html in [
+        "<p>secret</p><body popover>secret",
+        "secret<html popover=auto>secret",
+    ] {
+        assert_eq!(joined(html).trim(), "", "{html}");
+    }
+    for html in [
+        "<dialog open popover>Visible</dialog>",
+        "<div data-popover popovertarget=x>Visible</div>",
+        // The attribute is HTML's: on an SVG element it is nothing.
+        "<svg popover></svg>Visible",
+    ] {
+        assert_only_visible(html);
+    }
+}
+
 /// `display: inherit` takes the parent's display. That can be `contents`, straight from the
 /// parent or handed down through parents that inherit too, and `contents` draws nothing of
 /// an element that cannot be unboxed. Any other display of the parent leaves the element as
