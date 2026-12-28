@@ -1,10 +1,9 @@
-//! The styled scan's output: the text as runs of one style each, and the images beside them
-//! (see the parent module's documentation).
+//! The rich text of an HTML body: runs of one style each, the addresses of its link markers
+//! and the images beside them (see the parent module's documentation).
 
 use std::fmt;
 
-use super::{Image, Scanned, scan};
-use crate::provider::gmail::body::clean;
+use super::{Image, render, tree};
 
 /// How a stretch of text is drawn.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -22,7 +21,7 @@ pub struct Style {
     pub column_background: Option<[u8; 3]>,
     pub background: Option<[u8; 3]>,
     pub foreground: Option<[u8; 3]>,
-    /// Hidden text remains in the stored body and in the link numbering.
+    /// Hidden text stays in the runs, marked, and in the link numbering: the reader drops it.
     pub hidden: bool,
 }
 
@@ -68,16 +67,29 @@ pub struct Run {
     pub style: Style,
 }
 
-/// A body's text as styled runs, with the addresses its `[n]` markers stand for (link `n` is
-/// `links[n - 1]`) and its images. The runs joined are the body text Rail stores for the same
-/// HTML.
+/// Why an HTML body has no rich text: the reader shows its stored plain text and says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fallback {
+    /// A cost cap was passed: bytes, attributes on one tag, nodes, depth or work.
+    Cap,
+    /// The HTML parser panicked.
+    Panic,
+    /// The parser is known to differ from browsers at a tag of this body.
+    Deviation,
+}
+
+/// A body's rich text as styled runs, with the addresses its own `[n]` markers stand for
+/// (link `n` is `links[n - 1]`, numbered by first appearance in these runs) and its images.
+/// It is not the stored body text: malformed HTML may read differently in the two.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Styled {
     pub runs: Vec<Run>,
     pub links: Vec<String>,
     pub images: Vec<Image>,
-    /// An unclosed hidden element suppressed nonblank text through the end of the body.
+    /// A hidden element still open at the end of the body has nonblank text in it.
     pub hidden_text_at_eof: bool,
+    /// Set when the rich text could not be trusted; `runs`, `links` and `images` are empty.
+    pub fallback: Option<Fallback>,
 }
 
 /// Its length and style only: the text is mail, which must never reach a log.
@@ -98,43 +110,19 @@ impl fmt::Debug for Styled {
             .field("links", &self.links.len())
             .field("images", &self.images)
             .field("hidden_text_at_eof", &self.hidden_text_at_eof)
+            .field("fallback", &self.fallback)
             .finish()
     }
 }
 
-/// `html` as styled runs (see the module documentation), each cleaned of control and format
-/// characters as stored body text is.
+/// `html` as the rich reader shows it (see the module documentation): control and format
+/// characters removed as from stored body text, hidden text marked, hidden pictures left out.
 pub fn html_styled(html: &str) -> Styled {
-    let Scanned {
-        out,
-        links,
-        starts,
-        images,
-        hidden_text_at_eof,
-    } = scan(html, true);
-    let mut runs: Vec<Run> = Vec::with_capacity(starts.len());
-    let mut images = images.into_iter().peekable();
-    let mut placed = Vec::new();
-    for (index, &(start, style)) in starts.iter().enumerate() {
-        // An image splits the runs where it stood, so it lands before this run's text.
-        while let Some((_, image)) = images.next_if(|&(at, _)| at <= start) {
-            placed.push(Image {
-                at: runs.len(),
-                ..image
-            });
-        }
-        let end = starts.get(index + 1).map_or(out.len(), |&(next, _)| next);
-        let text = clean(&String::from_utf8_lossy(&out[start.min(end)..end]));
-        if !text.is_empty() {
-            runs.push(Run { text, style });
-        }
-    }
-    let end = runs.len();
-    placed.extend(images.map(|(_, image)| Image { at: end, ..image }));
-    Styled {
-        runs,
-        links,
-        images: placed,
-        hidden_text_at_eof,
+    match tree::parse(html) {
+        Ok(tree) => render::render(&tree),
+        Err(why) => Styled {
+            fallback: Some(why),
+            ..Styled::default()
+        },
     }
 }

@@ -1,21 +1,33 @@
-//! Solid colors and explicit hiding on one capped HTML tag.
+//! Solid colors and explicit hiding on one element.
 
+#[cfg(test)]
 use super::{attribute, decode_value, lookup_attribute};
 
 type Rgb = [u8; 3];
 
-/// The element's background, text color and hidden state, before inheritance.
+/// The element's background, text color and hidden state, before inheritance, read from a
+/// tag as written.
+#[cfg(test)]
 pub(super) fn properties(attributes: &[u8]) -> (Option<Rgb>, Option<Rgb>, bool) {
-    let attribute_color = |name| {
-        attribute(attributes, name)
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .and_then(solid)
-    };
-    let mut background = (attribute_color(b"bgcolor"), false);
-    let mut foreground = (attribute_color(b"color"), false);
+    let text = |name| attribute(attributes, name).and_then(|bytes| std::str::from_utf8(bytes).ok());
+    let style = attribute(attributes, b"style").and_then(decode_value);
+    let hidden = lookup_attribute(attributes, b"hidden", true).is_some();
+    decoded(text(b"bgcolor"), text(b"color"), style.as_deref(), hidden)
+}
+
+/// The same from attribute values already decoded: `bgcolor`, `color`, `style`, and whether
+/// there is a `hidden` attribute.
+pub(super) fn decoded(
+    bgcolor: Option<&str>,
+    color: Option<&str>,
+    style: Option<&str>,
+    hidden: bool,
+) -> (Option<Rgb>, Option<Rgb>, bool) {
+    let mut background = (bgcolor.and_then(solid), false);
+    let mut foreground = (color.and_then(solid), false);
     let mut display = (None, false);
-    if let Some(style) = attribute(attributes, b"style").and_then(decode_value) {
-        let mut rest = style.as_str();
+    if let Some(style) = style {
+        let mut rest = style;
         while !rest.is_empty() {
             let Some(end) = declaration_end(rest.as_bytes()) else {
                 break;
@@ -35,7 +47,7 @@ pub(super) fn properties(attributes: &[u8]) -> (Option<Rgb>, Option<Rgb>, bool) 
             rest = rest.get(end + 1..).unwrap_or_default();
         }
     }
-    let hidden = display.0 == Some(true) || lookup_attribute(attributes, b"hidden", true).is_some();
+    let hidden = hidden || display.0 == Some(true);
     (background.0, foreground.0, hidden)
 }
 

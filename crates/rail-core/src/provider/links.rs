@@ -60,6 +60,11 @@ impl Numbering {
         Some(number)
     }
 
+    /// Whether `number` would give `address` a number now.
+    pub(crate) fn numbers(&self, address: &str) -> bool {
+        allowed(address) && (self.numbers.contains_key(address) || self.links.len() < MAX_LINKS)
+    }
+
     pub(crate) fn into_links(self) -> Vec<String> {
         self.links
     }

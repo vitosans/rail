@@ -1,10 +1,17 @@
-//! The scanner's styled text: which stretches are strong, emphasised, linked or quoted, that
-//! the text is the body text Rail stores, and that hostile nesting stays linear.
+//! The rich text's styles: which stretches are strong, emphasised, linked or quoted, cells
+//! and paint, that hidden text is left out, and that hostile nesting stays bounded.
 
 use std::time::Instant;
 
 use super::gmail::SLOWDOWN;
-use super::html::{Run, Style, html_styled, html_text};
+use super::html::{Fallback, Run, Style, html_styled, html_text};
+
+/// The text the reader shows: the runs not marked hidden.
+fn joined(html: &str) -> String {
+    let runs = html_styled(html).runs;
+    let shown = runs.iter().filter(|r| !r.style.hidden);
+    shown.map(|r| r.text.as_str()).collect()
+}
 
 fn runs(html: &str) -> Vec<(String, Style)> {
     html_styled(html)
@@ -118,17 +125,14 @@ fn a_spacer_of_invisible_references_leaves_no_run() {
     );
 }
 
+/// Control and format characters are dropped as from stored text. An `li` without its end
+/// tag ends where the next starts, so it breaks the line as a closed one does.
 #[test]
-fn the_text_is_the_body_text_rail_stores_with_controls_removed() {
+fn the_text_follows_the_stored_texts_rules_with_controls_removed() {
     let html = "<p>a<b>b&#x202e;c</b></p><ul><li>one<li><i>two</i></ul>\
                 <table><tr><td>x</td><td><a href='https://e.com'>y</a></td></tr></table>";
-    let joined: String = html_styled(html)
-        .runs
-        .iter()
-        .map(|r| r.text.as_str())
-        .collect();
-    assert_eq!(joined, html_text(html).replace('\u{202e}', ""));
-    assert!(!joined.contains('\u{202e}'));
+    assert_eq!(joined(html), "abc\n\none\n\ntwo\n\nx y[1]");
+    assert_eq!(html_text(html), "abc\n\none\ntwo\n\nx y[1]");
 }
 
 #[test]
@@ -168,13 +172,6 @@ fn nested_tables_restore_the_outer_row_and_implicit_cells_end_at_their_sibling()
     assert_eq!(rich.images[0].cell_background, Some([0, 0, 128]));
     assert_eq!(rich.images[1].cell, Some((1, 1)));
     assert_eq!(rich.images[1].cell_background, None);
-    assert_eq!(
-        rich.runs
-            .iter()
-            .map(|r| r.text.as_str())
-            .collect::<String>(),
-        html_text(html)
-    );
 }
 
 #[test]
@@ -191,27 +188,24 @@ fn singleton_wrappers_inherit_the_column_that_has_a_sibling() {
     assert_eq!(rich.images[0].cell_background, Some([0, 0, 128]));
 }
 
+/// Hidden text is marked and never shown, its links are numbered, its pictures left out.
 #[test]
-fn hidden_preheaders_keep_plain_text_and_numbers_without_exposing_their_images() {
+fn hidden_preheaders_are_marked_and_numbered_without_exposing_their_images() {
     let html = "<head hidden bgcolor=red><title>title</title></head>\
                 <span style='display:none'><b>preview</b><a href='https://hidden.test'>x</a>\
                 <img src=cid:tracking></span><img hidden src=cid:hidden><div hidden>again</div>\
                 <p><a href='https://shown.test'>read</a><img src=cid:visible></p>";
     let rich = html_styled(html);
-    let joined: String = rich.runs.iter().map(|r| r.text.as_str()).collect();
-    assert_eq!(joined, html_text(html));
-    assert!(joined.contains("previewx[1]"));
-    let visible: String = rich
-        .runs
-        .iter()
-        .filter(|r| !r.style.hidden)
-        .map(|r| r.text.as_str())
-        .collect();
-    assert_eq!(visible.trim(), "read[2]");
+    assert_eq!(joined(html).trim(), "read[2]");
+    let hidden = rich.runs.iter().filter(|r| r.style.hidden);
+    let hidden: String = hidden.map(|r| r.text.as_str()).collect();
+    assert_eq!(hidden.trim(), "previewx[1]\nagain");
     assert!(rich.runs.iter().all(|r| r.style.background.is_none()));
     assert_eq!(rich.links, ["https://hidden.test", "https://shown.test"]);
     assert_eq!(rich.images.len(), 1);
     assert_eq!(rich.images[0].src, "cid:visible");
+    assert!(!rich.hidden_text_at_eof);
+    assert!(html_text(html).contains("previewx[1]"));
 }
 
 #[test]
@@ -240,10 +234,8 @@ fn assert_paragraph_visibility(html: &str) {
         .map(|r| r.text.as_str())
         .collect();
     assert_eq!(visible.trim(), "Visible");
-    let plain = html_text(html);
-    let joined: String = rich.runs.iter().map(|r| r.text.as_str()).collect();
-    assert_eq!(joined, plain);
-    assert!(plain.contains("preview"));
+    assert_eq!(joined(html).trim(), "Visible");
+    assert!(html_text(html).contains("preview"));
 }
 
 #[test]
@@ -281,7 +273,7 @@ fn excess_columns_are_unassigned_and_stray_cell_closes_stop_at_inner_tables() {
 }
 
 #[test]
-fn overflow_falls_back_to_text_and_restores_visibility_and_outer_paint() {
+fn deep_nesting_keeps_cells_visibility_and_outer_paint() {
     let html = format!(
         "<table><tr><td bgcolor=red>{}<span hidden>preview<img src=cid:hidden></span>\
          visible{}restored</td></tr></table>",
@@ -290,38 +282,28 @@ fn overflow_falls_back_to_text_and_restores_visibility_and_outer_paint() {
     );
     let rich = html_styled(&html);
     let look = |word| {
-        rich.runs
-            .iter()
-            .find(|r| r.text.contains(word))
-            .unwrap()
-            .style
+        let run = rich.runs.iter().find(|r| r.text.contains(word));
+        run.unwrap().style
     };
-    assert!(look("preview").hidden);
+    assert!(!joined(&html).contains("preview"));
     assert!(rich.images.is_empty());
-    assert!(!look("visible").hidden);
-    assert_eq!(look("visible").cell, None);
+    assert_eq!(look("visible").cell, Some((1, 0)));
     assert_eq!(look("restored").cell_background, Some([255, 0, 0]));
 }
 
+/// Nesting past the depth cap is not drawn at all: the reader shows the plain text.
 #[test]
-fn deep_style_nesting_stays_linear_and_short() {
+fn deep_style_nesting_falls_back_in_bounded_time() {
     let mut html = String::new();
     while html.len() < 10 * 1024 * 1024 {
         html.push_str("<b><i><blockquote>x");
     }
-    html.push_str("<p>zzend</p>");
     let started = Instant::now();
     let styled_text = html_styled(&html);
     let took = started.elapsed();
-    let length: usize = styled_text.runs.iter().map(|r| r.text.len()).sum();
     assert!(took.as_secs() < 5 * u64::from(SLOWDOWN), "took {took:?}");
-    assert!(styled_text.runs.len() <= length);
-    assert!(
-        styled_text
-            .runs
-            .last()
-            .is_some_and(|r| r.text.ends_with("zzend"))
-    );
+    assert_eq!(styled_text.fallback, Some(Fallback::Cap));
+    assert!(styled_text.runs.is_empty() && styled_text.links.is_empty());
 }
 
 #[test]

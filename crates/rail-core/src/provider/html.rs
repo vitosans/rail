@@ -24,21 +24,23 @@
 //! The text is never longer than the HTML: the shortest anchor Rail numbers, `<a href=http:>`,
 //! is 14 bytes and its marker at most `[200]`, 5 bytes.
 //!
-//! For the reader, `html_styled` gives the same text in runs of one style each: strong
-//! (`b`, `strong`, `h1`-`h6`), emphasised (`i`, `em`), quoted (`blockquote`) and linked (a
-//! numbered link's text and marker). Emphasis uses saturating counts of open tags. Only the
-//! styled scan tracks presentation cells, hidden elements and solid colors in a capped stack.
-//! Line breaks retain visibility and the enclosing cell's solid paint. Beside the runs it
-//! lists the `<img>` tags it met (`image`), each standing before the run that follows it.
+//! The rich reader does not use this scan. `html_styled` gives it a text of its own, in runs
+//! of one style each with their links and images, read from the tree a browser would build
+//! (`tree`, by `html5ever`, then `render`), so that what is hidden is what a browser hides
+//! however badly the tags nest. The two texts agree on ordinary mail and may differ on
+//! malformed mail; when the tree cannot be trusted there is no rich text at all
+//! (`Styled::fallback`) and the reader shows this scan's.
 
+mod guard;
 mod image;
-mod layout;
 mod paint;
 mod reference;
+mod render;
 mod styled;
+mod tree;
 
 pub use image::{Image, MAX_ALT_CHARS, MAX_IMAGES};
-pub use styled::{Run, Style, Styled, html_styled};
+pub use styled::{Fallback, Run, Style, Styled, html_styled};
 
 use crate::config::is_format_char;
 use crate::provider::links::{Numbering, Rendered};
@@ -78,9 +80,6 @@ const BLOCK: &[&[u8]] = &[
     b"footer",
 ];
 const CELL: &[&[u8]] = &[b"td", b"th"];
-const STRONG: &[&[u8]] = &[b"b", b"strong", b"h1", b"h2", b"h3", b"h4", b"h5", b"h6"];
-const EMPHASIS: &[&[u8]] = &[b"i", b"em"];
-const QUOTE: &[&[u8]] = &[b"blockquote"];
 /// Elements whose content is dropped up to their own end tag.
 const HIDDEN: &[&[u8]] = &[
     b"script",
@@ -103,27 +102,8 @@ enum HeadStep {
     Leave(usize),
 }
 
-/// What one scan wrote: the text, its links, and, for a styled scan, where each run starts and
-/// where each image stood in the text.
-struct Scanned {
-    out: Vec<u8>,
-    links: Vec<String>,
-    starts: Vec<(usize, Style)>,
-    images: Vec<(usize, Image)>,
-    hidden_text_at_eof: bool,
-}
-
 /// `html` as plain text with link markers, and the addresses they stand for.
 pub(crate) fn html_render(html: &str) -> Rendered {
-    let Scanned { out, links, .. } = scan(html, false);
-    // Only whole UTF-8 sequences of the input and whole encoded characters are written.
-    let text = String::from_utf8(out)
-        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-    Rendered { text, links }
-}
-
-/// One scan of `html`; runs and images only when `styled`.
-fn scan(html: &str, styled: bool) -> Scanned {
     let mut scanner = Scanner {
         bytes: html.as_bytes(),
         out: Vec::with_capacity(html.len().min(1 << 20)),
@@ -131,30 +111,18 @@ fn scan(html: &str, styled: bool) -> Scanned {
         newlines: 0,
         links: Numbering::default(),
         open: None,
-        counts: Counts::default(),
-        layout: layout::Layout::default(),
-        starts: styled.then(Vec::new),
-        split: false,
-        images: Vec::new(),
     };
     scanner.run();
-    let hidden_text_at_eof = scanner.layout.hidden_text_at_eof(&scanner.out);
     scanner.close_link();
     while scanner.out.last() == Some(&b'\n') {
         scanner.out.pop();
     }
-    let len = scanner.out.len();
-    let mut starts = scanner.starts.unwrap_or_default();
-    starts.retain(|&(start, _)| start < len);
-    scanner
-        .layout
-        .collapse_wrappers(&mut starts, &mut scanner.images);
-    Scanned {
-        out: scanner.out,
+    // Only whole UTF-8 sequences of the input and whole encoded characters are written.
+    let text = String::from_utf8(scanner.out)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    Rendered {
+        text,
         links: scanner.links.into_links(),
-        starts,
-        images: scanner.images,
-        hidden_text_at_eof,
     }
 }
 
@@ -191,34 +159,6 @@ impl Name {
     }
 }
 
-/// Open tags of each style, saturating: stray end tags stop at zero.
-#[derive(Default)]
-struct Counts {
-    strong: u8,
-    emphasis: u8,
-    quote: u8,
-}
-
-impl Counts {
-    /// Count the start or end tag `name`.
-    fn tag(&mut self, name: &Name, closing: bool) {
-        let count = if name.is_in(STRONG) {
-            &mut self.strong
-        } else if name.is_in(EMPHASIS) {
-            &mut self.emphasis
-        } else if name.is_in(QUOTE) {
-            &mut self.quote
-        } else {
-            return;
-        };
-        *count = if closing {
-            count.saturating_sub(1)
-        } else {
-            count.saturating_add(1)
-        };
-    }
-}
-
 struct Scanner<'a> {
     bytes: &'a [u8],
     out: Vec<u8>,
@@ -230,14 +170,6 @@ struct Scanner<'a> {
     links: Numbering,
     /// The number of the `<a>` still open, whose marker goes after its text.
     open: Option<usize>,
-    counts: Counts,
-    layout: layout::Layout,
-    /// Where each run of one style starts in `out`; `None` when only the text is wanted.
-    starts: Option<Vec<(usize, Style)>>,
-    /// An image was met since the last run started: the next run starts afresh.
-    split: bool,
-    /// The images met (styled scans only), each with where it stood in `out`.
-    images: Vec<(usize, Image)>,
 }
 
 impl Scanner<'_> {
@@ -267,63 +199,17 @@ impl Scanner<'_> {
     }
 
     fn visible(&mut self, start: usize, end: usize) {
-        self.begin(self.style());
+        self.begin();
         self.out.extend_from_slice(&self.bytes[start..end]);
         self.newlines = 0;
     }
 
-    /// The style of text written now.
-    fn style(&self) -> Style {
-        Style {
-            strong: self.counts.strong > 0,
-            emphasis: self.counts.emphasis > 0,
-            link: self.open.is_some(),
-            quote: self.counts.quote > 0,
-            ..self.layout.style()
-        }
-    }
-
-    /// Start a run at the end of `out` when `style` differs from the last one.
-    fn mark(&mut self, style: Style) {
-        if let Some(starts) = &mut self.starts
-            && (self.split || starts.last().is_none_or(|&(_, last)| last != style))
-        {
-            starts.push((self.out.len(), style));
-            self.split = false;
-        }
-    }
-
-    /// An `<img>` whose attributes are `bytes[from..end]`, in a styled scan, up to
-    /// `MAX_IMAGES`.
-    fn image(&mut self, from: usize, end: usize) {
-        if self.starts.is_none() || self.images.len() >= MAX_IMAGES {
-            return;
-        }
-        let attributes = &self.bytes[from.min(end)..end];
-        let style = self.layout.style();
-        if !style.hidden
-            && !paint::properties(attributes).2
-            && let Some(image) = image::read(attributes, style)
-        {
-            self.images.push((self.out.len(), image));
-            self.split = true;
-        }
-    }
-
-    /// Before text in `style`: the pending space, in the styles shared by the text on both
-    /// sides of it, then a run for `style`.
-    fn begin(&mut self, style: Style) {
+    /// Before text: the pending space.
+    fn begin(&mut self) {
         if self.space && !self.out.is_empty() && self.newlines == 0 {
-            let before = self
-                .starts
-                .as_ref()
-                .and_then(|s| s.last())
-                .map_or(Style::PLAIN, |&(_, last)| last);
-            self.mark(before.shared(style));
             self.out.push(b' ');
         }
         self.space = false;
-        self.mark(style);
     }
 
     fn push_char(&mut self, c: char) {
@@ -331,7 +217,7 @@ impl Scanner<'_> {
             self.space = true;
             return;
         }
-        self.begin(self.style());
+        self.begin();
         let mut buf = [0u8; 4];
         self.out
             .extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
@@ -341,7 +227,6 @@ impl Scanner<'_> {
     fn newline(&mut self) {
         self.space = false;
         if !self.out.is_empty() && self.newlines < MAX_NEWLINES {
-            self.mark(self.layout.line_break());
             self.out.push(b'\n');
             self.newlines += 1;
         }
@@ -361,10 +246,7 @@ impl Scanner<'_> {
     /// The marker of the open `<a>`, if it has one.
     fn close_link(&mut self) {
         if let Some(number) = self.open.take() {
-            self.begin(Style {
-                link: true,
-                ..self.style()
-            });
+            self.begin();
             self.out.extend_from_slice(format!("[{number}]").as_bytes());
             self.newlines = 0;
         }
@@ -388,7 +270,6 @@ impl Scanner<'_> {
         let (name, after_name) = self.name(name_at, at);
         let end = self.tag_end(after_name, at);
         if !closing && name.get() == Some(b"img".as_slice()) {
-            self.image(after_name, end);
             return end;
         }
         if name.get() == Some(b"a".as_slice()) {
@@ -397,36 +278,17 @@ impl Scanner<'_> {
             } else {
                 self.open_link(after_name, end);
             }
-            self.layout_tag(&name, closing, after_name, end);
             return end;
         }
-        if !closing {
-            self.layout_tag(&name, false, after_name, end);
-        }
-        self.counts.tag(&name, closing);
         if name.is_in(BLOCK) {
             self.newline();
         } else if name.is_in(CELL) {
             self.space = true;
         }
-        if closing {
-            self.layout_tag(&name, true, after_name, end);
-        }
         match name.get() {
             Some(b"head") if !closing => self.skip_head(end),
             Some(hidden) if !closing && HIDDEN.contains(&hidden) => self.skip_hidden(end, hidden),
             _ => end,
-        }
-    }
-
-    fn layout_tag(&mut self, name: &Name, closing: bool, from: usize, end: usize) {
-        if self.starts.is_some() {
-            self.layout.tag(
-                name,
-                closing,
-                &self.bytes[from.min(end)..end],
-                self.out.len(),
-            );
         }
     }
 
