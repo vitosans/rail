@@ -37,18 +37,31 @@ pub(super) fn properties(attributes: &[u8]) -> (Option<Rgb>, Option<Rgb>, bool) 
     let text = |name| attribute(attributes, name).and_then(|bytes| std::str::from_utf8(bytes).ok());
     let style = attribute(attributes, b"style").and_then(decode_value);
     let hidden = lookup_attribute(attributes, b"hidden", true).is_some();
-    read(text(b"bgcolor"), text(b"color"), style.as_deref(), hidden).expect("a readable style")
+    let (bgcolor, color) = (text(b"bgcolor"), text(b"color"));
+    read(bgcolor, color, style.as_deref(), hidden, Unboxed::Children).expect("a readable style")
+}
+
+/// What `display: contents` makes of an element, which depends on what the element is.
+#[derive(Clone, Copy)]
+pub(super) enum Unboxed {
+    /// Its children are drawn as if it were not there.
+    Children,
+    /// Nothing is drawn: there `contents` computes to `none`.
+    Nothing,
+    /// Which of the two is not known to Rail.
+    Unknown,
 }
 
 /// The same from attribute values already decoded: `bgcolor`, `color`, `style`, and whether
 /// there is a `hidden` attribute. `None` when Rail cannot say what a browser draws: browsers
 /// do not agree on what the style says (`readings`), or its display is a column's
-/// (`Display::Column`).
+/// (`Display::Column`), or is `contents` on an element of which `contents` cannot say.
 pub(super) fn read(
     bgcolor: Option<&str>,
     color: Option<&str>,
     style: Option<&str>,
     hidden: bool,
+    contents: Unboxed,
 ) -> Option<(Option<Rgb>, Option<Rgb>, bool)> {
     let style = style.unwrap_or_default();
     let attributes = Declared {
@@ -60,10 +73,16 @@ pub(super) fn read(
     let alike = readings(style)
         .iter()
         .all(|(style, nested)| attributes.with(style, *nested) == declared);
-    if !alike || (!hidden && declared.display.0 == Some(Display::Column)) {
+    let display = match (declared.display.0, contents) {
+        (Some(Display::Contents), Unboxed::Children) => Some(Display::Shown),
+        (Some(Display::Contents), Unboxed::Nothing) => Some(Display::None),
+        (Some(Display::Contents), Unboxed::Unknown) => Some(Display::Column),
+        (display, _) => display,
+    };
+    if !alike || (!hidden && display == Some(Display::Column)) {
         return None;
     }
-    let hidden = hidden || declared.display.0 == Some(Display::None);
+    let hidden = hidden || display == Some(Display::None);
     Some((declared.background.0, declared.foreground.0, hidden))
 }
 
@@ -257,6 +276,8 @@ enum Display {
     /// `table-column` or `table-column-group`: nothing of it is drawn, unless a float, a
     /// position or a flex or grid parent makes a block of it. Rail reads none of those.
     Column,
+    /// `contents`: shown or not by what the element is (`Unboxed`).
+    Contents,
 }
 
 /// Honor literal display keywords in source order. Unknown declarations leave the last
@@ -273,12 +294,14 @@ fn shown(value: &str) -> Option<Display> {
     {
         return Some(Display::Column);
     }
+    if value.eq_ignore_ascii_case("contents") {
+        return Some(Display::Contents);
+    }
     const VISIBLE: &[&str] = &[
         "block",
         "inline",
         "inline-block",
         "flow-root",
-        "contents",
         "list-item",
         "flex",
         "inline-flex",

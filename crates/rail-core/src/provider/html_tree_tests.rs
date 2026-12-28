@@ -368,6 +368,49 @@ fn a_style_is_read_as_css_and_an_ambiguous_one_falls_back() {
     assert_falls_back(column, Fallback::Deviation);
 }
 
+/// `display: contents` draws an element's children as if it were not there, but an element
+/// with no children to draw that way (a replaced element, a form control) is not drawn at
+/// all, and for SVG and MathML it depends on the element.
+#[test]
+fn display_contents_hides_what_cannot_be_unboxed() {
+    for html in [
+        "<textarea style=\"display:contents\">secret</textarea>Visible",
+        "<select style=\"display:contents\"><option>secret</select>Visible",
+        "<iframe style=\"display:contents\">secret</iframe>Visible",
+        "<object style=\"display:CONTENTS !important\">secret</object>Visible",
+        "<video style=\"display:none;display:contents\">secret</video>Visible",
+        "<canvas style=\"display:contents\"><b>secret</b></canvas>Visible",
+        "<meter style=\"display:contents\">secret</meter>Visible",
+        "<progress style=\"display:contents\">secret</progress>Visible",
+        "<audio style=\"display:contents\">secret</audio>Visible",
+    ] {
+        assert_only_visible(html);
+    }
+    let picture = html_styled("<img style=\"display:contents\" src=\"cid:x\" alt=\"secret\">ok");
+    assert!(picture.images.is_empty());
+    assert_eq!(picture.fallback, None);
+    assert!(picture.runs.iter().all(|run| !run.text.contains("secret")));
+    for html in [
+        "<div style=\"display:contents\">Visible</div>",
+        "<fieldset style=\"display:contents\"><legend style=\"display:contents\">Visible</legend></fieldset>",
+        "<details open style=\"display:contents\">Visible</details>",
+        "<span style=\"display:none;display:contents\">Visible</span>",
+        // Another display wins: the element is drawn as before.
+        "<object style=\"display:contents;display:block\">Visible</object>",
+    ] {
+        assert_only_visible(html);
+    }
+    for html in [
+        "<svg style=\"display:contents\"><text>secret</text></svg>ok",
+        "<svg><g style=\"display:contents\"><text>secret</text></g></svg>ok",
+        "<math style=\"display:contents\"><mi>secret</mi></math>ok",
+    ] {
+        assert_falls_back(html, Fallback::Deviation);
+    }
+    // The `hidden` attribute hides whatever the style says.
+    assert_only_visible("<svg hidden style=\"display:contents\"><text>x</text></svg>Visible");
+}
+
 /// A `template` with `shadowrootmode` is a shadow root in a browser, which puts the host's
 /// own children where its `slot` stands. The parser builds none.
 #[test]

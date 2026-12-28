@@ -271,7 +271,7 @@ fn element(name: QualName, attrs: &[Attribute], integration_point: bool) -> Elem
     };
     let is = |local: &str| name.ns == ns!(html) && &*name.local == local;
     let address = |v: &str| (v.len() <= 2 * MAX_LINK_BYTES).then(|| v.trim().to_string());
-    let paint = own_paint(&value);
+    let paint = own_paint(&value, unboxed(&name));
     Element {
         unread: paint.is_none(),
         paint: paint.unwrap_or_default(),
@@ -287,14 +287,35 @@ fn element(name: QualName, attrs: &[Attribute], integration_point: bool) -> Elem
     }
 }
 
+/// Elements of which `display: contents` draws nothing (CSS Display 3, appendix B): there
+/// it computes to `none`.
+const NEVER_UNBOXED: &[&str] = &[
+    "br", "wbr", "meter", "progress", "canvas", "embed", "object", "audio", "iframe", "img",
+    "video", "frame", "frameset", "input", "textarea", "select",
+];
+
+/// What `display: contents` makes of the element called `name`. In SVG and MathML it goes
+/// by the element and where it stands, which Rail does not read.
+fn unboxed(name: &QualName) -> paint::Unboxed {
+    if name.ns == ns!(svg) || name.ns == ns!(mathml) {
+        paint::Unboxed::Unknown
+    } else if name.ns == ns!(html) && NEVER_UNBOXED.contains(&&*name.local) {
+        paint::Unboxed::Nothing
+    } else {
+        paint::Unboxed::Children
+    }
+}
+
 fn own_paint<'a>(
     value: &impl Fn(&str) -> Option<&'a str>,
+    contents: paint::Unboxed,
 ) -> Option<(Option<Rgb>, Option<Rgb>, bool)> {
     paint::read(
         value("bgcolor"),
         value("color"),
         value("style"),
         value("hidden").is_some(),
+        contents,
     )
 }
 

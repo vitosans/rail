@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// `read` on an element that `display: contents` leaves shown, as most are.
+fn read(
+    bgcolor: Option<&str>,
+    color: Option<&str>,
+    style: Option<&str>,
+    hidden: bool,
+) -> Option<(Option<Rgb>, Option<Rgb>, bool)> {
+    super::read(bgcolor, color, style, hidden, Unboxed::Children)
+}
+
 /// `read` of a style every browser reads alike.
 fn decoded(
     bgcolor: Option<&str>,
@@ -324,6 +334,30 @@ fn a_display_not_known_everywhere_does_not_unhide_and_a_column_is_unreadable() {
     ] {
         assert_eq!(read(None, None, Some(style), false), None, "{style}");
     }
+    // `contents` is a value of its own: what it does is the element's to say.
+    for (style, on_a_control, on_svg) in [
+        ("display:contents", Some(true), None),
+        ("display:none; display:CONTENTS", Some(true), None),
+        (
+            "display:contents !important; display:block",
+            Some(true),
+            None,
+        ),
+        ("display:contents; display:block", Some(false), Some(false)),
+        ("display:contents; display:none", Some(true), Some(true)),
+        ("display:contents foo", Some(false), Some(false)),
+    ] {
+        let hidden = |contents| super::read(None, None, Some(style), false, contents).map(|p| p.2);
+        assert_eq!(
+            hidden(Unboxed::Children),
+            Some(style.ends_with("none")),
+            "{style}"
+        );
+        assert_eq!(hidden(Unboxed::Nothing), on_a_control, "{style}");
+        assert_eq!(hidden(Unboxed::Unknown), on_svg, "{style}");
+    }
+    let hidden = super::read(None, None, Some("display:contents"), true, Unboxed::Unknown);
+    assert_eq!(hidden, Some((None, None, true)));
     // The `hidden` attribute hides whatever the style says, as before.
     let hidden = read(None, None, Some("display:table-column"), true);
     assert_eq!(hidden, Some((None, None, true)));
