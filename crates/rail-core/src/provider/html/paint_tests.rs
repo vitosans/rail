@@ -450,6 +450,49 @@ fn a_closing_brace_that_matches_nothing_makes_the_style_unreadable_where_it_matt
     }
 }
 
+/// A browser puts a function's result in its place before it reads `display`, and Rail
+/// does not know the result: `var(--x, none)` hides. Such a `display` is unreadable,
+/// wherever it stands; in a color the declaration only sets nothing.
+#[test]
+fn a_function_in_a_display_value_makes_the_style_unreadable() {
+    for style in [
+        "display:var(--missing,none)",
+        "display:VAR(--x)",
+        "display:env(x, none)",
+        "display:attr(data-d type(*), none)",
+        "display:if(media(print): none; else: block)",
+        "display:block var(--x)",
+        "display:var(--x) !important",
+        "display:none; display:var(--x,block)",
+        "display:none !important; display:var(--x)",
+        "display:var(--x); display:block",
+        "d\\69splay : /**/ v\\61r(--x)",
+        "display:var(",
+        "x{} display:var(--x)",
+        "} display:var(--x)",
+    ] {
+        assert_eq!(read(None, None, Some(style), false), None, "{style}");
+    }
+    for (style, paint) in [
+        ("display:none; x-display:var(--x)", (None, None, true)),
+        (
+            "display:none; x:var(--x); y:{display:var(--x)}",
+            (None, None, true),
+        ),
+        ("display:(var(--x))", (None, None, false)),
+        ("display:url(x)", (None, None, false)),
+        (
+            "color:red; color:var(--x); background:var(--y, #fff)",
+            (None, Some([255, 0, 0]), false),
+        ),
+    ] {
+        assert_eq!(read(None, None, Some(style), false), Some(paint), "{style}");
+    }
+    // The `hidden` attribute hides whatever the style says, as before.
+    let hidden = read(None, None, Some("display:var(--x,block)"), true);
+    assert_eq!(hidden, Some((None, None, true)));
+}
+
 /// A color in a style is read from CSS tokens: an escape spells a keyword or a hex digit,
 /// never a number, only CSS white space is skipped, and a function the style ends in is
 /// closed there.

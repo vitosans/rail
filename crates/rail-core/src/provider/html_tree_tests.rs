@@ -363,6 +363,11 @@ fn a_style_is_read_as_css_and_an_ambiguous_one_falls_back() {
          display:block!important;display:block}important\">secret</div>",
         Fallback::Deviation,
     );
+    // A function in `display` gives a value Rail does not know.
+    assert_falls_back(
+        "<div style=\"display:var(--missing,none)\">secret</div>",
+        Fallback::Deviation,
+    );
     // A column box is drawn or not by rules Rail does not read.
     let column = "<div style=\"display:table-column;float:left\">text</div>";
     assert_falls_back(column, Fallback::Deviation);

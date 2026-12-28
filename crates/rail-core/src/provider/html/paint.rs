@@ -55,7 +55,8 @@ pub(super) enum Unboxed {
 /// The same from attribute values already decoded: `bgcolor`, `color`, `style`, and whether
 /// there is a `hidden` attribute. `None` when Rail cannot say what a browser draws: browsers
 /// do not agree on what the style says (`readings`), or its display is a column's
-/// (`Display::Column`), or is `contents` on an element of which `contents` cannot say.
+/// (`Display::Column`), or is `contents` on an element of which `contents` cannot say, or
+/// is what a function gives (`Declared::computed`).
 pub(super) fn read(
     bgcolor: Option<&str>,
     color: Option<&str>,
@@ -68,6 +69,7 @@ pub(super) fn read(
         background: (bgcolor.and_then(solid), false),
         foreground: (color.and_then(solid), false),
         display: (None, false),
+        computed: false,
     };
     let declared = attributes.with(style, false);
     let alike = readings(style)
@@ -79,7 +81,8 @@ pub(super) fn read(
         (Some(Display::Contents), Unboxed::Unknown) => Some(Display::Column),
         (display, _) => display,
     };
-    if !alike || (!hidden && display == Some(Display::Column)) {
+    let unknown = declared.computed || display == Some(Display::Column);
+    if !alike || (!hidden && unknown) {
         return None;
     }
     let hidden = hidden || display == Some(Display::None);
@@ -142,6 +145,10 @@ struct Declared {
     background: Property<Rgb>,
     foreground: Property<Rgb>,
     display: Property<Display>,
+    /// A `display` declaration holds a function (`var(`, `env(`, `attr(`, any other): a
+    /// browser reads the value the function gives, `none` perhaps, and Rail does not know
+    /// it. Whatever else is declared, the display is not known.
+    computed: bool,
 }
 
 impl Declared {
@@ -179,6 +186,12 @@ impl<'i> DeclarationParser<'i> for Reader {
     ) -> Result<(), ParseError<()>> {
         let declared = &mut self.declared;
         if name.eq_ignore_ascii_case("display") {
+            let start = input.state();
+            // `next` steps over a function's arguments: this looks at the value's own tokens.
+            while let Ok(token) = input.next() {
+                declared.computed |= matches!(token, Token::Function(_));
+            }
+            input.reset(&start);
             let display = shown(input.expect_ident()?);
             set_property(&mut declared.display, display, input)
         } else if name.eq_ignore_ascii_case("color") {
