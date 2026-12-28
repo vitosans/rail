@@ -3,9 +3,8 @@
 //! An inline `style` is read declaration by declaration. A CSS comment is nothing between
 //! two tokens, as in a browser: `/* x */ display: none` hides, `display: no/**/ne` does not,
 //! and a comment never closed swallows the rest of the attribute but not what stands before
-//! it. Rail does not decode CSS escapes (`d\69splay`), so a declaration that has one in its
-//! name, or in `display`'s value, is taken as hiding: showing too little is accepted, showing
-//! hidden text is not.
+//! it. CSS escapes are decoded before a name or a value is compared: `d\69splay: none`
+//! hides, and `ba\ckground-repeat` (`\c` is a form feed) is no property Rail reads.
 
 #[cfg(test)]
 use super::{attribute, decode_value, lookup_attribute};
@@ -35,7 +34,6 @@ pub(super) fn decoded(
     let mut background = (bgcolor.and_then(solid), false);
     let mut foreground = (color.and_then(solid), false);
     let mut display = (None, false);
-    let mut unread = false;
     if let Some(style) = style {
         let mut rest = style;
         while !rest.is_empty() {
@@ -43,10 +41,9 @@ pub(super) fn decoded(
                 break;
             };
             let declaration = without_comments(&rest[..end]);
-            if let Some((name, value)) = declaration.split_once(':') {
-                let name = name.trim();
-                let display_value = name.eq_ignore_ascii_case("display") && value.contains('\\');
-                unread |= name.contains('\\') || display_value;
+            if let Some(at) = colon(&declaration) {
+                let (name, value) = (unescape(&declaration[..at]), &declaration[at + 1..]);
+                let (name, value) = (name.trim(), &*unescape(value));
                 if name.eq_ignore_ascii_case("background-color")
                     || name.eq_ignore_ascii_case("background")
                 {
@@ -60,8 +57,61 @@ pub(super) fn decoded(
             rest = rest.get(end + 1..).unwrap_or_default();
         }
     }
-    let hidden = hidden || display.0 == Some(true) || unread;
+    let hidden = hidden || display.0 == Some(true);
     (background.0, foreground.0, hidden)
+}
+
+/// Where the colon between a declaration's name and its value stands: the first one that
+/// is not escaped.
+fn colon(declaration: &str) -> Option<usize> {
+    let mut escaped = false;
+    declaration.bytes().position(|b| {
+        let found = b == b':' && !escaped;
+        escaped = b == b'\\' && !escaped;
+        found
+    })
+}
+
+/// `text` with its CSS escapes decoded: a backslash and one to six hex digits are that code
+/// point (U+FFFD for zero, a surrogate or one past U+10FFFF), and one white-space character
+/// after them belongs to the escape; a backslash before anything else is that character,
+/// and one the text ends in is U+FFFD.
+fn unescape(text: &str) -> Cow<'_, str> {
+    if !text.contains('\\') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let (mut code, mut digits) = (0u32, 0);
+        while let Some(digit) = chars
+            .peek()
+            .and_then(|c| c.to_digit(16))
+            .filter(|_| digits < 6)
+        {
+            (code, digits) = (code * 16 + digit, digits + 1);
+            chars.next();
+        }
+        if digits == 0 {
+            out.push(chars.next().unwrap_or('\u{fffd}'));
+            continue;
+        }
+        out.push(
+            char::from_u32(code)
+                .filter(|&c| c != '\0')
+                .unwrap_or('\u{fffd}'),
+        );
+        if chars.next_if_eq(&'\r').is_some() {
+            chars.next_if_eq(&'\n');
+        } else {
+            chars.next_if(|c| matches!(c, ' ' | '\t' | '\n' | '\x0c'));
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// `declaration` with every comment outside a string replaced by a space: a comment parts
@@ -260,6 +310,10 @@ const NAMED: &[(&str, Rgb)] = &[
 mod tests {
     use super::*;
 
+    fn unescaped(text: &str) -> String {
+        unescape(text).into_owned()
+    }
+
     #[test]
     fn solid_colors_obey_priority_and_only_match_whole_values() {
         let attrs = br##" bgcolor="#123456" color=Teal style="background:#AbC; color:RGB(1, 23, 255)!IMPORTANT; color:red" >"##;
@@ -342,21 +396,50 @@ mod tests {
         assert_eq!(paint, (Some([255, 0, 0]), None, false));
     }
 
-    /// A CSS escape can spell `display` or `none` in ways Rail does not decode. Where one
-    /// stands in a name, or in `display`'s value, the element is taken as hidden.
+    /// A CSS escape is decoded before a name or a value is compared, as a browser does:
+    /// it can spell `display`, and it can make a name that only looks like one Rail reads.
     #[test]
-    fn an_escape_rail_does_not_decode_hides_rather_than_shows() {
+    fn css_escapes_are_decoded_before_names_and_values_are_compared() {
         for style in [
             "d\\69splay:none",
+            "d\\000069splay:none",
+            "d\\69 splay:none",
             "display:n\\6fne",
+            "display:\\6e one",
             "displa\\y:none",
             "d\\69splay:none/*",
+            "D\\49SPLAY : N\\4f NE !\\69mportant; display:block",
         ] {
             assert!(decoded(None, None, Some(style), false).2, "{style}");
         }
-        for style in ["font-family:'\\5FAE'; color:red", "x:a\\;color:red;"] {
+        for style in [
+            // `\c` is a form feed: an unknown property, which a browser ignores.
+            "ba\\ckground-repeat:no-repeat",
+            "ba\\ckground-repeat:no-repeat; d\\isplay:block",
+            "displa\\0y:none",
+            "d\\D800splay:none",
+            "d\\110000splay:none",
+            "display\\:none",
+            "display:none\\",
+            "font-family:'\\5FAE'; color:red",
+            "x:a\\;color:red;",
+        ] {
             assert!(!decoded(None, None, Some(style), false).2, "{style}");
         }
+        let paint = decoded(
+            None,
+            None,
+            Some("ba\\ckground:red; c\\6flor:\\72 ed"),
+            false,
+        );
+        assert_eq!(paint, (None, Some([255, 0, 0]), false));
+        assert_eq!(unescaped("a\\"), "a\u{fffd}");
+        assert_eq!(
+            unescaped("\\0 \\d800 \\110000 x"),
+            "\u{fffd}\u{fffd}\u{fffd}x"
+        );
+        assert_eq!(unescaped("\\41\r\nb\\42\tc\\1F600!"), "AbBc\u{1f600}!");
+        assert_eq!(unescaped("\\0000410"), "A0");
     }
 
     #[test]
