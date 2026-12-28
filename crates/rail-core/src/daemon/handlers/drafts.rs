@@ -272,9 +272,31 @@ fn is_part(stored: &Attachment, message: i64, part: &str) -> bool {
     matches!(stored, Attachment::Part { message: m, part: p, .. } if *m == message && p == part)
 }
 
-/// The forwarded parts a save keeps: on an update, the stored parts the request lists (one
-/// the draft never had is refused); on a create, none may be listed and a forward takes its
-/// parts from the store.
+/// The stored parts a request's `message`/`part` names. By row first; a row no stored part
+/// has is one a move dropped since the composer read the draft (the part follows the row
+/// that survived), and then the part id alone names the part, if exactly one stored part
+/// carries it. Only ever a part the draft holds; none when nothing or too much answers.
+fn named<'a>(stored: &'a [Attachment], message: i64, part: &str) -> Vec<&'a Attachment> {
+    let by_row: Vec<&Attachment> = stored
+        .iter()
+        .filter(|a| is_part(a, message, part))
+        .collect();
+    if !by_row.is_empty() {
+        return by_row;
+    }
+    let by_part: Vec<&Attachment> = stored
+        .iter()
+        .filter(|a| matches!(a, Attachment::Part { part: p, .. } if p == part))
+        .collect();
+    match by_part.len() {
+        1 => by_part,
+        _ => Vec::new(),
+    }
+}
+
+/// The forwarded parts a save keeps: on an update, the stored parts the request lists
+/// (`named`; one the draft never had is refused), as the store has them; on a create, none
+/// may be listed and a forward takes its parts from the store.
 fn kept_parts(
     existing: Option<&Draft>,
     listed: &[DraftAttachment],
@@ -295,15 +317,17 @@ fn kept_parts(
         };
     };
     let stored = &draft.attachments;
-    if !listed
-        .iter()
-        .all(|&(m, p)| stored.iter().any(|a| is_part(a, m, p)))
-    {
-        return Err(not_this_drafts());
+    let mut kept: Vec<&Attachment> = Vec::new();
+    for &(message, part) in &listed {
+        let named = named(stored, message, part);
+        if named.is_empty() {
+            return Err(not_this_drafts());
+        }
+        kept.extend(named);
     }
     Ok(stored
         .iter()
-        .filter(|a| listed.iter().any(|&(m, p)| is_part(a, m, p)))
+        .filter(|a| kept.iter().any(|k| std::ptr::eq(*k, *a)))
         .cloned()
         .collect())
 }

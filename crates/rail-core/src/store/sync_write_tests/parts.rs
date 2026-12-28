@@ -240,6 +240,43 @@ fn a_save_prepared_before_a_move_does_not_write_the_dropped_row_back() {
     assert_eq!(source_of(&store, draft).as_deref(), Some("Archive:9"));
 }
 
+/// #327: the same race for a part saved before Rail kept its provider id. Nothing but the
+/// part id, name and size ties what the save read to the part the move remapped.
+#[test]
+fn a_save_prepared_before_a_move_does_not_write_an_older_parts_dropped_row_back() {
+    let mut store = store();
+    let both = vec![
+        envelope("INBOX:1", "t1", 150 * DAY_MS),
+        envelope("Archive:9", "t1", 150 * DAY_MS),
+    ];
+    store.apply(&upserts(both), NOW).unwrap();
+    let (survivor, dropped) = (row_id(&store, "INBOX:1"), row_id(&store, "Archive:9"));
+    let read = vec![part(dropped, None)];
+    let draft = save(&mut store, forward(None, read.clone()));
+
+    move_to(&mut store, "INBOX:1", "Archive:9");
+    save(&mut store, forward(Some(draft), read));
+
+    let stored = store.draft(draft).unwrap().expect("stored");
+    assert_eq!(stored.attachments, [part(survivor, None)]);
+}
+
+/// Two stored parts alike in part id, name and size: an unknown row names neither.
+#[test]
+fn a_save_naming_an_unknown_row_takes_no_stored_part_when_two_are_alike() {
+    let mut store = store();
+    let (a, b) = (seed(&mut store, "a", 150), seed(&mut store, "b", 151));
+    let draft = save(
+        &mut store,
+        forward(None, vec![part(a, None), part(b, None)]),
+    );
+
+    save(&mut store, forward(Some(draft), vec![part(4_242, None)]));
+
+    let stored = store.draft(draft).unwrap().expect("stored");
+    assert_eq!(stored.attachments, [part(4_242, None)]);
+}
+
 /// The same race with a move that keeps the row: the save read the old provider id.
 #[test]
 fn a_save_prepared_before_a_move_keeps_the_parts_new_provider_id() {

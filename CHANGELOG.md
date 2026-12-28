@@ -8,6 +8,13 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **A forward open in the composer keeps saving after its original moved.** When a move met a
+  copy of the message that sync had already stored, the forward's attachments followed the
+  copy that stayed, but an open composer still named them by the one dropped, and its next
+  save was refused with `attachments: not an attachment of this draft`. The save now keeps
+  the draft's own attachment with that part id, as the store holds it. A forward saved by an
+  older Rail no longer gets the dropped copy written back by a save that raced the move
+  (#327).
 - **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
   new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
   without asking. `op` then answered "not signed in" and Rail reported "1Password is locked
