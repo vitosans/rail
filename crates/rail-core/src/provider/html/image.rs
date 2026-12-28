@@ -1,12 +1,11 @@
-//! An `<img>` tag as the styled scan lists it: its address, its alt text and the size it asks
-//! for in CSS pixels, from `width` and `height` or the inline `style`. The tag is read again
-//! within its byte cap, once per attribute, as an `<a>` is for `href`, so the scan stays
-//! linear. Nothing is fetched: what the reader does with the address is its own business.
+//! An `img` element as the rich text lists it: its address, its alt text and the size it asks
+//! for in CSS pixels, from `width` and `height` or the inline `style`. Nothing is fetched:
+//! what the reader does with the address is its own business.
 
 use std::fmt;
 
-use super::{Style, attribute, decode_value};
 use crate::provider::gmail::body::clean;
+use crate::provider::links::MAX_LINK_BYTES;
 
 /// Images listed per message; later ones are left out.
 pub const MAX_IMAGES: usize = 200;
@@ -45,27 +44,30 @@ impl fmt::Debug for Image {
     }
 }
 
-/// The image of a tag whose attributes are `attributes`; `None` without an address (or with
-/// one too long to be any Rail keeps, such as a large `data:` image).
-pub(super) fn read(attributes: &[u8], container: Style) -> Option<Image> {
-    let get = |name: &[u8]| attribute(attributes, name).and_then(decode_value);
-    let src = get(b"src").filter(|s| !s.is_empty())?;
-    let alt = get(b"alt").map_or_else(String::new, |a| alt_text(&a));
-    let style = get(b"style").unwrap_or_default();
+/// The image of an `img` whose decoded attribute values `value` gives; `None` without an
+/// address (or with one too long to be any Rail keeps, such as a large `data:` image). Its
+/// place and cell are the caller's to fill in.
+pub(super) fn read<'a>(value: impl Fn(&str) -> Option<&'a str>) -> Option<Image> {
+    let get = |name: &str| {
+        let kept = value(name).filter(|v| v.len() <= 2 * MAX_LINK_BYTES);
+        kept.map(str::trim)
+    };
+    let src = get("src").filter(|s| !s.is_empty())?;
+    let style = get("style").unwrap_or_default();
     let side = |name: &str| {
-        get(name.as_bytes())
-            .and_then(|v| pixels(&v))
-            .or_else(|| style_pixels(&style, name))
+        get(name)
+            .and_then(pixels)
+            .or_else(|| style_pixels(style, name))
     };
     Some(Image {
         at: 0,
-        cell: container.cell,
-        cell_background: container.cell_background,
-        column_background: container.column_background,
+        cell: None,
+        cell_background: None,
+        column_background: None,
         width: side("width"),
         height: side("height"),
-        src,
-        alt,
+        src: src.to_string(),
+        alt: get("alt").map_or_else(String::new, alt_text),
     })
 }
 

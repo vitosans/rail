@@ -1,11 +1,10 @@
-//! The images the styled scan finds: where each stands among the runs, what its tag says
-//! (address, alt text, declared size), the caps, and that a flood of tags stays linear. The
-//! text itself never changes: images stand beside it.
+//! The images of the rich text: where each stands among the runs, what its tag says
+//! (address, alt text, declared size), the caps, and that a flood of tags stays bounded.
 
 use std::time::Instant;
 
 use super::gmail::SLOWDOWN;
-use super::html::{Image, MAX_ALT_CHARS, MAX_IMAGES, html_styled, html_text};
+use super::html::{Image, MAX_ALT_CHARS, MAX_IMAGES, html_styled};
 
 fn joined(html: &str) -> String {
     html_styled(html)
@@ -34,7 +33,7 @@ fn an_image_stands_before_the_run_that_follows_it_and_the_text_is_unchanged() {
     );
     let before: String = styled.runs[..1].iter().map(|r| r.text.as_str()).collect();
     assert_eq!(before, "Hi\n");
-    assert_eq!(joined(html), html_text(html));
+    assert_eq!(joined(html), "Hi\n\nafter");
 }
 
 #[test]
@@ -74,22 +73,23 @@ fn images_without_an_address_are_skipped_and_the_caps_hold() {
     assert!(!one[0].alt.contains('\u{1b}'));
 }
 
+/// 1 MiB of image tags is drawn; 10 MiB makes more nodes than Rail keeps, so the reader
+/// shows the plain text. Both in bounded time.
 #[test]
-fn a_flood_of_image_tags_stays_linear() {
-    let mut html = String::new();
-    while html.len() < 10 * 1024 * 1024 {
-        html.push_str("<img src=cid:a alt=b width=1 height=1 style=\"width:1px\">x");
+fn a_flood_of_image_tags_stays_bounded() {
+    for (size, drawn) in [(1024 * 1024, true), (10 * 1024 * 1024, false)] {
+        let mut html = String::new();
+        while html.len() < size {
+            html.push_str("<img src=cid:a alt=b width=1 height=1 style=\"width:1px\">x");
+        }
+        html.push_str("<p>zzend</p>");
+        let started = Instant::now();
+        let styled = html_styled(&html);
+        let took = started.elapsed();
+        assert!(took.as_secs() < 5 * u64::from(SLOWDOWN), "took {took:?}");
+        assert_eq!(styled.fallback.is_none(), drawn);
+        assert_eq!(styled.images.len(), if drawn { MAX_IMAGES } else { 0 });
+        let last = styled.runs.last();
+        assert_eq!(last.is_some_and(|r| r.text.ends_with("zzend")), drawn);
     }
-    html.push_str("<p>zzend</p>");
-    let started = Instant::now();
-    let styled = html_styled(&html);
-    let took = started.elapsed();
-    assert!(took.as_secs() < 5 * u64::from(SLOWDOWN), "took {took:?}");
-    assert_eq!(styled.images.len(), MAX_IMAGES);
-    assert!(
-        styled
-            .runs
-            .last()
-            .is_some_and(|r| r.text.ends_with("zzend"))
-    );
 }

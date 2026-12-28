@@ -1,10 +1,11 @@
 //! `g x`'s confirmation (the host, the warning about text before `@`, a mail recipient) and
-//! plain link markers while a modal is open.
+//! plain link markers while a modal is open. The tests that store a link list of their own
+//! draw the mail as plain text: a rich body's markers stand for its own links.
 
 use crossterm::event::KeyCode;
 use rail_core::store::Store;
 
-use super::{Fixture, cursor_to, draw, fixture, keys, press, store_bodies_on_fetch};
+use super::{Fixture, cursor_to, draw, fixture, keys, plain_fixture, press, store_bodies_on_fetch};
 use crate::tui::screen::Screen;
 use crate::tui::theme::Theme;
 
@@ -47,7 +48,7 @@ fn linked_cells(f: &Fixture) -> usize {
 
 #[tokio::test]
 async fn g_x_names_the_real_host_and_warns_about_text_before_the_at() {
-    let mut f = fixture(false).await;
+    let mut f = plain_fixture(false).await;
     store_bodies_on_fetch(&f);
     set_links(
         &f,
@@ -93,7 +94,7 @@ async fn markers_are_plain_while_a_modal_is_open() {
 
 /// Open link `which` (1-based) of `links` and draw the confirmation at `cols` x `rows`.
 async fn confirmation(links: &[&str], which: char, cols: u16, rows: u16) -> String {
-    let mut f = fixture(false).await;
+    let mut f = plain_fixture(false).await;
     store_bodies_on_fetch(&f);
     set_links(&f, links);
     open_on_the_link_line(&mut f).await;

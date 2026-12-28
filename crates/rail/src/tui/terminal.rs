@@ -30,7 +30,7 @@ pub struct Tui {
 
 impl Drop for Tui {
     fn drop(&mut self) {
-        hook_state().set_active(None);
+        hook_state().end();
     }
 }
 
@@ -181,12 +181,25 @@ struct Active {
 struct HookState {
     active: Mutex<Option<Active>>,
     restore: Box<dyn Fn(&Restored) + Send + Sync>,
+    /// The thread whose TUI has closed (`end`).
+    left: Mutex<Option<ThreadId>>,
 }
 
 impl HookState {
     fn set_active(&self, active: Option<Active>) {
         if let Ok(mut slot) = self.active.lock() {
             *slot = active;
+        }
+    }
+
+    /// The TUI closed. Its thread is remembered: a job it started can still be running, and
+    /// a panic there is logged, not printed (`site`).
+    fn end(&self) {
+        let Ok(mut slot) = self.active.lock() else {
+            return;
+        };
+        if let (Some(active), Ok(mut left)) = (slot.take(), self.left.lock()) {
+            *left = Some(active.thread);
         }
     }
 
@@ -197,7 +210,10 @@ impl HookState {
             .lock()
             .ok()
             .and_then(|slot| slot.as_ref().map(|active| active.thread));
+        let left = || self.left.lock().ok().and_then(|left| *left);
         match owner {
+            // A job the closed TUI started, still running on another thread.
+            None if left().is_some_and(|id| id != thread::current().id()) => PanicSite::OtherThread,
             None => PanicSite::NoTui,
             Some(id) if id == thread::current().id() => PanicSite::TuiThread,
             Some(_) => PanicSite::OtherThread,
@@ -223,16 +239,18 @@ enum PanicSite {
     TuiThread,
     /// No TUI is active: the terminal is not ours, so just print.
     NoTui,
-    /// A background job while the TUI is up: leave the terminal alone and log.
+    /// A background job while the TUI is up, or one that outlived it: leave the terminal
+    /// alone and log.
     OtherThread,
 }
 
 type Hook = Box<dyn Fn(&PanicHookInfo<'_>) + Send + Sync>;
 
 /// Restore the terminal and defer to `previous` (which prints) for a panic on the TUI thread;
-/// with no TUI active, only defer. A panic on any other thread while the TUI is up is a
-/// background job: leave the terminal alone and log one line with the message's length,
-/// because the task supervisor reports the message to the screen.
+/// with no TUI active, only defer. A panic on any other thread while the TUI is up, or after
+/// it closed, is a background job (the rich reader's HTML parser among them, whose panic is
+/// caught but still comes here first): leave the terminal alone and log one line with the
+/// message's length, never its text, which can quote mail.
 fn panic_hook(state: Arc<HookState>, previous: Hook) -> Hook {
     Box::new(move |info| match state.site() {
         PanicSite::TuiThread => {
@@ -268,6 +286,7 @@ fn hook_state() -> &'static Arc<HookState> {
         Arc::new(HookState {
             active: Mutex::new(None),
             restore: Box::new(|restored| restore(&mut io::stdout(), restored)),
+            left: Mutex::new(None),
         })
     })
 }
@@ -347,6 +366,7 @@ mod tests {
                 restored: Restored::default(),
             })),
             restore: Box::new(move |restored| restore(&mut output.clone(), restored)),
+            left: Mutex::new(None),
         };
         state.restore_once();
         state.restore_once();
@@ -371,6 +391,11 @@ mod tests {
     /// Install a hook over test-owned state, panic once, and return (restored, printed). The
     /// hook is process-global, so this swaps it out and back under a lock.
     fn hook_flags(tui: Option<ThreadId>, panic_on_worker: bool) -> (bool, bool) {
+        flags_after(tui, false, panic_on_worker)
+    }
+
+    /// `hook_flags`, with the TUI on `tui` already closed when `ended`.
+    fn flags_after(tui: Option<ThreadId>, ended: bool, panic_on_worker: bool) -> (bool, bool) {
         let _serial = HOOK_TESTS.lock().unwrap();
 
         let restored = Arc::new(AtomicBool::new(false));
@@ -384,7 +409,11 @@ mod tests {
                 let restored = restored.clone();
                 Box::new(move |_| restored.store(true, Ordering::SeqCst))
             },
+            left: Mutex::new(None),
         });
+        if ended {
+            state.end();
+        }
         let previous = {
             let printed = printed.clone();
             Box::new(move |_: &PanicHookInfo<'_>| printed.store(true, Ordering::SeqCst))
@@ -426,10 +455,24 @@ mod tests {
         assert_eq!(hook_flags(None, true), (false, true), "wrote restore bytes");
     }
 
+    /// A job that outlives the TUI (the runtime waits for a blocking render on the way out)
+    /// must not print its panic, which can quote mail, on the terminal the user has back.
+    #[test]
+    fn a_job_that_panics_after_the_tui_closed_is_logged_not_printed() {
+        let tui = Some(thread::current().id());
+        assert_eq!(flags_after(tui, true, true), (false, false), "printed");
+        assert_eq!(
+            flags_after(tui, true, false),
+            (false, true),
+            "the thread that ran the TUI reports its own panic as any command does"
+        );
+    }
+
     fn fresh_state() -> HookState {
         HookState {
             active: Mutex::new(None),
             restore: Box::new(|_| {}),
+            left: Mutex::new(None),
         }
     }
 
@@ -474,6 +517,7 @@ mod tests {
                     restores.fetch_add(1, Ordering::SeqCst);
                 })
             },
+            left: Mutex::new(None),
         };
         let buf = SharedBuf::default();
         let guard = TerminalGuard::new(buf.clone(), restored);
@@ -501,6 +545,7 @@ mod tests {
                 restored: Restored::default(),
             })),
             restore: Box::new(|_| {}),
+            left: Mutex::new(None),
         });
         let original = std::panic::take_hook();
         std::panic::set_hook(panic_hook(state, Box::new(|_: &PanicHookInfo<'_>| {})));

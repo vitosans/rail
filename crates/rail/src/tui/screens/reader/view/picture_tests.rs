@@ -35,7 +35,9 @@ fn pictures(mode: ProtocolType) -> Reader {
             }),
         );
     }
-    reader.detail.messages[3]
+    // Message 4 is drawn rich: its markers stand for the rich body's own links.
+    let body = reader.rich_bodies.get_mut(&4).unwrap();
+    std::rc::Rc::make_mut(body)
         .links
         .push("https://example.org/".into());
     reader

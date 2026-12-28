@@ -1,9 +1,9 @@
-//! Compose adjacent cells of one HTML table row. The stored text still supplies every
-//! source line and link marker. A missing column never allocates space of its own.
+//! Compose adjacent cells of one HTML table row. A missing column never allocates space of
+//! its own.
 
 use std::collections::HashMap;
 
-use super::{Block, Layout, Line, LineKind, ReaderLine, Style, Tone, tag};
+use super::{Block, Layout, Line, LineKind, ReaderLine, Style, Tone};
 use crate::tui::screens::reader::lines::RowPicture;
 use crate::tui::text;
 
@@ -29,12 +29,12 @@ impl Fragment {
     }
 
     fn blank(&self) -> bool {
-        matches!(&self.block, Block::Line((parts, _)) if parts.is_empty())
+        matches!(&self.block, Block::Line(parts) if parts.is_empty())
     }
 
     fn backgrounds(&self, layout: &Layout<'_>) -> Option<(Background, Background)> {
         match &self.block {
-            Block::Line((parts, _)) => parts
+            Block::Line(parts) => parts
                 .first()
                 .map(|(_, s)| (s.cell_background, s.column_background)),
             Block::Picture(n) => {
@@ -43,7 +43,7 @@ impl Fragment {
             }
             Block::Quote(rows) => rows
                 .first()
-                .and_then(|(parts, _)| parts.first())
+                .and_then(|parts| parts.first())
                 .map(|(_, s)| (s.cell_background, s.column_background)),
         }
     }
@@ -52,10 +52,7 @@ impl Fragment {
 /// The one cell every stretch of a quote stands in. A quote outside any table, or one that
 /// spans several cells, has none and keeps the full width (see also `stack_shared_quotes`).
 fn quote_cell(rows: &[Line]) -> Option<Address> {
-    let mut cells = rows
-        .iter()
-        .flat_map(|(parts, _)| parts)
-        .map(|(_, s)| s.cell);
+    let mut cells = rows.iter().flatten().map(|(_, s)| s.cell);
     let first = cells.next()??;
     cells.all(|cell| cell == Some(first)).then_some(first)
 }
@@ -114,14 +111,14 @@ fn stack_shared_quotes(fragments: &mut [Fragment]) {
     }
 }
 
-/// The plain scanner's inter-cell space is replaced by a gutter or a line break. Ordinary
+/// The space the rich text puts between cells is replaced by a gutter or a line break. Ordinary
 /// whitespace within a cell, and all lines outside tables, retain their original wrapping.
-fn split_line(out: &mut Vec<Fragment>, (parts, source): Line, number: usize) {
+fn split_line(out: &mut Vec<Fragment>, parts: Line, number: usize) {
     if !parts.iter().any(|(_, style)| style.cell.is_some()) {
         out.push(Fragment {
             cell: None,
             number,
-            block: Block::Line((parts, source)),
+            block: Block::Line(parts),
         });
         return;
     }
@@ -136,7 +133,7 @@ fn split_line(out: &mut Vec<Fragment>, (parts, source): Line, number: usize) {
             out.push(Fragment {
                 cell,
                 number,
-                block: Block::Line((group, source)),
+                block: Block::Line(group),
             });
         }
     }
@@ -296,7 +293,7 @@ fn column_widths(cells: &[Cell<'_>], measure: usize) -> Vec<usize> {
 fn picture_or_marker(part: &Fragment) -> bool {
     match &part.block {
         Block::Picture(_) => true,
-        Block::Line((segments, _)) => segments.iter().all(|(text, style)| {
+        Block::Line(segments) => segments.iter().all(|(text, style)| {
             text.is_empty()
                 || style.link
                     && text
@@ -347,7 +344,6 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
     let mut parts = Vec::new();
     let mut images = Vec::new();
     let mut fills = Vec::new();
-    let mut sources = Vec::new();
     let mut kind = LineKind::Body { message };
     let last_text = columns
         .iter()
@@ -369,11 +365,6 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
             images.extend(at_column(line.kind, x as u16));
             parts.extend_from_slice(line.segments());
             used = text::width(line.text());
-            if let Some(range) = line.source()
-                && !sources.contains(&range)
-            {
-                sources.push(range);
-            }
         }
         if last_text.is_some_and(|last| i < last) {
             padding(&mut parts, column.width.saturating_sub(used), background);
@@ -382,10 +373,6 @@ fn join(columns: &[Column], message: usize, y: usize) -> ReaderLine {
         x += column.width + GUTTER;
     }
     let mut line = ReaderLine::of(kind, parts);
-    if let Some(&(a, b)) = sources.first() {
-        tag(std::slice::from_mut(&mut line), a, b);
-        line.extra_sources.extend_from_slice(&sources[1..]);
-    }
     line.images = images;
     line.fills = fills;
     line

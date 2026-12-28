@@ -6,6 +6,31 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The rich reader builds its text from the HTML as a browser reads it.** Rich mode has its
+  own text and its own link list now; the plain view, search, replies and `o` are as before.
+  For ordinary mail it looks the same. What you may notice:
+  - Rich mode and the plain view can differ slightly on unusual mail: `&amp` without its `;`
+    shows as `&` in rich mode, and a link can have another number in each view.
+  - Links in rich mode are numbered in the order they appear in what is shown. A hidden or
+    empty link takes no number.
+  - When the rich view replaces the plain text a moment after a message opens, the cursor
+    stays in its message and lands on the nearest line, not always the same one.
+  - A message Rail cannot read safely (very large, very deeply nested, or using a construct
+    its HTML reader is known to read differently from browsers) is shown as plain text with
+    the line `Rich view unavailable for this message`.
+
+### Fixed
+
+- Rich reader: badly nested HTML no longer hides the rest of a message a browser shows, and
+  no longer shows text a browser hides (#249).
+- Rich reader: a link marker opens the address of the link beside it. Before, it was looked
+  up in the list stored when the mail was synced, which could be numbered differently (#248).
+  The plain view still uses the stored list.
+- `RUST_LOG=trace` no longer writes HTML mail text to the log file through the HTML reader's
+  own trace lines.
+
 ## [0.13.1] - 2026-12-28
 
 A release of fixes and performance work across the store, the mail providers, the daemon and

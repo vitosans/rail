@@ -376,18 +376,37 @@ Rail renders HTML mail in rich mode by default.
   linked button.
   Rail adjusts text contrast when needed.
 - Pictures fit the available space.
-- Each link has a numbered marker such as `[1]`.
+- Each link has a numbered marker such as `[1]`, numbered in the order the links appear in
+  what rich mode shows. A marker opens the address of the link it follows.
 - References to invisible characters that some mail repeats as padding (`&zwnj;`, `&shy;`
   and other format characters) take no room.
 
-Rich mode omits text inside elements with the HTML `hidden` attribute or an inline
-`display: none` style. Text hidden only by `visibility: hidden`, `font-size: 0`, `mso-hide`
-or a CSS class stays visible. If a hidden element extends to the end of the message without a
-closing tag and text was omitted there, a muted line reads `Hidden text omitted`.
+Rich mode omits text, pictures and links inside elements with the HTML `hidden` attribute or
+an inline `display: none` style. It also omits what a browser never draws: a `dialog` that
+is not open, `datalist` and `rp` content, and the fallback content inside `audio`, `video`,
+`canvas` and `iframe`. It reads the HTML as a browser does, so badly nested tags
+hide what a browser would hide and nothing more. Text hidden only by `visibility: hidden`,
+`font-size: 0`, `mso-hide` or a CSS class stays visible. If a hidden element extends to the
+end of the message without a closing tag and text was omitted there, a muted line reads
+`Hidden text omitted`.
 
 Rail keeps the omitted text in the plain view and in search. To read the plain text, use
 `:rich-html` or set `rich_html = false` under `[general]`. For the sender's full browser
 layout, press `o`.
+
+Rich mode and the plain view each read the HTML in their own way:
+
+- On unusual mail the two can differ slightly. For example, `&amp` written without its `;`
+  shows as `&` in rich mode and as written in the plain view, and a link can have another
+  number in each. Each view agrees with itself: a marker always opens the link beside it.
+- A message opens as plain text and its rich view replaces that a moment later. The cursor
+  stays in its message and lands on the nearest line, by how far down the message it was:
+  the first line stays the first and the last stays the last.
+- When Rail cannot be sure what a message hides, it shows the plain text with a muted line
+  under it: `Rich view unavailable for this message`. This happens when the message is very
+  large or very deeply nested, or uses a construct Rail's HTML reader is known to read
+  differently from browsers. The plain text shows everything in the message, hidden text
+  included.
 
 Pictures in HTML mail:
 

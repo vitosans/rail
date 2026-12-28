@@ -59,6 +59,15 @@ async fn fixture(hyperlinks: bool) -> Fixture {
 
 /// `fixture` with `icons`.
 async fn fixture_with(hyperlinks: bool, icons: Icons) -> Fixture {
+    fixture_of(hyperlinks, icons, true).await
+}
+
+/// `fixture` with HTML mail drawn as plain text: its markers stand for the stored links.
+async fn plain_fixture(hyperlinks: bool) -> Fixture {
+    fixture_of(hyperlinks, Icons::Unicode, false).await
+}
+
+async fn fixture_of(hyperlinks: bool, icons: Icons, rich: bool) -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::all_in(tmp.path());
     let mut m1 = mail_envelope("m1", "t1", BASE_MS);
@@ -115,6 +124,7 @@ async fn fixture_with(hyperlinks: bool, icons: Icons) -> Fixture {
     ctx.opener = opener;
     ctx.hyperlinks = hyperlinks;
     ctx.icons = icons;
+    ctx.rich_html = rich;
     let mut screen = MailScreen::new(ctx, work_and_home()[..1].to_vec());
     let effects = screen.start();
     settle(&mut screen, effects).await;
@@ -503,7 +513,7 @@ async fn g_x_confirms_a_single_link_and_asks_which_of_several() {
 /// Review focus 5.
 #[tokio::test]
 async fn a_stored_link_rail_would_not_open_is_refused() {
-    let mut f = fixture(true).await;
+    let mut f = plain_fixture(true).await;
     store_bodies_on_fetch(&f);
     let hostile = r#"["javascript:alert(1)","https://evil.example/\u001b]8;;x\u0007"]"#;
     Store::open(&f.paths.db_file())

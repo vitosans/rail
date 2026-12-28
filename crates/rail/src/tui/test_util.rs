@@ -84,12 +84,18 @@ pub fn snapshot(width: u16, height: u16, draw: impl FnOnce(&mut Frame)) -> Strin
 /// log text. A second dispatcher kept alive for the whole test process stops a parallel test
 /// thread without a subscriber from caching `never` for a callsite.
 pub fn logged<R>(work: impl FnOnce() -> R) -> (R, String) {
+    logged_at(tracing::Level::INFO, work)
+}
+
+/// `logged`, with the lines down to `level`.
+pub fn logged_at<R>(level: tracing::Level, work: impl FnOnce() -> R) -> (R, String) {
     static KEEP_TWO: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
     KEEP_TWO.get_or_init(|| tracing::Dispatch::new(tracing_subscriber::registry()));
     let buffer = Arc::new(Mutex::new(Vec::new()));
     let sink = buffer.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
+        .with_max_level(level)
         .with_writer(move || LogSink(sink.clone()))
         .finish();
     let out = tracing::subscriber::with_default(subscriber, work);
