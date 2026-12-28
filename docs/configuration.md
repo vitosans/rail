@@ -470,7 +470,8 @@ The login unit written by `rail daemon install`:
   everyone only when its group can write and search it too (mode `0757` shuts the group out).
   When a directory on either way carries an extended ACL (`setfacl` on Linux; on macOS an
   entry that allows something, as `chmod +a "… allow …"` adds, while entries that only deny,
-  like the one macOS puts on your home directory, are passed over), or Rail cannot tell
+  like the one macOS puts on your home directory, only stop the directories above the binary
+  from covering a `PATH` entry someone else can write), or Rail cannot tell
   whether it does (a file system that does not answer the question, such as NFSv4), the unit
   records the resolved path as well: the owner, group and mode no longer say who can write
   there;

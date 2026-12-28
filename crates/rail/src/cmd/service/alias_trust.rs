@@ -8,7 +8,7 @@ use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-use super::acl;
+use super::acl::{self, Acl};
 
 /// Symlinks followed while resolving one path before it is refused (a loop, most likely).
 const MAX_LINKS: usize = 40;
@@ -19,8 +19,8 @@ const OTHER_EXECUTE: u32 = 0o001;
 const STICKY: u32 = 0o1000;
 const ROOT_UID: u32 = 0;
 
-/// Whether a directory carries an extended ACL; `None` when that cannot be told.
-type AclRead<'a> = &'a dyn Fn(&Path) -> Option<bool>;
+/// The extended ACL a directory carries; `None` when that cannot be told.
+type AclRead<'a> = &'a dyn Fn(&Path) -> Option<Acl>;
 
 /// Someone other than root and the installing user who can change where a path leads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,7 +45,7 @@ enum Side {
 /// installing user `uid`. Refused as well when either path cannot be walked (a loop, an error)
 /// or a directory walked for either carries an extended ACL, which the mode bits do not show.
 pub(super) fn adds_no_writer(alias: &Path, canonical: &Path, uid: u32) -> bool {
-    adds_no_writer_with(alias, canonical, uid, &acl::has_extended_acl)
+    adds_no_writer_with(alias, canonical, uid, &acl::extended_acl)
 }
 
 /// `adds_no_writer` with the read of a directory's extended ACL given (see `AclRead`).
@@ -66,6 +66,7 @@ fn adds_no_writer_with(alias: &Path, canonical: &Path, uid: u32, acl: AclRead) -
 /// `None` for a relative path, more than `MAX_LINKS` links, a file-system error, or a walked
 /// directory that carries an extended ACL or whose ACL cannot be read (`acl`): every directory
 /// above another walked one is itself walked, so that covers `open_to_others` too.
+/// No writer at all on `Side::Canonical` when a walked directory's ACL only denies.
 fn writers(path: &Path, uid: u32, side: Side, acl: AclRead) -> Option<BTreeSet<Writer>> {
     if !path.is_absolute() {
         return None;
@@ -73,6 +74,7 @@ fn writers(path: &Path, uid: u32, side: Side, acl: AclRead) -> Option<BTreeSet<W
     let mut found = BTreeSet::new();
     let mut checked = BTreeSet::new();
     let mut links = 0;
+    let mut narrowed = false;
     // Always fully resolved, so `..` is its parent.
     let mut dir = PathBuf::from("/");
     let mut pending = names_reversed(path);
@@ -82,8 +84,12 @@ fn writers(path: &Path, uid: u32, side: Side, acl: AclRead) -> Option<BTreeSet<W
             continue;
         }
         // The bits read below say who can write `dir` and get to it only without an ACL.
-        if checked.insert(dir.clone()) && acl(&dir)? {
-            return None;
+        if checked.insert(dir.clone()) {
+            match acl(&dir)? {
+                Acl::Grants => return None,
+                Acl::DenyOnly => narrowed = true,
+                Acl::Absent => {}
+            }
         }
         let entry = dir.join(&name);
         let meta = std::fs::symlink_metadata(&entry).ok()?;
@@ -106,6 +112,10 @@ fn writers(path: &Path, uid: u32, side: Side, acl: AclRead) -> Option<BTreeSet<W
             dir = PathBuf::from("/");
         }
         pending.extend(names_reversed(&target));
+    }
+    // A deny entry may keep out a writer the bits credit, here or one directory down.
+    if side == Side::Canonical && narrowed {
+        found.clear();
     }
     Some(found)
 }
@@ -214,6 +224,11 @@ mod tests {
 
     fn chmod(path: &Path, mode: u32) {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// An ACL read for tests: `kind` on `marked`, no ACL anywhere else.
+    fn acl_on(marked: &Path, kind: Acl) -> impl Fn(&Path) -> Option<Acl> + '_ {
+        move |dir| Some(if dir == marked { kind } else { Acl::Absent })
     }
 
     fn accepted(layout: &Layout, alias: &Path) -> bool {
@@ -405,13 +420,46 @@ mod tests {
         let alias = l.alias_dir.join("rail");
         let uid = std::fs::metadata(&l.root).unwrap().uid();
         let with_acl_on = |marked: PathBuf| {
-            adds_no_writer_with(&alias, &l.canonical, uid, &move |dir| Some(dir == marked))
+            adds_no_writer_with(&alias, &l.canonical, uid, &acl_on(&marked, Acl::Grants))
         };
         assert!(with_acl_on(PathBuf::from("/nowhere")));
         assert!(!with_acl_on(l.alias_dir.clone()));
         assert!(!with_acl_on(l.root.join("Cellar/rail")));
         assert!(!with_acl_on(l.root.clone()));
         assert!(!with_acl_on(PathBuf::from("/")));
+    }
+
+    /// A deny entry above the binary may keep out a writer the mode bits credit there, so
+    /// such a directory credits no one: the group that covers the alias directory by the bits
+    /// no longer does. On the alias side a deny entry changes nothing.
+    #[test]
+    fn a_deny_only_acl_above_the_binary_credits_no_writer() {
+        let l = layout();
+        let alias = l.alias_dir.join("rail");
+        let cellar = l.root.join("Cellar");
+        chmod(&l.alias_dir, 0o775);
+        chmod(&cellar, 0o775);
+        let uid = std::fs::metadata(&l.root).unwrap().uid();
+        let with_deny_on = |marked: &Path| {
+            adds_no_writer_with(&alias, &l.canonical, uid, &acl_on(marked, Acl::DenyOnly))
+        };
+        assert!(with_deny_on(Path::new("/nowhere")));
+        assert!(with_deny_on(&l.alias_dir));
+        assert!(!with_deny_on(&cellar));
+        assert!(!with_deny_on(&l.root.join("Cellar/rail")));
+    }
+
+    /// A macOS home carries `group:everyone deny delete`: an alias below it that adds no
+    /// writer is still accepted.
+    #[test]
+    fn a_deny_only_acl_above_both_paths_accepts_an_alias_that_adds_no_writer() {
+        let l = layout();
+        let alias = l.alias_dir.join("rail");
+        let uid = std::fs::metadata(&l.root).unwrap().uid();
+        let home = acl_on(&l.root, Acl::DenyOnly);
+        assert!(adds_no_writer_with(&alias, &l.canonical, uid, &home));
+        chmod(&l.alias_dir, 0o775);
+        assert!(!adds_no_writer_with(&alias, &l.canonical, uid, &home));
     }
 
     /// Not knowing is a refusal too.
@@ -422,7 +470,7 @@ mod tests {
         let uid = std::fs::metadata(&l.root).unwrap().uid();
         let unreadable = l.root.join("Cellar");
         assert!(!adds_no_writer_with(&alias, &l.canonical, uid, &|dir| {
-            (dir != unreadable).then_some(false)
+            (dir != unreadable).then_some(Acl::Absent)
         }));
     }
 

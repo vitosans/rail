@@ -1,10 +1,10 @@
 //! Whether a directory carries an extended ACL: access the owner, group and mode bits do not
-//! show. `alias_trust` compares paths by those bits, so it trusts no directory that has one.
+//! show. `alias_trust` compares paths by those bits, so it trusts no directory whose ACL grants.
 //!
 //! Linux keeps a POSIX ACL in two extended attributes, read here with `getxattr`. macOS keeps
 //! its ACLs out of the attributes a process may read, and its ACL calls need `unsafe`, so
-//! there `/bin/ls -lde` is asked: it prints one more line for each ACL entry. Only an entry
-//! that allows counts there: macOS puts a deny entry on every home directory.
+//! there `/bin/ls -lde` is asked: it prints one more line for each ACL entry. Entries that
+//! only deny are told apart there: macOS puts one on every home directory.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -16,16 +16,29 @@ const ACL_ATTRIBUTES: [&str; 2] = ["system.posix_acl_access", "system.posix_acl_
 /// Root's own `ls` on macOS, by its full path: `PATH` is not trusted here.
 const LS: &str = "/bin/ls";
 
-/// Whether `dir` carries an extended ACL (on macOS: one with an entry that allows). `None`
-/// when that cannot be told, which callers take as a yes.
-pub(super) fn has_extended_acl(dir: &Path) -> Option<bool> {
+/// What a directory's extended ACL does to the access its mode bits show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Acl {
+    /// There is none: the mode bits say it all.
+    Absent,
+    /// Entries that deny and none that allows (macOS only): no one gets in whom the mode bits
+    /// keep out, but someone they let in may be kept out.
+    DenyOnly,
+    /// An entry that allows, or one Rail cannot read: the mode bits say too little.
+    Grants,
+}
+
+/// The extended ACL `dir` carries. `None` when that cannot be told, which callers take as
+/// `Acl::Grants`.
+pub(super) fn extended_acl(dir: &Path) -> Option<Acl> {
     if cfg!(target_os = "macos") {
         listed_acl(dir)
     } else {
-        ACL_ATTRIBUTES
+        let any = ACL_ATTRIBUTES
             .iter()
             .map(|name| attribute_is_set(rustix::fs::getxattr_query(dir, *name)))
-            .try_fold(false, |any, set| Some(any || set?))
+            .try_fold(false, |any, set| Some(any || set?))?;
+        Some(if any { Acl::Grants } else { Acl::Absent })
     }
 }
 
@@ -41,7 +54,7 @@ fn attribute_is_set(read: Result<usize, Errno>) -> Option<bool> {
 }
 
 /// `ls -lde <dir>` on macOS, read by `listing_shows_acl`.
-fn listed_acl(dir: &Path) -> Option<bool> {
+fn listed_acl(dir: &Path) -> Option<Acl> {
     let output = Command::new(LS)
         .arg("-lde")
         .arg(dir)
@@ -56,16 +69,21 @@ fn listed_acl(dir: &Path) -> Option<bool> {
 }
 
 /// The first line is the directory's own; each further one is an ACL entry. Entries that deny
-/// let no one in whom the mode bits keep out, so a directory with only those counts as having
-/// no ACL (a macOS home has `group:everyone deny delete`). An entry that allows, or a line
-/// that is not an entry Rail can read (a name holding a line break, say), is an ACL. No line
-/// at all is no answer.
-fn listing_shows_acl(listing: &[u8]) -> Option<bool> {
+/// let no one in whom the mode bits keep out, so a directory with only those is told apart
+/// (a macOS home has `group:everyone deny delete`). An entry that allows, or a line that is
+/// not an entry Rail can read (a name holding a line break, say), grants. No line at all is
+/// no answer.
+fn listing_shows_acl(listing: &[u8]) -> Option<Acl> {
     let mut lines = listing
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.is_empty());
     lines.next()?;
-    Some(!lines.all(is_deny_entry))
+    let entries: Vec<_> = lines.collect();
+    Some(match entries.iter().all(|line| is_deny_entry(line)) {
+        true if entries.is_empty() => Acl::Absent,
+        true => Acl::DenyOnly,
+        false => Acl::Grants,
+    })
 }
 
 /// Whether `line` is ` <number>: <who> [inherited] deny <permissions>`, as `ls -le` prints an
@@ -109,9 +127,9 @@ mod tests {
     #[test]
     fn a_listing_of_one_line_has_no_acl_and_an_empty_one_is_no_answer() {
         let plain = b"drwxr-xr-x  2 me  staff  64 Jan  1 00:00 /opt/homebrew/bin\n";
-        assert_eq!(listing_shows_acl(plain), Some(false));
+        assert_eq!(listing_shows_acl(plain), Some(Acl::Absent));
         let with_acl = b"drwxr-xr-x+ 2 me  staff  64 Jan  1 00:00 /opt/homebrew/bin\n 0: user:guest allow add_file,delete_child\n";
-        assert_eq!(listing_shows_acl(with_acl), Some(true));
+        assert_eq!(listing_shows_acl(with_acl), Some(Acl::Grants));
         assert_eq!(listing_shows_acl(b""), None);
         assert_eq!(listing_shows_acl(b"\n"), None);
     }
@@ -121,17 +139,17 @@ mod tests {
     #[test]
     fn a_listing_whose_entries_all_deny_has_no_acl_that_grants() {
         let home = b"drwxr-x---+ 60 me  staff  1920 Jan  1 00:00 /Users/me\n 0: group:everyone deny delete\n";
-        assert_eq!(listing_shows_acl(home), Some(false));
+        assert_eq!(listing_shows_acl(home), Some(Acl::DenyOnly));
         let inherited = b"drwxr-x---+ 60 me  staff  1920 Jan  1 00:00 /Users/me\n 0: group:everyone deny delete\n 1: user:guest inherited deny add_file\n";
-        assert_eq!(listing_shows_acl(inherited), Some(false));
+        assert_eq!(listing_shows_acl(inherited), Some(Acl::DenyOnly));
     }
 
     #[test]
     fn a_listing_with_an_allow_entry_has_an_acl() {
         let mixed = b"drwxr-xr-x+ 2 me  staff  64 Jan  1 00:00 /Users/me/bin\n 0: group:everyone deny delete\n 1: user:guest allow add_file,delete_child\n";
-        assert_eq!(listing_shows_acl(mixed), Some(true));
+        assert_eq!(listing_shows_acl(mixed), Some(Acl::Grants));
         let inherited = b"drwxr-xr-x+ 2 me  staff  64 Jan  1 00:00 /Users/me/bin\n 0: user:guest inherited allow add_file\n";
-        assert_eq!(listing_shows_acl(inherited), Some(true));
+        assert_eq!(listing_shows_acl(inherited), Some(Acl::Grants));
     }
 
     /// A line that is not an entry Rail can read refuses: a group name with a space, a name
@@ -148,18 +166,22 @@ mod tests {
             " 0: group:everyone inherited inherited deny delete",
         ] {
             let listing = format!("{first}{line}\n");
-            assert_eq!(listing_shows_acl(listing.as_bytes()), Some(true), "{line}");
+            assert_eq!(
+                listing_shows_acl(listing.as_bytes()),
+                Some(Acl::Grants),
+                "{line}"
+            );
         }
         let mut bytes = first.as_bytes().to_vec();
         bytes.extend_from_slice(b" 0: group:\xff deny delete\n");
-        assert_eq!(listing_shows_acl(&bytes), Some(true));
+        assert_eq!(listing_shows_acl(&bytes), Some(Acl::Grants));
     }
 
     /// The real read, on a directory this test made: no ACL, and an answer.
     #[test]
     fn a_fresh_directory_has_no_acl() {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
-        assert_eq!(has_extended_acl(dir.path()), Some(false));
-        assert_eq!(has_extended_acl(&dir.path().join("gone")), None);
+        assert_eq!(extended_acl(dir.path()), Some(Acl::Absent));
+        assert_eq!(extended_acl(&dir.path().join("gone")), None);
     }
 }
