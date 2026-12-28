@@ -29,6 +29,8 @@ mod body_tests;
 #[cfg(test)]
 mod connect_build_tests;
 #[cfg(test)]
+mod connect_stop_tests;
+#[cfg(test)]
 mod connect_tests;
 #[cfg(test)]
 mod context_tests;
