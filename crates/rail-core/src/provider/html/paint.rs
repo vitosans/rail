@@ -2,9 +2,10 @@
 //!
 //! An inline `style` is read declaration by declaration. A CSS comment is nothing between
 //! two tokens, as in a browser: `/* x */ display: none` hides, `display: no/**/ne` does not,
-//! and an unclosed comment swallows the rest of the attribute. Rail does not decode CSS
-//! escapes (`d\69splay`), so a declaration that has one in its name, or in `display`'s
-//! value, is taken as hiding: showing too little is accepted, showing hidden text is not.
+//! and a comment never closed swallows the rest of the attribute but not what stands before
+//! it. Rail does not decode CSS escapes (`d\69splay`), so a declaration that has one in its
+//! name, or in `display`'s value, is taken as hiding: showing too little is accepted, showing
+//! hidden text is not.
 
 #[cfg(test)]
 use super::{attribute, decode_value, lookup_attribute};
@@ -147,7 +148,8 @@ fn display_none(value: &str) -> Option<bool> {
 }
 
 /// A semicolon separates declarations only outside strings, comments and balanced blocks.
-/// Unbalanced or excessively nested CSS ends the scan at the last complete declaration.
+/// Unbalanced or excessively nested CSS ends the scan at the last complete declaration; a
+/// comment never closed ends the last declaration where the comment starts.
 fn declaration_end(bytes: &[u8]) -> Option<usize> {
     let mut closing = [0; 16];
     let mut depth = 0;
@@ -168,7 +170,12 @@ fn declaration_end(bytes: &[u8]) -> Option<usize> {
                 b'\'' | b'"' => quote = Some(b),
                 b'/' if bytes.get(at + 1) == Some(&b'*') => {
                     let tail = &bytes[at + 2..];
-                    at += 3 + tail.windows(2).position(|s| s == b"*/")?;
+                    let Some(close) = tail.windows(2).position(|s| s == b"*/") else {
+                        // The comment runs to the end: what stands before it is a whole
+                        // declaration, unless a block is still open.
+                        return (depth == 0).then_some(bytes.len());
+                    };
+                    at += 3 + close;
                 }
                 b'(' | b'[' | b'{' => {
                     *closing.get_mut(depth)? = if b == b'(' { b')' } else { b + 2 };
@@ -300,6 +307,10 @@ mod tests {
             "display: /* a */ none /* b */ !/* c */important; display:block",
             "color:red;/* x */display:none;/* y */",
             "display:none; /* never closed",
+            // A comment the attribute ends in is still only a comment.
+            "display:none/* x",
+            "display:none /*",
+            "color:red; display : none !important /* x",
         ] {
             assert!(decoded(None, None, Some(style), false).2, "{style}");
         }
@@ -335,7 +346,12 @@ mod tests {
     /// stands in a name, or in `display`'s value, the element is taken as hidden.
     #[test]
     fn an_escape_rail_does_not_decode_hides_rather_than_shows() {
-        for style in ["d\\69splay:none", "display:n\\6fne", "displa\\y:none"] {
+        for style in [
+            "d\\69splay:none",
+            "display:n\\6fne",
+            "displa\\y:none",
+            "d\\69splay:none/*",
+        ] {
             assert!(decoded(None, None, Some(style), false).2, "{style}");
         }
         for style in ["font-family:'\\5FAE'; color:red", "x:a\\;color:red;"] {

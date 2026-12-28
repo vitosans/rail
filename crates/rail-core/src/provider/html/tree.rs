@@ -5,11 +5,12 @@
 //!
 //! `parse` gives no tree, only the reason (`Fallback`), when the result could not be trusted:
 //!
-//! - a cap is passed. Bytes: `MAX_BYTES`, the stored body's own cap. Attributes, as the squares of the
-//!   tags' counts summed over the body: `guard::crowded`, before the parse; and more than
-//!   `guard::MAX_ATTRIBUTES` parsed on one formatting tag (`guard::thin`). Nodes, depth and work (`MAX_NODES`, `MAX_DEPTH`,
-//!   `MAX_WORK`): the parser is fed `PIECE` bytes at a time and stopped after the piece that
-//!   passed one, so what a hostile body can cost is the caps plus one piece;
+//! - a cap is passed. Bytes: `MAX_BYTES`, the stored body's own cap. Attributes, as the
+//!   squares of the tags' counts summed over the body: `guard::crowded`, before the parse;
+//!   and more than `guard::MAX_ATTRIBUTES` parsed on one formatting tag (`guard::thin`).
+//!   Nodes, depth and work (`MAX_NODES`, `MAX_DEPTH`, `MAX_WORK`): the parser is fed `PIECE`
+//!   bytes at a time and stopped after the piece that passed one, so what a hostile body can
+//!   cost is the caps plus one piece;
 //! - the parser panics (caught here; only that it happened and the body's length are logged);
 //! - the parser is known to differ from browsers at a tag (`guard::deviates`).
 //!
