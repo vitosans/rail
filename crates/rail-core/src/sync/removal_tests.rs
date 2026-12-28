@@ -117,3 +117,28 @@ async fn mail_gone_while_its_action_waits_is_left_until_the_action_settles() {
     engine.pass().await.unwrap();
     assert_eq!(stored(&h), Vec::<String>::new());
 }
+
+/// A server that moves mail without a usable COPYUID leaves the moved row its INBOX id. Once
+/// that archive has settled nothing in the outbox names the row, and the listing does not
+/// find its id: it is still the user's only copy, and it stays.
+#[tokio::test]
+async fn mail_rail_moved_out_of_the_inbox_is_not_removed() {
+    let h = harness(&["a@example.com"]);
+    let mock = imap_like(&["INBOX:1:4", "INBOX:1:5"]);
+    let engine = engine(&h, &mock, 0);
+    engine.pass().await.unwrap();
+
+    let store = Store::open(&h.db).unwrap();
+    let archived = (store.conn())
+        .execute(
+            "DELETE FROM message_folders WHERE message_id =
+               (SELECT id FROM messages WHERE remote_id = 'INBOX:1:5')",
+            [],
+        )
+        .unwrap();
+    assert_eq!(archived, 1);
+
+    expunge(&mock, &["INBOX:1:4", "INBOX:1:5"]);
+    engine.pass().await.unwrap();
+    assert_eq!(stored(&h), ["INBOX:1:5"]);
+}

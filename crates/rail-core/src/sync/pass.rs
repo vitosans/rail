@@ -97,11 +97,10 @@ impl Engine {
         if gone.is_empty() {
             return Ok(());
         }
-        // Read after the provider answered: a move Rail made before the listing either still
-        // has its outbox row, or has stored the message's new id already.
-        let deletes = (self.read(move |store| store.without_live_actions(id, &gone))).await?;
+        // The writer judges each id again in its transaction: mail Rail moved out of the inbox,
+        // or is acting on, stays (`gone_from_inbox`).
         let batch = Batch {
-            deletes,
+            gone_from_inbox: gone,
             ..Batch::new(self.account_id)
         };
         let removed = self.write(batch).await?.deleted;

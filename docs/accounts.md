@@ -465,6 +465,8 @@ that clean-up fail too, the error names the command to run, `rail account remove
     start instead.
   - A message with an action of yours still waiting in Rail (an archive, a move, a flag
     change) is left until that action has gone through.
+  - Mail Rail itself moved out of the INBOX (archived, trashed, moved to a folder) is never
+    removed by this check, also on a server that does not tell Rail the message's new place.
   - Only the INBOX is checked. Mail Rail moved to another folder stays in Rail even when
     another client deletes it there.
   - `CONDSTORE` and `QRESYNC` are not used.

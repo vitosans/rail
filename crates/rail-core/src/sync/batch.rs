@@ -71,6 +71,10 @@ pub struct Batch {
     /// The origin of `upserts`.
     pub origin: Origin,
     pub deletes: Vec<RemoteId>,
+    /// Ids a listing of the inbox no longer found (IMAP, which keeps no log of removals).
+    /// Unlike `deletes`, each is judged again inside the transaction: it is deleted only while
+    /// its message is still in the inbox and no action waits on its thread.
+    pub gone_from_inbox: Vec<RemoteId>,
     /// Provider ids that changed at the same mailbox position, old to new (an IMAP move).
     pub moves: Vec<(RemoteId, RemoteId)>,
     pub relabels: Vec<Relabel>,
