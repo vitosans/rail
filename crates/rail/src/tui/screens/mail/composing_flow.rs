@@ -264,13 +264,16 @@ impl MailScreen {
                     .is_some_and(|c| c.composing().draft.is_none());
                 self.save_draft(if first { After::Edit } else { After::Review }, None)
             }
-            ComposeOutcome::SuggestionsWanted(prefix) => match self.compose.as_mut() {
-                Some(composer) => {
-                    let seq = composer.next_seq();
-                    vec![self.ctx.store.suggest(seq, prefix)]
+            ComposeOutcome::SuggestionsWanted(prefix) => {
+                let seq = self.next_compose_seq();
+                match self.compose.as_mut() {
+                    Some(composer) => {
+                        composer.expect_suggestions(seq);
+                        vec![self.ctx.store.suggest(seq, prefix)]
+                    }
+                    None => Vec::new(),
                 }
-                None => Vec::new(),
-            },
+            }
         }
     }
 

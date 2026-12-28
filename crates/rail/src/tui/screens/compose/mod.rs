@@ -41,7 +41,8 @@ pub enum ComposeOutcome {
     Remove(usize),
     /// The header prompts finished; `composing().headers` holds the new values.
     HeadersChanged,
-    /// The open prompt wants address suggestions for this prefix: ask with `next_seq()`.
+    /// The open prompt wants address suggestions for this prefix: name the request with
+    /// `expect_suggestions`.
     SuggestionsWanted(String),
 }
 
@@ -73,7 +74,8 @@ pub struct Composer {
     scroll: usize,
     prompting: Option<Prompting>,
     confirm_discard: bool,
-    seq: u64,
+    /// The suggestions request the open prompt waits for; `None` once the prompt moved on.
+    wanted: Option<u64>,
     /// Bumped whenever `composing` changes so `row_cache` invalidates.
     generation: u64,
     row_cache: RefCell<Option<CachedRows>>,
@@ -132,7 +134,7 @@ impl Composer {
             scroll: 0,
             prompting: None,
             confirm_discard: false,
-            seq: 0,
+            wanted: None,
             generation: 0,
             row_cache: RefCell::new(None),
             width: Cell::new(FIRST_WIDTH),
@@ -204,15 +206,17 @@ impl Composer {
         }
     }
 
-    /// The next sequence number for a suggestions request; earlier answers become stale.
-    pub fn next_seq(&mut self) -> u64 {
-        self.seq += 1;
-        self.seq
+    /// The open prompt's suggestions were asked for as request `seq`: only that answer is
+    /// shown. The caller numbers requests across composers, since the reader they go to
+    /// outlives each one and drops what is older than the newest it was sent.
+    pub fn expect_suggestions(&mut self, seq: u64) {
+        self.wanted = Some(seq);
     }
 
-    /// Suggestions for the open `To`/`Cc`/`Bcc` prompt; ignored when `seq` is stale.
+    /// Suggestions for the open `To`/`Cc`/`Bcc` prompt; ignored unless `seq` is the request
+    /// the prompt waits for.
     pub fn prompt_suggestions(&mut self, seq: u64, entries: Vec<AddressEntry>) {
-        if seq != self.seq {
+        if self.wanted != Some(seq) {
             return;
         }
         if let Some(Prompting::Headers(s)) = &mut self.prompting {
@@ -228,7 +232,7 @@ impl Composer {
     }
 
     fn start_headers(&mut self, steps: &'static [&'static str], opening: bool) {
-        self.next_seq();
+        self.wanted = None;
         let draft = self.composing.headers.clone();
         if let Some(prompt) = header_prompt(steps, 0, &draft) {
             self.prompting = Some(Prompting::Headers(HeaderState {
@@ -324,22 +328,22 @@ impl Composer {
     fn header_outcome(&mut self, mut s: HeaderState, outcome: PromptOutcome) -> ComposeOutcome {
         match outcome {
             PromptOutcome::Cancel if s.opening => {
-                self.next_seq();
+                self.wanted = None;
                 return ComposeOutcome::Discard;
             }
             PromptOutcome::Cancel => {
-                self.next_seq();
+                self.wanted = None;
                 return ComposeOutcome::Stay;
             }
             PromptOutcome::Done(value) => {
                 if let Err(why) = store_header(&mut s.draft, s.prompt.label(), &value) {
                     s.prompt.refuse(why);
                 } else if let Some(next) = header_prompt(s.steps, s.step + 1, &s.draft) {
-                    self.next_seq();
+                    self.wanted = None;
                     s.step += 1;
                     s.prompt = next;
                 } else {
-                    self.next_seq();
+                    self.wanted = None;
                     self.generation = self.generation.wrapping_add(1);
                     self.composing.headers = s.draft;
                     return ComposeOutcome::HeadersChanged;
