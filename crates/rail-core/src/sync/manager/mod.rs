@@ -738,7 +738,7 @@ impl SyncManager {
             return Err(not_syncing(who));
         };
         if status.needs_auth {
-            return Ok(Reach::Unavailable(needs_login(&status.name)));
+            return Ok(Reach::Unavailable(needs_login(status.kind, &status.name)));
         }
         Ok(match engines.running.get(&status.address) {
             Some(running) => Reach::Ready(SearchTarget {

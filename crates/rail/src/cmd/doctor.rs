@@ -213,8 +213,9 @@ fn sync_line(out: &mut String, s: &AccountSyncStatus) -> bool {
     if s.needs_auth {
         let _ = writeln!(
             out,
-            "{} sync     {name}: needs a login; run `rail account login {name}`",
-            mark(false)
+            "{} sync     {name}: needs a login; run {}",
+            mark(false),
+            s.kind.login_commands(name)
         );
         return false;
     }
@@ -332,6 +333,13 @@ mod tests {
         });
         let mut corp = AccountSyncStatus::new("corp", "me@corp.example", AccountKind::M365);
         corp.phase = SyncPhase::Unsupported;
+        let mut imap = AccountSyncStatus::new("mail", "me@mail.example", AccountKind::ImapSmtp);
+        imap.needs_auth = true;
+        let (text, _) = render_sync(&[imap]);
+        assert_eq!(
+            text.trim_end(),
+            "FAIL sync     mail: needs a login; run `rail secrets password mail` or `rail account login mail`"
+        );
         let (text, healthy) = render_sync(&[ok, locked, flaky, corp]);
         assert!(!healthy, "an account that needs a login fails the check");
         let lines: Vec<&str> = text.lines().collect();

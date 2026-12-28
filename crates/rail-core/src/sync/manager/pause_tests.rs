@@ -55,3 +55,15 @@ async fn sync_now_makes_no_attempt_for_an_account_that_needs_a_login() {
     until(&ctx, |s| s.last_success_at.is_some() && !s.needs_auth).await;
     ctx.sync.shutdown(Duration::from_secs(5)).await;
 }
+
+/// Issue #294: the hint for an IMAP/SMTP account names the password command as well.
+#[test]
+fn the_needs_a_login_hint_names_the_password_command_for_imap() {
+    use crate::config::AccountKind::{Gmail, ImapSmtp};
+    let hint = |kind| super::parts::needs_login(kind, "mail").hint.unwrap();
+    assert_eq!(hint(Gmail), "log in again with `rail account login mail`");
+    assert_eq!(
+        hint(ImapSmtp),
+        "log in again with `rail secrets password mail` or `rail account login mail`"
+    );
+}
