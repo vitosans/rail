@@ -203,16 +203,26 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Every remote id the account holds that begins with `prefix` (IMAP: a mailbox and its
-    /// UIDVALIDITY), whatever brought the message in.
+    /// The remote ids beginning with `prefix` (IMAP: a mailbox and its UIDVALIDITY) that the
+    /// mailbox's listing can speak for: mail in a folder of kind `inbox`, and mail whose
+    /// thread has a `pending` or `inflight` outbox row. Mail Rail moved out keeps its id on
+    /// some servers and is never listed again; asking about it would find it "gone" on every
+    /// pass. A waiting action may still fail and put its mail back in the inbox (in the
+    /// transaction that marks it failed), so that mail is asked about until it settles.
     pub fn remote_ids_under(
         &self,
         account_id: i64,
         prefix: &str,
     ) -> Result<Vec<String>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT remote_id FROM messages
-             WHERE account_id = ?1 AND substr(remote_id, 1, length(?2)) = ?2",
+            "SELECT m.remote_id FROM messages m
+             WHERE m.account_id = ?1 AND substr(m.remote_id, 1, length(?2)) = ?2
+               AND (EXISTS (SELECT 1 FROM message_folders mf
+                            JOIN folders f ON f.id = mf.folder_id
+                            WHERE mf.message_id = m.id AND f.kind = 'inbox')
+                    OR EXISTS (SELECT 1 FROM outbox o, json_each(o.thread_ids) t
+                               WHERE o.state IN ('pending', 'inflight')
+                                 AND t.value = m.thread_id))",
         )?;
         let rows = stmt.query_map(params![account_id, prefix], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)

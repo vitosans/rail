@@ -24,6 +24,32 @@ fn expunge(mock: &MockProvider, ids: &[&str]) {
     mock.with(|m| ids.iter().for_each(|id| drop(m.messages.remove(*id))));
 }
 
+/// The held ids the provider was last asked about, sorted.
+fn last_asked(mock: &MockProvider) -> Vec<String> {
+    let mut asked = mock.with(|m| m.removals_asked.last().cloned()).unwrap();
+    asked.sort();
+    asked
+}
+
+/// An action on the message's thread that waits in the outbox.
+fn enqueue_star(store: &mut Store, remote_id: &str) {
+    let thread: i64 = (store.conn())
+        .query_row(
+            "SELECT thread_id FROM messages WHERE remote_id = ?1",
+            [remote_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let action = OutboxWrite::Enqueue(NewAction {
+        account_id: 1,
+        action: Action::Star { on: true },
+        threads: vec![thread],
+        not_before: 0,
+        client_token: "waiting".into(),
+    });
+    store.outbox_write(&action, 0).unwrap();
+}
+
 fn removal_calls(mock: &MockProvider) -> usize {
     (mock.calls().iter())
         .filter(|call| **call == Call::Removed)
@@ -43,9 +69,7 @@ async fn mail_the_provider_says_is_gone_leaves_the_store() {
 
     // Only ids under the prefix are the provider's to judge: the rest stay.
     assert_eq!(stored(&h), ["Archive:1:9", "INBOX:10:7", "INBOX:1:4"]);
-    let mut asked = mock.with(|m| m.removals_asked.last().cloned()).unwrap();
-    asked.sort();
-    assert_eq!(asked, ["INBOX:1:4", "INBOX:1:5"]);
+    assert_eq!(last_asked(&mock), ["INBOX:1:4", "INBOX:1:5"]);
 }
 
 #[tokio::test]
@@ -93,21 +117,7 @@ async fn mail_gone_while_its_action_waits_is_left_until_the_action_settles() {
     engine.pass().await.unwrap();
 
     let mut store = Store::open(&h.db).unwrap();
-    let thread: i64 = (store.conn())
-        .query_row(
-            "SELECT thread_id FROM messages WHERE remote_id = 'INBOX:1:5'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let action = OutboxWrite::Enqueue(NewAction {
-        account_id: 1,
-        action: Action::Star { on: true },
-        threads: vec![thread],
-        not_before: 0,
-        client_token: "waiting".into(),
-    });
-    store.outbox_write(&action, 0).unwrap();
+    enqueue_star(&mut store, "INBOX:1:5");
 
     expunge(&mock, &["INBOX:1:4", "INBOX:1:5"]);
     engine.pass().await.unwrap();
@@ -120,15 +130,16 @@ async fn mail_gone_while_its_action_waits_is_left_until_the_action_settles() {
 
 /// A server that moves mail without a usable COPYUID leaves the moved row its INBOX id. Once
 /// that archive has settled nothing in the outbox names the row, and the listing does not
-/// find its id: it is still the user's only copy, and it stays.
+/// find its id: it is still the user's only copy, and it stays. The provider is not asked
+/// about it either, so its answer is "nothing gone" and the quiet pass comes back.
 #[tokio::test]
-async fn mail_rail_moved_out_of_the_inbox_is_not_removed() {
+async fn mail_rail_moved_out_of_the_inbox_is_not_removed_or_asked_about() {
     let h = harness(&["a@example.com"]);
     let mock = imap_like(&["INBOX:1:4", "INBOX:1:5"]);
     let engine = engine(&h, &mock, 0);
     engine.pass().await.unwrap();
 
-    let store = Store::open(&h.db).unwrap();
+    let mut store = Store::open(&h.db).unwrap();
     let archived = (store.conn())
         .execute(
             "DELETE FROM message_folders WHERE message_id =
@@ -140,5 +151,17 @@ async fn mail_rail_moved_out_of_the_inbox_is_not_removed() {
 
     expunge(&mock, &["INBOX:1:4", "INBOX:1:5"]);
     engine.pass().await.unwrap();
+    assert_eq!(last_asked(&mock), ["INBOX:1:4"]);
+    assert_eq!(stored(&h), ["INBOX:1:5"]);
+
+    engine.pass().await.unwrap();
+    assert_eq!(last_asked(&mock), Vec::<String>::new());
+    assert_eq!(stored(&h), ["INBOX:1:5"]);
+
+    // While an action on it waits it is asked about: the action may fail and put it back in
+    // the inbox, and a listing remembered as clean would then never look at it.
+    enqueue_star(&mut store, "INBOX:1:5");
+    engine.pass().await.unwrap();
+    assert_eq!(last_asked(&mock), ["INBOX:1:5"]);
     assert_eq!(stored(&h), ["INBOX:1:5"]);
 }

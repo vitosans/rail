@@ -109,6 +109,11 @@ async fn ids_of_another_mailbox_or_uidvalidity_are_not_looked_at() {
     let (gone, commands) = check_with(&checks, &[], 50, &others).await;
     assert_eq!(gone.unwrap(), Vec::<String>::new());
     assert_eq!(commands, Vec::<String>::new());
+
+    // Nothing of this mailbox held (all of it archived, say) is a clean listing: the next
+    // pass over an unchanged mailbox asks nothing.
+    delta(&checks, 0, 50).await;
+    assert!(!due(&checks));
 }
 
 /// One command spans at most 1,000 UIDs and starts and ends at a held one, so a sparse
