@@ -10,7 +10,9 @@
 //!   and more than `guard::MAX_ATTRIBUTES` parsed on one formatting tag (`guard::thin`).
 //!   Nodes, depth and work (`MAX_NODES`, `MAX_DEPTH`, `MAX_WORK`): the parser is fed `PIECE`
 //!   bytes at a time and stopped after the piece that passed one, so what a hostile body can
-//!   cost is the caps plus one piece;
+//!   cost is the caps plus one piece, and plus the text the parser holds back in a table:
+//!   that is replayed, token by token, inside the one call for the tag after it, which the
+//!   sink cannot interrupt (linear in the body's size);
 //! - the parser panics (caught here; only that it happened and the body's length are logged);
 //! - the parser is known to differ from browsers at a tag (`guard::deviates`), or browsers
 //!   differ among themselves on an element's `style` (`paint::read`).
