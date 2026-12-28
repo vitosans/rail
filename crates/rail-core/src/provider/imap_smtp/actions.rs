@@ -227,6 +227,8 @@ async fn copy_then_delete(
     // that still held the old ids would copy the mail a second time.
     let copied = confirmed(source, copyuid);
     let moves = moves_from_copyuid(source, destination, copied.pairs);
+    // Asked before any delete, of the mailbox as the copy left it.
+    let rest = rest_is_gone(session, source, &copied.originals).await;
     let mut result = match copied.originals.is_empty() {
         true => Ok(()),
         false => delete_uids(session, &sequence_set(&copied.originals)).await,
@@ -237,18 +239,39 @@ async fn copy_then_delete(
             "mail was copied to its new mailbox but the original could not be removed"
         );
     }
-    let left = source.wanted.len() - copied.originals.len();
-    if left > 0 {
+    if let Err(unconfirmed) = rest {
         // Not retried, whatever the delete said: the server may have copied these all the same.
-        tracing::warn!(
-            left,
-            "the IMAP server's COPYUID did not name every message; the rest stay in place"
-        );
-        result = Err(copy_unconfirmed(&ProviderError::permanent(
-            "COPYUID did not name every message of the copy",
-        )));
+        tracing::warn!("the IMAP server's COPYUID did not name every message; the rest stay");
+        result = Err(unconfirmed);
     }
     Applied { moves, result }
+}
+
+/// `Ok` when every original was copied or was no longer there to copy. A `UID COPY` skips a
+/// UID the mailbox no longer holds (another client deleted it) and `COPYUID` names the rest,
+/// so when it names some and not all, the server is asked which of them it holds. Only an
+/// answer naming exactly the confirmed ones is believed: they are known to be there, so a
+/// server that finds nothing, or does not answer, proves nothing about the others.
+async fn rest_is_gone(
+    session: &mut Session<ImapStream>,
+    source: &Source<'_>,
+    originals: &BTreeSet<u32>,
+) -> Result<(), ProviderError> {
+    if originals.len() == source.wanted.len() {
+        return Ok(());
+    }
+    let unnamed = || ProviderError::permanent("COPYUID did not name every message of the copy");
+    // When all are gone no `COPYUID` is sent at all: one that names none of them is wrong.
+    if originals.is_empty() {
+        return Err(copy_unconfirmed(&unnamed()));
+    }
+    let held = super::checked::uids_present(session, source.uidvalidity, &source.uids).await;
+    let cause = match held {
+        Ok(Some(held)) if BTreeSet::from_iter(held.iter().copied()) == *originals => return Ok(()),
+        Ok(_) => unnamed(),
+        Err(error) => error,
+    };
+    Err(copy_unconfirmed(&cause))
 }
 
 /// What a copy's answer lets Rail act on.
