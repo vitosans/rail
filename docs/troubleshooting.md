@@ -29,6 +29,7 @@ from outside Rail (a provider's or the system's) are quoted on a line of their o
 | Gmail asks you to log in again every week | The OAuth consent screen is still in "Testing"; publish it ("In production"). |
 | No Secret Service (tty-only Linux, containers) | Set `secrets = "file"` under `[general]` before adding accounts, or move existing tokens with `rail secrets set file`. |
 | "1Password is locked" or `op` not signed in | Unlock the app, or turn on its CLI integration; `rail doctor` checks with `op whoami`. |
+| `macOS is keeping Rail's daemon from the 1Password app's data` (macOS, usually after an upgrade, with the daemon started at login) | macOS refuses the login daemon the 1Password app's data without asking, so `op` cannot see the app. Run `rail daemon uninstall` and start Rail from a terminal, or give the `rail` binary Full Disk Access (System Settings → Privacy & Security) and restart the daemon. See [Tokens in 1Password](configuration.md#tokens-in-1password). |
 | The login URL did not open in a browser | Select it on screen and open it while Rail is still running. |
 
 ## The daemon

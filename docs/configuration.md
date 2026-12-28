@@ -342,6 +342,24 @@ concealed fields. Values reach `op` only on its standard input, never as command
   If 1Password is locked or a prompt goes unanswered, syncing carries on with the tokens Rail
   already holds; a save that failed is tried again at the next refresh, and `rail.log` says
   so.
+- **macOS and the daemon started at login.** macOS guards the 1Password app's data, and
+  charges `op`'s read of it to the program that started `op`: Rail's daemon. For a daemon
+  that launchd started (`rail daemon install`) macOS does not ask, it refuses, and consent
+  given to one `rail` binary does not carry to the next (an upgrade, a local build). `op` then
+  cannot see the app and answers "not signed in", though 1Password is unlocked. Rail checks
+  for this on macOS: when `op` says it is not signed in, Rail runs `op whoami --debug` once,
+  looks in its output for the 1Password settings file the system refused (nothing of that
+  output is kept or logged), and if it is there reports `macOS is keeping Rail's daemon from
+  the 1Password app's data` in place of "locked or not signed in"; `rail doctor` shows it on
+  its secrets line. A call that works costs nothing extra. There are two ways out:
+  - run `rail daemon uninstall` and start Rail from a terminal (`rail`): the daemon it starts
+    belongs to the terminal app, which macOS does ask about;
+  - or give the `rail` binary Full Disk Access (System Settings → Privacy & Security → Full
+    Disk Access), then run `rail daemon install` again, which restarts the daemon. A new
+    `rail` binary may need the entry removed and added again.
+
+  `rail daemon install` prints a warning about this on macOS whenever 1Password is in use,
+  and installs all the same.
 - **`op_path`** is only ever read from `config.toml`. Rail refuses it when it is relative, not an
   executable, owned by another user, or writable by anyone but its owner, or when a directory
   above it is. Homebrew's `op` usually fails this check, on macOS as on Linux: it lives in a
