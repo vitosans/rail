@@ -8,6 +8,8 @@ use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
+use super::acl;
+
 /// Symlinks followed while resolving one path before it is refused (a loop, most likely).
 const MAX_LINKS: usize = 40;
 const GROUP_WRITE: u32 = 0o020;
@@ -16,6 +18,9 @@ const GROUP_EXECUTE: u32 = 0o010;
 const OTHER_EXECUTE: u32 = 0o001;
 const STICKY: u32 = 0o1000;
 const ROOT_UID: u32 = 0;
+
+/// Whether a directory carries an extended ACL; `None` when that cannot be told.
+type AclRead<'a> = &'a dyn Fn(&Path) -> Option<bool>;
 
 /// Someone other than root and the installing user who can change where a path leads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,11 +42,17 @@ enum Side {
 }
 
 /// Whether everyone who can redirect `alias` can already redirect `canonical`, for the
-/// installing user `uid`. Refused as well when either path cannot be walked (a loop, an error).
+/// installing user `uid`. Refused as well when either path cannot be walked (a loop, an error)
+/// or a directory walked for either carries an extended ACL, which the mode bits do not show.
 pub(super) fn adds_no_writer(alias: &Path, canonical: &Path, uid: u32) -> bool {
+    adds_no_writer_with(alias, canonical, uid, &acl::has_extended_acl)
+}
+
+/// `adds_no_writer` with the read of a directory's extended ACL given (see `AclRead`).
+fn adds_no_writer_with(alias: &Path, canonical: &Path, uid: u32, acl: AclRead) -> bool {
     match (
-        writers(alias, uid, Side::Alias),
-        writers(canonical, uid, Side::Canonical),
+        writers(alias, uid, Side::Alias, acl),
+        writers(canonical, uid, Side::Canonical, acl),
     ) {
         (Some(of_alias), Some(of_canonical)) => of_alias.is_subset(&of_canonical),
         _ => false,
@@ -52,12 +63,15 @@ pub(super) fn adds_no_writer(alias: &Path, canonical: &Path, uid: u32) -> bool {
 /// symlink met in any component its owner and the ancestors of where it points, hop by hop
 /// (see `add_directory` for a sticky directory). On `Side::Canonical` a directory or a link
 /// adds its writers only when `open_to_others` holds for it.
-/// `None` for a relative path, more than `MAX_LINKS` links, or a file-system error.
-fn writers(path: &Path, uid: u32, side: Side) -> Option<BTreeSet<Writer>> {
+/// `None` for a relative path, more than `MAX_LINKS` links, a file-system error, or a walked
+/// directory that carries an extended ACL or whose ACL cannot be read (`acl`): every directory
+/// above another walked one is itself walked, so that covers `open_to_others` too.
+fn writers(path: &Path, uid: u32, side: Side, acl: AclRead) -> Option<BTreeSet<Writer>> {
     if !path.is_absolute() {
         return None;
     }
     let mut found = BTreeSet::new();
+    let mut checked = BTreeSet::new();
     let mut links = 0;
     // Always fully resolved, so `..` is its parent.
     let mut dir = PathBuf::from("/");
@@ -66,6 +80,10 @@ fn writers(path: &Path, uid: u32, side: Side) -> Option<BTreeSet<Writer>> {
         if name == ".." {
             dir.pop();
             continue;
+        }
+        // The bits read below say who can write `dir` and get to it only without an ACL.
+        if checked.insert(dir.clone()) && acl(&dir)? {
+            return None;
         }
         let entry = dir.join(&name);
         let meta = std::fs::symlink_metadata(&entry).ok()?;
@@ -377,6 +395,35 @@ mod tests {
         chmod(&front, 0o755);
         symlink(staging.join("rail"), front.join("rail")).unwrap();
         assert!(!accepted(&l, &front.join("rail")));
+    }
+
+    /// Issue #297: with an extended ACL the mode bits no longer say who can write a
+    /// directory, so one on any directory walked for either path refuses the alias.
+    #[test]
+    fn an_extended_acl_on_a_directory_of_either_path_is_refused() {
+        let l = layout();
+        let alias = l.alias_dir.join("rail");
+        let uid = std::fs::metadata(&l.root).unwrap().uid();
+        let with_acl_on = |marked: PathBuf| {
+            adds_no_writer_with(&alias, &l.canonical, uid, &move |dir| Some(dir == marked))
+        };
+        assert!(with_acl_on(PathBuf::from("/nowhere")));
+        assert!(!with_acl_on(l.alias_dir.clone()));
+        assert!(!with_acl_on(l.root.join("Cellar/rail")));
+        assert!(!with_acl_on(l.root.clone()));
+        assert!(!with_acl_on(PathBuf::from("/")));
+    }
+
+    /// Not knowing is a refusal too.
+    #[test]
+    fn a_directory_whose_acl_cannot_be_read_is_refused() {
+        let l = layout();
+        let alias = l.alias_dir.join("rail");
+        let uid = std::fs::metadata(&l.root).unwrap().uid();
+        let unreadable = l.root.join("Cellar");
+        assert!(!adds_no_writer_with(&alias, &l.canonical, uid, &|dir| {
+            (dir != unreadable).then_some(false)
+        }));
     }
 
     #[test]

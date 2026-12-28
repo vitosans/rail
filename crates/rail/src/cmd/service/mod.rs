@@ -5,6 +5,7 @@
 //! directories and a plain `PATH`. Both commands are idempotent and print what they did. Every service-manager command
 //! goes through a `Runner`, which the binary tests replace with a log.
 
+mod acl;
 mod alias_trust;
 mod flow;
 pub mod launchd;
