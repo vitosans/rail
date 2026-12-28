@@ -6,6 +6,16 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **`draft.save` refuses a `reply_to` on a new message.** A save with `kind: new` and a
+  `reply_to` was accepted, and the `reply_to` was ignored; on an update that cleared the
+  draft's threading and its record of the message it was made from, while its forwarded
+  attachments stayed. A client now gets `reply_to: a new message answers no message`, for a
+  new draft and for an update, and nothing is stored. Replies and forwards are unchanged.
+  Rail's own composer never sent the pair; another client of the daemon's `draft.save` could
+  (#338).
+
 ## [0.14.3] - 2026-12-28
 
 Fixes only. One mail store now has one daemon: a second one over the same store refuses to
