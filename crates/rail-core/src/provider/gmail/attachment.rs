@@ -38,9 +38,17 @@ impl GmailProvider {
             (None, None) if found.body.size == 0 => return Ok(Vec::new()),
             (None, None) => return Err(ProviderError::NotFound),
         };
-        URL_SAFE_NO_PAD
-            .decode(data.trim_end_matches('='))
+        tokio::task::spawn_blocking(move || {
+            let trimmed = data.trim_end_matches('=');
+            if trimmed.bytes().any(|b| b == b'+' || b == b'/') {
+                base64::engine::general_purpose::STANDARD_NO_PAD.decode(trimmed)
+            } else {
+                URL_SAFE_NO_PAD.decode(trimmed)
+            }
             .map_err(|_| ProviderError::permanent("Rail could not read this attachment"))
+        })
+        .await
+        .map_err(|_| ProviderError::transient("attachment decoding task cancelled"))?
     }
 }
 

@@ -14,7 +14,7 @@ use async_imap::types::Flag;
 
 use super::client::{
     IMAP_COMMAND_BUDGET, IMAP_MIN_BYTES_PER_SECOND, ImapStream, classify_imap_error,
-    classify_refused_read, sanitize_detail,
+    sanitize_detail, tagged_refusal,
 };
 use crate::provider::ProviderError;
 use crate::provider::gmail::mime::MAX_MESSAGE_BYTES;
@@ -61,11 +61,9 @@ async fn exchange(
                 status,
                 outcome,
             } if *done == tag => {
-                let said = format!("code: {:?}, info: {:?}", outcome.code, outcome.information);
                 return match status {
                     Status::Ok => Ok(()),
-                    Status::Bad => Err(classify_imap_error(&ImapError::Bad(said))),
-                    _ => Err(classify_refused_read(said)),
+                    refused => Err(tagged_refusal(refused, outcome)),
                 };
             }
             Response::Data {

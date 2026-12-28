@@ -6,6 +6,158 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-28
+
+A release of fixes and performance work across the store, the mail providers, the daemon and
+the mail screen. The store gets new indexes (schema 15, see Upgrading), the daemon reuses its
+read connections, and the mail screen no longer redraws while nothing happens.
+
+### Fixed
+
+- **IMAP: a move made by copying is never repeated when the server's answer is lost.** On a
+  server without `MOVE`, Rail copies the mail and then removes the original. When the answer
+  to the copy never came (the connection dropped, or the server said `BYE`), Rail tried the
+  move again and could leave a second copy in the destination. Such a move now fails for good
+  with `the IMAP server did not confirm the copy, so Rail will not repeat it`. The copy may
+  exist on the server: the next sync shows what is there, and Rail does not tidy it up
+  (#318, #286). A move on a server with `MOVE` is still tried again, since a move that was
+  made finds its mail gone.
+- **IMAP: a move, a copy, a flag change or a removal no longer waits for ever.** Each has five
+  minutes from the moment Rail sends it, as a search or a fetch already had. Before, they had
+  no limit.
+- IMAP: a move or a copy the server refuses as its own trouble (`UNAVAILABLE`, `INUSE`,
+  `LIMIT`, `SERVERBUG`) is tried again later. Before, it failed at once and the action was
+  undone.
+- IMAP: mail of the first and last day of a sync or search window is no longer left out. The
+  server compares whole days and takes no account of time zones, so Rail now asks for one day
+  more before the window and two after it, and keeps what falls inside by the exact time.
+- IMAP: a message whose `Date` header is more than a year away from the day the server
+  received it is dated by the day it was received, as Gmail mail already was. Before, Rail
+  believed any date the sender wrote.
+- IMAP: message text is stored as Gmail's is: without control characters (a terminal escape
+  sequence in a plain-text message) or invisible formatting characters, and with an HTML body
+  cut at the same size limit as its text. A plain-text message with an HTML file attached is
+  read as the plain text it is.
+- **IMAP: a snoozed thread whose mail you filed in another folder is no longer held.** Rail
+  judged such mail by Gmail's rule (anything outside the inbox, Trash and Spam counts as
+  archived), so the thread stayed under `Snoozed`, and a failed return for it stayed in
+  `:errors`. IMAP accounts now follow the rule Microsoft 365 accounts do: only mail still in
+  Archive is held.
+- **A sync no longer fails on a moved message it has already stored at its new place.** When
+  the provider reported a move after Rail had read the message in its new folder, the store
+  refused the second copy. Rail now keeps the copy that moved (with its body, and with any
+  action still waiting on it) and drops the other. A forward saved from the dropped copy keeps
+  its attachments (#317, which stays open for other removals).
+- **Microsoft 365: an attachment upload stops at once when Outlook refuses it for good, and
+  waits as long as Outlook asks before trying a part again** (30 seconds at most). Before, a
+  failed part was sent again straight away whatever the reason, and a refusal was treated as
+  passing trouble. An upload whose session Outlook no longer knows is given up at once and
+  started afresh at the next attempt of the send or the save.
+- Gmail: an attachment Gmail sends in the standard base64 alphabet (with `+` and `/`) can be
+  opened and saved. Before, Rail answered `Rail could not read this attachment`.
+- **1Password: a replaced item is found again.** When the item holding an account's tokens or
+  password had been deleted and made again in 1Password, Rail still asked for the old one:
+  reading found nothing, so the account asked for a new login, and saving made a second item
+  of the same name. Rail now looks the item up once more, then reads, edits or deletes the
+  one that is there.
+- `secrets = "file"`: two accounts saving tokens or passwords at the same moment no longer
+  lose one of the two. Each change now takes a lock (`secrets.lock`, beside `secrets.json`)
+  for as long as it reads and rewrites the file.
+- **The reader keeps its place.**
+  - The cursor stays on its message when a picture arrives, when `:images` or
+    `:remote-images` is switched, and when a sender's pictures are trusted or shown.
+  - The cursor stays on a line when the text gets shorter; before, it could be left past the
+    last line.
+  - An opened quote belongs to its message. Before, it was remembered by the message's
+    position in the thread, so after new mail arrived another message's quote could be the
+    one shown open.
+  - An inline picture is drawn when its type carries a parameter (`image/png; name="a.png"`)
+    or its `cid:` address has spaces around it.
+- **Writing mail.**
+  - The error a failed send reopens its draft with is shown on that draft. Before, when the
+    draft could not be reopened, the error could appear on the next draft you opened.
+  - An address suggestion that arrives late no longer appears under the next prompt (`Cc`,
+    `Subject`).
+  - A draft saved with a token that a draft of another account already uses is refused as a
+    used token. Before, the store failed the save.
+  - Removing the provider's copy of a draft after a send no longer fails when another outbox
+    row already holds the token Rail used to give that removal.
+- **The mail list and its windows.**
+  - `:` and the pickers keep the highlighted row in view in a terminal too short to show the
+    whole list.
+  - Trying a second key preset while Rail still asks whether to keep the first goes back, if
+    you do not keep it, to the keys you had before both. The question's time limit closes
+    only that question, not another one open at that moment.
+  - A select-all asked for in a saved search is dropped when the saved search was renamed or
+    changed before the answer came.
+  - Paging older or newer onto a page that has just emptied no longer tells the list that
+    nothing lies in the direction it came from.
+  - A `from:` or `to:` filter skips an entry of a stored address list that is not an address,
+    instead of failing the whole filter.
+- **The command line.**
+  - `rail account add` with `--imap-port`, `--imap-user`, `--smtp-port` or `--smtp-user` and
+    no `--address` says `--imap-port needs --address`, as the other flags do. Before, it
+    opened the wizard and ignored the flag.
+  - The password prompt: `Ctrl-D` cancels, as `Ctrl-C` and `Esc` do, and a key pressed with
+    `Ctrl` or `Alt` is no longer added to the password. A password piped in is read up to
+    4,096 bytes; a longer line, or input that ends before any line, is refused.
+- A request the daemon refused just before it closed the connection reports that refusal.
+  Before, Rail could take it for a dropped connection and send the request again.
+- A client that replaces a daemon from an older build waits until the old one has let go of
+  its lock, for up to 35 seconds. Before, it waited 5 seconds, and for the socket alone, so
+  a daemon still writing a save could make the first command after an upgrade fail.
+- A new account's default name avoids a name already in use whatever its capitals (`Work` and
+  `work`).
+- The local page a browser login ends on reads at most 32 KiB of a request.
+
+### Performance
+
+Nothing here was timed: each line says what Rail now does differently.
+
+- **The store.** Migration 15 adds indexes for the sidebar's counts, for paging one account's
+  list, for starred and unread threads, for mail whose body is not stored yet, for address
+  suggestions and for finding a draft by its provider id.
+  - The sidebar counts every account's drafts with two queries where it took two for each
+    account, and reads each folder's total and unread count in one pass.
+  - After a sync writes a thread, its summary (count, unread, starred, attachments, date,
+    subject, senders) comes from one read of its messages where it took a subquery for each
+    figure.
+  - A sync batch looks each folder and each thread up once, and prepares each statement once.
+  - Rail asks the store which of a list of messages it already holds with one query, where
+    it asked once for every message.
+  - A filter with plain words starts from the text index.
+  - Every connection keeps a larger page cache (16 MiB) and sorts in memory.
+- **The daemon** keeps up to eight read connections to the store open and reuses them. Before,
+  each read opened its own. Discarding a draft reads the store once where it read twice.
+- **Tokens.** Reading and saving tokens in the keyring or 1Password runs off the threads that
+  serve the daemon's other work. With 1Password, one listing gives Rail every account's item,
+  so later accounts need no listing of their own.
+- **IMAP.** The TLS configuration is built once for the daemon, not for every connection.
+  Listing mail asks for the ten header fields Rail reads where it downloaded every header.
+  New mail is fetched in the mailbox Rail has just opened, without opening it again. A fetched
+  message is parsed off the threads that serve other accounts.
+- **Microsoft 365.** The lookups of the mailbox's standard folders run side by side where they
+  ran one after another.
+- **The picture cache** is cleaned in one pass over its directory where it took two.
+- **The mail screen.**
+  - With nothing happening, Rail no longer redraws the screen four times a second. It draws
+    when a key, mail or an answer arrives, when a notice ends, when the minute changes and
+    while a key preset is on trial.
+  - The list's rows and date groups are worked out once for each read of the list, not for
+    every frame, and the row under the cursor is found without walking the list.
+  - The draft review is laid out once for each change and each width.
+  - Text that is plain ASCII is measured without the Unicode tables, and an HTML message's
+    lines are built with fewer copies.
+  - An HTML message is scanned without holding up the screen's other reads, and a picture
+    that has come into view is prepared as soon as the frame is drawn.
+  - A sidebar, thread or suggestion read that a newer one has overtaken skips its query.
+
+### Upgrading
+
+- The store moves to schema 15. The daemon builds the new indexes the first time it starts,
+  which takes a moment on a large store. The store grows by the size of the indexes. A Rail
+  older than this one cannot open the store afterwards: there is no way back.
+
 ## [0.13.0] - 2026-12-27
 
 A release for IMAP and Microsoft 365 accounts. IMAP mail older than `body_cache_days` can be

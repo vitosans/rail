@@ -16,7 +16,7 @@ use crate::config::model::TlsMode;
 pub const OP_REFERENCE_PREFIX: &str = "op://";
 
 /// Where the client secret comes from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ClientSecretInput {
     /// The value itself. Only the flag commands and the TUI send this; no MCP tool takes it.
@@ -27,6 +27,17 @@ pub enum ClientSecretInput {
     Reference(String),
     /// The preset file path or `https://` URL whose client secret (and client id) to use.
     Preset(String),
+}
+
+impl std::fmt::Debug for ClientSecretInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Value(s) => f.debug_tuple("Value").field(s).finish(),
+            Self::JsonFile(p) => f.debug_tuple("JsonFile").field(p).finish(),
+            Self::Reference(_) => f.debug_tuple("Reference").field(&"[redacted]").finish(),
+            Self::Preset(p) => f.debug_tuple("Preset").field(p).finish(),
+        }
+    }
 }
 
 impl ClientSecretInput {

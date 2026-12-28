@@ -190,15 +190,14 @@ async fn a_sent_pushed_draft_deletes_its_gmail_copy_and_a_failed_delete_can_be_r
     push(&h, draft, "push-1").await;
     h.step().await;
     assert_eq!(remote_ids(&h, draft), ids("r1", "dm1"));
-    let send = h
-        .enqueue(NewAction {
-            account_id: h.account_id,
-            action: Action::Send { draft },
-            threads: vec![],
-            not_before: 0,
-            client_token: "send-6".into(),
-        })
-        .await;
+    h.enqueue(NewAction {
+        account_id: h.account_id,
+        action: Action::Send { draft },
+        threads: vec![],
+        not_before: 0,
+        client_token: "send-6".into(),
+    })
+    .await;
     h.step().await;
     assert_eq!(h.mock.with(|m| m.sent.len()), 1, "sent once");
     h.mock.fail_next(
@@ -215,7 +214,11 @@ async fn a_sent_pushed_draft_deletes_its_gmail_copy_and_a_failed_delete_can_be_r
             remote_draft_id: "r1".into(),
         }
     );
-    assert_eq!(failed[0].client_token, format!("after-send-{send}"));
+    assert!(
+        failed[0].client_token.starts_with("after-send-"),
+        "{}",
+        failed[0].client_token
+    );
     assert!(
         h.mock.with(|m| m.drafts.contains_key("r1")),
         "not deleted yet"

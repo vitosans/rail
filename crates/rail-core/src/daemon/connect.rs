@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tokio::net::UnixStream;
 use tokio::sync::Mutex as AsyncMutex;
 
-use super::client::DaemonClient;
+use super::client::{CallError, DaemonClient};
 use super::version;
 use super::wire::PROTOCOL_VERSION;
 use crate::error::ErrorClass;
@@ -167,11 +167,12 @@ impl Connector {
 
     /// Run operation `O` on the shared connection. If the connection closes under the call,
     /// the call is sent once more on a fresh connection when that is safe (`retry_safe`);
-    /// otherwise its error says to try again.
+    /// otherwise its error says to try again. An application error returned before the daemon
+    /// closes is never misclassified as a dropped connection.
     pub async fn call<O: Operation>(&self, request: &O::Request) -> Result<O::Response, OpError> {
         let client = self.client().await?;
-        match client.call::<O>(request).await {
-            Err(error) if client.is_closed() => {
+        match client.call_checked::<O>(request).await {
+            Err(CallError::Closed(error)) => {
                 if !retry_safe(O::NAME) {
                     return Err(
                         error.with_hint("the daemon stopped while handling the request; try again")
@@ -183,7 +184,8 @@ impl Connector {
                 );
                 self.client().await?.call::<O>(request).await
             }
-            answer => answer,
+            Err(CallError::App(error)) => Err(error),
+            Ok(answer) => Ok(answer),
         }
     }
 
@@ -237,14 +239,21 @@ impl Connector {
         self.try_connect().await
     }
 
-    /// Ask `client`'s daemon to stop and wait until its socket is gone.
+    /// Ask `client`'s daemon to stop and wait until both its socket stops answering and
+    /// `daemon.lock` is released (so a successor or service manager can start immediately).
     pub async fn stop(&self, client: DaemonClient) -> Result<(), OpError> {
         // The daemon may close the connection before it answers; either way it is stopping.
         let _ = client.call::<DaemonStop>(&DaemonStopRequest {}).await;
         drop(client);
-        let deadline = tokio::time::Instant::now() + self.start_timeout;
+        let runtime = self.paths.runtime_dir.clone();
+        let lock_path = self.paths.daemon_lock_file();
+        let lock_file = tokio::task::spawn_blocking(move || open_lock_file(&runtime, &lock_path))
+            .await
+            .map_err(|e| OpError::internal(format!("lock task failed: {e}")))?
+            .map_err(|e| exit_io_error(&e))?;
+        let deadline = tokio::time::Instant::now() + self.exit_timeout;
         while tokio::time::Instant::now() < deadline {
-            if !socket_answers(&self.paths.socket_file()).await {
+            if !socket_answers(&self.paths.socket_file()).await && try_take_lock(&lock_file)? {
                 return Ok(());
             }
             tokio::time::sleep(POLL).await;
@@ -252,7 +261,7 @@ impl Connector {
         Err(OpError::new(
             ErrorCode::Daemon,
             ErrorClass::Transient,
-            format!("the daemon did not stop within {:?}", self.start_timeout),
+            format!("the daemon did not stop within {:?}", self.exit_timeout),
         ))
     }
 

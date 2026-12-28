@@ -107,8 +107,8 @@ async fn fetch_all(
 /// Take `dir` for this import: refused when any draft names a file in it (or the store
 /// cannot say), so another draft's files are never cleared; else an earlier failed try's
 /// leftovers go and the directory is made fresh (0700).
-fn claim(db: &Path, root: &Path, dir: &Path) -> Result<(), OpError> {
-    let referenced = Store::open_reader(db)?.draft_file_paths()?;
+fn claim(store: &Store, root: &Path, dir: &Path) -> Result<(), OpError> {
+    let referenced = store.draft_file_paths()?;
     let named = referenced.is_none_or(|paths| {
         paths
             .iter()
@@ -176,12 +176,9 @@ pub(crate) async fn fetch_into(
     dir: PathBuf,
     provider_name: &str,
 ) -> Result<Vec<Attachment>, OpError> {
-    let (db, root, claimed) = (
-        ctx.paths.db_file(),
-        ctx.paths.draft_files_dir(),
-        dir.clone(),
-    );
-    ctx.blocking(move || claim(&db, &root, &claimed)).await?;
+    let (root, claimed) = (ctx.paths.draft_files_dir(), dir.clone());
+    ctx.read_store(move |store| claim(store, &root, &claimed))
+        .await?;
     let fetched = match fetch_all(provider, remote, parts, provider_name).await {
         Ok(fetched) => fetched,
         Err(e) => {
@@ -227,10 +224,10 @@ pub(crate) async fn sweep_at_start(ctx: std::sync::Arc<DaemonContext>) {
         tracing::warn!(code = ?e.code, "the draft files were not swept");
         return;
     }
-    let (db, paths) = (ctx.paths.db_file(), ctx.paths.clone());
+    let paths = ctx.paths.clone();
     let swept = ctx
-        .blocking(move || {
-            let Some(referenced) = Store::open_reader(&db)?.draft_file_paths()? else {
+        .read_store(move |store| {
+            let Some(referenced) = store.draft_file_paths()? else {
                 return Ok(None);
             };
             sweep(&paths, &referenced)

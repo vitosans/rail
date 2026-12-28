@@ -18,7 +18,7 @@ OAuth tokens and account passwords are never written to `config.toml`. They live
 | Backend | Setting | Notes |
 |---|---|---|
 | The **OS keyring** | default; service `rail` | Secret Service on Linux, the Keychain on macOS. |
-| A **private file** | `secrets = "file"` | `secrets.json` in the data directory, mode 0600, for machines without a Secret Service. |
+| A **private file** | `secrets = "file"` | `secrets.json` in the data directory, mode 0600, for machines without a Secret Service. An empty `secrets.lock` beside it (also 0600) keeps two writes from overlapping. |
 | **1Password** | `secrets = "1password"` | Through the `op` CLI; see [Tokens in 1Password](configuration.md#tokens-in-1password). |
 
 - Tokens, passwords, client secrets and authorization codes never appear in logs, error messages or terminal

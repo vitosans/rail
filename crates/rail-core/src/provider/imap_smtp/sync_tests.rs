@@ -43,7 +43,7 @@ async fn pass(listed: &'static [u32], fetched: &'static [u32], page_size: usize)
             selected(100)
         } else if command.starts_with("UID SEARCH") {
             found(listed)
-        } else if command.contains("BODY.PEEK[HEADER]") {
+        } else if command.contains("BODY.PEEK[HEADER.FIELDS") {
             let records: String = fetched.iter().map(|uid| envelope_record(*uid)).collect();
             format!("{records}{}", ok())
         } else {
@@ -155,7 +155,7 @@ fn inbox(command: &str) -> String {
         selected(100)
     } else if command.starts_with("UID SEARCH") {
         found(&[5])
-    } else if command.contains("BODY.PEEK[HEADER]") {
+    } else if command.contains("BODY.PEEK[HEADER.FIELDS") {
         format!("{}{}", envelope_record(5), ok())
     } else {
         format!("* 4 FETCH (UID 4 FLAGS (\\Seen))\r\n{}", ok())
@@ -186,7 +186,7 @@ async fn a_delta_pass_reads_new_mail_and_the_flags_below_the_cursor() {
 #[tokio::test]
 async fn a_refused_read_fails_the_delta_pass() {
     let cursor = SyncCursor("INBOX:100:4".into());
-    for what in ["UID SEARCH", "BODY.PEEK[HEADER]", "(FLAGS)"] {
+    for what in ["UID SEARCH", "BODY.PEEK[HEADER.FIELDS", "(FLAGS)"] {
         for refusal in REFUSALS {
             let (pass, _) = refused(what, refusal, inbox, async |session| {
                 sync_changes(session, &cursor, 10).await

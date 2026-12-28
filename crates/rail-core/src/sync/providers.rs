@@ -155,7 +155,7 @@ fn api_for(request: &ProviderRequest, root: &str, what: &str) -> Result<ApiClien
     let endpoints = endpoints_for_login(&account, request.token_url.as_deref());
     let client = build_client(&account, &endpoints, None)?;
     let secrets = open_secret_store(&request.config, &request.paths, &request.ids);
-    let source = TokenSource::new(account.address.clone(), client, http_client()?, secrets);
+    let source = TokenSource::new(account.address, client, http_client()?, secrets);
     let base = Url::parse(root)
         .map_err(|_| OpError::internal(format!("the {what} API address does not parse")))?;
     Ok(

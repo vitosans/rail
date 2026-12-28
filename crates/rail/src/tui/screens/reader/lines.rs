@@ -227,7 +227,7 @@ impl std::fmt::Debug for ReaderLine {
 /// What the lines depend on besides the thread.
 pub(super) struct State<'a> {
     pub expanded: &'a [bool],
-    pub unfolded: &'a HashSet<(usize, usize)>,
+    pub unfolded: &'a HashSet<(i64, usize)>,
     pub fetching: &'a HashSet<i64>,
     pub errors: &'a HashMap<i64, String>,
     /// Message ids unread when the thread was opened: their cards' senders are bold.
@@ -389,11 +389,19 @@ fn body(out: &mut Vec<ReaderLine>, index: usize, m: &MessageView, state: &State<
                             })
                             .map(|held| held.hint),
                     });
-                    rich::lines(out, index, body, state.unfolded, width, placing.as_ref());
+                    rich::lines(
+                        out,
+                        index,
+                        m.id,
+                        body,
+                        state.unfolded,
+                        width,
+                        placing.as_ref(),
+                    );
                     body.cut
                 }
                 None => {
-                    text_lines(out, index, text, state, width);
+                    text_lines(out, index, m.id, text, state, width);
                     *cut
                 }
             };
@@ -408,6 +416,7 @@ fn body(out: &mut Vec<ReaderLine>, index: usize, m: &MessageView, state: &State<
 fn text_lines(
     out: &mut Vec<ReaderLine>,
     index: usize,
+    message_id: i64,
     text: &str,
     state: &State<'_>,
     width: usize,
@@ -423,7 +432,7 @@ fn text_lines(
                 tag(&mut out[from..], at, at + 1);
                 at += 1;
             }
-            Block::Quote(rows) if state.unfolded.contains(&(index, block_index)) => {
+            Block::Quote(rows) if state.unfolded.contains(&(message_id, block_index)) => {
                 for raw in rows {
                     let from = out.len();
                     for row in wrap(&escape(&expand_tabs(raw)), width) {

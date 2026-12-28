@@ -184,6 +184,7 @@ impl Store {
             | OpenFlags::SQLITE_OPEN_URI;
         let conn = Connection::open_with_flags(path, flags)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
+        tune_connection(&conn)?;
         conn.pragma_update(None, "query_only", "ON")?;
         let found: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if found != migrations::LATEST_VERSION {
@@ -200,6 +201,7 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        tune_connection(&conn)?;
         migrations::migrate(&mut conn)?;
         Ok(Self { conn })
     }
@@ -218,6 +220,15 @@ impl Store {
             .conn
             .pragma_query_value(None, "user_version", |r| r.get(0))?)
     }
+}
+
+/// Shared per-connection tuning: keep temp sorts in memory, enlarge the page cache to
+/// ~16 MiB and keep more prepared statements warm.
+fn tune_connection(conn: &Connection) -> Result<(), StoreError> {
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "cache_size", -16_384)?;
+    conn.set_prepared_statement_cache_capacity(64);
+    Ok(())
 }
 
 #[cfg(test)]

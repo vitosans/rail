@@ -3,8 +3,6 @@
 //! snooze takes the threads with mail in the inbox, or snoozed already, and leaves the others
 //! out; it is refused only when it has none to take. Errors never quote an id.
 
-use std::path::Path;
-
 use super::actions::check_in_store;
 use crate::auth::unix_now;
 use crate::daemon::registry::Call;
@@ -12,7 +10,6 @@ use crate::ops::{
     Action, NOT_IN_INBOX, OpError, SnoozeClearRequest, SnoozeClearResponse, SnoozeSetRequest,
     SnoozeSetResponse, UNDO_GRACE,
 };
-use crate::store::Store;
 use crate::store::outbox::{OutboxOutcome, OutboxWrite};
 use crate::store::snoozes::SnoozeNew;
 use crate::sync::Wants;
@@ -21,21 +18,15 @@ fn unexpected() -> OpError {
     OpError::internal("the store answered a snooze write unexpectedly")
 }
 
-fn unsnoozable(db: &Path, account_id: i64, threads: &[i64]) -> Result<Vec<i64>, OpError> {
-    Ok(Store::open_reader(db)?.unsnoozable(account_id, threads)?)
-}
-
-/// The threads a snooze takes, and how many it leaves out: a thread with no mail in the inbox
-/// and no snooze to move is left out, and a request with none to take is refused.
 async fn snoozable(
     call: &Call,
     account_id: i64,
     threads: Vec<i64>,
 ) -> Result<(Vec<i64>, usize), OpError> {
-    let (db, ids) = (call.ctx.paths.db_file(), threads.clone());
+    let ids = threads.clone();
     let refused = call
         .ctx
-        .blocking(move || unsnoozable(&db, account_id, &ids))
+        .read_store(move |store| Ok(store.unsnoozable(account_id, &ids)?))
         .await?;
     if refused.len() == threads.len() {
         return Err(OpError::invalid_input(NOT_IN_INBOX));

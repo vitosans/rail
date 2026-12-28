@@ -217,3 +217,31 @@ fn a_hello_without_a_build_still_parses() {
     let hello: HelloResponse = serde_json::from_value(old).unwrap();
     assert_eq!(hello.build, None);
 }
+
+#[tokio::test]
+async fn stop_waits_until_daemon_lock_is_released() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    running(&paths, Some(OURS)).await;
+    let lock_file =
+        super::connect::open_lock_file(&paths.runtime_dir, &paths.daemon_lock_file()).unwrap();
+    fs4::FileExt::lock(&lock_file).unwrap();
+
+    let (connector, _) = connector(&paths);
+    let connector = connector.with_exit_timeout(std::time::Duration::from_secs(2));
+    let client = connector.connect().await.unwrap();
+
+    let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let released_flag = released.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        released_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(lock_file);
+    });
+
+    connector.stop(client).await.unwrap();
+    assert!(
+        released.load(std::sync::atomic::Ordering::SeqCst),
+        "stop must not return while daemon.lock is still held"
+    );
+}

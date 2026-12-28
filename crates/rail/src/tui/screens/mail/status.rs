@@ -67,6 +67,10 @@ pub struct StatusBar {
     errors: VecDeque<ErrorEntry>,
     /// Accounts whose login hint was shown this session.
     hinted: HashSet<String>,
+    /// Whether the most recent tick changed anything visible (notice expiry, clock minute, trial).
+    tick_dirty: bool,
+    /// The last Unix minute observed on a tick, so minute rollovers trigger a redraw once per minute.
+    last_minute: Option<i64>,
 }
 
 impl Default for StatusBar {
@@ -77,6 +81,8 @@ impl Default for StatusBar {
             notice: None,
             errors: VecDeque::new(),
             hinted: HashSet::new(),
+            tick_dirty: false,
+            last_minute: None,
         }
     }
 }
@@ -212,14 +218,28 @@ impl StatusBar {
         self.hinted.insert(account.to_string())
     }
 
-    pub fn tick(&mut self, tick: usize) {
+    pub fn tick(&mut self, tick: usize) -> bool {
         if self
             .notice
             .as_ref()
             .is_some_and(|(_, until, _)| tick >= *until)
         {
             self.notice = None;
+            return true;
         }
+        false
+    }
+
+    /// Update notice expiry and track whether this tick changed anything visible on screen.
+    pub(super) fn on_tick(&mut self, tick: usize, minute: i64, extra_dirty: bool) {
+        let notice_expired = self.tick(tick);
+        let minute_changed = self.last_minute.is_some_and(|prev| prev != minute);
+        self.last_minute = Some(minute);
+        self.tick_dirty = notice_expired || minute_changed || extra_dirty;
+    }
+
+    pub(super) fn tick_changed(&self) -> bool {
+        self.tick_dirty
     }
 
     pub fn notice(&self) -> Option<&str> {
@@ -592,5 +612,23 @@ mod tests {
             s.text, "~ Syncing Evil\\u{7}Corp",
             "escape writes the bell as its escape"
         );
+    }
+
+    #[test]
+    fn on_tick_reports_dirty_only_on_notice_expiry_minute_rollover_or_extra() {
+        let mut bar = StatusBar::default();
+        bar.on_tick(1, 100, false);
+        assert!(!bar.tick_changed(), "idle first tick");
+        bar.notify_for("hi", 1, 2);
+        bar.on_tick(2, 100, false);
+        assert!(!bar.tick_changed(), "notice still active");
+        bar.on_tick(3, 100, false);
+        assert!(bar.tick_changed(), "notice expired");
+        bar.on_tick(4, 100, false);
+        assert!(!bar.tick_changed(), "idle again");
+        bar.on_tick(5, 101, false);
+        assert!(bar.tick_changed(), "minute rolled over");
+        bar.on_tick(6, 101, true);
+        assert!(bar.tick_changed(), "extra dirty flag (e.g. keymap trial)");
     }
 }

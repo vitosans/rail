@@ -512,3 +512,102 @@ async fn trash_and_archive_without_their_folder_are_refused() {
         assert_eq!(seen, ["SELECT \"INBOX\""], "{change:?}");
     }
 }
+
+/// What a move makes of a server that answers `SELECT` and then, to the copy or move, sends
+/// `reply` (nothing at all when empty) and keeps the connection open without a tagged answer.
+async fn unanswered(caps: ImapCapabilities, reply: &'static str) -> crate::provider::Applied {
+    let (mut session, mut io) = setup_mock_session().await;
+    let server = tokio::spawn(async move {
+        let mut buf = vec![0u8; 4096];
+        let n = io.read(&mut buf).await.unwrap();
+        let select = String::from_utf8_lossy(&buf[..n]).to_string();
+        let tag = select.split_whitespace().next().unwrap();
+        let selected = format!("* OK [UIDVALIDITY 100] valid\r\n{tag} OK done\r\n");
+        io.write_all(selected.as_bytes()).await.unwrap();
+        let _ = io.read(&mut buf).await;
+        io.write_all(reply.as_bytes()).await.unwrap();
+        // The copy is made; its tagged answer never comes.
+        let _ = io.read(&mut buf).await;
+    });
+    let applied = tokio::time::timeout(
+        super::client::IMAP_COMMAND_BUDGET * 2,
+        apply_change(
+            &mut session,
+            &caps,
+            &standard_folders(),
+            &threads(INBOX_42),
+            &Change::Trash,
+        ),
+    )
+    .await
+    .expect("the action gives up");
+    drop(session);
+    server.await.unwrap();
+    applied
+}
+
+/// Review round 1, S1: without MOVE, a `UID COPY` the server may have made (no tagged answer
+/// within the budget, or a `BYE` in its place) must not come back as a transient failure: the
+/// outbox would send the same copy again and leave two copies. It fails for good instead.
+#[tokio::test(start_paused = true)]
+async fn a_copy_with_an_unknown_outcome_is_not_offered_for_retry() {
+    for reply in ["", "* BYE going down\r\n"] {
+        let applied = unanswered(COPY_ONLY, reply).await;
+        let error = applied.result.expect_err("no answer is no success");
+        assert_eq!(error.class(), ErrorClass::Permanent, "{reply:?}: {error:?}");
+        assert_eq!(
+            error.to_string(),
+            "the IMAP server did not confirm the copy, so Rail will not repeat it",
+            "{reply:?}"
+        );
+        assert!(applied.moves.is_empty(), "{reply:?}");
+    }
+}
+
+/// A `UID MOVE` without an answer stays transient: sent again, it finds the mail already
+/// gone from its source and moves nothing twice.
+#[tokio::test(start_paused = true)]
+async fn a_move_with_an_unknown_outcome_is_still_tried_again() {
+    let applied = unanswered(WITH_MOVE, "").await;
+    let error = applied.result.expect_err("no answer is no success");
+    assert_eq!(error.class(), ErrorClass::Transient, "{error:?}");
+}
+
+/// Review round 1, S5: a tagged `NO` the server marks as its own trouble (RFC 5530) is tried
+/// again, on the move and on the copy; before, it failed the action for good. A `BAD` is a
+/// refusal whatever code it carries.
+#[tokio::test]
+async fn a_temporary_refusal_of_a_move_or_a_copy_is_transient() {
+    use super::test_server::{ok, refused, selected};
+    let unavailable: fn() -> String = || "{tag} NO [UNAVAILABLE] later\r\n".into();
+    let in_use: fn() -> String = || "{tag} NO [INUSE] later\r\n".into();
+    let bad: fn() -> String = || "{tag} BAD [UNAVAILABLE] later\r\n".into();
+    let cases = [
+        (WITH_MOVE, "UID MOVE", unavailable, ErrorClass::Transient),
+        (WITH_MOVE, "UID MOVE", in_use, ErrorClass::Transient),
+        (COPY_ONLY, "UID COPY", unavailable, ErrorClass::Transient),
+        (COPY_ONLY, "UID COPY", in_use, ErrorClass::Transient),
+        (WITH_MOVE, "UID MOVE", bad, ErrorClass::Permanent),
+        (COPY_ONLY, "UID COPY", bad, ErrorClass::Permanent),
+    ];
+    for (caps, what, refusal, class) in cases {
+        let otherwise = |command: &str| match command.starts_with("SELECT") {
+            true => selected(100),
+            false => ok(),
+        };
+        let (applied, seen) = refused(what, refusal, otherwise, async |session| {
+            let (folders, targets) = (standard_folders(), threads(INBOX_42));
+            apply_change(session, &caps, &folders, &targets, &Change::Trash).await
+        })
+        .await;
+        let error = applied.result.expect_err("a refusal is no success");
+        assert_eq!(error.class(), class, "{what}: {error:?}");
+        assert!(error.detail().is_some_and(|d| d.contains("later")));
+        assert!(applied.moves.is_empty(), "{what}");
+        assert_eq!(
+            seen.len(),
+            2,
+            "{what}: nothing follows the refusal: {seen:?}"
+        );
+    }
+}

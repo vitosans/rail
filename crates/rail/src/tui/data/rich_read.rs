@@ -9,18 +9,24 @@ use crate::tui::app::Effect;
 use crate::tui::screens::reader::from_html;
 
 impl StoreReader {
-    /// Message `message_id`'s HTML part scanned for the reader's rich mode, off the UI thread;
-    /// `None` when it has none.
+    /// Message `message_id`'s HTML part scanned for the reader's rich mode, off the UI and
+    /// Tokio async worker threads; `None` when it has none.
     pub fn rich_html(&self, message_id: i64) -> Effect {
         let reader = self.clone();
         job(move |sink| async move {
-            let result = reader
+            let html = reader
                 .read_detail(move |store| store.message_html(message_id))
-                .await
-                .map(|html| match html {
-                    Some(HtmlBody::Html(html)) => Some(from_html(&html)),
-                    Some(HtmlBody::NotFetched | HtmlBody::Absent) | None => None,
-                });
+                .await;
+            let result = match html {
+                Ok(Some(HtmlBody::Html(html))) => {
+                    match tokio::task::spawn_blocking(move || from_html(&html)).await {
+                        Ok(body) => Ok(Some(body)),
+                        Err(_) => Ok(None),
+                    }
+                }
+                Ok(Some(HtmlBody::NotFetched | HtmlBody::Absent) | None) => Ok(None),
+                Err(error) => Err(error),
+            };
             send(&sink, MailEvent::RichHtml { message_id, result });
         })
     }

@@ -27,6 +27,18 @@ pub trait Screen {
         Vec::new()
     }
 
+    /// Follow-up effects to run immediately after a frame is drawn (for example, encoding
+    /// pictures that became visible during `view`).
+    fn after_draw(&mut self) -> Vec<Effect> {
+        Vec::new()
+    }
+
+    /// Whether the most recent `Msg::Tick` changed anything visible on screen. Non-tick
+    /// messages always redraw; returning `false` lets the event loop skip idle redraws.
+    fn tick_changed(&self) -> bool {
+        true
+    }
+
     /// True while focus is in a text field, so `q` is typed instead of quitting.
     fn captures_text(&self) -> bool {
         false

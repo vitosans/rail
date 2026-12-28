@@ -1,6 +1,6 @@
 //! `Store::apply`: one sync batch in one transaction. Only the writer thread calls it.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::types::ToSql;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -27,7 +27,8 @@ const UPSERT: &str = "INSERT INTO messages (account_id, thread_id, remote_id, me
     searched_at = COALESCE(excluded.searched_at, messages.searched_at),
     synced_at = COALESCE(excluded.synced_at, messages.synced_at),
     from_text = excluded.from_text, to_text = excluded.to_text,
-    reply_to_json = excluded.reply_to_json";
+    reply_to_json = excluded.reply_to_json
+  RETURNING id";
 
 /// `[]`-style JSON of Rail's own types; serialising them cannot fail.
 fn json<T: serde::Serialize>(value: &T) -> String {
@@ -103,9 +104,9 @@ impl Store {
         // The conflict rule: actions still waiting for Gmail stay on top of what it said.
         super::apply_local::reapply_live(&tx, account, &touched)?;
         super::snoozes::settle_woken(&tx, account, &touched)?;
-        rollup::refresh(&tx, &touched)?;
+        let deleted = rollup::refresh(&tx, &touched)?;
         // A thread the rollup deleted leaves the outbox before its rowid can be reused.
-        super::apply_local::forget_threads(&tx, &touched)?;
+        super::apply_local::forget_threads(&tx, &deleted)?;
         update_state(&tx, account, &batch.state)?;
         #[cfg(test)]
         if batch.poison {
@@ -114,6 +115,14 @@ impl Store {
         tx.commit()?;
         Ok(outcome)
     }
+}
+
+/// Per-batch id lookup cache for `write_messages` so repeated folder and thread ids within one
+/// sync page avoid redundant SQLite round-trips.
+#[derive(Default)]
+struct BatchCache {
+    folders: HashMap<String, i64>,
+    threads: HashMap<String, i64>,
 }
 
 /// The batch's messages, in the order that keeps ids straight: new and changed envelopes,
@@ -126,14 +135,23 @@ fn write_messages(
     touched: &mut BTreeSet<i64>,
 ) -> Result<usize, StoreError> {
     let account = batch.account_id;
+    let mut cache = BatchCache::default();
     for envelope in &batch.upserts {
-        upsert(tx, account, envelope, batch.origin, now, touched)?;
+        upsert(
+            tx,
+            account,
+            envelope,
+            batch.origin,
+            now,
+            touched,
+            &mut cache,
+        )?;
     }
     for (old, new) in &batch.moves {
         move_message(tx, account, old, new, touched)?;
     }
     for change in &batch.relabels {
-        relabel(tx, account, change, touched)?;
+        relabel(tx, account, change, touched, &mut cache)?;
     }
     Ok(batch.upserts.len())
 }
@@ -157,6 +175,17 @@ fn move_message(
     touched: &mut BTreeSet<i64>,
 ) -> Result<(), StoreError> {
     if let Some((id, thread_id)) = message_row(tx, account, old)? {
+        if let Some((existing_id, existing_thread)) = message_row(tx, account, new)?
+            && existing_id != id
+        {
+            // A concurrent sync already inserted the destination row; drop the duplicate so
+            // the moved row keeps its rowid (referenced by in-flight outbox reversals) and body.
+            // A forward saved from the duplicate names it by row id, which the next insert may
+            // reuse: it follows the surviving row, the same provider message.
+            super::drafts::remap_part_message(tx, account, existing_id, id)?;
+            tx.execute("DELETE FROM messages WHERE id = ?1", [existing_id])?;
+            touched.insert(existing_thread);
+        }
         tx.execute(
             "UPDATE messages SET remote_id = ?2 WHERE id = ?1",
             params![id, new],
@@ -224,17 +253,25 @@ fn store_folders(
 
 /// The folder row for `remote`; a label Rail has not seen yet gets a placeholder named after
 /// its id, which the next labels step renames.
-fn folder_id(tx: &Transaction, account: i64, remote: &str) -> Result<i64, StoreError> {
-    tx.execute(
+fn folder_id(
+    tx: &Transaction,
+    account: i64,
+    remote: &str,
+    cache: &mut BatchCache,
+) -> Result<i64, StoreError> {
+    if let Some(&id) = cache.folders.get(remote) {
+        return Ok(id);
+    }
+    tx.prepare_cached(
         "INSERT INTO folders (account_id, remote_id, name, kind) VALUES (?1, ?2, ?2, 'label')
          ON CONFLICT(account_id, remote_id) DO NOTHING",
-        params![account, remote],
-    )?;
-    Ok(tx.query_row(
-        "SELECT id FROM folders WHERE account_id = ?1 AND remote_id = ?2",
-        params![account, remote],
-        |r| r.get(0),
-    )?)
+    )?
+    .execute(params![account, remote])?;
+    let id: i64 = tx
+        .prepare_cached("SELECT id FROM folders WHERE account_id = ?1 AND remote_id = ?2")?
+        .query_row(params![account, remote], |r| r.get(0))?;
+    cache.folders.insert(remote.to_string(), id);
+    Ok(id)
 }
 
 /// `(message id, thread id)` of a stored message.
@@ -244,25 +281,32 @@ fn message_row(
     remote: &str,
 ) -> Result<Option<(i64, i64)>, StoreError> {
     Ok(tx
-        .query_row(
+        .prepare_cached(
             "SELECT id, thread_id FROM messages WHERE account_id = ?1 AND remote_id = ?2",
-            params![account, remote],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+        )?
+        .query_row(params![account, remote], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?)
 }
 
-fn thread_row(tx: &Transaction, account: i64, remote: &str) -> Result<i64, StoreError> {
-    tx.execute(
+fn thread_row(
+    tx: &Transaction,
+    account: i64,
+    remote: &str,
+    cache: &mut BatchCache,
+) -> Result<i64, StoreError> {
+    if let Some(&id) = cache.threads.get(remote) {
+        return Ok(id);
+    }
+    tx.prepare_cached(
         "INSERT INTO threads (account_id, remote_id) VALUES (?1, ?2)
          ON CONFLICT(account_id, remote_id) DO NOTHING",
-        params![account, remote],
-    )?;
-    Ok(tx.query_row(
-        "SELECT id FROM threads WHERE account_id = ?1 AND remote_id = ?2",
-        params![account, remote],
-        |r| r.get(0),
-    )?)
+    )?
+    .execute(params![account, remote])?;
+    let id: i64 = tx
+        .prepare_cached("SELECT id FROM threads WHERE account_id = ?1 AND remote_id = ?2")?
+        .query_row(params![account, remote], |r| r.get(0))?;
+    cache.threads.insert(remote.to_string(), id);
+    Ok(id)
 }
 
 fn upsert(
@@ -272,27 +316,27 @@ fn upsert(
     origin: Origin,
     now: i64,
     touched: &mut BTreeSet<i64>,
+    cache: &mut BatchCache,
 ) -> Result<(), StoreError> {
-    if let Some((_, old_thread)) = message_row(tx, account, &env.remote_id)? {
+    let existing = message_row(tx, account, &env.remote_id)?;
+    if let Some((_, old_thread)) = existing {
         touched.insert(old_thread);
     }
-    let thread = thread_row(tx, account, &env.thread_id)?;
-    write_envelope(tx, account, thread, env, origin, now)?;
+    let thread = thread_row(tx, account, &env.thread_id, cache)?;
+    let message = write_envelope(tx, account, thread, env, origin, now)?;
     super::addresses::remember(tx, env, now)?;
-    let (message, _) = message_row(tx, account, &env.remote_id)?
-        .ok_or(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows))?;
-    tx.execute(
-        "DELETE FROM message_folders WHERE message_id = ?1",
-        params![message],
-    )?;
+    if existing.is_some() {
+        tx.prepare_cached("DELETE FROM message_folders WHERE message_id = ?1")?
+            .execute(params![message])?;
+    }
     for remote in &env.folders {
-        add_folder(tx, account, message, remote)?;
+        add_folder(tx, account, message, remote, cache)?;
     }
     touched.insert(thread);
     Ok(())
 }
 
-/// Insert or update the `messages` row of `env` in `thread`.
+/// Insert or update the `messages` row of `env` in `thread`, returning its rowid.
 fn write_envelope(
     tx: &Transaction,
     account: i64,
@@ -300,13 +344,12 @@ fn write_envelope(
     env: &Envelope,
     origin: Origin,
     now: i64,
-) -> Result<(), StoreError> {
+) -> Result<i64, StoreError> {
     let (searched, synced) = match origin {
         Origin::Search => (Some(now), None),
         Origin::Sync => (None, Some(now)),
     };
-    tx.execute(
-        UPSERT,
+    let id: i64 = tx.prepare_cached(UPSERT)?.query_row(
         params![
             account,
             thread,
@@ -333,8 +376,9 @@ fn write_envelope(
             address_text(env.to.iter().chain(&env.cc).chain(&env.bcc)),
             json(&env.reply_to)
         ],
+        |r| r.get(0),
     )?;
-    Ok(())
+    Ok(id)
 }
 
 fn add_folder(
@@ -342,12 +386,13 @@ fn add_folder(
     account: i64,
     message: i64,
     remote: &str,
+    cache: &mut BatchCache,
 ) -> Result<(), StoreError> {
-    let folder = folder_id(tx, account, remote)?;
-    tx.execute(
+    let folder = folder_id(tx, account, remote, cache)?;
+    tx.prepare_cached(
         "INSERT OR IGNORE INTO message_folders (message_id, folder_id) VALUES (?1, ?2)",
-        params![message, folder],
-    )?;
+    )?
+    .execute(params![message, folder])?;
     Ok(())
 }
 
@@ -356,31 +401,28 @@ fn relabel(
     account: i64,
     change: &Relabel,
     touched: &mut BTreeSet<i64>,
+    cache: &mut BatchCache,
 ) -> Result<(), StoreError> {
     let Some((message, thread)) = message_row(tx, account, &change.remote_id)? else {
         return Ok(());
     };
     for remote in &change.add_folders {
-        add_folder(tx, account, message, remote)?;
+        add_folder(tx, account, message, remote, cache)?;
     }
     for remote in &change.remove_folders {
-        tx.execute(
+        tx.prepare_cached(
             "DELETE FROM message_folders WHERE message_id = ?1 AND folder_id =
                (SELECT id FROM folders WHERE account_id = ?2 AND remote_id = ?3)",
-            params![message, account, remote],
-        )?;
+        )?
+        .execute(params![message, account, remote])?;
     }
     if let Some(read) = change.read {
-        tx.execute(
-            "UPDATE messages SET is_read = ?2 WHERE id = ?1",
-            params![message, read],
-        )?;
+        tx.prepare_cached("UPDATE messages SET is_read = ?2 WHERE id = ?1")?
+            .execute(params![message, read])?;
     }
     if let Some(starred) = change.starred {
-        tx.execute(
-            "UPDATE messages SET is_starred = ?2 WHERE id = ?1",
-            params![message, starred],
-        )?;
+        tx.prepare_cached("UPDATE messages SET is_starred = ?2 WHERE id = ?1")?
+            .execute(params![message, starred])?;
     }
     touched.insert(thread);
     Ok(())

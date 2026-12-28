@@ -3,8 +3,11 @@
 //! blocks; the last is shorter) to the session's own address, one at a time. A failed or
 //! unreadable chunk is sent again from where the session last said it was
 //! (`nextExpectedRanges`); after `UPLOAD_TRIES` failures the call is transient and the outbox row
-//! tries again later with a new session. An unfinished session leaves no attachment on the
+//! tries again later with a new session; a session that is gone (404) is transient at once. An
+//! unfinished session leaves no attachment on the
 //! draft. Logs carry the draft's id, offsets and codes.
+
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -21,6 +24,8 @@ use crate::provider::{OutgoingAttachment, ProviderError};
 pub const UPLOAD_CHUNK: usize = 12 * 320 * 1024;
 /// Failed chunks one session takes before the call is transient.
 pub const UPLOAD_TRIES: u32 = 3;
+/// The longest one Retry-After holds the outbox worker between two attempts of a chunk.
+const MAX_CHUNK_PAUSE: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
 struct SessionWire {
@@ -65,6 +70,37 @@ pub(super) fn progress(answer: &ChunkAnswer, offset: usize, total: usize) -> Pro
     }
 }
 
+/// Graph's Retry-After before the next chunk attempt, `MAX_CHUNK_PAUSE` at most; `None` when
+/// it named none or `failures` leaves no attempt to wait for.
+pub(super) fn pause_before_retry(error: &ProviderError, failures: u32) -> Option<Duration> {
+    let ProviderError::Transient {
+        retry_after: Some(wait),
+        ..
+    } = error
+    else {
+        return None;
+    };
+    (failures < UPLOAD_TRIES).then(|| (*wait).min(MAX_CHUNK_PAUSE))
+}
+
+/// What a failed chunk means: an error that ends the upload, or how long to wait before the
+/// next attempt. A 404 here is the session, expired or lost, and says nothing about the
+/// draft: it is transient, so the row's next attempt reconciles and starts a new session.
+fn after_failed_chunk(
+    error: ProviderError,
+    failures: u32,
+) -> Result<Option<Duration>, ProviderError> {
+    if error == ProviderError::NotFound {
+        return Err(ProviderError::transient(
+            "Microsoft 365's upload session is no longer valid",
+        ));
+    }
+    if error.class() == crate::error::ErrorClass::Permanent {
+        return Err(error);
+    }
+    Ok(pause_before_retry(&error, failures))
+}
+
 impl GraphProvider {
     /// Upload `bytes` through a session; the id and listed size the last answer gives, if it
     /// gives them (Graph's usually has no body).
@@ -98,6 +134,9 @@ impl GraphProvider {
                         code = error.code(),
                         "an attachment chunk failed"
                     );
+                    if let Some(wait) = after_failed_chunk(error, failures + 1)? {
+                        tokio::time::sleep(wait).await;
+                    }
                 }
             }
             failures += 1;

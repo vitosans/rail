@@ -45,7 +45,7 @@ fn built_holding(html: &str, states: Option<&Pictures>, hint: Option<&str>) -> V
         remote_hint: hint,
     });
     let mut out = Vec::new();
-    lines(&mut out, 0, &body, &HashSet::new(), 80, placing.as_ref());
+    lines(&mut out, 0, 7, &body, &HashSet::new(), 80, placing.as_ref());
     out
 }
 
@@ -524,4 +524,15 @@ fn the_cursor_senders_domain_is_vouched_for_only_when_the_server_said_so() {
     detail.messages[3].vouched_domains = vec!["example.com".into()];
     assert!(reader_of(detail, ThreadOrder::Oldest).sender_vouched_at_cursor());
     assert!(!reader_of(four(0), ThreadOrder::Oldest).sender_vouched_at_cursor());
+}
+
+#[test]
+fn cid_with_whitespace_and_plus_percent_sequence_stays_valid() {
+    let html = r#"<img src=" cid:logo%+a@example.com " alt="logo">"#;
+    let body = from_html(html);
+    assert_eq!(body.pictures.len(), 1);
+    assert_eq!(
+        body.pictures[0].source,
+        Source::Inline("logo%+a@example.com".into())
+    );
 }

@@ -546,3 +546,55 @@ fn onepassword_live_roundtrip() {
     store.delete_tokens(address).unwrap();
     assert_eq!(store.get_tokens(address).unwrap(), None);
 }
+
+fn newer_tokens() -> TokenSet {
+    TokenSet {
+        access_token: "ya29.newer-access".to_string(),
+        refresh_token: "1//newer-refresh".to_string(),
+        expires_at: 1_800_000_000,
+    }
+}
+
+/// Review round 1, S4: the item Rail cached was replaced outside Rail under a new id. A write
+/// finds the replacement and edits it; creating a second item of the same title would leave
+/// two that later reads and writes cannot tell apart.
+#[test]
+fn a_write_after_the_item_was_replaced_edits_the_replacement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = FakeOp::install(tmp.path());
+    let store = store(&fake);
+    let vault = fake.state.join("items/main/rail");
+    store.set_tokens("a@x.com", &tokens()).unwrap();
+    std::fs::rename(vault.join("item1.json"), vault.join("item9.json")).unwrap();
+    store.set_tokens("a@x.com", &newer_tokens()).unwrap();
+    assert_eq!(fake.items().len(), 1, "the replacement is edited");
+    assert_eq!(store.get_tokens("a@x.com").unwrap(), Some(newer_tokens()));
+
+    store
+        .set_password("b@x.com", &Secret::new("first"))
+        .unwrap();
+    std::fs::rename(vault.join("item2.json"), vault.join("item8.json")).unwrap();
+    let second = Secret::new("second");
+    store.set_password("b@x.com", &second).unwrap();
+    assert_eq!(fake.items().len(), 2, "one item for each title");
+    assert_eq!(store.get_password("b@x.com").unwrap(), Some(second));
+}
+
+/// Review round 1, S4: with two items of one title, the id a lookup answers and the id it
+/// caches are the same one (the first listed), so a read and the write after it meet one item.
+#[test]
+fn two_items_of_one_title_are_read_and_written_as_the_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = FakeOp::install(tmp.path());
+    let vault = fake.state.join("items/main/rail");
+    store(&fake).set_tokens("a@x.com", &tokens()).unwrap();
+    std::fs::copy(vault.join("item1.json"), vault.join("item2.json")).unwrap();
+
+    let store = store(&fake);
+    assert_eq!(store.item_id("a@x.com").unwrap().as_deref(), Some("item1"));
+    store.set_tokens("a@x.com", &newer_tokens()).unwrap();
+    let first = std::fs::read_to_string(vault.join("item1.json")).unwrap();
+    let second = std::fs::read_to_string(vault.join("item2.json")).unwrap();
+    assert!(first.contains("ya29.newer-access"), "the first is written");
+    assert!(second.contains(ACCESS), "the other is left as it was");
+}

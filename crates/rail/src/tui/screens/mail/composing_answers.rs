@@ -308,13 +308,16 @@ impl MailScreen {
         if self.compose.is_some() {
             return Vec::new();
         }
-        self.composing.reopen_error = Some(error_line(error));
-        self.resume_draft(draft)
+        self.resume_draft_with_error(draft, Some(error_line(error)))
     }
 
     /// Open a stored draft in the composer; not the one being sent or saved to the account's
     /// Drafts.
     pub(super) fn resume_draft(&mut self, draft: DraftId) -> Vec<Effect> {
+        self.resume_draft_with_error(draft, None)
+    }
+
+    fn resume_draft_with_error(&mut self, draft: DraftId, error: Option<String>) -> Vec<Effect> {
         if self.compose.is_some() {
             self.status.notify(BUSY, self.tick);
             return Vec::new();
@@ -324,7 +327,7 @@ impl MailScreen {
             return Vec::new();
         }
         let seq = self.next_compose_seq();
-        self.composing.pending = Some(Pending::Resuming { seq });
+        self.composing.pending = Some(Pending::Resuming { seq, error });
         vec![self.ctx.store.draft(seq, draft)]
     }
 
@@ -333,11 +336,17 @@ impl MailScreen {
         seq: u64,
         result: Result<Option<Box<Draft>>, ReadError>,
     ) -> Vec<Effect> {
-        if self.composing.pending != Some(Pending::Resuming { seq }) || self.compose.is_some() {
-            return Vec::new();
-        }
-        self.composing.pending = None;
-        let error = self.composing.reopen_error.take();
+        let error = match &self.composing.pending {
+            Some(Pending::Resuming { seq: pending, .. })
+                if *pending == seq && self.compose.is_none() =>
+            {
+                match self.composing.pending.take() {
+                    Some(Pending::Resuming { error, .. }) => error,
+                    _ => None,
+                }
+            }
+            _ => return Vec::new(),
+        };
         match result {
             Ok(Some(read)) => match self.composing_of(*read) {
                 Some(mut composing) => {

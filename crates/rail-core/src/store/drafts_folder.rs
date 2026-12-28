@@ -113,6 +113,16 @@ pub(super) const GMAIL: &str = concat!(
 /// `LOCAL` and `GMAIL` counted, without their order and limit.
 const LOCAL_COUNT: &str = concat!("SELECT count(*) ", local_from!());
 const REMOTE_COUNT: &str = concat!("SELECT count(*) ", gmail_from!());
+const LOCAL_COUNTS_BY_ACCOUNT: &str = concat!(
+    "SELECT account_id, count(*) ",
+    local_from!(),
+    " GROUP BY account_id"
+);
+const REMOTE_COUNTS_BY_ACCOUNT: &str = concat!(
+    "SELECT f.account_id, count(*) ",
+    gmail_from!(),
+    " GROUP BY f.account_id"
+);
 
 fn read_local(r: &Row<'_>) -> rusqlite::Result<DraftsRow> {
     Ok(DraftsRow {
@@ -200,6 +210,37 @@ impl Store {
             .conn
             .query_row(REMOTE_COUNT, params![ids], |r| r.get(0))?;
         Ok(u64::try_from(local + remote).unwrap_or(0))
+    }
+
+    /// `drafts_count` for each account in `accounts`, in order, in two grouped queries.
+    pub(super) fn drafts_counts_by_account(
+        &self,
+        accounts: &[i64],
+    ) -> Result<Vec<(i64, u64)>, StoreError> {
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = serde_json::to_string(accounts).unwrap_or_else(|_| "[]".into());
+        let mut counts: std::collections::HashMap<i64, i64> =
+            std::collections::HashMap::with_capacity(accounts.len());
+        for sql in [LOCAL_COUNTS_BY_ACCOUNT, REMOTE_COUNTS_BY_ACCOUNT] {
+            let mut stmt = self.conn.prepare_cached(sql)?;
+            for row in stmt.query_map(params![ids], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })? {
+                let (account_id, n) = row?;
+                *counts.entry(account_id).or_insert(0) += n;
+            }
+        }
+        Ok(accounts
+            .iter()
+            .map(|&id| {
+                (
+                    id,
+                    u64::try_from(counts.get(&id).copied().unwrap_or(0)).unwrap_or(0),
+                )
+            })
+            .collect())
     }
 
     /// The account's local draft whose Gmail copy is `remote_message_id`.

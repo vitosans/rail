@@ -144,11 +144,23 @@ fn response_for(outcome: &Option<Result<Redirect, AuthError>>) -> (&'static str,
     }
 }
 
-/// Read the request line and discard the headers.
+/// Maximum bytes read from a single loopback HTTP request (request line plus headers).
+const MAX_LOOPBACK_BYTES: u64 = 32 * 1024;
+
+/// Read the request line and discard the headers, bounded by `MAX_LOOPBACK_BYTES`.
 async fn read_request(reader: &mut BufReader<TcpStream>) -> std::io::Result<String> {
+    use tokio::io::AsyncReadExt;
+
+    let mut capped = reader.take(MAX_LOOPBACK_BYTES);
     let mut request_line = String::new();
-    reader.read_line(&mut request_line).await?;
-    drain_headers(reader).await?;
+    capped.read_line(&mut request_line).await?;
+    if !request_line.ends_with('\n') && capped.limit() == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "loopback request exceeded size cap",
+        ));
+    }
+    drain_headers(&mut capped).await?;
     Ok(request_line)
 }
 
@@ -170,7 +182,7 @@ fn html_escape(text: &str) -> String {
 
 /// Read and discard header lines up to the blank line. Closing a socket with unread
 /// bytes sends a TCP reset, which makes browsers show an error instead of our page.
-async fn drain_headers(reader: &mut BufReader<TcpStream>) -> std::io::Result<()> {
+async fn drain_headers<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) -> std::io::Result<()> {
     let mut line = String::new();
     loop {
         line.clear();

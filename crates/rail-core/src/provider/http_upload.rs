@@ -7,7 +7,7 @@
 use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE};
 use url::Url;
 
-use super::{ApiClient, Attempt, MAX_ERROR_BODY, classify, read_capped, transport};
+use super::{ApiClient, Attempt, MAX_ERROR_BODY, classify, read_capped, retry_after, transport};
 use crate::provider::ProviderError;
 
 /// Where an upload session may live besides the API's own host: Outlook's domains.
@@ -48,8 +48,8 @@ impl ApiClient {
         chunk: &[u8],
         total: usize,
     ) -> Result<ChunkAnswer, ProviderError> {
-        let _permit = self.permit(1).await?;
         self.quota.take(1).await;
+        let _permit = self.permit(1).await?;
         let last = start + chunk.len().saturating_sub(1);
         let name = self.dialect.name();
         let response = self
@@ -62,6 +62,7 @@ impl ApiClient {
             .await
             .map_err(|e| transport(name, e))?;
         let status = response.status();
+        let wait = retry_after(&response);
         tracing::debug!(
             status = status.as_u16(),
             bytes = chunk.len(),
@@ -76,7 +77,7 @@ impl ApiClient {
                 body,
             });
         }
-        Err(match classify(self.dialect, status, None, body) {
+        Err(match classify(self.dialect, status, wait, body) {
             Attempt::Failed(error) => error,
             _ => ProviderError::transient("Microsoft 365's upload session is no longer valid"),
         })

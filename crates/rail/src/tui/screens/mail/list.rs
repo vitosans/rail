@@ -245,11 +245,17 @@ fn screen_above(top: usize, last_of: &impl Fn(usize) -> usize) -> usize {
     start
 }
 
-/// The window's generation and the day the groups were worked out for, and the groups.
-type Cached = (u64, Option<jiff::civil::Date>, Rc<[Group]>);
+/// The window's generation and the day the groups were worked out for, the groups, and their
+/// `ListLine` sequence.
+type Cached = (
+    u64,
+    Option<jiff::civil::Date>,
+    Rc<[Group]>,
+    Rc<[super::list_view::ListLine]>,
+);
 
-/// The window's date groups, worked out once per read of the window and per day, not on every
-/// frame.
+/// The window's date groups and list lines, worked out once per read of the window and per day,
+/// not on every frame.
 #[derive(Debug, Default)]
 pub struct GroupCache {
     cached: RefCell<Option<Cached>>,
@@ -258,23 +264,40 @@ pub struct GroupCache {
 }
 
 impl GroupCache {
-    /// Each row's group, in the window's order.
-    pub fn groups(&self, list: &ListWindow, clock: &Clock) -> Rc<[Group]> {
+    fn ensure(&self, list: &ListWindow, clock: &Clock) {
         let (generation, day) = (list.generation(), clock.today());
-        if let Some((g, d, groups)) = self.cached.borrow().as_ref()
+        if let Some((g, d, _, _)) = self.cached.borrow().as_ref()
             && *g == generation
             && *d == day
         {
-            return groups.clone();
+            return;
         }
         let groups: Rc<[Group]> = list
             .rows()
             .iter()
             .map(|r| clock.group(r.key.last_date))
             .collect();
+        let lines: Rc<[super::list_view::ListLine]> = super::list_view::list_lines(&groups).into();
         self.builds.set(self.builds.get() + 1);
-        *self.cached.borrow_mut() = Some((generation, day, groups.clone()));
-        groups
+        *self.cached.borrow_mut() = Some((generation, day, groups, lines));
+    }
+
+    /// Each row's group, in the window's order.
+    pub fn groups(&self, list: &ListWindow, clock: &Clock) -> Rc<[Group]> {
+        self.ensure(list, clock);
+        self.cached.borrow().as_ref().expect("populated").2.clone()
+    }
+
+    /// The window's `ListLine` sequence (groups + threads), cached alongside `groups`.
+    pub(super) fn lines(
+        &self,
+        list: &ListWindow,
+        clock: &Clock,
+    ) -> (Rc<[Group]>, Rc<[super::list_view::ListLine]>) {
+        self.ensure(list, clock);
+        let guard = self.cached.borrow();
+        let entry = guard.as_ref().expect("populated");
+        (entry.2.clone(), entry.3.clone())
     }
 
     /// How many times the groups were worked out (tests).

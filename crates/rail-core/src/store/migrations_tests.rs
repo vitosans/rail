@@ -212,7 +212,7 @@ fn the_accounts_rebuild_keeps_an_existing_users_mail() {
 
     migrations::migrate(&mut conn).unwrap();
 
-    assert_eq!(pragma(&conn, "user_version"), 14);
+    assert_eq!(pragma(&conn, "user_version"), migrations::LATEST_VERSION);
     assert_eq!(count(&conn, "accounts"), 1);
     assert_eq!(count(&conn, "threads"), 1, "the rebuild must not cascade");
     assert_eq!(count(&conn, "messages"), 1, "the rebuild must not cascade");

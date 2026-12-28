@@ -213,6 +213,14 @@ pub fn build(
 ) -> Vec<SidebarRow> {
     let mut rows = unified_rows(outcome);
     rows.push(heading(ACCOUNTS));
+    let mut by_account: std::collections::HashMap<i64, Vec<&FolderCount>> =
+        std::collections::HashMap::with_capacity(accounts.len());
+    for folder in &outcome.counts.folders {
+        by_account
+            .entry(folder.account_id)
+            .or_default()
+            .push(folder);
+    }
     for (index, account) in accounts.iter().enumerate() {
         let owner = Owner {
             index,
@@ -220,20 +228,18 @@ pub fn build(
             kind: account.kind,
         };
         let id = outcome.account_ids.get(index).copied().flatten();
-        let own: Vec<&FolderCount> = outcome
-            .counts
-            .folders
-            .iter()
-            .filter(|f| Some(f.account_id) == id)
-            .collect();
+        let own = id
+            .and_then(|id| by_account.get(&id))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         rows.push(account_row(
             owner,
             &account.label,
             inbox_unread(outcome, id),
             folds,
         ));
-        rows.extend(system_rows(owner, &own, drafts_of(outcome, id)));
-        rows.extend(more_rows(owner, &own, folds));
+        rows.extend(system_rows(owner, own, drafts_of(outcome, id)));
+        rows.extend(more_rows(owner, own, folds));
     }
     rows.extend(saved_rows(saved, outcome));
     rows
@@ -281,7 +287,8 @@ pub fn visible(all: &[SidebarRow], folds: &Folds) -> Vec<SidebarRow> {
 /// Where the cursor goes in `new`: its own row when shown, else the nearest row above it in
 /// `old` that `new` still shows, else the first row it can stop on.
 pub fn refind(old: &[SidebarRow], key: Option<&RowKey>, new: &[SidebarRow]) -> Option<RowKey> {
-    if let Some(key) = key.filter(|k| new.iter().any(|r| &r.key == *k)) {
+    let present: std::collections::HashSet<&RowKey> = new.iter().map(|r| &r.key).collect();
+    if let Some(key) = key.filter(|k| present.contains(*k)) {
         return Some(key.clone());
     }
     let at = key
@@ -291,7 +298,7 @@ pub fn refind(old: &[SidebarRow], key: Option<&RowKey>, new: &[SidebarRow]) -> O
         .take(at + 1)
         .rev()
         .filter(|r| r.selectable())
-        .find(|r| new.iter().any(|n| n.key == r.key))
+        .find(|r| present.contains(&r.key))
         .or_else(|| new.iter().find(|r| r.selectable()))
         .map(|r| r.key.clone())
 }
@@ -587,7 +594,7 @@ impl<'a> Node<'a> {
     }
 
     fn sort(&mut self) {
-        self.children.sort_by_key(|c| c.name.to_lowercase());
+        self.children.sort_by_cached_key(|c| c.name.to_lowercase());
         self.children.iter_mut().for_each(Node::sort);
     }
 

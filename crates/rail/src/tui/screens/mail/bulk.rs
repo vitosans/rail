@@ -59,6 +59,8 @@ pub(super) struct Extending {
 #[derive(Debug)]
 pub(super) struct Shown {
     scope: ScopeChoice,
+    saved_name: Option<String>,
+    saved_filter: Option<Filter>,
     filter: Filter,
 }
 
@@ -131,15 +133,30 @@ pub(super) fn undo_batches(rows: &[RowToken]) -> Vec<Vec<RowToken>> {
 impl MailScreen {
     /// The mailbox and filter the list shows now.
     pub(super) fn shown(&self) -> Shown {
+        let saved_name = match &self.scope {
+            ScopeChoice::Saved { name, .. } => Some(name.clone()),
+            _ => None,
+        };
         Shown {
             scope: self.scope.clone(),
+            saved_name,
+            saved_filter: self.saved_filter(),
             filter: self.filter.clone(),
         }
     }
 
     /// The list still shows what a read recorded in `asked` was asked for.
     fn still_shown(&self, asked: Option<&Shown>) -> bool {
-        asked.is_some_and(|shown| shown.scope == self.scope && shown.filter == self.filter)
+        let current_name = match &self.scope {
+            ScopeChoice::Saved { name, .. } => Some(name.as_str()),
+            _ => None,
+        };
+        asked.is_some_and(|shown| {
+            shown.scope == self.scope
+                && shown.saved_name.as_deref() == current_name
+                && shown.saved_filter == self.saved_filter()
+                && shown.filter == self.filter
+        })
     }
 
     /// `d`: the trash question, which asks at every size. One thread names its subject;

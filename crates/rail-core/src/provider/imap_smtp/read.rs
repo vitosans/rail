@@ -9,11 +9,10 @@ use mail_parser::{Address, HeaderValue, Message, MessageParser, MimeHeaders};
 use super::checked::{self, Record};
 use super::client::{ImapStream, classify_imap_error};
 use super::identity::{ImapMessageId, compute_thread_id};
-use crate::provider::gmail::body::{MAX_BODY_BYTES, TRUNCATED_MARKER};
+use crate::provider::gmail::body::{Kind as BodyKind, render as render_gmail_body};
+use crate::provider::gmail::metadata::believed;
 use crate::provider::gmail::mime::MAX_MESSAGE_BYTES;
-use crate::provider::html::html_render;
 use crate::provider::limits::{MAX_ATTACHMENTS, MAX_FILENAME_CHARS};
-use crate::provider::links::plain_links;
 use crate::provider::types::content_id;
 use crate::provider::{
     AttachmentMeta, Body, Envelope, EnvelopePage, IdPage, Mailbox, PageToken, ProviderError,
@@ -48,19 +47,19 @@ pub fn unix_to_imap_date(secs: i64) -> String {
 }
 
 /// Builds an IMAP search query string for the given receive-time window.
+/// RFC 3501 `SINCE`/`BEFORE` compare calendar dates ignoring time and timezone, and `BEFORE`
+/// is strictly earlier than its date; pad by -1 day / +2 days so boundary-day mail is never
+/// dropped across timezones (callers deduplicate and prune by exact timestamp).
 pub fn build_search_query(window: &Window) -> String {
+    const DAY_SECS: i64 = 86_400;
     let mut criteria = Vec::new();
     if let Some(after) = window.after_ms {
-        criteria.push(format!(
-            "SINCE {}",
-            unix_to_imap_date(after.div_euclid(1000))
-        ));
+        let secs = after.div_euclid(1000).saturating_sub(DAY_SECS);
+        criteria.push(format!("SINCE {}", unix_to_imap_date(secs)));
     }
     if let Some(before) = window.before_ms {
-        criteria.push(format!(
-            "BEFORE {}",
-            unix_to_imap_date(before.div_euclid(1000))
-        ));
+        let secs = before.div_euclid(1000).saturating_add(2 * DAY_SECS);
+        criteria.push(format!("BEFORE {}", unix_to_imap_date(secs)));
     }
     if criteria.is_empty() {
         "ALL".to_string()
@@ -103,9 +102,11 @@ pub fn parse_envelope(
     let subject = (msg.and_then(|p| p.subject()))
         .map(|s| one_line_capped(s, MAX_SUBJECT_CHARS))
         .unwrap_or_default();
-    let date = (msg.and_then(|p| p.date()))
-        .map(|d| d.to_timestamp())
-        .unwrap_or_else(|| fetched.internal_date_ms.div_euclid(1000));
+    let received = fetched.internal_date_ms.div_euclid(1000);
+    let date = msg
+        .and_then(|p| p.date())
+        .and_then(|d| believed(d, received))
+        .unwrap_or(received);
 
     Some(Envelope {
         remote_id,
@@ -136,43 +137,29 @@ pub fn parse_body(raw_bytes: &[u8]) -> Result<Body, ProviderError> {
         .parse(raw_bytes)
         .ok_or_else(|| ProviderError::permanent("failed to parse message structure"))?;
 
-    let (text, html, links) = render_body(&parsed);
-    let truncated = text.len() > MAX_BODY_BYTES;
-    let text = if truncated {
-        format!("{}{}", cut(&text, MAX_BODY_BYTES), TRUNCATED_MARKER)
-    } else {
-        text
-    };
-
-    Ok(Body {
-        text,
-        html,
-        truncated,
-        attachments: attachments_of(&parsed),
-        attachments_unknown: false,
-        links,
-        // No server here stamps mail under a name Rail can trust: on a generic IMAP server an
-        // `Authentication-Results` header may be the sender's own. Nothing is vouched for.
-        vouched_domains: Vec::new(),
-    })
-}
-
-/// The readable text, the HTML source and its links, preferring HTML when the message has it.
-fn render_body(parsed: &Message<'_>) -> (String, Option<String>, Vec<String>) {
-    let has_html = parsed
-        .parts
-        .iter()
+    let attachments = attachments_of(&parsed);
+    let has_html_body = parsed
+        .html_bodies()
         .any(|p| p.is_content_type("text", "html"));
-    if has_html {
-        if let Some(html) = parsed.body_html(0) {
-            let rendered = html_render(&html);
-            return (rendered.text, Some(html.to_string()), rendered.links);
-        }
+    let mut body = if has_html_body && let Some(html) = parsed.body_html(0) {
+        render_gmail_body(BodyKind::Html, html.as_bytes(), None, attachments)?
     } else if let Some(plain) = parsed.body_text(0) {
-        let rendered = plain_links(&plain);
-        return (rendered.text, None, rendered.links);
-    }
-    (String::new(), None, Vec::new())
+        render_gmail_body(BodyKind::Plain, plain.as_bytes(), None, attachments)?
+    } else {
+        Body {
+            text: String::new(),
+            html: None,
+            truncated: false,
+            attachments,
+            attachments_unknown: false,
+            links: Vec::new(),
+            vouched_domains: Vec::new(),
+        }
+    };
+    // No server here stamps mail under a name Rail can trust: on a generic IMAP server an
+    // `Authentication-Results` header may be the sender's own. Nothing is vouched for.
+    body.vouched_domains.clear();
+    Ok(body)
 }
 
 fn attachments_of(parsed: &Message<'_>) -> Vec<AttachmentMeta> {
@@ -365,6 +352,11 @@ pub async fn fetch_listed_envelopes(
 /// UIDs per `UID FETCH`: IMAP command lines and server answers stay bounded.
 const ENVELOPE_CHUNK: usize = 200;
 
+/// Header fields `parse_envelope` reads; fetching only these avoids downloading multi-KiB
+/// `Received`/`DKIM`/`ARC`/`X-*` headers on every envelope.
+const ENVELOPE_HEADER_ITEMS: &str = "(UID INTERNALDATE RFC822.SIZE FLAGS \
+    BODY.PEEK[HEADER.FIELDS (From To Cc Bcc Reply-To Subject Date Message-ID In-Reply-To References)])";
+
 /// Fetches and parses the envelopes of `uids` in one mailbox. Any failure is returned: the
 /// caller must not advance its cursor past messages that were not received.
 async fn fetch_mailbox_envelopes(
@@ -380,7 +372,17 @@ async fn fetch_mailbox_envelopes(
     if status.uid_validity.unwrap_or(0) != uidvalidity {
         return Err(ProviderError::CursorExpired);
     }
+    fetch_examined_mailbox_envelopes(session, mailbox, uidvalidity, uids).await
+}
 
+/// Fetches and parses the envelopes of `uids` in a mailbox the caller already examined and
+/// verified `uidvalidity` for.
+pub(super) async fn fetch_examined_mailbox_envelopes(
+    session: &mut Session<ImapStream>,
+    mailbox: &str,
+    uidvalidity: u32,
+    uids: &[u32],
+) -> Result<Vec<Envelope>, ProviderError> {
     let mut envelopes = Vec::new();
     for chunk in uids.chunks(ENVELOPE_CHUNK) {
         let uids_str = chunk
@@ -388,8 +390,7 @@ async fn fetch_mailbox_envelopes(
             .map(u32::to_string)
             .collect::<Vec<_>>()
             .join(",");
-        let items = "(UID INTERNALDATE RFC822.SIZE FLAGS BODY.PEEK[HEADER])";
-        checked::uid_fetch(session, &uids_str, items, |record| {
+        checked::uid_fetch(session, &uids_str, ENVELOPE_HEADER_ITEMS, |record| {
             envelopes.extend(envelope_from_fetch(mailbox, uidvalidity, &record));
         })
         .await?;
@@ -447,15 +448,16 @@ async fn message_size(
     size.ok_or(ProviderError::NotFound)
 }
 
-/// Checks a message's size, fetches it whole and hands its bytes to `read`. `NotFound` only
-/// when the server answered `OK` without the message.
+/// Checks a message's size, fetches it whole and hands its bytes to `read` on the blocking
+/// pool so MIME/HTML parsing does not stall async workers. `NotFound` only when the server
+/// answered `OK` without the message.
 async fn with_whole_message<T>(
     session: &mut Session<ImapStream>,
     id: &RemoteId,
-    read: impl Fn(&[u8]) -> Result<T, ProviderError> + Send + Sync,
+    read: impl FnOnce(Vec<u8>) -> Result<T, ProviderError> + Send + 'static,
 ) -> Result<T, ProviderError>
 where
-    T: Send,
+    T: Send + 'static,
 {
     let parsed_id = ImapMessageId::parse(id.as_str())
         .ok_or_else(|| ProviderError::permanent("invalid IMAP message ID"))?;
@@ -465,19 +467,22 @@ where
             "this message is larger than Rail reads",
         ));
     }
-    let mut message = None;
+    let mut raw: Option<Vec<u8>> = None;
     let uid = parsed_id.uid.to_string();
     // Only a record that carries the body is the answer; a flag update for this UID is not.
     checked::uid_fetch_sized(session, &uid, "(BODY.PEEK[])", size, |record| {
         let body = record
             .body()
             .filter(|_| record.uid() == Some(parsed_id.uid));
-        if let (Some(body), None) = (body, &message) {
-            message = Some(read(body));
+        if let (Some(body), None) = (body, &raw) {
+            raw = Some(body.to_vec());
         }
     })
     .await?;
-    message.unwrap_or(Err(ProviderError::NotFound))
+    let raw = raw.ok_or(ProviderError::NotFound)?;
+    tokio::task::spawn_blocking(move || read(raw))
+        .await
+        .map_err(|_| ProviderError::transient("message parsing task cancelled"))?
 }
 
 /// Fetches the full message body for a given remote ID.
@@ -485,7 +490,7 @@ pub async fn fetch_body(
     session: &mut Session<ImapStream>,
     id: &RemoteId,
 ) -> Result<Body, ProviderError> {
-    with_whole_message(session, id, parse_body).await
+    with_whole_message(session, id, |raw| parse_body(&raw)).await
 }
 
 /// Fetches raw attachment bytes for a message ID and part identifier.
@@ -494,7 +499,8 @@ pub async fn fetch_attachment(
     id: &RemoteId,
     part: &str,
 ) -> Result<Vec<u8>, ProviderError> {
-    with_whole_message(session, id, |raw| extract_attachment(raw, part)).await
+    let part = part.to_string();
+    with_whole_message(session, id, move |raw| extract_attachment(&raw, &part)).await
 }
 
 /// Performs an IMAP search on the given mailbox matching text query terms. Hits carry the
@@ -548,17 +554,6 @@ fn texts(value: &HeaderValue<'_>) -> Vec<String> {
         .take(MAX_REFERENCES)
         .map(|id| capped_id(&id))
         .collect()
-}
-
-fn cut(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 fn one_line_chars(text: &str) -> impl Iterator<Item = char> + '_ {

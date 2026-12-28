@@ -161,7 +161,8 @@ impl Reader {
         self.size.set((area.width, area.height));
         let lines = self.lines(area.width);
         let height = usize::from(area.height);
-        let scroll = visible_offset(self.scroll, self.cursor, height);
+        let cursor = self.cursor.min(lines.len().saturating_sub(1));
+        let scroll = visible_offset(self.scroll, cursor, height);
         let badge = self.account.color(theme);
         let visible = &lines[scroll.min(lines.len())..];
         let shown: Vec<Line> = visible
@@ -169,14 +170,14 @@ impl Reader {
             .take(height)
             .enumerate()
             .map(|(row, line)| {
-                let cursor = focused && row + scroll == self.cursor;
-                if cursor && !line.fills.is_empty() {
+                let is_cursor = focused && row + scroll == cursor;
+                if is_cursor && !line.fills.is_empty() {
                     let rect = Rect::new(area.x, area.y.saturating_add(row as u16), area.width, 1);
                     frame.buffer_mut().set_style(rect, theme.selected);
                 } else if depth == ColorDepth::TrueColor {
                     paint_fills(frame.buffer_mut(), area, row as u16, line);
                 }
-                styled(line, theme, badge, cursor, depth)
+                styled(line, theme, badge, is_cursor, depth)
             })
             .collect();
         frame.render_widget(Paragraph::new(shown), area);

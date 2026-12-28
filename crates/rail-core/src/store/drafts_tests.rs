@@ -320,3 +320,34 @@ fn reply_source_carries_the_links_its_body_marks() -> Result<(), StoreError> {
     assert_eq!(source.links, ["https://a.example"]);
     Ok(())
 }
+
+#[test]
+fn save_in_returns_token_used_when_another_account_holds_the_client_token() -> Result<(), StoreError>
+{
+    use super::drafts::DraftSaved;
+    use super::outbox::{OutboxOutcome, OutboxWrite};
+
+    let (mut store, first_account) = store_with_account();
+    store.conn().execute(
+        "INSERT INTO accounts (name, kind, address) VALUES ('two', 'gmail', 'two@example.com')",
+        [],
+    )?;
+    let second_account = store.conn().last_insert_rowid();
+    let first = OutboxWrite::DraftSave {
+        write: Box::new(write(first_account)),
+        client_token: "shared-token".into(),
+    };
+    assert!(matches!(
+        store.outbox_write(&first, 1_000)?,
+        OutboxOutcome::DraftSaved(DraftSaved::Saved(_))
+    ));
+    let second = OutboxWrite::DraftSave {
+        write: Box::new(write(second_account)),
+        client_token: "shared-token".into(),
+    };
+    assert_eq!(
+        store.outbox_write(&second, 1_001)?,
+        OutboxOutcome::DraftSaved(DraftSaved::TokenUsed)
+    );
+    Ok(())
+}

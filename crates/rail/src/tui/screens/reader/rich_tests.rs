@@ -28,9 +28,9 @@ const QUOTED: Style = Style {
     ..Style::PLAIN
 };
 
-fn built(body: &RichBody, unfolded: &HashSet<(usize, usize)>, width: usize) -> Vec<ReaderLine> {
+fn built(body: &RichBody, unfolded: &HashSet<(i64, usize)>, width: usize) -> Vec<ReaderLine> {
     let mut out = Vec::new();
-    lines(&mut out, 0, body, unfolded, width, None);
+    lines(&mut out, 0, 0, body, unfolded, width, None);
     out
 }
 

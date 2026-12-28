@@ -36,6 +36,11 @@ impl Confirm {
         }
     }
 
+    /// Whether this confirmation is for `Command::KeepKeymap`.
+    pub(crate) fn is_keep_keymap(&self) -> bool {
+        matches!(self.yes, Command::KeepKeymap)
+    }
+
     /// The body lines (tests).
     #[cfg(test)]
     pub(crate) fn lines(&self) -> &[String] {

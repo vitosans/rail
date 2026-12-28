@@ -257,20 +257,18 @@ impl GraphProvider {
     }
 
     /// The ids of the well-known folders the mailbox has; a 404 means it has none of that name
-    /// (`archive` is often missing).
+    /// (`archive` is often missing). Queries run concurrently (bounded by `ApiClient`'s permits).
     async fn well_known(
         &self,
         complete: &mut bool,
     ) -> Result<HashMap<RemoteId, FolderKind>, ProviderError> {
         let mut kinds = HashMap::new();
-        let query = [("$select", "id".to_string())];
-        for (name, kind) in WELL_KNOWN {
-            let path = format!("me/mailFolders/{name}");
-            match self
-                .api
-                .get_json::<IdOnly>(&path, &query, COST_REQUEST)
-                .await
-            {
+        let outcomes = futures_util::future::join_all(
+            WELL_KNOWN.map(|(name, kind)| self.fetch_well_known(name, kind)),
+        )
+        .await;
+        for (kind, outcome) in outcomes {
+            match outcome {
                 Ok(found) if graph_id(&found.id) => {
                     kinds.insert(found.id, kind);
                 }
@@ -280,5 +278,20 @@ impl GraphProvider {
             }
         }
         Ok(kinds)
+    }
+
+    async fn fetch_well_known(
+        &self,
+        name: &'static str,
+        kind: FolderKind,
+    ) -> (FolderKind, Result<IdOnly, ProviderError>) {
+        let query = [("$select", "id".to_string())];
+        let path = format!("me/mailFolders/{name}");
+        (
+            kind,
+            self.api
+                .get_json::<IdOnly>(&path, &query, COST_REQUEST)
+                .await,
+        )
     }
 }

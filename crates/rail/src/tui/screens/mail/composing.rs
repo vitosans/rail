@@ -58,8 +58,8 @@ pub(super) enum Pending {
         client_token: String,
         provider: &'static str,
     },
-    /// A draft is read to resume it.
-    Resuming { seq: u64 },
+    /// A draft is read to resume it, carrying an optional send-failure error to show on it.
+    Resuming { seq: u64, error: Option<String> },
     /// The drafts picker's list is read.
     Drafts { seq: u64 },
     /// `draft.import` is in flight for a provider draft; `then` is what its answer is for.
@@ -83,8 +83,6 @@ pub(crate) struct ComposeState {
     pub(super) file: Option<PathBuf>,
     /// The text an editor left on a non-zero exit, while "Keep what you wrote?" asks.
     pub(super) kept: Option<String>,
-    /// The error a failed send reopens its draft with.
-    pub(super) reopen_error: Option<String>,
     /// The last `draft.save` failed: the store holds an older text than the review shows.
     pub(super) unsaved: bool,
 }

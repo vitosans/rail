@@ -58,8 +58,8 @@ macro_rules! holds {
              OR (s.archive_row IS NULL AND EXISTS (SELECT 1 FROM snooze_messages sm
                JOIN messages m ON m.remote_id = sm.message_remote AND m.thread_id = ht.id
                WHERE sm.snooze_id = s.id
-                 AND CASE (SELECT a.kind FROM accounts a WHERE a.id = s.account_id)
-                   WHEN 'm365' THEN ",
+                 AND CASE WHEN (SELECT a.kind FROM accounts a WHERE a.id = s.account_id) IN ('m365', 'imapsmtp')
+                   THEN ",
             archived_in_folder!(),
             " ELSE ",
             archived_by_labels!(),

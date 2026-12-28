@@ -621,7 +621,7 @@ fn transport(name: &str, error: reqwest::Error) -> ProviderError {
         .with_detail(error.without_url().to_string())
 }
 
-fn retry_after(response: &reqwest::Response) -> Option<Duration> {
+pub(super) fn retry_after(response: &reqwest::Response) -> Option<Duration> {
     let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
     parse_retry_after(value, SystemTime::now())
 }

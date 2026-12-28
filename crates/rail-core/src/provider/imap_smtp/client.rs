@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_imap::error::Error as ImapError;
-use async_imap::imap_proto::{Capability, Response, ResponseCode, Status};
+use async_imap::imap_proto::{Capability, Outcome, Response, ResponseCode, Status};
 use async_imap::types::Capabilities;
 use async_imap::{Client, Session};
 use rustls_pki_types::ServerName;
@@ -152,14 +152,19 @@ impl ImapCapabilities {
     }
 }
 
-/// Builds a TLS connector trust-anchored by `webpki-roots`.
+/// Builds a TLS connector trust-anchored by `webpki-roots`, reusing a shared `ClientConfig`
+/// so connecting does not clone the root store on every IMAP session.
 pub fn build_tls_connector() -> Result<TlsConnector, ProviderError> {
-    let mut root_store = RootCertStore::empty();
-    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = ClientConfig::builder()
-        .with_root_certificates(root_store)
-        .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+    static CONFIG: std::sync::LazyLock<Arc<ClientConfig>> = std::sync::LazyLock::new(|| {
+        let mut root_store = RootCertStore::empty();
+        root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        Arc::new(
+            ClientConfig::builder()
+                .with_root_certificates(root_store)
+                .with_no_client_auth(),
+        )
+    });
+    Ok(TlsConnector::from(Arc::clone(&CONFIG)))
 }
 
 /// Parse server name for TLS handshake.
@@ -447,10 +452,13 @@ pub(super) async fn run_checked(
     session: &mut Session<ImapStream>,
     command: &str,
 ) -> Result<(), ProviderError> {
-    session
-        .run_command_and_check_ok(command)
-        .await
-        .map_err(|e| classify_imap_error(&e))
+    tokio::time::timeout(
+        IMAP_COMMAND_BUDGET,
+        session.run_command_and_check_ok(command),
+    )
+    .await
+    .map_err(|_| ProviderError::transient("the IMAP server stopped answering"))?
+    .map_err(|e| classify_imap_error(&e))
 }
 
 /// Remove exactly the messages of `uid_set` from the selected mailbox: flag them deleted, then
@@ -475,6 +483,10 @@ pub fn classify_imap_error(err: &ImapError) -> ProviderError {
             ProviderError::transient("IMAP network error").with_detail(io_err.to_string())
         }
         ImapError::ConnectionLost => ProviderError::transient("IMAP connection lost"),
+        ImapError::No(msg) if is_temporary_refusal(msg) => {
+            ProviderError::transient("the IMAP server cannot answer right now")
+                .with_detail(sanitize_detail(msg))
+        }
         ImapError::No(msg) | ImapError::Bad(msg) => {
             let lower = msg.to_lowercase();
             if is_auth_failure(&lower) {
@@ -512,14 +524,15 @@ fn classify_login_error(err: &ImapError) -> ProviderError {
     }
 }
 
-/// A tagged `NO` to a read. One the server marks as its own trouble is tried again: as a
-/// permanent error it would store an unreadable-body marker or fail an outbox row for good.
-pub(super) fn classify_refused_read(said: String) -> ProviderError {
-    if is_temporary_refusal(&said) {
-        return ProviderError::transient("the IMAP server cannot answer right now")
-            .with_detail(sanitize_detail(&said));
+/// The error a tagged answer other than `OK` stands for. A `NO` the server marks as its own
+/// trouble is tried again: as a permanent error it would store an unreadable-body marker or
+/// fail an outbox row for good. A `BAD` is a refusal whatever code it carries.
+pub(super) fn tagged_refusal(status: &Status, outcome: &Outcome<'_>) -> ProviderError {
+    let said = format!("code: {:?}, info: {:?}", outcome.code, outcome.information);
+    match status {
+        Status::Bad => classify_imap_error(&ImapError::Bad(said)),
+        _ => classify_imap_error(&ImapError::No(said)),
     }
-    classify_imap_error(&ImapError::No(said))
 }
 
 /// The RFC 5530 response codes that say the password was not the problem: a subsystem is down

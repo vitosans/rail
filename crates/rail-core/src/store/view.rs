@@ -421,9 +421,13 @@ impl Store {
         }
         let anchor = keyset.map(|(_, key)| key);
         let page = if descending {
-            let top = rows.first().map(|r| r.key).or(anchor);
+            let (top, op) = match rows.first() {
+                Some(row) => (Some(row.key), ">"),
+                None if matches!(at, PageAt::Older(_)) => (anchor, ">="),
+                None => (anchor, ">"),
+            };
             let newer = match top {
-                Some(key) if at != PageAt::First => self.any_beyond(&base, &params, key, ">")?,
+                Some(key) if at != PageAt::First => self.any_beyond(&base, &params, key, op)?,
                 _ => false,
             };
             ThreadPage {
@@ -432,9 +436,13 @@ impl Store {
                 newer,
             }
         } else {
-            let bottom = rows.last().map(|r| r.key).or(anchor);
+            let (bottom, op) = match rows.last() {
+                Some(row) => (Some(row.key), "<"),
+                None if matches!(at, PageAt::Newer(_)) => (anchor, "<="),
+                None => (anchor, "<"),
+            };
             let older = match bottom {
-                Some(key) if at != PageAt::Last => self.any_beyond(&base, &params, key, "<")?,
+                Some(key) if at != PageAt::Last => self.any_beyond(&base, &params, key, op)?,
                 _ => false,
             };
             ThreadPage {

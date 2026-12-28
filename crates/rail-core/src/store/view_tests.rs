@@ -711,8 +711,8 @@ fn the_unified_list_walks_the_date_index_and_never_sorts() {
         assert!(plan.contains("threads_by_date"), "{at:?}: {plan}");
         assert!(!plan.contains("TEMP B-TREE"), "{at:?}: {plan}");
     }
-    // The single-account scopes walk the per-account date index; SQLite only orders ties on
-    // the last term (the id), never the whole result.
+    // The single-account scopes walk the per-account `(account_id, last_date DESC, id DESC)`
+    // index and never need a temp B-tree sort.
     let inbox = query(Scope::Inbox { account_id: 1 });
     let folder = query(Scope::Folder {
         account_id: 1,
@@ -722,13 +722,10 @@ fn the_unified_list_walks_the_date_index_and_never_sorts() {
         for at in [PageAt::First, PageAt::Last] {
             let plan = plan(&store, q, at);
             assert!(
-                plan.contains("threads_by_last_date"),
+                plan.contains("threads_by_account_date"),
                 "{q:?} {at:?}: {plan}"
             );
-            assert!(
-                !plan.contains("TEMP B-TREE FOR ORDER BY"),
-                "{q:?} {at:?}: {plan}"
-            );
+            assert!(!plan.contains("TEMP B-TREE"), "{q:?} {at:?}: {plan}");
         }
     }
 }

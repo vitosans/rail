@@ -102,7 +102,7 @@ impl TokenSource {
         if let Some(tokens) = cache.tokens.as_ref().filter(|t| fresh(t, now)) {
             return Ok(tokens.access_token.clone());
         }
-        let current = self.current(&mut cache, now)?;
+        let current = self.current(&mut cache, now).await?;
         let tokens = if fresh(&current, now) {
             current
         } else {
@@ -117,22 +117,24 @@ impl TokenSource {
     pub async fn force_refresh(&self) -> Result<String, AuthError> {
         let mut cache = self.cached.lock().await;
         let now = (self.clock)();
-        let current = self.current(&mut cache, now)?;
+        let current = self.current(&mut cache, now).await?;
         let tokens = self.refresh(&mut cache, &current, now).await?;
         let access = tokens.access_token.clone();
         cache.tokens = Some(tokens);
         Ok(access)
     }
 
-    /// The tokens in use, read from the store the first time (which records what it holds).
-    /// They stay in `cache` until a refresh replaces them or needs a new login.
-    fn current(&self, cache: &mut Cache, now: i64) -> Result<TokenSet, AuthError> {
+    /// The tokens in use, read from the store on the blocking pool the first time (which records
+    /// what it holds), so 1Password / keyring IPC never stalls Tokio worker threads.
+    async fn current(&self, cache: &mut Cache, now: i64) -> Result<TokenSet, AuthError> {
         if let Some(tokens) = &cache.tokens {
             return Ok(tokens.clone());
         }
-        let tokens = self
-            .secrets
-            .get_tokens(&self.address)?
+        let secrets = Arc::clone(&self.secrets);
+        let address = self.address.clone();
+        let tokens = tokio::task::spawn_blocking(move || secrets.get_tokens(&address))
+            .await
+            .map_err(|e| AuthError::Io(std::io::Error::other(e)))??
             .ok_or_else(|| AuthError::NeedsAuth("no stored tokens".to_string()))?;
         cache.stored = Some(Stored {
             refresh_token: tokens.refresh_token.clone(),
@@ -156,21 +158,33 @@ impl TokenSource {
         }
         let tokens = result?;
         if must_save(cache.stored.as_ref(), &tokens.refresh_token, now) {
-            self.save(cache, &tokens, now);
+            self.save(cache, &tokens, now).await;
         }
         Ok(tokens)
     }
 
-    /// Write `tokens` to the store. A failure is logged, not returned: the stored refresh
-    /// token still works, the new tokens stay in use, and the next refresh tries again.
-    fn save(&self, cache: &mut Cache, tokens: &TokenSet, now: i64) {
-        match self.secrets.set_tokens(&self.address, tokens) {
-            Ok(()) => {
+    /// Write `tokens` to the store on the blocking pool. A failure is logged, not returned: the
+    /// stored refresh token still works, the new tokens stay in use, and the next refresh tries
+    /// again.
+    async fn save(&self, cache: &mut Cache, tokens: &TokenSet, now: i64) {
+        let secrets = Arc::clone(&self.secrets);
+        let address = self.address.clone();
+        let to_save = tokens.clone();
+        let outcome = tokio::task::spawn_blocking(move || secrets.set_tokens(&address, &to_save))
+            .await
+            .map_err(|e| format!("secret save task failed: {e}"));
+        match outcome {
+            Ok(Ok(())) => {
                 cache.stored = Some(Stored {
                     refresh_token: tokens.refresh_token.clone(),
                     at: now,
                 });
             }
+            Ok(Err(e)) => tracing::warn!(
+                address = %self.address,
+                error = %e,
+                "could not save refreshed tokens; keeping them in memory and trying at the next refresh"
+            ),
             Err(e) => tracing::warn!(
                 address = %self.address,
                 error = %e,
