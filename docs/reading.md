@@ -398,7 +398,8 @@ Rich mode and the plain view each read the HTML in their own way:
   shows as `&` in rich mode and as written in the plain view, and a link can have another
   number in each. Each view agrees with itself: a marker always opens the link beside it.
 - A message opens as plain text and its rich view replaces that a moment later. The cursor
-  stays in its message and lands on the nearest line, by how far down the message it was.
+  stays in its message and lands on the nearest line, by how far down the message it was:
+  the first line stays the first and the last stays the last.
 - When Rail cannot be sure what a message hides, it shows the plain text with a muted line
   under it: `Rich view unavailable for this message`. This happens when the message is very
   large or very deeply nested, or uses a construct Rail's HTML reader is known to read

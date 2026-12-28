@@ -339,7 +339,7 @@ fn lettered_after_rich(on: &str) -> String {
 #[test]
 fn the_cursor_lands_at_the_same_share_of_the_way_through_the_body() {
     // Plain: Reply, a blank, a to d, a blank, e to j (13 lines). Rich: Reply, a blank, the
-    // fold, a blank, e to j (10 lines). Line k of 13 goes to line k * 10 / 13, rounded.
+    // fold, a blank, e to j (10 lines). Line k goes to line k * 9 / 12, rounded.
     assert_eq!(
         lettered_after_rich("Reply"),
         "Reply",
@@ -347,7 +347,36 @@ fn the_cursor_lands_at_the_same_share_of_the_way_through_the_body() {
     );
     assert_eq!(lettered_after_rich("b"), "[4 quoted lines]", "3 goes to 2");
     assert_eq!(lettered_after_rich("f"), "g", "8 goes to 6");
-    assert_eq!(lettered_after_rich("j"), "j", "12 goes to 9, the last");
+    assert_eq!(lettered_after_rich("j"), "j", "the last stays last");
+}
+
+/// The cursor's line after `html`'s rich body arrived over the plain text `stored` with the
+/// cursor on the plain line that reads `on`.
+fn after_rich(stored: &str, html: &str, on: &str) -> String {
+    let mut reader = rich_reader(stored.into());
+    let lines = reader.lines(80);
+    reader.cursor = lines.iter().position(|l| l.text() == on).unwrap();
+    reader.rich_read(4, Some(from_html(html)));
+    reader.cursor_line().unwrap().text().to_string()
+}
+
+#[test]
+fn the_first_and_last_body_lines_stay_first_and_last_whatever_the_lengths() {
+    let five = "<p>a<br>b<br>c<br>d<br>e</p>";
+    assert_eq!(after_rich("one\ntwo", five, "one"), "a");
+    assert_eq!(
+        after_rich("one\ntwo", five, "two"),
+        "e",
+        "a much longer body"
+    );
+    assert_eq!(
+        after_rich("one\ntwo\nthree", five, "two"),
+        "c",
+        "the middle"
+    );
+    assert_eq!(after_rich("only", five, "only"), "a", "one plain line");
+    let solo = "<p>solo</p>";
+    assert_eq!(after_rich("one\ntwo\nthree", solo, "three"), "solo");
 }
 
 #[test]

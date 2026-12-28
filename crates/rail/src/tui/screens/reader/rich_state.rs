@@ -51,7 +51,8 @@ impl Reader {
     /// The HTML of message `id` read for rich mode; `None` (no HTML part, or the read failed)
     /// leaves it plain. The rich text has lines of its own, so a cursor in that message's body
     /// goes to the nearest line by position: line `k` of the `n` plain lines to line
-    /// `k * m / n`, rounded, of the `m` rich ones, the first staying the first. A body with no
+    /// `k * (m - 1) / (n - 1)`, rounded, of the `m` rich ones, so the first stays the first
+    /// and the last the last. A body with no
     /// rich text (`unavailable`) leaves the plain lines, and the cursor, where they were.
     pub fn rich_read(&mut self, id: i64, body: Option<RichBody>) {
         let Some(mut body) = body else { return };
@@ -117,7 +118,11 @@ fn nearest(lines: &[ReaderLine], message: usize, (at, of): Place) -> Option<usiz
     if at >= of {
         return Some(end + (at - of));
     }
-    // `at * now / of`, rounded to the nearest line.
-    let scaled = (2 * at * now + of) / (2 * of);
-    Some(first + scaled.min(now - 1))
+    // One line on either side has nowhere to go but the first.
+    if of == 1 || now == 1 {
+        return Some(first);
+    }
+    // `at * (now - 1) / (of - 1)`, rounded: the first line to the first, the last to the last.
+    let (steps, spans) = (now - 1, of - 1);
+    Some(first + (2 * at * steps + spans) / (2 * spans))
 }
