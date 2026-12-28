@@ -591,7 +591,6 @@ fn is_auth_failure(lower: &str) -> bool {
         || lower.contains("login failed")
         || lower.contains("invalid user")
         || lower.contains("bad username or password")
-        || lower.contains("logindisabled")
 }
 
 pub(super) fn sanitize_detail(msg: &str) -> String {

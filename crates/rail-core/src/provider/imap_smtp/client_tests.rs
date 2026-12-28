@@ -429,3 +429,17 @@ async fn after_starttls_the_capabilities_are_read_again_before_login() {
         }
     }
 }
+
+/// Issue #294: `LOGINDISABLED` is not one of the words that mean "needs a login". Rail sends
+/// no `LOGIN` to a server that says it, a `NO` to `LOGIN` needs a login whatever its words,
+/// and a later command refused with that word has not asked for a new password.
+#[tokio::test]
+async fn logindisabled_in_a_refusal_is_not_what_asks_for_a_login() {
+    let later = classify_imap_error(&ImapError::No("LOGINDISABLED".to_string()));
+    assert_eq!(later.code(), "permanent");
+
+    let greeting = "* OK [CAPABILITY IMAP4rev1] ready\r\n";
+    let (outcome, seen) = open_and_login(greeting, TlsStart::Clear, |_| no()).await;
+    assert!(matches!(outcome, Err(ProviderError::NeedsAuth { .. })));
+    assert_eq!(seen.len(), 1, "one LOGIN and nothing else");
+}
