@@ -216,9 +216,7 @@ async fn examine_uidvalidity(
     mailbox: &str,
 ) -> Result<u32, ProviderError> {
     let status = checked::examine(session, mailbox).await?;
-    status.uid_validity.ok_or_else(|| {
-        ProviderError::permanent("the IMAP server gave no UIDVALIDITY for this mailbox")
-    })
+    checked::uidvalidity(&status)
 }
 
 /// A listing's page token: the UIDVALIDITY the listing started under and the lowest UID
@@ -363,7 +361,7 @@ async fn fetch_mailbox_envelopes(
     uids: &[u32],
 ) -> Result<Vec<Envelope>, ProviderError> {
     let status = checked::examine(session, mailbox).await?;
-    if status.uid_validity.unwrap_or(0) != uidvalidity {
+    if checked::uidvalidity(&status)? != uidvalidity {
         return Err(ProviderError::CursorExpired);
     }
     fetch_examined_mailbox_envelopes(session, mailbox, uidvalidity, uids).await
@@ -420,7 +418,7 @@ async fn message_size(
     id: &ImapMessageId,
 ) -> Result<u32, ProviderError> {
     let status = checked::examine(session, &id.mailbox).await?;
-    if status.uid_validity.unwrap_or(0) != id.uidvalidity {
+    if checked::uidvalidity(&status)? != id.uidvalidity {
         return Err(ProviderError::NotFound);
     }
 

@@ -46,13 +46,14 @@ pub struct MailboxState {
 }
 
 impl MailboxState {
-    pub(super) fn of(mailbox: &str, status: &Mailbox) -> Self {
-        Self {
+    /// An answer without a UIDVALIDITY describes no mailbox Rail can compare: an error.
+    pub(super) fn of(mailbox: &str, status: &Mailbox) -> Result<Self, ProviderError> {
+        Ok(Self {
             mailbox: mailbox.to_string(),
-            uidvalidity: status.uid_validity.unwrap_or(0),
+            uidvalidity: checked::uidvalidity(status)?,
             exists: status.exists,
             uid_next: status.uid_next,
-        }
+        })
     }
 }
 
@@ -124,7 +125,7 @@ pub(super) async fn removed(
         .filter(|uid| *uid > 0)
         .collect();
     let status = checked::examine(session, &cursor.mailbox).await?;
-    let state = MailboxState::of(&cursor.mailbox, &status);
+    let state = MailboxState::of(&cursor.mailbox, &status)?;
     if state.uidvalidity != cursor.uidvalidity {
         return Err(ProviderError::CursorExpired);
     }

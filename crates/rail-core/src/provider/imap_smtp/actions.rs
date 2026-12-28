@@ -137,8 +137,10 @@ async fn apply_to_mailbox(
         Ok(status) => status,
         Err(error) => return Applied::failed(error),
     };
-    if status.uid_validity.unwrap_or(0) != source.uidvalidity {
-        return Applied::failed(ProviderError::CursorExpired);
+    match super::checked::uidvalidity(&status) {
+        Ok(now) if now == source.uidvalidity => {}
+        Ok(_) => return Applied::failed(ProviderError::CursorExpired),
+        Err(error) => return Applied::failed(error),
     }
     match change {
         Change::Read { on } => Applied::unmoved(store_flag(session, source, "\\Seen", *on).await),

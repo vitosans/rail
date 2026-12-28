@@ -76,8 +76,8 @@ pub async fn sync_changes_for(
     let parsed = ImapSyncCursor::parse(cursor).ok_or(ProviderError::CursorExpired)?;
     let examine_status = checked::examine(session, &parsed.mailbox).await?;
 
-    let current_uidvalidity = examine_status.uid_validity.unwrap_or(0);
-    if current_uidvalidity != parsed.uidvalidity {
+    let state = MailboxState::of(&parsed.mailbox, &examine_status)?;
+    if checked::uidvalidity(&examine_status)? != parsed.uidvalidity {
         return Err(ProviderError::CursorExpired);
     }
 
@@ -85,7 +85,6 @@ pub async fn sync_changes_for(
     let relabeled = fetch_flag_updates(session, &parsed).await?;
 
     let next_cursor = ImapSyncCursor::new(&parsed.mailbox, parsed.uidvalidity, next_uid);
-    let state = MailboxState::of(&parsed.mailbox, &examine_status);
     (checks.lock().unwrap_or_else(PoisonError::into_inner)).saw(state);
 
     Ok(ChangeSet {

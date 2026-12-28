@@ -8,6 +8,11 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **IMAP: a mailbox that reports no `UIDVALIDITY` is an error, not validity 0.** When a
+  server's answer to `SELECT` or `EXAMINE` left it out, Rail went on as if it were 0, which
+  an id or a sync position that says 0 matches. Actions, drafts, sync, the removal check and
+  reads now fail with `the IMAP server gave no UIDVALIDITY for this mailbox` and do nothing
+  further in that mailbox (#334).
 - **IMAP: opening a mailbox has a time limit.** `SELECT` and `EXAMINE` were the only commands
   without one, so a server that stopped answering there held a sync pass or the account's
   queued actions for good. They now get the five minutes every other command has, and fail

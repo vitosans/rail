@@ -102,6 +102,15 @@ pub(super) async fn examine(
     opened(session.examine(mailbox)).await
 }
 
+/// The UIDVALIDITY a `SELECT` or `EXAMINE` answer gave. A UID means nothing without it, and
+/// reading its absence as 0 would match an id or a cursor that says 0; so a mailbox that
+/// reports none is an error, for good: the same answer comes next time.
+pub(super) fn uidvalidity(opened: &Mailbox) -> Result<u32, ProviderError> {
+    opened.uid_validity.ok_or_else(|| {
+        ProviderError::permanent("the IMAP server gave no UIDVALIDITY for this mailbox")
+    })
+}
+
 async fn opened(
     opening: impl Future<Output = Result<Mailbox, ImapError>>,
 ) -> Result<Mailbox, ProviderError> {

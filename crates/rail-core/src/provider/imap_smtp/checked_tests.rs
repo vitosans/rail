@@ -16,7 +16,7 @@ use super::folders::DiscoveredFolders;
 use super::read::{fetch_body, fetch_envelopes, search_messages};
 use super::removals::{RemovalChecks, removed};
 use super::sync::{ImapSyncCursor, sync_changes};
-use super::test_server::{selected, session};
+use super::test_server::{found, selected, serve, session, within};
 use crate::provider::{Change, FolderKind, ProviderError, SyncCursor, TargetMessage, ThreadTarget};
 
 const STOPPED: &str = "the IMAP server stopped answering";
@@ -132,36 +132,42 @@ fn assert_stopped((error, took): (ProviderError, Duration)) {
     assert_eq!(took, IMAP_COMMAND_BUDGET);
 }
 
-/// #334: `SELECT` had no limit, so a server that stopped answering it held the outbox worker.
-#[tokio::test(start_paused = true)]
-async fn a_select_the_server_does_not_answer_times_out() {
-    let caps = ImapCapabilities {
-        move_support: true,
-        uidplus_support: true,
-        idle_support: false,
-        starttls_support: false,
-    };
-    let target = ThreadTarget {
+const CAPS: ImapCapabilities = ImapCapabilities {
+    move_support: true,
+    uidplus_support: true,
+    idle_support: false,
+    starttls_support: false,
+};
+
+/// One unread INBOX message with this id, as an action names it.
+fn target(id: &str) -> ThreadTarget {
+    ThreadTarget {
         thread_id: "thread".to_string(),
         messages: vec![TargetMessage {
-            id: "INBOX:100:42".to_string(),
+            id: id.to_string(),
             folder: Some(FolderKind::Inbox),
             folder_remote: Some("INBOX".to_string()),
             unread: true,
             ..Default::default()
         }],
-    };
+    }
+}
+
+/// #334: `SELECT` had no limit, so a server that stopped answering it held the outbox worker.
+#[tokio::test(start_paused = true)]
+async fn a_select_the_server_does_not_answer_times_out() {
+    let target = target("INBOX:100:42");
     let folders = DiscoveredFolders::new(Vec::new());
     let change = Change::Read { on: true };
     assert_stopped(
         stalled(async |s| {
-            apply_change(s, &caps, &folders, &[target], &change)
+            apply_change(s, &CAPS, &folders, &[target], &change)
                 .await
                 .result
         })
         .await,
     );
-    assert_stopped(stalled(async |s| delete_draft(s, &caps, "Drafts", "Drafts:100:7").await).await);
+    assert_stopped(stalled(async |s| delete_draft(s, &CAPS, "Drafts", "Drafts:100:7").await).await);
 }
 
 /// #334: `EXAMINE` had no limit either, so one could hold a sync pass or a read.
@@ -178,4 +184,63 @@ async fn an_examine_the_server_does_not_answer_times_out() {
     assert_stopped(stalled(async |s| fetch_body(s, &id).await).await);
     assert_stopped(stalled(async |s| fetch_envelopes(s, std::slice::from_ref(&id)).await).await);
     assert_stopped(stalled(async |s| search_messages(s, "INBOX", "x", 10).await).await);
+}
+
+/// Asserts that `work` fails, having sent nothing after opening the mailbox, on a server whose
+/// `SELECT` and `EXAMINE` answers carry no UIDVALIDITY. Every search there finds UID 7.
+async fn assert_needs_uidvalidity<T: std::fmt::Debug>(
+    work: impl AsyncFnOnce(&mut async_imap::Session<ImapStream>) -> Result<T, ProviderError>,
+) {
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, |command| {
+        let opens = command.starts_with("SELECT") || command.starts_with("EXAMINE");
+        match (opens, command.starts_with("UID SEARCH")) {
+            (true, _) => "* 1 EXISTS\r\n{tag} OK done\r\n".to_string(),
+            (false, true) => found(&[7]),
+            (false, false) => "{tag} OK done\r\n".to_string(),
+        }
+    }));
+    let error = within(work(&mut session)).await.unwrap_err();
+    drop(session);
+    let seen = server.await.unwrap();
+    assert_eq!(
+        error.to_string(),
+        "the IMAP server gave no UIDVALIDITY for this mailbox"
+    );
+    assert_eq!(error.class(), crate::error::ErrorClass::Permanent);
+    assert_eq!(
+        seen.len(),
+        1,
+        "nothing after the mailbox was opened: {seen:?}"
+    );
+}
+
+/// #334: a missing UIDVALIDITY was read as 0, which an id or a cursor that says 0 matches.
+/// A UID means nothing without one, so nothing is done with it.
+#[tokio::test]
+async fn an_action_on_a_mailbox_without_uidvalidity_is_refused() {
+    let target = target("INBOX:0:42");
+    let folders = DiscoveredFolders::new(Vec::new());
+    let change = Change::Read { on: true };
+    assert_needs_uidvalidity(async |s| {
+        let applied = apply_change(s, &CAPS, &folders, &[target], &change).await;
+        applied.result
+    })
+    .await;
+    assert_needs_uidvalidity(async |s| delete_draft(s, &CAPS, "Drafts", "Drafts:0:7").await).await;
+}
+
+#[tokio::test]
+async fn a_read_of_a_mailbox_without_uidvalidity_is_refused() {
+    let cursor = SyncCursor("INBOX:0:4".into());
+    assert_needs_uidvalidity(async |s| sync_changes(s, &cursor, 50).await).await;
+    let checks = Mutex::new(RemovalChecks::default());
+    let parsed = ImapSyncCursor::new("INBOX", 0, 4);
+    let held = ["INBOX:0:3".to_string()];
+    assert_needs_uidvalidity(async |s| removed(s, &checks, &parsed, &held).await).await;
+    assert_needs_uidvalidity(async |s| find_draft(s, "Drafts", "<a@example.com>").await).await;
+    let id = "INBOX:0:7".to_string();
+    assert_needs_uidvalidity(async |s| fetch_body(s, &id).await).await;
+    assert_needs_uidvalidity(async |s| fetch_envelopes(s, std::slice::from_ref(&id)).await).await;
+    assert_needs_uidvalidity(async |s| search_messages(s, "INBOX", "x", 10).await).await;
 }
