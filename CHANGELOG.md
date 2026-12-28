@@ -36,7 +36,7 @@ All notable changes to Rail are recorded here. The format follows
   asked for again (#225).
 - **Reader: a picture scrolled off screen and back is not encoded again.** Rail kept a
   picture's terminal encoding only while it was on screen, so scrolling through a long mail
-  encoded the same pictures over and over. An open message's encodings are now kept (up to 32
+  encoded the same pictures over and over. An open message's encodings are now kept (up to 12
   per reader) until the message is closed or the pane changes width (#225).
 
 ## [0.14.0] - 2026-12-28

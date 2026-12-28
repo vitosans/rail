@@ -14,9 +14,7 @@ use ratatui_image::{FilterType, Resize};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 use super::Reader;
-use super::pictures::{
-    DecodedPicture, Failure, MAX_PICTURES_IN_FLIGHT, MAX_PICTURES_PER_READER, Picture, Source,
-};
+use super::pictures::{DecodedPicture, Failure, MAX_PICTURES_IN_FLIGHT, Picture, Source};
 use crate::tui::classic_kitty::{Bitmap, Placement as ClassicPlacement, in_zellij_kitty};
 
 // Old blocking work can finish after its reader closes. All reader sessions share these slots.
@@ -24,10 +22,10 @@ static ENCODERS: Semaphore = Semaphore::const_new(MAX_PICTURES_IN_FLIGHT);
 
 /// The most encodings one reader keeps, the ones on screen first: a picture scrolled off screen
 /// and back is then drawn without being encoded again. Counted, not weighed, because a
-/// `SlicedProtocol` does not say how many bytes it holds. One for each picture a reader asks
-/// for (`MAX_PICTURES_PER_READER`), so a whole message's pictures at the pane's width fit;
-/// none is larger than the pane's width by `MAX_PICTURE_ROWS`.
-const MAX_KEPT_ENCODINGS: usize = MAX_PICTURES_PER_READER;
+/// `SlicedProtocol` does not say how many bytes it holds. Each can be several megabytes (a
+/// Kitty encoding keeps its whole transmit string, a Sixel one its data string), so one for
+/// each picture a reader asks for could hold over 100 MB for one long newsletter.
+const MAX_KEPT_ENCODINGS: usize = 12;
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct Placement {
