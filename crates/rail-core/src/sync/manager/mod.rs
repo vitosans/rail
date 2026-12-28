@@ -597,7 +597,9 @@ impl SyncManager {
     /// `notify_one` keeps a permit, so a wake that arrives during a pass is not lost. A paused
     /// account is not woken: its target names a pass that is over, so the caller reports the
     /// pause at once, and what ends the pause wakes the engine itself (a login) or restarts it
-    /// (a changed password or configuration). An account named here whose engine failed is
+    /// (a changed password or configuration). `config.toml` is read first when an account
+    /// asked for is paused, so a change made a moment ago has restarted its engine and that
+    /// engine's first pass is the target. An account named here whose engine failed is
     /// tried again first, inline (the caller asked for that account); a wake of every account
     /// retries, in the background, only the failed accounts whose backoff has passed, so
     /// running engines are woken at once even while a build waits on 1Password, and repeated
@@ -608,6 +610,10 @@ impl SyncManager {
         who: Option<&str>,
     ) -> Result<Vec<SyncTarget>, OpError> {
         self.settled().await;
+        if self.waits_for_the_user(who) {
+            // What the user changed may be `config.toml`: read it before the answer.
+            self.refresh_if_changed(ctx).await;
+        }
         match who {
             Some(who) if self.has_failed(Some(who)).await => self.reconcile_now(ctx, who).await,
             Some(_) => {}
@@ -630,7 +636,9 @@ impl SyncManager {
             }
             let running_pass = u64::from(status.pass_running);
             let pass = if status.paused() {
-                status.passes_completed + running_pass
+                // A status that only remembers a pause belongs to an engine that has not
+                // finished its first pass: that pass is the answer, not one already over.
+                (status.passes_completed + running_pass).max(1)
             } else {
                 running.wake.notify_one();
                 status.passes_completed + running_pass + 1

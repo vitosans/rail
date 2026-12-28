@@ -5,11 +5,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::parts::{
-    Checked, ConfigStamp, engine_ended, finish_writer, restarts_after, stop_engine, stopped_by,
+    Checked, ConfigStamp, engine_ended, finish_writer, named, restarts_after, stop_engine,
+    stopped_by,
 };
 use super::{MAX_WRITER_RESTARTS, SyncManager, lock};
 use crate::daemon::DaemonContext;
-use crate::ops::{ErrorCode, OpError};
+use crate::ops::{AccountSyncStatus, ErrorCode, OpError};
 
 /// How long a dead writer's task is given to report how it ended.
 const DEAD_WRITER_GRACE: Duration = Duration::from_secs(1);
@@ -46,6 +47,12 @@ impl SyncManager {
         if now != seen || due {
             self.reconcile(ctx).await;
         }
+    }
+
+    /// True when an account `who` names (any, when `None`) is paused: only the user ends that.
+    pub(super) fn waits_for_the_user(&self, who: Option<&str>) -> bool {
+        let named = |s: &AccountSyncStatus| who.is_none_or(|who| named(s, who));
+        self.board.all().iter().any(|s| s.paused() && named(s))
     }
 
     /// Notice engines whose task ended on its own (a panic): their status says so, and they
