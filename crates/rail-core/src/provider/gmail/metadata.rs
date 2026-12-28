@@ -99,7 +99,7 @@ fn fill_headers(envelope: &mut Envelope, parsed: &mail_parser::Message<'_>) {
 
 /// `date` in Unix seconds when every field is in range (year 1900-3000) and it lies within
 /// `MAX_DATE_SKEW_SECS` of `received`; else `None`, and the receive time stands.
-fn believed(date: &mail_parser::DateTime, received: i64) -> Option<i64> {
+pub(crate) fn believed(date: &mail_parser::DateTime, received: i64) -> Option<i64> {
     if !date.is_valid() || date.day > days_in_month(date.year, date.month) || date.tz_hour > 14 {
         return None;
     }

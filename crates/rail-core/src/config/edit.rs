@@ -405,7 +405,12 @@ pub fn default_account_name(address: &str, config: &Config) -> String {
     } else {
         base
     };
-    let taken = |name: &str| config.accounts.iter().any(|a| a.name == name);
+    let taken = |name: &str| {
+        config
+            .accounts
+            .iter()
+            .any(|a| a.name.eq_ignore_ascii_case(name))
+    };
     if !taken(&base) {
         return base;
     }

@@ -339,6 +339,35 @@ impl FileSecretStore {
             .map_err(|e| SecretError::Encoding(json_message(&e)))?;
         write_private_atomic(&self.path, &json).map_err(|e| self.io_err(e))
     }
+
+    /// Exclusive advisory lock on `secrets.lock` beside `self.path`, so concurrent token
+    /// refreshes and password updates cannot lose each other's writes.
+    fn lock_write(&self) -> Result<SecretsLock, SecretError> {
+        let lock_path = self.path.with_file_name("secrets.lock");
+        if let Some(dir) = lock_path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty() && !d.is_dir())
+        {
+            crate::paths::create_private_dir(dir).map_err(|e| self.io_err(e))?;
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&lock_path).map_err(|e| self.io_err(e))?;
+        fs4::FileExt::lock(&file).map_err(|e| self.io_err(e))?;
+        Ok(SecretsLock { file })
+    }
+}
+
+struct SecretsLock {
+    file: std::fs::File,
+}
+
+impl Drop for SecretsLock {
+    fn drop(&mut self) {
+        let _ = fs4::FileExt::unlock(&self.file);
+    }
 }
 
 impl SecretStore for FileSecretStore {
@@ -347,12 +376,14 @@ impl SecretStore for FileSecretStore {
     }
 
     fn set_tokens(&self, address: &str, tokens: &TokenSet) -> Result<(), SecretError> {
+        let _guard = self.lock_write()?;
         let mut secrets = self.read_all()?;
         secrets.tokens.insert(address.to_string(), tokens.clone());
         self.write_all(&secrets)
     }
 
     fn delete_tokens(&self, address: &str) -> Result<(), SecretError> {
+        let _guard = self.lock_write()?;
         let mut secrets = self.read_all()?;
         if secrets.tokens.remove(address).is_some() {
             self.write_all(&secrets)?;
@@ -365,6 +396,7 @@ impl SecretStore for FileSecretStore {
     }
 
     fn set_password(&self, key: &str, password: &Secret<String>) -> Result<(), SecretError> {
+        let _guard = self.lock_write()?;
         let mut secrets = self.read_all()?;
         secrets
             .passwords
@@ -373,6 +405,7 @@ impl SecretStore for FileSecretStore {
     }
 
     fn delete_password(&self, key: &str) -> Result<(), SecretError> {
+        let _guard = self.lock_write()?;
         let mut secrets = self.read_all()?;
         if secrets.passwords.remove(key).is_some() {
             self.write_all(&secrets)?;
@@ -729,6 +762,26 @@ mod tests {
             ErrorClass::Transient
         );
         assert!(permanent.iter().all(|e| e.class() == ErrorClass::Permanent));
+    }
+
+    #[test]
+    fn file_store_serializes_concurrent_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.json");
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let p = path.clone();
+                s.spawn(move || {
+                    FileSecretStore::new(p)
+                        .set_tokens(&format!("u{i}@example.com"), &tokens())
+                        .unwrap();
+                });
+            }
+        });
+        let store = FileSecretStore::new(path);
+        for i in 0..8 {
+            assert!(store.get_tokens(&format!("u{i}@example.com")).unwrap().is_some());
+        }
     }
 
     /// Talks to the real OS keyring. Run with `cargo test -- --ignored keyring_live`.

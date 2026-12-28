@@ -389,11 +389,17 @@ impl OnePasswordSecretStore {
     }
 
     fn find(&self, title: &str) -> Result<Option<String>, SecretError> {
+        Ok(self.find_with_source(title)?.map(|(id, _)| id))
+    }
+
+    /// Returns `(id, from_cache)` so callers can retry once with a fresh `look_up` when a
+    /// cached item id has been replaced externally.
+    fn find_with_source(&self, title: &str) -> Result<Option<(String, bool)>, SecretError> {
         let vault = self.vault()?;
         if let Some(id) = self.ids.get(&self.scope(vault), title) {
-            return Ok(Some(id));
+            return Ok(Some((id, true)));
         }
-        self.look_up(title)
+        Ok(self.look_up(title)?.map(|id| (id, false)))
     }
 
     /// Ask `op item list` for the item (never `--reveal`, never the cache), and remember its id.
@@ -495,18 +501,59 @@ impl OnePasswordSecretStore {
         self.ids.put(&self.scope(vault), title, &created.id);
         Ok(())
     }
+
+    fn delete_by_title(&self, title: &str) -> Result<(), SecretError> {
+        let Some((id, from_cache)) = self.find_with_source(title)? else {
+            return Ok(());
+        };
+        let vault = self.vault()?;
+        match self
+            .op
+            .run(&["item", "delete", &id, "--vault", vault], None, &[])
+        {
+            Ok(_) => {
+                self.ids.forget(&self.scope(vault), title);
+                Ok(())
+            }
+            Err(SecretError::OnePasswordNoItem(_)) => {
+                self.ids.forget(&self.scope(vault), title);
+                if from_cache && let Some(fresh) = self.look_up(title)? {
+                    match self
+                        .op
+                        .run(&["item", "delete", &fresh, "--vault", vault], None, &[])
+                    {
+                        Ok(_) | Err(SecretError::OnePasswordNoItem(_)) => {
+                            self.ids.forget(&self.scope(vault), title);
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
 }
 
 impl SecretStore for OnePasswordSecretStore {
     fn get_tokens(&self, address: &str) -> Result<Option<TokenSet>, SecretError> {
         let title = item_title(address);
-        let Some(id) = self.find(&title)? else {
+        let Some((id, from_cache)) = self.find_with_source(&title)? else {
             return Ok(None);
         };
         let vault = self.vault()?;
         match self.read_item(&id, vault) {
             Err(SecretError::OnePasswordNoItem(_)) => {
                 self.ids.forget(&self.scope(vault), &title);
+                if from_cache && let Some(fresh) = self.look_up(&title)? {
+                    return match self.read_item(&fresh, vault) {
+                        Err(SecretError::OnePasswordNoItem(_)) => {
+                            self.ids.forget(&self.scope(vault), &title);
+                            Ok(None)
+                        }
+                        read => read.map(Some),
+                    };
+                }
                 Ok(None)
             }
             read => read.map(Some),
@@ -533,32 +580,27 @@ impl SecretStore for OnePasswordSecretStore {
     }
 
     fn delete_tokens(&self, address: &str) -> Result<(), SecretError> {
-        let title = item_title(address);
-        let Some(id) = self.find(&title)? else {
-            return Ok(());
-        };
-        let vault = self.vault()?;
-        match self
-            .op
-            .run(&["item", "delete", &id, "--vault", vault], None, &[])
-        {
-            Ok(_) | Err(SecretError::OnePasswordNoItem(_)) => {
-                self.ids.forget(&self.scope(vault), &title);
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
+        self.delete_by_title(&item_title(address))
     }
 
     fn get_password(&self, key: &str) -> Result<Option<Secret<String>>, SecretError> {
         let title = item_title(key);
-        let Some(id) = self.find(&title)? else {
+        let Some((id, from_cache)) = self.find_with_source(&title)? else {
             return Ok(None);
         };
         let vault = self.vault()?;
         match self.read_password_item(&id, vault) {
             Err(SecretError::OnePasswordNoItem(_)) => {
                 self.ids.forget(&self.scope(vault), &title);
+                if from_cache && let Some(fresh) = self.look_up(&title)? {
+                    return match self.read_password_item(&fresh, vault) {
+                        Err(SecretError::OnePasswordNoItem(_)) => {
+                            self.ids.forget(&self.scope(vault), &title);
+                            Ok(None)
+                        }
+                        read => read,
+                    };
+                }
                 Ok(None)
             }
             Ok(opt) => Ok(opt),
@@ -586,21 +628,7 @@ impl SecretStore for OnePasswordSecretStore {
     }
 
     fn delete_password(&self, key: &str) -> Result<(), SecretError> {
-        let title = item_title(key);
-        let Some(id) = self.find(&title)? else {
-            return Ok(());
-        };
-        let vault = self.vault()?;
-        match self
-            .op
-            .run(&["item", "delete", &id, "--vault", vault], None, &[])
-        {
-            Ok(_) | Err(SecretError::OnePasswordNoItem(_)) => {
-                self.ids.forget(&self.scope(vault), &title);
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
+        self.delete_by_title(&item_title(key))
     }
 
     fn has_password(&self, key: &str) -> Result<bool, SecretError> {

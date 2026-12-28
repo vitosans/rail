@@ -447,10 +447,13 @@ pub(super) async fn run_checked(
     session: &mut Session<ImapStream>,
     command: &str,
 ) -> Result<(), ProviderError> {
-    session
-        .run_command_and_check_ok(command)
-        .await
-        .map_err(|e| classify_imap_error(&e))
+    tokio::time::timeout(
+        IMAP_COMMAND_BUDGET,
+        session.run_command_and_check_ok(command),
+    )
+    .await
+    .map_err(|_| ProviderError::transient("the IMAP server stopped answering"))?
+    .map_err(|e| classify_imap_error(&e))
 }
 
 /// Remove exactly the messages of `uid_set` from the selected mailbox: flag them deleted, then
@@ -475,6 +478,10 @@ pub fn classify_imap_error(err: &ImapError) -> ProviderError {
             ProviderError::transient("IMAP network error").with_detail(io_err.to_string())
         }
         ImapError::ConnectionLost => ProviderError::transient("IMAP connection lost"),
+        ImapError::No(msg) if is_temporary_refusal(msg) => {
+            ProviderError::transient("the IMAP server cannot answer right now")
+                .with_detail(sanitize_detail(msg))
+        }
         ImapError::No(msg) | ImapError::Bad(msg) => {
             let lower = msg.to_lowercase();
             if is_auth_failure(&lower) {

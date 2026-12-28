@@ -98,6 +98,16 @@ impl GraphProvider {
                         code = error.code(),
                         "an attachment chunk failed"
                     );
+                    if error.class() == crate::error::ErrorClass::Permanent {
+                        return Err(error);
+                    }
+                    if let ProviderError::Transient {
+                        retry_after: Some(wait),
+                        ..
+                    } = error
+                    {
+                        tokio::time::sleep(wait.min(std::time::Duration::from_secs(30))).await;
+                    }
                 }
             }
             failures += 1;

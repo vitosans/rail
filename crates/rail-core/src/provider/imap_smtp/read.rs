@@ -9,11 +9,10 @@ use mail_parser::{Address, HeaderValue, Message, MessageParser, MimeHeaders};
 use super::checked::{self, Record};
 use super::client::{ImapStream, classify_imap_error};
 use super::identity::{ImapMessageId, compute_thread_id};
-use crate::provider::gmail::body::{MAX_BODY_BYTES, TRUNCATED_MARKER};
+use crate::provider::gmail::body::{Kind as BodyKind, render as render_gmail_body};
+use crate::provider::gmail::metadata::believed;
 use crate::provider::gmail::mime::MAX_MESSAGE_BYTES;
-use crate::provider::html::html_render;
 use crate::provider::limits::{MAX_ATTACHMENTS, MAX_FILENAME_CHARS};
-use crate::provider::links::plain_links;
 use crate::provider::types::content_id;
 use crate::provider::{
     AttachmentMeta, Body, Envelope, EnvelopePage, IdPage, Mailbox, PageToken, ProviderError,
@@ -48,19 +47,19 @@ pub fn unix_to_imap_date(secs: i64) -> String {
 }
 
 /// Builds an IMAP search query string for the given receive-time window.
+/// RFC 3501 `SINCE`/`BEFORE` compare calendar dates ignoring time and timezone, and `BEFORE`
+/// is strictly earlier than its date; pad by -1 day / +2 days so boundary-day mail is never
+/// dropped across timezones (callers deduplicate and prune by exact timestamp).
 pub fn build_search_query(window: &Window) -> String {
+    const DAY_SECS: i64 = 86_400;
     let mut criteria = Vec::new();
     if let Some(after) = window.after_ms {
-        criteria.push(format!(
-            "SINCE {}",
-            unix_to_imap_date(after.div_euclid(1000))
-        ));
+        let secs = after.div_euclid(1000).saturating_sub(DAY_SECS);
+        criteria.push(format!("SINCE {}", unix_to_imap_date(secs)));
     }
     if let Some(before) = window.before_ms {
-        criteria.push(format!(
-            "BEFORE {}",
-            unix_to_imap_date(before.div_euclid(1000))
-        ));
+        let secs = before.div_euclid(1000).saturating_add(2 * DAY_SECS);
+        criteria.push(format!("BEFORE {}", unix_to_imap_date(secs)));
     }
     if criteria.is_empty() {
         "ALL".to_string()
@@ -103,9 +102,11 @@ pub fn parse_envelope(
     let subject = (msg.and_then(|p| p.subject()))
         .map(|s| one_line_capped(s, MAX_SUBJECT_CHARS))
         .unwrap_or_default();
-    let date = (msg.and_then(|p| p.date()))
-        .map(|d| d.to_timestamp())
-        .unwrap_or_else(|| fetched.internal_date_ms.div_euclid(1000));
+    let received = fetched.internal_date_ms.div_euclid(1000);
+    let date = msg
+        .and_then(|p| p.date())
+        .and_then(|d| believed(d, received))
+        .unwrap_or(received);
 
     Some(Envelope {
         remote_id,
@@ -136,43 +137,29 @@ pub fn parse_body(raw_bytes: &[u8]) -> Result<Body, ProviderError> {
         .parse(raw_bytes)
         .ok_or_else(|| ProviderError::permanent("failed to parse message structure"))?;
 
-    let (text, html, links) = render_body(&parsed);
-    let truncated = text.len() > MAX_BODY_BYTES;
-    let text = if truncated {
-        format!("{}{}", cut(&text, MAX_BODY_BYTES), TRUNCATED_MARKER)
-    } else {
-        text
-    };
-
-    Ok(Body {
-        text,
-        html,
-        truncated,
-        attachments: attachments_of(&parsed),
-        attachments_unknown: false,
-        links,
-        // No server here stamps mail under a name Rail can trust: on a generic IMAP server an
-        // `Authentication-Results` header may be the sender's own. Nothing is vouched for.
-        vouched_domains: Vec::new(),
-    })
-}
-
-/// The readable text, the HTML source and its links, preferring HTML when the message has it.
-fn render_body(parsed: &Message<'_>) -> (String, Option<String>, Vec<String>) {
-    let has_html = parsed
-        .parts
-        .iter()
+    let attachments = attachments_of(&parsed);
+    let has_html_body = parsed
+        .html_bodies()
         .any(|p| p.is_content_type("text", "html"));
-    if has_html {
-        if let Some(html) = parsed.body_html(0) {
-            let rendered = html_render(&html);
-            return (rendered.text, Some(html.to_string()), rendered.links);
-        }
+    let mut body = if has_html_body && let Some(html) = parsed.body_html(0) {
+        render_gmail_body(BodyKind::Html, html.as_bytes(), None, attachments)?
     } else if let Some(plain) = parsed.body_text(0) {
-        let rendered = plain_links(&plain);
-        return (rendered.text, None, rendered.links);
-    }
-    (String::new(), None, Vec::new())
+        render_gmail_body(BodyKind::Plain, plain.as_bytes(), None, attachments)?
+    } else {
+        Body {
+            text: String::new(),
+            html: None,
+            truncated: false,
+            attachments,
+            attachments_unknown: false,
+            links: Vec::new(),
+            vouched_domains: Vec::new(),
+        }
+    };
+    // No server here stamps mail under a name Rail can trust: on a generic IMAP server an
+    // `Authentication-Results` header may be the sender's own. Nothing is vouched for.
+    body.vouched_domains.clear();
+    Ok(body)
 }
 
 fn attachments_of(parsed: &Message<'_>) -> Vec<AttachmentMeta> {
@@ -548,17 +535,6 @@ fn texts(value: &HeaderValue<'_>) -> Vec<String> {
         .take(MAX_REFERENCES)
         .map(|id| capped_id(&id))
         .collect()
-}
-
-fn cut(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 fn one_line_chars(text: &str) -> impl Iterator<Item = char> + '_ {

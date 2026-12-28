@@ -214,6 +214,19 @@ async fn command_copyuid(
     command: &str,
     limit: usize,
 ) -> Result<Option<(u32, Vec<(u32, u32)>)>, ProviderError> {
+    tokio::time::timeout(
+        super::client::IMAP_COMMAND_BUDGET,
+        exchange_copyuid(session, command, limit),
+    )
+    .await
+    .map_err(|_| ProviderError::transient("the IMAP server stopped answering"))?
+}
+
+async fn exchange_copyuid(
+    session: &mut Session<ImapStream>,
+    command: &str,
+    limit: usize,
+) -> Result<Option<(u32, Vec<(u32, u32)>)>, ProviderError> {
     let id = session
         .run_command(command)
         .await
@@ -227,6 +240,10 @@ async fn command_copyuid(
             return Err(ProviderError::transient("IMAP connection lost"));
         };
         match response.parsed() {
+            Response::Data {
+                status: Status::Bye,
+                ..
+            } => return Err(ProviderError::transient("IMAP connection lost")),
             Response::Data { outcome, .. } => {
                 untagged = copyuid_of(outcome.code.as_ref(), limit).or(untagged);
             }
@@ -240,10 +257,7 @@ async fn command_copyuid(
                         .information
                         .as_ref()
                         .map_or_else(String::new, ToString::to_string);
-                    return Err(
-                        ProviderError::permanent("the IMAP server refused the operation")
-                            .with_detail(text),
-                    );
+                    return Err(super::client::classify_refused_read(text));
                 }
                 return Ok(copyuid_of(outcome.code.as_ref(), limit).or(untagged));
             }
