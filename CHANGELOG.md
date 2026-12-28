@@ -8,6 +8,9 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **IMAP logins: fewer connections, and no password where it cannot help (#294).**
+  - A server that greets with `PREAUTH` (the connection is logged in already, as a user the
+    server chose) is refused with a message of Rail's own; Rail no longer sends `LOGIN` on it.
 - **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
   new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
   without asking. `op` then answered "not signed in" and Rail reported "1Password is locked

@@ -600,6 +600,11 @@ A server that says it takes no password without TLS
 refuses passwords on an unencrypted connection; set imap_tls = "required" for this account*.
 A server that does not list its capabilities at all is not sent one either.
 
+A server that greets with `PREAUTH` has logged the connection in already, as a user it chose.
+Rail does not use such a connection and sends nothing on it: the sync, or adding the account,
+fails with *the IMAP server opened the connection already logged in (PREAUTH); Rail does not use
+it*.
+
 ## Presets for your organisation
 
 An administrator can save every colleague the portal work:

@@ -39,6 +39,14 @@ pub const IMAP_MIN_BYTES_PER_SECOND: u64 = 8 * 1024;
 /// What Rail says instead of logging in when TLS is off and the server says `LOGINDISABLED`.
 pub const LOGIN_DISABLED: &str = "the IMAP server refuses passwords on an unencrypted connection; set imap_tls = \"required\" for this account";
 
+/// What Rail says to a `PREAUTH` greeting: the connection is logged in already, as someone
+/// the server chose, so Rail neither uses it nor sends `LOGIN` on it.
+pub const PREAUTH_REFUSED: &str =
+    "the IMAP server opened the connection already logged in (PREAUTH); Rail does not use it";
+
+/// The advice that goes with `PREAUTH_REFUSED`.
+pub const PREAUTH_HINT: &str = "Rail logs in with the account's own user name and password; check imap_host and imap_port, or turn pre-authentication off on the server";
+
 /// What Rail says when TLS is off and the server would not say what it supports.
 pub const NO_CAPABILITIES: &str = "the IMAP server did not list its capabilities";
 
@@ -250,8 +258,11 @@ pub(super) async fn open_plain(
 ) -> Result<Client<ImapStream>, ProviderError> {
     let mut client = Client::new(stream);
     awaits_clear_greeting.store(true, Ordering::Relaxed);
-    let greeting_says =
-        (read_greeting(&mut client).await).map_err(|e| e.with_hint(IMAP_TRY_IMPLICIT))?;
+    // A greeting that never came may be implicit TLS; one Rail refused has its own advice.
+    let greeting_says = (read_greeting(&mut client).await).map_err(|e| match e.hint() {
+        Some(_) => e,
+        None => e.with_hint(IMAP_TRY_IMPLICIT),
+    })?;
     awaits_clear_greeting.store(false, Ordering::Relaxed);
 
     match start {
@@ -368,6 +379,7 @@ async fn upgrade_starttls(
 }
 
 /// Read the greeting. `Some` when it lists capabilities: whether `LOGINDISABLED` is one.
+/// A `PREAUTH` greeting is refused: nothing is sent on that connection.
 async fn read_greeting(client: &mut Client<ImapStream>) -> Result<Option<bool>, ProviderError> {
     let greeting = client
         .read_response()
@@ -378,6 +390,10 @@ async fn read_greeting(client: &mut Client<ImapStream>) -> Result<Option<bool>, 
         })?
         .ok_or_else(|| ProviderError::transient("unexpected EOF waiting for IMAP greeting"))?;
     Ok(match greeting.parsed() {
+        Response::Data {
+            status: Status::PreAuth,
+            ..
+        } => return Err(ProviderError::permanent(PREAUTH_REFUSED).with_hint(PREAUTH_HINT)),
         Response::Data { outcome, .. } => match &outcome.code {
             Some(ResponseCode::Capabilities(caps)) => Some(says_login_disabled(caps)),
             _ => None,

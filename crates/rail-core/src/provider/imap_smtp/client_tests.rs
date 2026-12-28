@@ -6,8 +6,8 @@ use std::sync::atomic::AtomicBool;
 
 use super::client::{
     IMAP_TRY_IMPLICIT, IMAP_TRY_STARTTLS, ImapCapabilities, ImapStream, LOGIN_DISABLED,
-    NO_CAPABILITIES, classify_imap_error, connect_imap, login_imap, open_plain, parse_server_name,
-    timed,
+    NO_CAPABILITIES, PREAUTH_HINT, PREAUTH_REFUSED, classify_imap_error, connect_imap, login_imap,
+    open_plain, parse_server_name, timed,
 };
 use super::test_server::{no, ok, serve, within};
 use crate::config::model::{TlsMode, TlsStart};
@@ -375,5 +375,19 @@ async fn a_clear_connection_that_gets_no_imap_greeting_hints_at_implicit_tls() {
         let stream = ImapStream::Mock(client_io);
         let opened = open_plain(stream, "imap.example.com", TlsStart::StartTls, &waiting).await;
         assert_eq!(opened.unwrap_err().hint(), Some(IMAP_TRY_IMPLICIT));
+    }
+}
+
+/// Issue #294: a `PREAUTH` greeting means the connection is logged in already, as someone Rail
+/// did not choose. Rail refuses it in its own words and sends nothing, `LOGIN` least of all.
+#[tokio::test]
+async fn a_preauth_greeting_is_refused_and_nothing_is_sent() {
+    for start in [TlsStart::Clear, TlsStart::StartTls] {
+        let greeting = "* PREAUTH [CAPABILITY IMAP4rev1] logged in as someone\r\n";
+        let (outcome, seen) = open_and_login(greeting, start, |_| ok()).await;
+
+        let refused = ProviderError::permanent(PREAUTH_REFUSED).with_hint(PREAUTH_HINT);
+        assert_eq!(outcome, Err(refused), "{start:?}");
+        assert_eq!(seen, Vec::<String>::new(), "{start:?}");
     }
 }
