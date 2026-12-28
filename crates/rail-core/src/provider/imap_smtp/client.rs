@@ -335,8 +335,9 @@ fn says_login_disabled(caps: &[Capability<'_>]) -> bool {
 }
 
 /// Send `CAPABILITY` before any login and read whether the answer says `LOGINDISABLED`;
-/// `None` when the server listed nothing or refused. async-imap only offers the command on a logged-in session, so Rail writes it with its own
-/// tag; nothing else is in flight on this connection yet.
+/// `None` when the server listed nothing or refused. async-imap only offers the command on a
+/// logged-in session, so Rail writes it with its own tag; nothing else is in flight on this
+/// connection yet.
 async fn ask_login_disabled(
     client: &mut Client<ImapStream>,
 ) -> Result<Option<bool>, ProviderError> {
