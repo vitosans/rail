@@ -6,6 +6,10 @@ use std::time::Instant;
 use super::gmail::SLOWDOWN;
 use super::html::{Fallback, html_render, html_styled};
 
+/// The most attributes one tag can have when it alone spends the body's budget
+/// (`guard::ATTRIBUTE_BUDGET`, 2^27): the largest count whose square fits.
+const MOST_ATTRIBUTES: usize = 11_585;
+
 /// Pieces of markup that, joined at random, reach most of both readers' rules.
 const PARTS: &[&str] = &[
     "<table>",
@@ -381,23 +385,63 @@ fn a_tag_that_reaches_through_an_element_the_parser_misjudges_falls_back() {
     }
 }
 
-/// R6: the tokenizer's cost for one tag is bounded before it reads the tag.
+/// Real mail has tags with hundreds of words in one quoted value (a long `alt`, a long
+/// `style`). The check before the parse reads them as it would attributes, and lets them be.
 #[test]
-fn a_tag_with_too_many_attributes_is_refused_before_the_parse() {
-    let tag = |count: usize| {
-        let attributes: String = (0..count).map(|n| format!(" a{n}=1")).collect();
-        format!("shown<p{attributes}>more")
-    };
-    assert_eq!(joined(&tag(128)), "shown\nmore");
-    assert_falls_back(&tag(129), Fallback::Cap);
-    // Read from any `<` a tag could start at: inside a comment or a value it still counts.
-    assert_falls_back(&format!("<!-- {} -->", tag(129)), Fallback::Cap);
-    assert_falls_back(&format!("</p{}", " x".repeat(200)), Fallback::Cap);
-    assert_eq!(joined(&format!("a < b{}", " x".repeat(200))).len(), 405);
+fn a_tag_with_a_long_quoted_value_is_drawn() {
+    let words = "lorem ipsum dolor sit amet, ".repeat(140);
+    let html = format!(
+        "<table><tr><td><img src=\"cid:a\" alt=\"{words}\"></td>\
+         <td style=\"font-family: {words}\">Hello</td></tr></table><p title='{words}'>after</p>"
+    );
+    let rich = html_styled(&html);
+    assert_eq!(rich.fallback, None);
+    assert_eq!(joined(&html), "Hello\n\nafter");
+    assert_eq!(rich.images.len(), 1);
+}
+
+fn with_attributes(count: usize) -> String {
+    let attributes: String = (0..count).map(|n| format!(" a{n}=1")).collect();
+    format!("shown<p{attributes}>more")
+}
+
+/// R6: what the tokenizer's duplicate check can cost is bounded before it reads a tag: the
+/// squares of the tags' attribute counts, summed over the body, stay inside a budget.
+#[test]
+fn attributes_past_the_budget_are_refused_before_the_parse() {
+    assert_eq!(joined(&with_attributes(700)), "shown\nmore");
+    assert_eq!(joined(&with_attributes(MOST_ATTRIBUTES)), "shown\nmore");
+    assert_falls_back(&with_attributes(MOST_ATTRIBUTES + 1), Fallback::Cap);
+    // The budget is the body's, not a tag's: many tags that each pass spend it together.
+    let part = with_attributes(2_000);
+    assert_eq!(joined(&part.repeat(30)).len(), 30 * 10 + 29);
+    assert_falls_back(&part.repeat(40), Fallback::Cap);
+    // Read from any `<` a tag could start at: inside a comment it still counts, and so does
+    // a tag the body ends in.
+    let comment = format!("<!-- {} -->", with_attributes(MOST_ATTRIBUTES + 1));
+    assert_falls_back(&comment, Fallback::Cap);
+    let unended = format!("</p{}", " x".repeat(MOST_ATTRIBUTES + 1));
+    assert_falls_back(&unended, Fallback::Cap);
+    assert_eq!(
+        joined(&format!("a < b{}", " x".repeat(20_000))).len(),
+        40_005
+    );
     let started = Instant::now();
     let names: String = (0..200_000).map(|n| format!(" a{n}")).collect();
     assert_falls_back(&format!("<p{names}>"), Fallback::Cap);
     assert!(started.elapsed().as_secs() < u64::from(SLOWDOWN));
+}
+
+/// The most the budget allows: one tag that spends all of it. The limit is loose (#253).
+#[test]
+fn the_costliest_attributes_the_budget_allows_stay_bounded() {
+    let html = with_attributes(MOST_ATTRIBUTES);
+    let started = Instant::now();
+    let rich = html_styled(&html);
+    let took = started.elapsed();
+    eprintln!("{MOST_ATTRIBUTES} attributes on one tag: {took:?}");
+    assert_eq!(rich.fallback, None);
+    assert!(took.as_secs() < 30 * u64::from(SLOWDOWN), "took {took:?}");
 }
 
 #[test]

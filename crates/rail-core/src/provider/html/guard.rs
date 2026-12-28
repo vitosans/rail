@@ -1,9 +1,13 @@
 //! Two checks that keep the rich view honest about `html5ever` 0.40.1.
 //!
 //! **Before the parse** (`crowded`): the tokenizer compares every attribute of a tag with each
-//! one before it, before any callback could refuse the tag. So the HTML is first read once,
-//! as the tokenizer would read a tag from every `<` that can start one, whatever state the
-//! real tokenizer is in there; more than `MAX_ATTRIBUTES` in any of them is a cap passed.
+//! one before it, before any callback could refuse the tag: a tag of `n` attributes costs
+//! about `n * n / 2` comparisons. So the HTML is first read once, as the tokenizer would read
+//! a tag from every `<` that can start one, whatever state the real tokenizer is in there,
+//! and the squares of the counts are summed over the body. Past `ATTRIBUTE_BUDGET` is a cap
+//! passed. Because the real state is not known, the words of a quoted value count as
+//! attributes too: real mail has tags with hundreds of words in an `alt` or a `style`, which
+//! a cap on one tag refused and the budget lets through.
 //!
 //! **During the parse** (`deviates`): the parser differs from browsers in three known ways.
 //! Each is checked on every tag met while such an element is open, against the parser's own
@@ -26,8 +30,10 @@
 use html5ever::tokenizer::{Tag, TagKind};
 use html5ever::{QualName, ns};
 
-/// Attributes one tag may have: mail's fullest tags have a few dozen.
-pub(super) const MAX_ATTRIBUTES: u32 = 128;
+/// What the tokenizer's duplicate check may cost over a whole body: the sum of the squares
+/// of its tags' attribute counts. One tag alone may hold 11,585; 10 MiB of ordinary mail
+/// (a tag of ten attributes every hundred bytes) spends about a tenth of it.
+pub(super) const ATTRIBUTE_BUDGET: u64 = 1 << 27;
 
 /// How an element stands among the parser's known differences from browsers.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -123,12 +129,16 @@ pub(super) fn deviates(tag: &Tag, held: &[Held<'_>]) -> Option<bool> {
     Some(first.is_some_and(|at| at < wall))
 }
 
-/// Whether a tag read from some `<` of `html` has more than `MAX_ATTRIBUTES` attributes.
+/// Whether the tags of `html` have more attributes than `ATTRIBUTE_BUDGET` allows.
 /// Linear: every possible tag is followed at once, as the most attributes any of them has in
-/// each of the tokenizer's ten tag states.
+/// each of the tokenizer's ten tag states. Where tags end (at a `>`, or with the body), the
+/// most any of them had is spent, squared: the tag the real tokenizer reads there is one of
+/// them, so what is spent is never less than what the real tags cost.
 pub(super) fn crowded(html: &[u8]) -> bool {
     let mut live: [Option<u32>; STATES] = [None; STATES];
     let (mut at, mut starts, mut any) = (0, usize::MAX, false);
+    let mut spent = 0u64;
+    let square = |count: u32| u64::from(count) * u64::from(count);
     while at < html.len() {
         if !any && starts != at {
             let Some(next) = html[at..].iter().position(|&b| b == b'<') else {
@@ -141,18 +151,21 @@ pub(super) fn crowded(html: &[u8]) -> bool {
         }
         let byte = html[at];
         let mut next = [None; STATES];
+        let mut ended = 0;
         any = false;
         for (state, count) in live.iter().enumerate() {
             let Some(count) = *count else { continue };
             let Some((to, more)) = step(state, byte) else {
+                ended = ended.max(count);
                 continue;
             };
-            let count = count + u32::from(more);
-            if count > MAX_ATTRIBUTES {
-                return true;
-            }
+            let count = count.saturating_add(u32::from(more));
             next[to] = Some(next[to].map_or(count, |known: u32| known.max(count)));
             any = true;
+        }
+        spent += square(ended);
+        if spent > ATTRIBUTE_BUDGET {
+            return true;
         }
         live = next;
         if byte == b'<' {
@@ -163,7 +176,9 @@ pub(super) fn crowded(html: &[u8]) -> bool {
         }
         at += 1;
     }
-    false
+    // A tag the body ends in was checked attribute by attribute all the same.
+    let unended = live.iter().flatten().max().copied().unwrap_or(0);
+    spent + square(unended) > ATTRIBUTE_BUDGET
 }
 
 const STATES: usize = 10;
