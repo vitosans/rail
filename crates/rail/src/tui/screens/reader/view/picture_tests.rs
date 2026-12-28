@@ -29,7 +29,7 @@ fn pictures(mode: ProtocolType) -> Reader {
         reader.picture_read(
             4,
             Source::Inline(format!("p{n}@x")),
-            Some(DecodedPicture {
+            Ok(DecodedPicture {
                 image: image.into(),
                 natural: (width, height),
             }),

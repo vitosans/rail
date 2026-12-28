@@ -11,7 +11,9 @@ use crate::tui::app::Effect;
 use crate::tui::data::{MailEvent, PictureFailure};
 use crate::tui::keys::{Action, Binding};
 use crate::tui::modals::{Modal, Picker, PickerItem, PickerKind, TrustChoice};
-use crate::tui::screens::reader::{DecodedPicture, PictureSource, Reader, domain_entry};
+use crate::tui::screens::reader::{
+    DecodedPicture, PictureFailed, PictureSource, Reader, domain_entry,
+};
 use crate::tui::text::escape;
 
 impl MailScreen {
@@ -234,7 +236,13 @@ impl MailScreen {
                 );
                 self.status.notify(notice, self.tick);
             }
-            reader.picture_read(message_id, source, image.ok());
+            let image = image.map_err(|failure| match failure {
+                PictureFailure::TemporaryNetwork | PictureFailure::Unavailable => {
+                    PictureFailed::Download
+                }
+                PictureFailure::Undecodable => PictureFailed::Unreadable,
+            });
+            reader.picture_read(message_id, source, image);
         }
         self.load_pictures()
     }

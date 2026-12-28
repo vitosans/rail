@@ -64,6 +64,14 @@ keeping its login daemon from 1Password. No store migration.
 - IMAP: mail deleted or moved away in another mail client leaves Rail on the next sync.
   Before, it stayed in the inbox and in search until the account was synced from scratch
   (#314). See [IMAP / SMTP](docs/accounts.md#mailbox-discovery-and-capabilities).
+- **Reader: `i` downloads again only the pictures whose download failed.** A remote picture
+  that arrived but could not be decoded or drawn was fetched from its host again on every
+  press, to fail the same way. It now keeps its `[image unavailable]` placeholder and is not
+  asked for again (#225).
+- **Reader: a picture scrolled off screen and back is not encoded again.** Rail kept a
+  picture's terminal encoding only while it was on screen, so scrolling through a long mail
+  encoded the same pictures over and over. An open message's encodings are now kept (up to 12
+  per reader) until the message is closed or the pane changes width (#225).
 
 ## [0.14.0] - 2026-12-28
 
