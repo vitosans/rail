@@ -8,6 +8,32 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **One mail store has one daemon.** Two daemons started with different `RAIL_RUNTIME_DIR`s
+  and the same data directory both ran, and both wrote `rail.db`. The daemon now holds
+  `store.lock` beside `rail.db` for as long as it runs, and a second one over the same data
+  directory refuses to start: "another Rail daemon is using this mail store", with the other
+  daemon's runtime directory and how to stop it. The command that would have started it
+  shows that at once instead of "the daemon did not start within 5s", and `rail daemon status`
+  says the same. A daemon that outlived its runtime directory (a logout removed it and left
+  the process) is named too, with its process id and a hint to stop it, instead of the bare
+  timeout. Replacing a daemon from an older build is unchanged (#343).
+- **IMAP: a mailbox that reports no `UIDVALIDITY` is an error, not validity 0.** When a
+  server's answer to `SELECT` or `EXAMINE` left it out, Rail went on as if it were 0, which
+  an id or a sync position that says 0 matches. Actions, drafts, sync, the removal check and
+  reads now fail with `the IMAP server gave no UIDVALIDITY for this mailbox` and do nothing
+  further in that mailbox (#334).
+- **IMAP: opening a mailbox has a time limit.** `SELECT` and `EXAMINE` were the only commands
+  without one, so a server that stopped answering there held a sync pass or the account's
+  queued actions for good. They now get the five minutes every other command has, and fail
+  with `the IMAP server stopped answering`, to be tried again (#334).
+- **IMAP: a move by copy-then-delete removes only the originals the server confirmed.** On a
+  server without `MOVE`, Rail removed every message it had asked to copy once the copy was
+  answered `OK`. It now removes only those the answer's `COPYUID` names; any other stays in
+  its mailbox, and the move fails with `the IMAP server did not confirm the copy, so Rail
+  will not repeat it`. A message left out because another client had already deleted it is
+  no error: Rail asks the server which of them it still holds before it removes anything,
+  and removes nothing if that question fails. A `COPYUID` Rail cannot read confirms nothing. A server that sends no `COPYUID` is handled
+  as before (#334).
 - **`rail daemon stop` always returns within its 35 seconds.** The limit covered only the wait
   for the daemon to exit, not the stop request before it, so a daemon that took the request
   and never answered held the command for good. The request now counts against the same
@@ -28,6 +54,21 @@ All notable changes to Rail are recorded here. The format follows
   Beside an installed login unit that pins another `RAIL_CONFIG_DIR`, the warning about a
   refused `op_path` now says that a daemon started with this configuration cannot read
   secrets from 1Password; the unit's own daemon reads another config (#297).
+- **Paused accounts** (#339):
+  - `rail secrets password <name> && rail sync <name>` waits for the login the new password
+    makes. For an account that needed a login it printed `needs a login` and exited 2 while
+    that login was still in flight, and so did a `rail sync` right after a change to the
+    account in `config.toml`. The new login is made once: if the server refuses it too,
+    `rail sync` says `needs a login` then, and the actions queued for the account still
+    wait (they are sent only after that login has worked).
+  - Actions, drafts and sends queued for an account whose sync is paused for its
+    configuration wait for the pause to end, as they do for an account that needs a login.
+    Rail connected once for each of them (no password was sent) and recorded each as failed,
+    and one that landed made the paused sync connect once more.
+  - The docs say what makes Rail try a paused account again when it is the server's
+    administrator, not your configuration, that fixed the cause: `rail secrets password
+    <name>`, a changed value in the account's entry in `config.toml`, or a daemon restart
+    (`rail daemon stop`).
 - **Small IMAP/SMTP fixes** (#291):
   - The setup wizard no longer drops the warnings of its connection test. An account added
     with TLS `off` for a server shows the clear-text warning on a `Warning` line of the last

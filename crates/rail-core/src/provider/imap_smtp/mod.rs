@@ -203,11 +203,8 @@ impl Provider for ImapSmtpProvider {
 
     async fn profile(&self) -> Result<Profile, ProviderError> {
         let (mut session, _) = self.connect_imap().await?;
-        let status = session
-            .examine("INBOX")
-            .await
-            .map_err(|e| client::classify_imap_error(&e))?;
-        let uidvalidity = status.uid_validity.unwrap_or(0);
+        let status = checked::examine(&mut session, "INBOX").await?;
+        let uidvalidity = checked::uidvalidity(&status)?;
         let exists = status.exists as u64;
         let last_uid = status.uid_next.unwrap_or(1).saturating_sub(1);
         let cursor = sync::ImapSyncCursor::new("INBOX", uidvalidity, last_uid).to_sync_cursor();

@@ -112,7 +112,8 @@ up.
 - `--no-wait` wakes it and exits 0.
 - An account that needs a login is not tried again with the password or token Rail already
   has: `rail sync` reports `needs a login` at once. A new login, or a changed password, starts
-  its sync again. An account paused for its configuration is reported the same way, with its
+  its sync again, and a `rail sync` right after it (`rail secrets password <name> && rail sync
+  <name>`) waits for that one new login. An account paused for its configuration is reported the same way, with its
   error, until `config.toml` changes for it. `rail sync` reads `config.toml` first, so a run
   right after the change waits for the sync that the change started.
 
@@ -176,7 +177,7 @@ tokens, `ai_send` and sync, the daemon and the login unit.
 
 | Command | What it does |
 |---|---|
-| `rail daemon status` | Shows whether the daemon runs, with pid, version and build, load and socket. Exits 1 when none runs; never starts one. |
+| `rail daemon status` | Shows whether the daemon runs, with pid, version and build, load and socket. Exits 1 when none runs; never starts one. When none runs here because a daemon in another runtime directory holds this mail store, it says so instead (and exits 1). |
 | `rail daemon stop` | Asks the daemon to exit once any save in flight is written; waits up to 35 seconds. |
 | `rail daemon run` | Runs the daemon in the foreground (Ctrl-C or SIGTERM stops it cleanly). Rarely needed. |
 | `rail daemon install` | Writes and enables a systemd user unit (Linux) or launchd agent (macOS) for the user running it that starts the daemon at login; stops a daemon already running first. The unit runs the first `rail` on `PATH` when that is the binary you ran (so a package manager's symlink keeps working after an upgrade), and the binary's resolved path otherwise. When 1Password is in use and the unit's daemon would not find `op` or would refuse `op_path`, it installs all the same and prints a warning with the fix; `rail doctor` shows the same warning on a `login` row. If enabling fails it puts the previous state back and exits 1; if the daemon does not answer within 10 seconds it exits 1 with the unit's state (the unit stays installed). |

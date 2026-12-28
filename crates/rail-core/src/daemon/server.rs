@@ -21,6 +21,7 @@ use super::connection::Connection;
 use super::context::DaemonContext;
 use super::handlers;
 use super::registry::Registry;
+use super::store_lock::{StoreLock, lock_within_retries};
 use super::wire::PROTOCOL_VERSION;
 use crate::auth::unix_now;
 use crate::error::ErrorClass;
@@ -183,6 +184,10 @@ pub struct Server {
     /// Every live connection task, so shutdown can end them all.
     connections: JoinSet<()>,
     own_uid: u32,
+    /// The lock on the mail store, in the data directory (#343): taken after `daemon.lock`
+    /// and before anything opens the store, released just before `daemon.lock`, so whoever
+    /// waits on `daemon.lock` to start a successor finds the store free.
+    store_lock: StoreLock,
     /// `daemon.lock`, held for the daemon's whole life and released last, after the socket is
     /// gone, so a client that waits on it never meets a half-removed daemon.
     lifetime_lock: File,
@@ -190,8 +195,10 @@ pub struct Server {
 
 impl Server {
     /// Create the runtime directory (0700), take `daemon.lock` (refusing, without touching the
-    /// socket, if another daemon holds it), replace a stale socket, bind and make the socket
-    /// 0600. Nobody else can reach it in between: the directory is the owner's alone.
+    /// socket, if another daemon holds it), take the store lock in the data directory
+    /// (refusing likewise if a daemon in another runtime directory holds it), replace a stale
+    /// socket, bind and make the socket 0600. Nobody else can reach it in between: the
+    /// directory is the owner's alone.
     pub async fn bind(ctx: DaemonContext, config: ServeConfig) -> Result<Server, OpError> {
         let socket = ctx.paths.socket_file();
         check_socket_path(&socket)?;
@@ -202,6 +209,7 @@ impl Server {
             .map_err(|e| io("reading the runtime directory", e))?
             .uid();
         let lifetime_lock = take_lifetime_lock(&ctx.paths, &socket).await?;
+        let store_lock = StoreLock::take(&ctx.paths).await?;
         if socket_answers(&socket).await {
             return Err(already_running(&socket));
         }
@@ -228,6 +236,7 @@ impl Server {
             state: Arc::new(state),
             connections: JoinSet::new(),
             own_uid,
+            store_lock,
             lifetime_lock,
         })
     }
@@ -327,7 +336,7 @@ impl Server {
     /// logins; stop the sync engines and let the writer commit its batch; end the logins
     /// still waiting for a browser; give running saves their time to finish; end every
     /// connection so none serves a request after this; remove the socket; and only then
-    /// release `daemon.lock`.
+    /// release the store lock and, last, `daemon.lock`.
     async fn finish(mut self) -> Result<(), OpError> {
         let deadline = Instant::now() + FINISH_BUDGET;
         let left = |reserve: Duration| {
@@ -361,6 +370,7 @@ impl Server {
         self.connections.abort_all();
         while self.connections.join_next().await.is_some() {}
         let removed = remove_stale_socket(&self.state.socket);
+        drop(self.store_lock);
         drop(self.lifetime_lock);
         tracing::info!("daemon stopped");
         removed
@@ -375,23 +385,12 @@ fn already_running(socket: &Path) -> OpError {
     )
 }
 
-/// How long a held `daemon.lock` is waited for, and how often it is tried. A process forked
-/// by a thread of the previous holder (an `op` call, say) carries the lock until its `exec`, so
-/// a lock that is held for a few milliseconds is not another daemon.
-const LOCK_RETRIES: u32 = 20;
-const LOCK_RETRY_DELAY: Duration = Duration::from_millis(25);
-
-/// Take `daemon.lock` without blocking the thread. By path: `file.try_lock()` would resolve to
-/// std's `File::try_lock`, newer than our MSRV.
+/// Take `daemon.lock` without blocking the thread. A lock that stays held is another daemon.
 async fn take_lifetime_lock(paths: &Paths, socket: &Path) -> Result<File, OpError> {
     let io = |e: std::io::Error| OpError::io(ErrorCode::Daemon, "locking the daemon", &e);
     let file = open_lock_file(&paths.runtime_dir, &paths.daemon_lock_file()).map_err(io)?;
-    for _ in 0..LOCK_RETRIES {
-        match fs4::FileExt::try_lock(&file) {
-            Ok(()) => return Ok(file),
-            Err(fs4::TryLockError::WouldBlock) => tokio::time::sleep(LOCK_RETRY_DELAY).await,
-            Err(fs4::TryLockError::Error(e)) => return Err(io(e)),
-        }
+    if lock_within_retries(&file).await.map_err(io)? {
+        return Ok(file);
     }
     Err(already_running(socket))
 }

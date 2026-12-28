@@ -120,6 +120,8 @@ pub(crate) struct Mailbox {
     pub move_answers: std::collections::VecDeque<super::Applied>,
     /// How long each modify or trash call takes.
     pub action_delay: Duration,
+    /// How long each `folders` call takes before it answers.
+    pub folders_delay: Duration,
     /// Set by `hold_sends`: every send says it started, then waits to be released.
     pub send_hold: Option<Arc<SendHold>>,
     /// Every `send` call, in order.
@@ -194,6 +196,7 @@ impl Default for Mailbox {
             applied: Vec::new(),
             move_answers: std::collections::VecDeque::new(),
             action_delay: Duration::ZERO,
+            folders_delay: Duration::ZERO,
             send_hold: None,
             sent: Vec::new(),
             known_header_ids: HashSet::new(),
@@ -497,6 +500,8 @@ fn readable(m: &Mailbox, envelopes: Vec<Envelope>) -> (Vec<Envelope>, Vec<Remote
 #[async_trait::async_trait]
 impl Provider for MockProvider {
     async fn folders(&self) -> Result<Vec<RemoteFolder>, ProviderError> {
+        let delay = self.lock().folders_delay;
+        tokio::time::sleep(delay).await;
         self.enter(Call::Folders, None)?;
         Ok(self.lock().folders.clone())
     }

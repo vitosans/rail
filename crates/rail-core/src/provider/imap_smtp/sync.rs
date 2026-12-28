@@ -7,7 +7,7 @@ use async_imap::Session;
 use async_imap::types::Flag;
 
 use super::checked;
-use super::client::{ImapStream, classify_imap_error};
+use super::client::ImapStream;
 use super::identity::ImapMessageId;
 use super::read::fetch_examined_mailbox_envelopes;
 use super::removals::{MailboxState, RemovalChecks};
@@ -74,13 +74,10 @@ pub async fn sync_changes_for(
     page_size: usize,
 ) -> Result<ChangeSet, ProviderError> {
     let parsed = ImapSyncCursor::parse(cursor).ok_or(ProviderError::CursorExpired)?;
-    let examine_status = session
-        .examine(&parsed.mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
+    let examine_status = checked::examine(session, &parsed.mailbox).await?;
 
-    let current_uidvalidity = examine_status.uid_validity.unwrap_or(0);
-    if current_uidvalidity != parsed.uidvalidity {
+    let state = MailboxState::of(&parsed.mailbox, &examine_status)?;
+    if state.uidvalidity != parsed.uidvalidity {
         return Err(ProviderError::CursorExpired);
     }
 
@@ -88,7 +85,6 @@ pub async fn sync_changes_for(
     let relabeled = fetch_flag_updates(session, &parsed).await?;
 
     let next_cursor = ImapSyncCursor::new(&parsed.mailbox, parsed.uidvalidity, next_uid);
-    let state = MailboxState::of(&parsed.mailbox, &examine_status);
     (checks.lock().unwrap_or_else(PoisonError::into_inner)).saw(state);
 
     Ok(ChangeSet {

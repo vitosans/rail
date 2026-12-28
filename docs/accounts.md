@@ -494,7 +494,8 @@ that clean-up fail too, the error names the command to run, `rail account remove
   the server reports meanwhile. Reading a whole message or an attachment gets more: the time
   its size takes at 8 KiB a second, on top of the five minutes. After that, or when the server
   says `BYE`, the read fails and is tried again on a new connection. A move, a copy, a flag
-  change and a removal have the same five minutes.
+  change and a removal have the same five minutes, and so does opening a mailbox (`SELECT`,
+  `EXAMINE`).
 - Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
   automatically using RFC 6154 special-use attributes.
 - You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`. The
@@ -515,6 +516,14 @@ that clean-up fail too, the error names the command to run, `rail account remove
     and is not retried. The copy may be in the destination all the same; the next sync shows
     what is there, and Rail does not remove it. With `MOVE` such a move is tried again, since
     a move that was made finds its mail gone.
+  - Rail removes only the originals the server's answer to the copy (`COPYUID`) names. Should
+    a server copy part of what was asked, the messages it did not name stay where they were,
+    and the move fails with the same error and is not retried. A message the answer leaves
+    out because it was already deleted elsewhere is not an error: before removing anything
+    Rail asks the server which of the messages it still holds, and the move is whole when
+    those are exactly the ones named. If that question fails, Rail removes nothing and the
+    move fails with the same error. A `COPYUID` Rail cannot read names none. A server that
+    sends no `COPYUID` confirms the whole copy with its `OK`.
   - A move or a copy the server refuses as its own trouble (`UNAVAILABLE`, `INUSE`, `LIMIT`,
     `SERVERBUG`) is tried again later; any other refusal is final.
   - Mail that is already in the mailbox it is moved to is left alone.
@@ -609,6 +618,11 @@ refuses passwords on an unencrypted connection; set imap_tls = "required" for th
 The account's sync then pauses: Rail does not connect again on later polls or for `rail sync`,
 and `rail sync`, `rail doctor` and the status line keep showing the failure. Sync starts again
 when the account's entry in `config.toml` changes.
+When it is the server that changes (its administrator allows password logins again) and your
+configuration was right, Rail does not notice: the pause lasts until you make it try again. Run
+`rail secrets password <account>` and give the password again, or change a value in the
+account's entry in `config.toml`, or restart the daemon with `rail daemon stop`. See
+[Troubleshooting](troubleshooting.md#imap-and-smtp-connections).
 A server that does not list its capabilities at all is not sent one either. After STARTTLS Rail
 reads the server's capabilities again, as what it listed before TLS no longer counts; a server
 that still says `LOGINDISABLED` is not sent the password, and the error says *the IMAP server

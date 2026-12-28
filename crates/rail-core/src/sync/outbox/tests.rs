@@ -144,6 +144,7 @@ impl Rig {
             sync_wake,
             draft_files_dir: self.draft_files_dir(),
             kind,
+            new_login: false,
         })
     }
 
@@ -156,7 +157,7 @@ impl Rig {
         self.task = Some(tokio::spawn(self.worker().run(self.stop.subscribe())));
     }
 
-    async fn enqueue(&self, action: Action, threads: Vec<i64>, token: &str) -> i64 {
+    pub(super) async fn enqueue(&self, action: Action, threads: Vec<i64>, token: &str) -> i64 {
         let new = NewAction {
             account_id: 1,
             action,
@@ -187,13 +188,13 @@ impl Rig {
         .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
     }
 
-    fn depth(&self) -> (u64, u64, u64) {
+    pub(super) fn depth(&self) -> (u64, u64, u64) {
         let counts = self.store().outbox_depth(1).unwrap();
         (counts.pending, counts.failed, counts.sending)
     }
 }
 
-fn t(store: &Store, remote: &str) -> i64 {
+pub(super) fn t(store: &Store, remote: &str) -> i64 {
     store
         .conn()
         .query_row(
