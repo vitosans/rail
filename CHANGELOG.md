@@ -6,6 +6,12 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-28
+
+The rich reader is rebuilt. It now reads HTML the way a browser does, so it no longer shows
+text a browser hides and no longer hides the rest of a badly nested message. No store
+migration; 0.13.1 can still open the store.
+
 ### Changed
 
 - **The rich reader builds its text from the HTML as a browser reads it.** Rich mode has its
