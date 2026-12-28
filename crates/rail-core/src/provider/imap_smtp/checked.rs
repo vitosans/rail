@@ -8,7 +8,8 @@ use std::time::Duration;
 use async_imap::Session;
 use async_imap::error::Error as ImapError;
 use async_imap::imap_proto::{
-    AttributeValue, MailboxDatum, MessageSection, NameAttribute, Response, SectionPath, Status,
+    AttributeValue, MailboxDatum, MessageSection, NameAttribute, Response, ResponseCode,
+    SectionPath, Status,
 };
 use async_imap::types::Flag;
 
@@ -99,6 +100,40 @@ pub(super) async fn uid_search(
     Ok(uids)
 }
 
+/// True when `response` announces a UIDVALIDITY other than `expected`: the mailbox was reset
+/// under the command, and the UIDs the command heard may be the new mailbox's.
+fn resets(response: &Response<'_>, expected: u32) -> bool {
+    let code = match response {
+        Response::Data { outcome, .. } => outcome.code.as_ref(),
+        _ => None,
+    };
+    matches!(code, Some(ResponseCode::UidValidity(now)) if *now != expected)
+}
+
+/// `UID SEARCH UID uid_set` in a mailbox of `uidvalidity`: the UIDs of the set the server
+/// has. For a caller that acts on a UID's absence, so unlike `uid_search` a tagged `OK`
+/// without a `SEARCH` response is `None`, no answer, and not "none of them". A UIDVALIDITY
+/// announced meanwhile that is not `uidvalidity` is `CursorExpired`.
+pub(super) async fn uids_present(
+    session: &mut Session<ImapStream>,
+    uidvalidity: u32,
+    uid_set: &str,
+) -> Result<Option<Vec<u32>>, ProviderError> {
+    let (mut answer, mut reset) = (None, false);
+    let command = format!("UID SEARCH UID {uid_set}");
+    read_checked(session, &command, IMAP_COMMAND_BUDGET, |response| {
+        reset |= resets(response, uidvalidity);
+        if let Response::MailboxData(MailboxDatum::Search(found)) = response {
+            answer.get_or_insert_with(Vec::new).extend(found.iter());
+        }
+    })
+    .await?;
+    if reset {
+        return Err(ProviderError::CursorExpired);
+    }
+    Ok(answer)
+}
+
 /// `UID FETCH uid_set items`: `each` gets every record the server sent. For items that are
 /// small (flags, sizes, headers).
 pub(super) async fn uid_fetch(
@@ -129,16 +164,19 @@ pub(super) async fn uid_fetch_sized(
 }
 
 /// `UID FETCH low:high (UID)`: the sequence number and UID of every message in that UID
-/// range. A record without a UID, or with one outside the range, is a flag change the server
-/// reports meanwhile and not part of the answer.
+/// range of a mailbox of `uidvalidity`. A record without a UID, or with one outside the
+/// range, is a flag change the server reports meanwhile and not part of the answer. A
+/// UIDVALIDITY announced meanwhile that is not `uidvalidity` is `CursorExpired`.
 pub(super) async fn uid_listing(
     session: &mut Session<ImapStream>,
+    uidvalidity: u32,
     low: u32,
     high: u32,
 ) -> Result<Vec<(u32, u32)>, ProviderError> {
-    let mut listed = Vec::new();
+    let (mut listed, mut reset) = (Vec::new(), false);
     let command = format!("UID FETCH {low}:{high} (UID)");
     read_checked(session, &command, IMAP_COMMAND_BUDGET, |response| {
+        reset |= resets(response, uidvalidity);
         if let Response::Fetch(sequence, attributes) = response
             && let Some(uid) = Record(attributes).uid()
             && (low..=high).contains(&uid)
@@ -147,6 +185,9 @@ pub(super) async fn uid_listing(
         }
     })
     .await?;
+    if reset {
+        return Err(ProviderError::CursorExpired);
+    }
     Ok(listed)
 }
 

@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use super::removals::{LISTING_GAP, RemovalChecks, removed};
+use super::removals::{CONFIRM_GROUP, LISTING_GAP, LISTING_UNCONFIRMED, RemovalChecks, removed};
 use super::sync::{ImapSyncCursor, sync_changes_for};
 use super::test_server::{
     HANG_UP, REFUSALS, found, is_refusal, ok, refused, serve, session, within,
@@ -31,6 +31,16 @@ fn records(command: &str, mailbox: &[(u32, u32)]) -> String {
         .collect()
 }
 
+/// The reply to `UID SEARCH UID a,b,c` from that mailbox: the UIDs asked for that it has.
+fn searched(command: &str, mailbox: &[(u32, u32)]) -> String {
+    let set = command
+        .strip_prefix("UID SEARCH UID ")
+        .expect("a UID search");
+    let asked: Vec<u32> = set.split(',').map(|uid| uid.parse().unwrap()).collect();
+    let has = mailbox.iter().map(|(_, uid)| *uid);
+    found(&has.filter(|uid| asked.contains(uid)).collect::<Vec<_>>())
+}
+
 fn held(uids: &[u32]) -> Vec<String> {
     uids.iter().map(|uid| format!("INBOX:100:{uid}")).collect()
 }
@@ -53,6 +63,8 @@ async fn check_with(
     let server = tokio::spawn(serve(io, move |command| {
         if command.starts_with("EXAMINE") {
             examined(mailbox.len(), 100, uid_next)
+        } else if command.starts_with("UID SEARCH") {
+            searched(command, mailbox)
         } else {
             format!("{}{}", records(command, mailbox), ok())
         }
@@ -73,7 +85,7 @@ async fn check(mailbox: &'static [(u32, u32)], held_uids: &[u32]) -> Checked {
 async fn mail_the_server_no_longer_lists_is_reported_gone() {
     let (gone, commands) = check(&[(1, 4), (2, 6)], &[4, 5, 6]).await;
     assert_eq!(gone.unwrap(), ["INBOX:100:5"]);
-    assert_eq!(commands, ["UID FETCH 4:6 (UID)"]);
+    assert_eq!(commands, ["UID FETCH 4:6 (UID)", "UID SEARCH UID 5"]);
 
     let (gone, _) = check(&[(1, 4), (2, 5), (3, 6), (4, 7)], &[4, 5, 6]).await;
     assert_eq!(gone.unwrap(), Vec::<String>::new());
@@ -113,7 +125,8 @@ async fn the_listing_is_asked_in_bounded_pages_around_what_is_held() {
         [
             "UID FETCH 1:1000 (UID)",
             "UID FETCH 1001:1001 (UID)",
-            "UID FETCH 5000:5000 (UID)"
+            "UID FETCH 5000:5000 (UID)",
+            "UID SEARCH UID 500,1000,5000"
         ]
     );
 }
@@ -126,6 +139,8 @@ async fn flag_updates_inside_a_listing_are_not_part_of_it() {
     let server = tokio::spawn(serve(io, |command| {
         if command.starts_with("EXAMINE") {
             return examined(3, 100, 50);
+        } else if command.starts_with("UID SEARCH") {
+            return found(&[]);
         }
         let noise = "* 9 FETCH (FLAGS (\\Seen))\r\n* 7 FETCH (UID 77 FLAGS ())\r\n";
         format!(
@@ -230,6 +245,104 @@ async fn a_gap_in_a_listing_removes_nothing() {
         "{error:?}"
     );
     assert_eq!(error.to_string(), LISTING_GAP);
+}
+
+/// What a check of UIDs 4, 5 and 6 makes of a server (three messages) that answers the
+/// listing with `listing` and the search with `search`; and the commands after `EXAMINE`.
+async fn check_answers(listing: &'static str, search: String) -> Checked {
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, move |command| {
+        if command.starts_with("EXAMINE") {
+            examined(3, 100, 50)
+        } else if command.starts_with("UID SEARCH") {
+            search.clone()
+        } else {
+            format!("{listing}{}", ok())
+        }
+    }));
+    let checks = Mutex::new(RemovalChecks::default());
+    let gone = within(removed(&mut session, &checks, &cursor(), &held(&[4, 5, 6]))).await;
+    drop(session);
+    assert!(due(&checks), "only a listing that ended is remembered");
+    (gone, server.await.unwrap()[1..].to_vec())
+}
+
+const FOUR_AND_FIVE: &str = "* 1 FETCH (UID 4)\r\n* 2 FETCH (UID 5)\r\n";
+
+fn unconfirmed(gone: Result<Vec<String>, ProviderError>) {
+    let error = gone.unwrap_err();
+    assert!(
+        matches!(error, ProviderError::Transient { .. }),
+        "{error:?}"
+    );
+    assert_eq!(error.to_string(), LISTING_UNCONFIRMED);
+}
+
+/// A listing that ends early with a tagged `OK` has no gap to see: its last message is only
+/// missing. The search finds it, the two answers disagree, and nothing is removed.
+#[tokio::test]
+async fn a_listing_cut_short_at_its_end_removes_nothing() {
+    let (gone, commands) = check_answers(FOUR_AND_FIVE, found(&[6])).await;
+    unconfirmed(gone);
+    assert_eq!(commands, ["UID FETCH 4:6 (UID)", "UID SEARCH UID 6"]);
+}
+
+/// A listing with no record at all passes any gap check. The search says the mail exists.
+#[tokio::test]
+async fn mail_the_search_still_finds_is_not_removed() {
+    let (gone, commands) = check_answers("", found(&[5, 4, 6])).await;
+    unconfirmed(gone);
+    assert_eq!(commands, ["UID FETCH 4:6 (UID)", "UID SEARCH UID 4,5,6"]);
+
+    // One of several is enough to distrust the whole pass.
+    let (gone, _) = check_answers("", found(&[5])).await;
+    unconfirmed(gone);
+}
+
+/// A tagged `OK` without a `SEARCH` response is no answer, and is not "none of them exist".
+#[tokio::test]
+async fn a_search_that_gives_no_answer_removes_nothing() {
+    let (gone, commands) = check_answers(FOUR_AND_FIVE, ok()).await;
+    unconfirmed(gone);
+    assert_eq!(commands.len(), 2);
+
+    let (gone, _) = check_answers(FOUR_AND_FIVE, found(&[])).await;
+    assert_eq!(gone.unwrap(), ["INBOX:100:6"]);
+}
+
+/// The mailbox was reset while it was being checked: every UID heard may be of the new one.
+#[tokio::test]
+async fn a_uidvalidity_that_changes_during_the_check_removes_nothing() {
+    const RESET: &str = "* OK [UIDVALIDITY 101] reset\r\n";
+    let in_listing: &str = "* OK [UIDVALIDITY 101] reset\r\n* 1 FETCH (UID 4)\r\n";
+    let (gone, commands) = check_answers(in_listing, found(&[])).await;
+    assert!(
+        matches!(gone, Err(ProviderError::CursorExpired)),
+        "{gone:?}"
+    );
+    assert_eq!(commands.len(), 1, "nothing is asked after the reset");
+
+    let (gone, _) = check_answers(FOUR_AND_FIVE, format!("{RESET}{}", found(&[]))).await;
+    assert!(
+        matches!(gone, Err(ProviderError::CursorExpired)),
+        "{gone:?}"
+    );
+
+    // The same UIDVALIDITY said again changes nothing.
+    let same = format!("* OK [UIDVALIDITY 100] valid\r\n{}", found(&[]));
+    let (gone, _) = check_answers(FOUR_AND_FIVE, same).await;
+    assert_eq!(gone.unwrap(), ["INBOX:100:6"]);
+}
+
+/// The search is asked in bounded groups, so no command line grows with the mailbox.
+#[tokio::test]
+async fn candidates_are_confirmed_in_bounded_groups() {
+    let uids: Vec<u32> = (1..=CONFIRM_GROUP as u32 + 1).collect();
+    let checks = Mutex::new(RemovalChecks::default());
+    let (gone, commands) = check_with(&checks, &[], 50, &held(&uids)).await;
+    assert_eq!(gone.unwrap().len(), uids.len());
+    assert_eq!(commands.len(), 3, "{commands:?}");
+    assert_eq!(commands[2], format!("UID SEARCH UID {}", uids.len()));
 }
 
 /// One delta from `INBOX:100:9` against a mailbox in this state.
