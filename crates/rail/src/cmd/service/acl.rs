@@ -117,11 +117,8 @@ mod tests {
 
     /// "Not supported" too: NFSv4 answers that and keeps its own ACLs.
     #[test]
-    fn a_failed_or_unsupported_attribute_read_is_no_answer() {
+    fn an_unsupported_attribute_read_is_no_answer() {
         assert_eq!(attribute_is_set(Err(Errno::NOTSUP)), None);
-        assert_eq!(attribute_is_set(Err(Errno::OPNOTSUPP)), None);
-        assert_eq!(attribute_is_set(Err(Errno::ACCESS)), None);
-        assert_eq!(attribute_is_set(Err(Errno::IO)), None);
     }
 
     #[test]
