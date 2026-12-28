@@ -63,6 +63,21 @@ const UNDRAWN: &[&str] = &[
     "rp", "iframe", "audio", "video", "canvas",
 ];
 
+/// Whether a child of `element` that inherits its display gets `contents`, given whether
+/// `element`'s own parent hands that down. A browser's own sheet makes a `slot` `contents`,
+/// and a `details` puts its children in slots of its own that the tree does not have. Both
+/// count whatever other display they declare, which can only hide more than a browser.
+fn hands_down_contents(element: &Element, inherited: bool) -> bool {
+    let html = element.name.ns == html5ever::ns!(html);
+    match (&*element.name.local, element.display) {
+        ("details", _) if html => true,
+        (_, Winning::Contents) => true,
+        (_, Winning::Inherit) => inherited,
+        ("slot", Winning::Other) => html,
+        (_, Winning::Other) => false,
+    }
+}
+
 /// The nearest enclosing cell: its address, its paint and its column's paint.
 type CellPaint = (Option<(u32, u8)>, Option<[u8; 3]>, Option<[u8; 3]>);
 
@@ -86,7 +101,7 @@ struct Frame<'a> {
     row: Option<Row>,
     /// A link's address, and how much had been shown when it opened.
     link: Option<(&'a str, u64)>,
-    /// Its display is `contents`, its own or inherited: what its children inherit.
+    /// A child that inherits its display gets `contents` (`hands_down_contents`).
     contents: bool,
 }
 
@@ -333,11 +348,7 @@ impl<'a> Walk<'a> {
             },
             row,
             link: link.map(|address| (address, self.text.shown)),
-            contents: match element.display {
-                Winning::Contents => true,
-                Winning::Inherit => parent.contents,
-                Winning::Other => false,
-            },
+            contents: hands_down_contents(element, parent.contents),
         }
     }
 

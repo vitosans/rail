@@ -501,6 +501,29 @@ fn display_inherit_takes_the_display_of_the_parent_in_the_finished_tree() {
     ] {
         assert_only_visible(html);
     }
+    // A `slot` is `contents` by the browser's own sheet, and the children of a `details`
+    // inherit from slots inside it that the tree does not have: both hand `contents` down.
+    for html in [
+        "<slot><textarea style=\"display:inherit\">secret</textarea></slot>Visible",
+        "<slot><span style=\"display:inherit\"><img style=\"display:inherit\" src=\"cid:x\">\
+         </span></slot>Visible",
+        "<details open><summary style=\"display:inherit\">Visible\
+         <img style=\"display:inherit\" src=\"cid:x\"></summary></details>",
+        "<details open><textarea style=\"display:inherit\">secret</textarea>Visible</details>",
+    ] {
+        assert_only_visible(html);
+        assert!(html_styled(html).images.is_empty(), "{html}");
+    }
+    assert_falls_back(
+        "<slot><svg style=\"display:inherit\"><text>secret</text></svg></slot>",
+        Fallback::Deviation,
+    );
+    assert_only_visible(
+        "<slot style=\"display:inherit\"><textarea style=\"display:inherit\">Visible</textarea></slot>",
+    );
+    assert_only_visible(
+        "<details open><p><textarea style=\"display:inherit\">Visible</textarea></p></details>",
+    );
     // Of an SVG or MathML element `contents` cannot say, inherited or its own.
     for html in [
         "<div style=\"display:contents\"><svg style=\"display:inherit\"><text>secret</text></svg></div>",
