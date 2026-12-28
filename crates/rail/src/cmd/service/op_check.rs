@@ -77,6 +77,16 @@ impl MissingOp {
     /// One line, in Rail's words: what is wrong, what it means, and the fix. With `op_path`
     /// set the daemon runs nothing else, so installing another `op` is no fix while it stays.
     pub(crate) fn message(&self) -> String {
+        self.message_about("the daemon started at login")
+    }
+
+    /// `message` for a login unit that pins another config directory: its daemon reads
+    /// another config, so the warning is about this one, not about that daemon.
+    pub(crate) fn message_for_this_configuration(&self) -> String {
+        self.message_about("a daemon started with this configuration")
+    }
+
+    fn message_about(&self, daemon: &str) -> String {
         let (cause, fix) = match &self.op_path {
             Some(path) => (
                 format!(
@@ -98,7 +108,7 @@ impl MissingOp {
             ),
         };
         format!(
-            "{cause}, so the daemon started at login cannot read secrets from 1Password and the accounts that need them will not sync; {fix}, then run `rail daemon install` again"
+            "{cause}, so {daemon} cannot read secrets from 1Password and the accounts that need them will not sync; {fix}, then run `rail daemon install` again"
         )
     }
 }

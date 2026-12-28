@@ -166,7 +166,9 @@ tokens, `ai_send` and sync, the daemon and the login unit.
 - It exits non-zero for config, store, token-backend and token-read errors, and for an account
   that needs a login or whose sync failed for good.
 - Warnings and the login-unit lines (a second one warns when the daemon started at login will not
-  find the 1Password CLI) do not change the status.
+  find the 1Password CLI) do not change the status. When the installed unit pins another
+  `RAIL_CONFIG_DIR` than the one `rail doctor` runs with, its daemon reads another config, so
+  a refused `op_path` is reported for "a daemon started with this configuration".
 
 ## The daemon
 

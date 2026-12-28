@@ -16,6 +16,10 @@ All notable changes to Rail are recorded here. The format follows
   the binary is no longer judged by its mode bits, which do not show whom the ACL lets write.
   In both cases the unit records the binary's resolved path, as it does whenever the `PATH`
   entry could be pointed elsewhere (#297).
+- **`rail doctor` no longer blames the login daemon for another configuration's `op_path`.**
+  Beside an installed login unit that pins another `RAIL_CONFIG_DIR`, the warning about a
+  refused `op_path` now says that a daemon started with this configuration cannot read
+  secrets from 1Password; the unit's own daemon reads another config (#297).
 - **A draft cannot be pointed at another message while it keeps the first one's attachments.**
   An update through `draft.save` could name message B in `reply_to` and keep attachments
   forwarded from message A; on Microsoft 365 the forward was then built from B. Such an update

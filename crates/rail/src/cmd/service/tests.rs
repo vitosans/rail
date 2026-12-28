@@ -305,6 +305,83 @@ fn autostart_tells_missing_enabled_and_stale_units_apart() {
     ));
 }
 
+fn refused_op_path() -> Option<op_check::MissingOp> {
+    Some(op_check::MissingOp {
+        unit_path: "/usr/bin:/bin".to_string(),
+        op_path: Some("/opt/homebrew/bin/op".into()),
+        reason: Some("the directory /opt/homebrew is writable by group or others".to_string()),
+    })
+}
+
+/// Issue #297: an installed unit that pins another `RAIL_CONFIG_DIR` starts a daemon that
+/// reads another config, so a refused `op_path` in this one is not about that daemon.
+#[test]
+fn a_refused_op_path_beside_a_unit_of_another_config_dir_is_about_this_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let unit = systemd_unit(dir.path());
+    let other = systemd_unit(&dir.path().join("other"));
+    std::fs::create_dir_all(unit.path.parent().unwrap()).unwrap();
+    std::fs::write(&unit.path, &other.text).unwrap();
+    let state = autostart(&unit);
+    assert!(matches!(state, Autostart::Installed { current: false, .. }));
+
+    let row = op_row(&unit, &state, refused_op_path());
+    assert!(row.starts_with("\nwarn login    `op_path`"), "{row}");
+    assert!(
+        row.contains("so a daemon started with this configuration cannot read secrets"),
+        "{row}"
+    );
+    assert!(!row.contains("the daemon started at login"), "{row}");
+}
+
+/// A unit that differs in something else (here the binary) still starts a daemon with this
+/// config, and so does a current one.
+#[test]
+fn a_refused_op_path_beside_a_unit_of_this_config_dir_is_about_the_login_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let unit = systemd_unit(dir.path());
+    put_in_place(&unit, &Fake::default()).unwrap();
+    for text in [
+        unit.text.clone(),
+        unit.text.replace("/opt/rail/rail", "/old/place/rail"),
+    ] {
+        std::fs::write(&unit.path, text).unwrap();
+        let row = op_row(&unit, &autostart(&unit), refused_op_path());
+        assert!(
+            row.contains("so the daemon started at login cannot read secrets"),
+            "{row}"
+        );
+    }
+    assert_eq!(
+        op_row(&unit, &Autostart::NotInstalled, refused_op_path()),
+        ""
+    );
+}
+
+#[test]
+fn the_pinned_config_dir_is_read_from_a_systemd_unit_and_a_launchd_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = |root: &str| Setup {
+        exe: "/opt/rail/rail".into(),
+        paths: Paths::all_in(&dir.path().join(root)),
+        op_dir: None,
+        home: dir.path().join("home"),
+        config_home: dir.path().join("xdg"),
+        uid: 1000,
+    };
+    for unit in [systemd::unit, launchd::unit] {
+        let (one, two) = (unit(&setup("one")).unwrap(), unit(&setup("two")).unwrap());
+        let pinned = pinned_config_dir(&one.text).unwrap();
+        assert!(pinned.contains("one"), "{pinned}");
+        assert!(!pinned.contains("RAIL_DATA_DIR"), "{pinned}");
+        assert_ne!(pinned_config_dir(&two.text), Some(pinned));
+    }
+    assert_eq!(
+        pinned_config_dir("[Service]\nExecStart=/opt/rail/rail\n"),
+        None
+    );
+}
+
 #[test]
 fn the_doctor_line_for_a_config_that_does_not_load_is_one_line() {
     let dir = tempfile::tempdir().unwrap();
