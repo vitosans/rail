@@ -227,6 +227,7 @@ async fn a_graph_forward_carries_its_originals_without_reading_them() {
     let part = Attachment::Part {
         message: m1,
         part: "p1".into(),
+        source: Some("m1".into()),
         name: "orig.pdf".into(),
         mime: "application/pdf".into(),
         size: 3,

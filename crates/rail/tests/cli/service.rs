@@ -114,7 +114,16 @@ fn install_does_not_warn_when_op_path_is_an_executable_file_or_1password_is_not_
     let out = home.cmd(&["daemon", "install"]);
     assert!(out.status.success(), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!stderr.contains("1Password"), "{stderr}");
+    assert!(
+        !stderr.contains("cannot read secrets from 1Password"),
+        "{stderr}"
+    );
+    // Issue #324: on macOS, and only there, 1Password in use brings the login-block warning.
+    assert_eq!(
+        stderr.contains("Full Disk Access"),
+        cfg!(target_os = "macos"),
+        "{stderr}"
+    );
 
     write_config(&home.dir, WORK_FILE_BACKEND);
     let out = home.cmd(&["daemon", "install"]);

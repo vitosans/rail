@@ -91,6 +91,7 @@ fn files_and_parts_are_listed_with_the_parts_message_at_gmail() {
             Attachment::Part {
                 message: m1,
                 part: "p1".into(),
+                source: Some("m1".into()),
                 name: "a.pdf".into(),
                 mime: "application/pdf".into(),
                 size: 10,
@@ -131,6 +132,7 @@ fn a_part_whose_message_left_the_store_is_flagged() {
         vec![Attachment::Part {
             message: 4_242,
             part: "p1".into(),
+            source: None,
             name: "old.pdf".into(),
             mime: "application/pdf".into(),
             size: 10,
@@ -197,6 +199,7 @@ async fn a_forwarded_part_gone_from_gmail_is_permanent_without_its_name() {
         vec![Attachment::Part {
             message,
             part: "p1".into(),
+            source: Some("m1".into()),
             name: AWKWARD_NAME.into(),
             mime: "text/plain".into(),
             size: 1,
@@ -223,6 +226,7 @@ async fn a_forwarded_part_whose_message_left_the_store_is_permanent_without_its_
         vec![Attachment::Part {
             message: 4_242,
             part: "p1".into(),
+            source: None,
             name: AWKWARD_NAME.into(),
             mime: "text/plain".into(),
             size: 1,
@@ -280,6 +284,7 @@ async fn a_graph_forwards_parts_are_carried_without_being_fetched() {
         vec![Attachment::Part {
             message,
             part: "p1".into(),
+            source: Some("m1".into()),
             name: "a.pdf".into(),
             mime: "application/pdf".into(),
             size: 10,
@@ -313,6 +318,7 @@ async fn a_forwarded_part_gone_names_the_accounts_provider() {
         vec![Attachment::Part {
             message,
             part: "p1".into(),
+            source: Some("m1".into()),
             name: AWKWARD_NAME.into(),
             mime: "text/plain".into(),
             size: 1,

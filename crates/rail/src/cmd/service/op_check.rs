@@ -103,6 +103,22 @@ impl MissingOp {
     }
 }
 
+/// What `rail daemon install` says on macOS when 1Password is in use: the daemon launchd
+/// starts may be refused the 1Password app's data (macOS never asks for it, and a new `rail`
+/// binary is new to macOS), with the two ways out. `None` elsewhere.
+pub(crate) fn login_block_warning(config: &Config, macos: bool) -> Option<&'static str> {
+    (macos && uses_onepassword(config)).then_some(
+        "macOS can keep the daemon started at login from the 1Password app's data after an install or upgrade of Rail (each new `rail` binary is new to macOS, which does not ask), and the accounts that need 1Password then stop syncing; if `rail doctor` reports that, run `rail daemon uninstall` and start Rail from a terminal, or give the `rail` binary Full Disk Access in System Settings > Privacy & Security and restart the daemon",
+    )
+}
+
+/// `login_block_warning` for the config on disk and the platform Rail was built for.
+pub(super) fn login_block_warning_for(setup: &Setup) -> color_eyre::Result<Option<&'static str>> {
+    let (_, config) = rail_core::config::load_text_or_empty(&setup.paths.config_file())
+        .map_err(|e| report(e.into()))?;
+    Ok(login_block_warning(&config, cfg!(target_os = "macos")))
+}
+
 /// `missing_op` for the unit `setup` gives, the config on disk, the real file system and the
 /// daemon's check of `op_path` for the installing user.
 pub(super) fn for_setup(setup: &Setup) -> color_eyre::Result<Option<MissingOp>> {
@@ -268,6 +284,26 @@ mod tests {
         let message = missing.unwrap().message();
         assert!(message.contains("/a\\nb"), "{message}");
         assert!(!message.contains('\n'), "{message}");
+    }
+
+    /// Issue #324: on macOS the login daemon may be kept from 1Password; install says so.
+    #[test]
+    fn on_macos_with_1password_install_warns_of_the_block_and_both_ways_out() {
+        let warning = login_block_warning(&config(ONEPASSWORD), true).unwrap();
+        assert!(warning.contains("macOS"), "{warning}");
+        assert!(warning.contains("install or upgrade"), "{warning}");
+        assert!(warning.contains("rail daemon uninstall"), "{warning}");
+        assert!(warning.contains("Full Disk Access"), "{warning}");
+        assert!(!warning.contains('\n'), "{warning}");
+        let reference = "[general]\nsecrets = \"file\"\n\n[[accounts]]\nname = \"work\"\nkind = \"gmail\"\naddress = \"me@example.com\"\nclient_id = \"cid\"\nclient_secret = \"op://Rail/google/client_secret\"\n";
+        assert!(login_block_warning(&config(reference), true).is_some());
+    }
+
+    #[test]
+    fn off_macos_or_without_1password_install_does_not_warn_of_the_block() {
+        assert_eq!(login_block_warning(&config(ONEPASSWORD), false), None);
+        let file = config("[general]\nsecrets = \"file\"\n");
+        assert_eq!(login_block_warning(&file, true), None);
     }
 
     #[test]

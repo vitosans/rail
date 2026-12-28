@@ -8,6 +8,25 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
+  new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
+  without asking. `op` then answered "not signed in" and Rail reported "1Password is locked
+  or not signed in", though it was unlocked. Rail now tells the two apart (one extra
+  `op whoami --debug` after such a failure, on macOS only) and reports `macOS is keeping
+  Rail's daemon from the 1Password app's data`, with the two ways out: run
+  `rail daemon uninstall` and start Rail from a terminal, or give the `rail` binary Full Disk
+  Access. `rail doctor` shows it on its secrets line, and `rail daemon install` warns about
+  it on macOS when 1Password is in use (#324).
+- **A saved forward never sends an attachment from other mail.** A forward remembered the
+  message its attachments come from by a number in Rail's store, and the store gives that
+  number to new mail once the message is deleted. A forward left as a draft while its message
+  was deleted (at the provider, or by falling out of the synced window) could then send the
+  same-numbered attachment of unrelated mail under the original's name. A forward now keeps
+  the provider's own id of its message and fetches from that message only. When the message
+  is gone the send fails with `the message an attachment was forwarded from is no longer in
+  the store` and the draft stays open for editing. A forward saved by an older version is sent
+  only while the mail it points at is still the message the draft forwards and lists that
+  attachment with the same name and size; otherwise it fails the same way (#317).
 - IMAP: mail deleted or moved away in another mail client leaves Rail on the next sync.
   Before, it stayed in the inbox and in search until the account was synced from scratch
   (#314). See [IMAP / SMTP](docs/accounts.md#mailbox-discovery-and-capabilities).

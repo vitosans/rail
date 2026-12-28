@@ -53,13 +53,10 @@ fn mailboxes(recipients: &[Recipient]) -> Vec<Mailbox> {
 /// provider id; whether a part's message left the store.
 type Listed = (Vec<FileRef>, Vec<PartRef>, bool);
 
-fn listed(
-    store: &Store,
-    account_id: i64,
-    attachments: &[Attachment],
-) -> Result<Listed, StoreError> {
+fn listed(store: &Store, draft: &Draft) -> Result<Listed, StoreError> {
     let (mut files, mut parts, mut part_gone) = (Vec::new(), Vec::new(), false);
-    for attachment in attachments {
+    let original = draft.source_remote_id.as_deref();
+    for attachment in &draft.attachments {
         match attachment {
             Attachment::File {
                 path,
@@ -77,12 +74,12 @@ fn listed(
                 listed: *listed,
             }),
             Attachment::Part {
-                message,
                 part,
                 name,
                 mime,
                 size,
-            } => match store.message_remote_id(account_id, *message)? {
+                ..
+            } => match store.part_source(draft.account_id, original, attachment)? {
                 Some(remote) => parts.push(PartRef {
                     message_remote: remote,
                     part: part.clone(),
@@ -142,7 +139,7 @@ pub(super) fn outgoing_for(
     from: &str,
     from_name: Option<&str>,
 ) -> Result<Assembly, StoreError> {
-    let (files, parts, part_gone) = listed(store, draft.account_id, &draft.attachments)?;
+    let (files, parts, part_gone) = listed(store, draft)?;
     Ok(Assembly {
         mail: OutgoingMail {
             outgoing: outgoing_of(draft, from, from_name),

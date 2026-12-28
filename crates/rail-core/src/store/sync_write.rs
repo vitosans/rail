@@ -183,7 +183,7 @@ fn move_message(
             // the moved row keeps its rowid (referenced by in-flight outbox reversals) and body.
             // A forward saved from the duplicate names it by row id, which the next insert may
             // reuse: it follows the surviving row, the same provider message.
-            super::drafts::remap_part_message(tx, account, existing_id, id)?;
+            super::draft_parts::remap_part_message(tx, account, existing_id, id)?;
             tx.execute("DELETE FROM messages WHERE id = ?1", [existing_id])?;
             touched.insert(existing_thread);
         }
@@ -198,6 +198,7 @@ fn move_message(
         "UPDATE drafts SET source_remote_id = ?2 WHERE account_id = ?1 AND source_remote_id = ?3",
         params![account, new, old],
     )?;
+    super::draft_parts::follow_move(tx, account, old, new)?;
     Ok(())
 }
 
