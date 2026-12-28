@@ -14,6 +14,21 @@ keeping its login daemon from 1Password. No store migration.
 
 ### Fixed
 
+- **A draft cannot be pointed at another message while it keeps the first one's attachments.**
+  An update through `draft.save` could name message B in `reply_to` and keep attachments
+  forwarded from message A; on Microsoft 365 the forward was then built from B. Such an update
+  is now refused before anything is stored or created at the provider, with
+  `reply_to: this draft keeps attachments forwarded from another message` and the hint to
+  remove the forwarded attachments or keep the original message. Rail's own composer never
+  sent one; updates that leave `reply_to` out, repeat it, or keep no forwarded attachment are
+  unchanged (#328).
+- **A forward open in the composer keeps saving after its original moved.** When a move met a
+  copy of the message that sync had already stored, the forward's attachments followed the
+  copy that stayed, but an open composer still named them by the one dropped, and its next
+  save was refused with `attachments: not an attachment of this draft`. The save now keeps
+  the draft's own attachment with that part id, as the store holds it. A forward saved by an
+  older Rail no longer gets the dropped copy written back by a save that raced the move
+  (#327).
 - **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
   new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
   without asking. `op` then answered "not signed in" and Rail reported "1Password is locked

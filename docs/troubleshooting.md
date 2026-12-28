@@ -116,6 +116,7 @@ Please report it if it comes back.
 
 | Symptom | Fix |
 |---|---|
+| `reply_to: this draft keeps attachments forwarded from another message` | A `draft.save` update named another message than the one the draft's forwarded attachments come from. Remove the forwarded attachments from the update, or leave `reply_to` out (or as it was). Rail's own composer never sends such an update. |
 | `Gmail no longer has this draft` | The draft was deleted in Gmail since Rail last synced, and its row goes after the next sync. A draft you already opened stays on this computer, and `s` saves it to Gmail again. |
 | `Microsoft 365 no longer has this draft` | The draft was deleted in Outlook since Rail last synced, and its row goes after the next sync. A draft you already opened stays on this computer, and `s` saves it to Outlook again. |
 | `draft: saving to Gmail, try again in a moment` | A save of this draft to Gmail is still on its way, so it cannot be discarded yet. Wait for `saving to Gmail…` to leave the status bar and press `d` again. |
