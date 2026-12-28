@@ -37,6 +37,10 @@ pub enum ProviderError {
     /// The refresh token was refused or the API keeps refusing the access token.
     #[error("the account needs a new login")]
     NeedsAuth { detail: Option<String> },
+    /// The account's configuration cannot work with this server; `message` says what to
+    /// change. Trying again changes nothing until `config.toml` does.
+    #[error("{message}")]
+    NeedsConfig { message: &'static str },
 }
 
 impl ProviderError {
@@ -55,6 +59,10 @@ impl ProviderError {
             detail: None,
             hint: None,
         }
+    }
+
+    pub fn needs_config(message: &'static str) -> Self {
+        Self::NeedsConfig { message }
     }
 
     /// Attach Rail's own advice on what to change. A no-op for the variants that carry none.
@@ -78,7 +86,10 @@ impl ProviderError {
             Self::Transient { detail, .. }
             | Self::Permanent { detail, .. }
             | Self::NeedsAuth { detail } => *detail = Some(text),
-            Self::NotFound | Self::CursorExpired | Self::PageTokenRejected => {}
+            Self::NotFound
+            | Self::CursorExpired
+            | Self::PageTokenRejected
+            | Self::NeedsConfig { .. } => {}
         }
         self
     }
@@ -99,6 +110,7 @@ impl ProviderError {
             Self::CursorExpired => "cursor_expired",
             Self::PageTokenRejected => "page_token_rejected",
             Self::NeedsAuth { .. } => "needs_auth",
+            Self::NeedsConfig { .. } => crate::ops::NEEDS_CONFIG,
         }
     }
 
@@ -107,7 +119,10 @@ impl ProviderError {
             Self::Transient { detail, .. }
             | Self::Permanent { detail, .. }
             | Self::NeedsAuth { detail } => detail.as_deref(),
-            Self::NotFound | Self::CursorExpired | Self::PageTokenRejected => None,
+            Self::NotFound
+            | Self::CursorExpired
+            | Self::PageTokenRejected
+            | Self::NeedsConfig { .. } => None,
         }
     }
 }
@@ -119,6 +134,7 @@ impl From<ProviderError> for OpError {
             ProviderError::NotFound => ErrorCode::NotFound,
             ProviderError::NeedsAuth { .. } => ErrorCode::Auth,
             ProviderError::Permanent { .. }
+            | ProviderError::NeedsConfig { .. }
             | ProviderError::CursorExpired
             | ProviderError::PageTokenRejected => ErrorCode::Provider,
         };
@@ -182,6 +198,11 @@ mod tests {
                 ProviderError::NeedsAuth { detail: None },
                 ErrorClass::Permanent,
                 "needs_auth",
+            ),
+            (
+                ProviderError::needs_config("set x"),
+                ErrorClass::Permanent,
+                "needs_config",
             ),
         ];
         for (error, class, code) in cases {

@@ -13,6 +13,9 @@ All notable changes to Rail are recorded here. The format follows
     server chose) is refused with a message of Rail's own; Rail no longer sends `LOGIN` on it.
   - After STARTTLS Rail reads the server's capabilities again before it logs in, and sends no
     password to a server that still says `LOGINDISABLED`.
+  - An account with `imap_tls = "off"` on a server that says `LOGINDISABLED` no longer opens a
+    connection on every poll. Its sync pauses with the same message until the account's
+    configuration changes, and `rail sync` reports the failure without connecting.
 - **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
   new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
   without asking. `op` then answered "not signed in" and Rail reported "1Password is locked

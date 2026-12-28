@@ -594,7 +594,9 @@ impl SyncManager {
     }
 
     /// Wake the named account's engine (or every engine) and say which pass to wait for.
-    /// `notify_one` keeps a permit, so a wake that arrives during a pass is not lost. An
+    /// `notify_one` keeps a permit, so a wake that arrives during a pass is not lost. A paused
+    /// account is not woken: its target names a pass that is over, so the caller reports the
+    /// pause at once, and what ends the pause (a changed configuration) restarts the engine. An
     /// account named here whose engine failed is tried again first, inline (the caller asked
     /// for that account); a wake of every account retries, in the background, only the failed
     /// accounts whose backoff has passed, so running engines are woken at once even while a
@@ -625,8 +627,13 @@ impl SyncManager {
             if who.is_some_and(|who| !named(&status, who)) {
                 continue;
             }
-            let pass = status.passes_completed + if status.pass_running { 2 } else { 1 };
-            running.wake.notify_one();
+            let running_pass = u64::from(status.pass_running);
+            let pass = if status.paused() {
+                status.passes_completed + running_pass
+            } else {
+                running.wake.notify_one();
+                status.passes_completed + running_pass + 1
+            };
             targets.push(SyncTarget {
                 name: status.name,
                 address: address.clone(),
@@ -770,6 +777,8 @@ impl SyncManager {
 mod outbox_tests;
 #[cfg(test)]
 mod password_tests;
+#[cfg(test)]
+mod pause_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

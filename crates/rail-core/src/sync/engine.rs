@@ -1,7 +1,7 @@
 //! One account's sync: passes until the daemon stops it. The pass steps are in
 //! `pass.rs`. After a pass the engine sleeps until the poll interval passes, it is woken, or
-//! it is stopped; `NeedsAuth` pauses it until it is woken. Stopping drops the pass at its next
-//! await point; a batch already handed to the writer still commits.
+//! it is stopped; `NeedsAuth` and `NeedsConfig` pause it until it is woken. Stopping drops the
+//! pass at its next await point; a batch already handed to the writer still commits.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -78,6 +78,11 @@ impl SyncError {
 
     pub fn needs_auth(&self) -> bool {
         matches!(self, Self::Provider(ProviderError::NeedsAuth { .. }))
+    }
+
+    /// True when only a changed configuration, or a login, can mend it: the engine pauses.
+    fn pauses(&self) -> bool {
+        self.needs_auth() || matches!(self, Self::Provider(ProviderError::NeedsConfig { .. }))
     }
 }
 
@@ -241,7 +246,7 @@ impl Engine {
 
     /// Record how a pass ended in the store and the status; a provider's standing error makes a
     /// pass that went through a failed one. True when the engine must pause until it is woken (the
-    /// account needs a login).
+    /// account needs a login, or its configuration cannot work).
     pub(crate) async fn record(&self, outcome: Result<(), SyncError>) -> bool {
         // A pass that went through still fails with what the provider keeps finding.
         let outcome = outcome.and_then(|()| match self.provider.standing_error() {
@@ -272,7 +277,7 @@ impl Engine {
         };
         let next =
             now + i64::try_from(self.settings.poll_interval.as_secs()).unwrap_or(i64::MAX / 2);
-        let paused = outcome.as_ref().err().is_some_and(SyncError::needs_auth);
+        let paused = outcome.as_ref().err().is_some_and(SyncError::pauses);
         self.status(|s| {
             s.pass_running = false;
             s.passes_completed += 1;

@@ -188,7 +188,7 @@ async fn tls_off_asks_for_capabilities_when_the_greeting_has_none() {
 
         assert_eq!(
             outcome,
-            Err(ProviderError::permanent(LOGIN_DISABLED)),
+            Err(ProviderError::needs_config(LOGIN_DISABLED)),
             "{answer}"
         );
         assert_eq!(seen, ["CAPABILITY"], "{answer}");
@@ -253,7 +253,7 @@ async fn logindisabled_before_starttls_does_not_refuse_the_modes_that_upgrade() 
         .await;
 
         assert_eq!(seen, ["STARTTLS"], "{mode:?}");
-        assert_ne!(outcome, Err(ProviderError::permanent(LOGIN_DISABLED)));
+        assert_ne!(outcome, Err(ProviderError::needs_config(LOGIN_DISABLED)));
     }
 }
 

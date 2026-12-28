@@ -261,7 +261,7 @@ fn permanent(error: &SyncErrorInfo) -> bool {
         Some(class) => class == ErrorClass::Permanent,
         None => matches!(
             error.code.as_str(),
-            "permanent" | "not_found" | "store" | "start"
+            "permanent" | "not_found" | "store" | "start" | "needs_config"
         ),
     }
 }

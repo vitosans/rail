@@ -297,7 +297,7 @@ async fn refuse_disabled_login(
             .ok_or_else(|| ProviderError::permanent(NO_CAPABILITIES))?,
     };
     if disabled {
-        return Err(ProviderError::permanent(LOGIN_DISABLED));
+        return Err(ProviderError::needs_config(LOGIN_DISABLED));
     }
     Ok(())
 }
