@@ -6,6 +6,12 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-28
+
+Three fixes. IMAP mail deleted or moved in another mail client now leaves Rail. A saved forward
+can no longer send an attachment taken from other mail. On macOS, Rail says when the system is
+keeping its login daemon from 1Password. No store migration.
+
 ### Fixed
 
 - **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
