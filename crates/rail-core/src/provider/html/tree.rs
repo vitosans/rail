@@ -284,7 +284,7 @@ fn own_paint<'a>(value: &impl Fn(&str) -> Option<&'a str>) -> (Option<Rgb>, Opti
     paint::decoded(
         value("bgcolor"),
         value("color"),
-        value("style").map(str::trim),
+        value("style"),
         value("hidden").is_some(),
     )
 }

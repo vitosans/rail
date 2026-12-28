@@ -42,8 +42,9 @@ pub(super) fn decoded(
             };
             let declaration = without_comments(&rest[..end]);
             if let Some(at) = colon(&declaration) {
-                let (name, value) = (unescape(&declaration[..at]), &declaration[at + 1..]);
-                let (name, value) = (name.trim(), &*unescape(value));
+                // Trimmed as written, then decoded: what an escape gives is part of the name.
+                let name = unescape(css_trim(&declaration[..at]));
+                let value = &declaration[at + 1..];
                 if name.eq_ignore_ascii_case("background-color")
                     || name.eq_ignore_ascii_case("background")
                 {
@@ -64,12 +65,23 @@ pub(super) fn decoded(
 /// Where the colon between a declaration's name and its value stands: the first one that
 /// is not escaped.
 fn colon(declaration: &str) -> Option<usize> {
+    bare(declaration, b':').next()
+}
+
+/// Where `wanted` stands in `text` as written, not escaped.
+fn bare(text: &str, wanted: u8) -> impl Iterator<Item = usize> {
     let mut escaped = false;
-    declaration.bytes().position(|b| {
-        let found = b == b':' && !escaped;
+    text.bytes().enumerate().filter_map(move |(at, b)| {
+        let found = b == wanted && !escaped;
         escaped = b == b'\\' && !escaped;
-        found
+        found.then_some(at)
     })
+}
+
+/// `text` without the white space CSS knows at its ends: space, tab, line feed, carriage
+/// return and form feed. Any other space, a no-break space among them, is part of a word.
+fn css_trim(text: &str) -> &str {
+    text.trim_matches([' ', '\t', '\n', '\r', '\x0c'])
 }
 
 /// `text` with its CSS escapes decoded: a backslash and one to six hex digits are that code
@@ -145,13 +157,17 @@ fn without_comments(declaration: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// Give `property` the value written in `value` (a declaration's, as written), if it is one
+/// `parse` knows and `!important` allows it. The `!` is one that is written, not escaped;
+/// both sides are trimmed as written and then decoded, so nothing an escape gives is trimmed.
 fn set_property<T>(property: &mut (Option<T>, bool), value: &str, parse: fn(&str) -> Option<T>) {
-    let (value, important) = match value.rsplit_once('!') {
-        Some((value, suffix)) if suffix.trim().eq_ignore_ascii_case("important") => (value, true),
+    let important = |suffix: &str| unescape(css_trim(suffix)).eq_ignore_ascii_case("important");
+    let (value, important) = match bare(value, b'!').last() {
+        Some(at) if important(&value[at + 1..]) => (&value[..at], true),
         _ => (value, false),
     };
     if (important || !property.1)
-        && let Some(parsed) = parse(value.trim())
+        && let Some(parsed) = parse(&unescape(css_trim(value)))
     {
         *property = (Some(parsed), important);
     }
@@ -440,6 +456,68 @@ mod tests {
         );
         assert_eq!(unescaped("\\41\r\nb\\42\tc\\1F600!"), "AbBc\u{1f600}!");
         assert_eq!(unescaped("\\0000410"), "A0");
+    }
+
+    /// Only CSS white space is trimmed (a no-break space is part of a keyword), and what an
+    /// escape decodes to is never trimmed and never the `!` of `!important`. Each second
+    /// declaration here is invalid in a browser, so the first one stands.
+    #[test]
+    fn only_css_white_space_is_trimmed_and_never_what_an_escape_decoded_to() {
+        for second in [
+            "display:/**/\u{a0}block",
+            "display:block\u{a0}",
+            "\u{a0}display:block",
+            "display\u{2003}:block",
+            "display:block !important\u{a0}",
+            "display:block !\u{a0}important",
+            "\\20 display:block",
+            "display\\20 :block",
+            "display:block\\20 ",
+            "display:\\20 block",
+            "display:block\\!important",
+            "display:block \\!important",
+            "display:block !important\\20 ",
+        ] {
+            let style = format!("display:none;{second}");
+            assert!(decoded(None, None, Some(&style), false).2, "{style:?}");
+        }
+        for style in [
+            "display:none;\t\n\r\x0c display \x0c:\n block \t! \r important \n",
+            "\u{a0}display:none",
+            "display:none\u{a0}",
+        ] {
+            assert!(!decoded(None, None, Some(style), false).2, "{style:?}");
+        }
+    }
+
+    /// What `!important` and a keyword with something after it do in a browser.
+    #[test]
+    fn priority_and_whole_values_decide_which_display_stands() {
+        for style in [
+            "display:none !important; display:block",
+            "display:block; display:none",
+            "display:none; display:block foo",
+            "display:none; display:block none",
+            "display:none; display:block !important foo",
+            "display:none; display:block !important !important",
+            "display:none; display:block !",
+            "display:none; display: \"block\"",
+            "display:none; *display:block",
+            "display:none; x display:block",
+            "display:block !important; display:none !important",
+        ] {
+            assert!(decoded(None, None, Some(style), false).2, "{style}");
+        }
+        for style in [
+            "display:none; display:block !important",
+            "display:block !important; display:none",
+            "display:block; display:none foo",
+            "display:block; display:none none",
+            "display:block; display:\"none\"",
+            "display:block; x display:none",
+        ] {
+            assert!(!decoded(None, None, Some(style), false).2, "{style}");
+        }
     }
 
     #[test]
