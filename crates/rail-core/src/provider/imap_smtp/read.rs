@@ -7,7 +7,7 @@ use async_imap::types::Flag;
 use mail_parser::{Address, HeaderValue, Message, MessageParser, MimeHeaders};
 
 use super::checked::{self, Record};
-use super::client::{ImapStream, classify_imap_error};
+use super::client::ImapStream;
 use super::identity::{ImapMessageId, compute_thread_id};
 use crate::provider::gmail::body::{Kind as BodyKind, render as render_gmail_body};
 use crate::provider::gmail::metadata::believed;
@@ -215,13 +215,8 @@ async fn examine_uidvalidity(
     session: &mut Session<ImapStream>,
     mailbox: &str,
 ) -> Result<u32, ProviderError> {
-    let status = session
-        .examine(mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-    status.uid_validity.ok_or_else(|| {
-        ProviderError::permanent("the IMAP server gave no UIDVALIDITY for this mailbox")
-    })
+    let status = checked::examine(session, mailbox).await?;
+    checked::uidvalidity(&status)
 }
 
 /// A listing's page token: the UIDVALIDITY the listing started under and the lowest UID
@@ -365,11 +360,8 @@ async fn fetch_mailbox_envelopes(
     uidvalidity: u32,
     uids: &[u32],
 ) -> Result<Vec<Envelope>, ProviderError> {
-    let status = session
-        .examine(mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-    if status.uid_validity.unwrap_or(0) != uidvalidity {
+    let status = checked::examine(session, mailbox).await?;
+    if checked::uidvalidity(&status)? != uidvalidity {
         return Err(ProviderError::CursorExpired);
     }
     fetch_examined_mailbox_envelopes(session, mailbox, uidvalidity, uids).await
@@ -425,11 +417,8 @@ async fn message_size(
     session: &mut Session<ImapStream>,
     id: &ImapMessageId,
 ) -> Result<u32, ProviderError> {
-    let status = session
-        .examine(&id.mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
-    if status.uid_validity.unwrap_or(0) != id.uidvalidity {
+    let status = checked::examine(session, &id.mailbox).await?;
+    if checked::uidvalidity(&status)? != id.uidvalidity {
         return Err(ProviderError::NotFound);
     }
 

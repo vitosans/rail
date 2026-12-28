@@ -17,7 +17,7 @@ use async_imap::Session;
 use async_imap::types::Mailbox;
 
 use super::checked;
-use super::client::{ImapStream, classify_imap_error};
+use super::client::ImapStream;
 use super::identity::ImapMessageId;
 use super::sync::ImapSyncCursor;
 use crate::provider::{ProviderError, RemoteId};
@@ -40,19 +40,20 @@ pub(super) const LISTING_UNCONFIRMED: &str = "the IMAP server gave two different
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailboxState {
     mailbox: String,
-    uidvalidity: u32,
+    pub(super) uidvalidity: u32,
     exists: u32,
     uid_next: Option<u32>,
 }
 
 impl MailboxState {
-    pub(super) fn of(mailbox: &str, status: &Mailbox) -> Self {
-        Self {
+    /// An answer without a UIDVALIDITY describes no mailbox Rail can compare: an error.
+    pub(super) fn of(mailbox: &str, status: &Mailbox) -> Result<Self, ProviderError> {
+        Ok(Self {
             mailbox: mailbox.to_string(),
-            uidvalidity: status.uid_validity.unwrap_or(0),
+            uidvalidity: checked::uidvalidity(status)?,
             exists: status.exists,
             uid_next: status.uid_next,
-        }
+        })
     }
 }
 
@@ -123,8 +124,8 @@ pub(super) async fn removed(
         .map(|id| id.uid)
         .filter(|uid| *uid > 0)
         .collect();
-    let status = (session.examine(&cursor.mailbox).await).map_err(|e| classify_imap_error(&e))?;
-    let state = MailboxState::of(&cursor.mailbox, &status);
+    let status = checked::examine(session, &cursor.mailbox).await?;
+    let state = MailboxState::of(&cursor.mailbox, &status)?;
     if state.uidvalidity != cursor.uidvalidity {
         return Err(ProviderError::CursorExpired);
     }

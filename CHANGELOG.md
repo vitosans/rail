@@ -17,6 +17,23 @@ All notable changes to Rail are recorded here. The format follows
   says the same. A daemon that outlived its runtime directory (a logout removed it and left
   the process) is named too, with its process id and a hint to stop it, instead of the bare
   timeout. Replacing a daemon from an older build is unchanged (#343).
+- **IMAP: a mailbox that reports no `UIDVALIDITY` is an error, not validity 0.** When a
+  server's answer to `SELECT` or `EXAMINE` left it out, Rail went on as if it were 0, which
+  an id or a sync position that says 0 matches. Actions, drafts, sync, the removal check and
+  reads now fail with `the IMAP server gave no UIDVALIDITY for this mailbox` and do nothing
+  further in that mailbox (#334).
+- **IMAP: opening a mailbox has a time limit.** `SELECT` and `EXAMINE` were the only commands
+  without one, so a server that stopped answering there held a sync pass or the account's
+  queued actions for good. They now get the five minutes every other command has, and fail
+  with `the IMAP server stopped answering`, to be tried again (#334).
+- **IMAP: a move by copy-then-delete removes only the originals the server confirmed.** On a
+  server without `MOVE`, Rail removed every message it had asked to copy once the copy was
+  answered `OK`. It now removes only those the answer's `COPYUID` names; any other stays in
+  its mailbox, and the move fails with `the IMAP server did not confirm the copy, so Rail
+  will not repeat it`. A message left out because another client had already deleted it is
+  no error: Rail asks the server which of them it still holds before it removes anything,
+  and removes nothing if that question fails. A `COPYUID` Rail cannot read confirms nothing. A server that sends no `COPYUID` is handled
+  as before (#334).
 - **`rail daemon stop` always returns within its 35 seconds.** The limit covered only the wait
   for the daemon to exit, not the stop request before it, so a daemon that took the request
   and never answered held the command for good. The request now counts against the same
