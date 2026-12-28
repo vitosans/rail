@@ -168,7 +168,7 @@ impl std::fmt::Debug for AgentAccountAdd {
 pub const NO_SECRETS_FROM_AGENTS: &str = "Rail does not take client secrets from agents; pass an op:// reference, a preset, or an absolute path to the client JSON file";
 
 /// The refusal of a password sent by an agent. Fixed text: the value is never echoed.
-pub const NO_PASSWORDS_FROM_AGENTS: &str = "Rail does not take passwords from agents; configure IMAP/SMTP accounts using the setup wizard or `rail account add --kind imapsmtp` in a terminal";
+pub const NO_PASSWORDS_FROM_AGENTS: &str = "Rail does not take passwords from agents; in a terminal, add an IMAP/SMTP account with the setup wizard (`rail setup`) or `rail account add imapsmtp`, which ask for the password, and change one with `rail secrets password <account>`";
 
 /// Any value at all: skipped without being read into memory as text.
 fn pasted<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {

@@ -76,6 +76,10 @@ All notable changes to Rail are recorded here. The format follows
   - `TLS is off` is logged once per account and server for each run of the daemon, and again
     only after the setting was changed and set back. It was logged on every read of
     `config.toml`, which the daemon does every few seconds.
+  - The refusal an agent gets for sending a password (`Rail does not take passwords from
+    agents`) names commands that exist: `rail setup` or `rail account add imapsmtp` to add the
+    account, `rail secrets password <account>` to change a password. It named a `--kind` flag
+    that `rail account add` does not have.
 
 ## [0.14.1] - 2026-12-28
 
