@@ -125,6 +125,25 @@ async fn a_holder_that_left_no_runtime_directory_is_still_refused() {
     assert!(error.hint.is_some());
 }
 
+/// Two clients that look at a free store in the same instant: neither takes the other's look
+/// for a daemon.
+#[tokio::test]
+async fn a_look_at_a_free_store_does_not_collide_with_another_look() {
+    // Arrange: a free store with a line a killed daemon left, and another client's look held.
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    std::fs::create_dir_all(&paths.data_dir).unwrap();
+    std::fs::write(paths.store_lock_file(), "/gone/run\n").unwrap();
+    let other_look = std::fs::File::open(paths.store_lock_file()).unwrap();
+    fs4::FileExt::try_lock_shared(&other_look).unwrap();
+
+    // Act
+    let seen = store_in_use(&paths);
+
+    // Assert
+    assert!(seen.is_none(), "{seen:?}");
+}
+
 /// The client that would start the second daemon says why it cannot, at once: it neither
 /// spawns a daemon that is bound to refuse nor waits out the start timeout.
 #[tokio::test]

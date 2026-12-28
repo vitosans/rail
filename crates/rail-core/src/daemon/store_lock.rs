@@ -119,12 +119,14 @@ fn in_use(holder: Option<PathBuf>) -> OpError {
 
 /// For a client whose own runtime directory has no daemon: `Some` refusal when a daemon in
 /// another runtime directory holds this data directory's store lock, `None` when the store is
-/// free or the holder is this client's own daemon (one that is still starting). The lock is
-/// taken for an instant to find out and let go at once; a missing lock file, or one that
-/// cannot be read, is a free store, and the daemon itself reports what is wrong with it.
+/// free or the holder is this client's own daemon (one that is still starting). A shared lock
+/// is taken for an instant to find out and let go at once: shared, so two clients that look
+/// together do not take each other for a daemon, and a read-only descriptor is enough for it.
+/// A missing lock file, or one that cannot be read, is a free store, and the daemon itself
+/// reports what is wrong with it.
 pub fn store_in_use(paths: &Paths) -> Option<OpError> {
     let mut file = File::open(paths.store_lock_file()).ok()?;
-    match fs4::FileExt::try_lock(&file) {
+    match fs4::FileExt::try_lock_shared(&file) {
         Ok(()) | Err(fs4::TryLockError::Error(_)) => None,
         Err(fs4::TryLockError::WouldBlock) => {
             let holder = read_holder(&mut file);
