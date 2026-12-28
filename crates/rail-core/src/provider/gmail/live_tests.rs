@@ -245,6 +245,7 @@ async fn check_history(gmail: &dyn Provider, current: &SyncCursor) {
         Err(ProviderError::Transient { .. }) => "a transient error",
         Err(ProviderError::Permanent { .. }) => "a permanent error",
         Err(ProviderError::PageTokenRejected) => "PageTokenRejected",
+        Err(ProviderError::NeedsConfig { .. }) => "NeedsConfig",
     };
     eprintln!("a very old historyId gives: {seen} (expected CursorExpired)");
     assert!(

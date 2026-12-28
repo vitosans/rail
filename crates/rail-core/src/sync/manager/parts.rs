@@ -204,13 +204,13 @@ pub(super) fn not_syncing(who: &str) -> OpError {
 
 /// Why an account paused for a login cannot fetch: its name is a config name (letters, digits,
 /// `-`, `_`), safe in the hint.
-pub(super) fn needs_login(name: &str) -> OpError {
+pub(super) fn needs_login(kind: config::AccountKind, name: &str) -> OpError {
     OpError::new(
         ErrorCode::Auth,
         ErrorClass::Permanent,
         "this account needs a new login",
     )
-    .with_hint(format!("log in again with `rail account login {name}`"))
+    .with_hint(format!("log in again with {}", kind.login_commands(name)))
 }
 
 pub(super) fn unsupported() -> OpError {

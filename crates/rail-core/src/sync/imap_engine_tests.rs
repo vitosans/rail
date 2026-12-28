@@ -229,11 +229,12 @@ async fn a_refused_login_is_not_tried_again_on_later_polls() {
     }
 }
 
-/// Issue #293: `LOGINDISABLED` with TLS off fails every poll for good with the advice to turn
-/// TLS on, and no poll sends the password. The account does not ask for a login: a new
-/// password would change nothing.
+/// Issues #293 and #294: `LOGINDISABLED` with TLS off fails for good with the advice to turn
+/// TLS on, and the password is never sent. The account does not ask for a login, as a new
+/// password would change nothing: it waits for its configuration to change, and later polls
+/// do not connect at all.
 #[tokio::test]
-async fn logindisabled_fails_every_poll_without_ever_sending_the_password() {
+async fn logindisabled_pauses_the_account_after_one_connection_without_the_password() {
     let h = harness();
     let (port, commands, connections) = refusing_server(
         "* OK [CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED] ready\r\n",
@@ -244,22 +245,26 @@ async fn logindisabled_fails_every_poll_without_ever_sending_the_password() {
     let run = tokio::spawn(clear_text_engine(&h, port).run(stopped));
 
     let board = h.board.clone();
-    wait_for(|| board.get(ADDRESS).is_some_and(|s| s.passes_completed >= 3)).await;
+    wait_for(|| board.get(ADDRESS).is_some_and(|s| s.passes_completed >= 1)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let status = board.get(ADDRESS).unwrap();
     stop.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(5), run)
         .await
         .unwrap()
         .unwrap();
 
-    let status = board.get(ADDRESS).unwrap();
+    assert!(status.paused() && !status.needs_auth, "{status:?}");
+    assert_eq!(status.phase, crate::ops::SyncPhase::Idle);
+    assert_eq!((status.passes_completed, status.next_attempt_at), (1, None));
     let error = status.last_error.expect("the pass failed");
     assert_eq!(
         error.message,
         crate::provider::imap_smtp::client::LOGIN_DISABLED
     );
+    assert_eq!(error.code, crate::ops::NEEDS_CONFIG);
     assert_eq!(error.class, Some(crate::error::ErrorClass::Permanent));
-    assert!(!status.needs_auth);
-    assert!(connections.load(Ordering::SeqCst) >= 3);
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
     assert_eq!(*commands.lock().unwrap(), Vec::<String>::new());
 }
 
