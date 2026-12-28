@@ -180,6 +180,9 @@ fn move_message(
         {
             // A concurrent sync already inserted the destination row; drop the duplicate so
             // the moved row keeps its rowid (referenced by in-flight outbox reversals) and body.
+            // A forward saved from the duplicate names it by row id, which the next insert may
+            // reuse: it follows the surviving row, the same provider message.
+            super::drafts::remap_part_message(tx, account, existing_id, id)?;
             tx.execute("DELETE FROM messages WHERE id = ?1", [existing_id])?;
             touched.insert(existing_thread);
         }

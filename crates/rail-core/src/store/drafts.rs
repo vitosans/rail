@@ -380,6 +380,46 @@ fn read_reply_head(r: &Row<'_>) -> rusqlite::Result<ReplySource> {
     })
 }
 
+/// Point the account's drafts' part attachments at `to` where they name the message row
+/// `from`: a move is about to drop `from`, the same provider message as `to`, and SQLite may
+/// hand its id to the next message stored. A list that does not parse is left as it is
+/// (`draft_attachments_readable` refuses to send it).
+pub(super) fn remap_part_message(
+    conn: &Connection,
+    account: i64,
+    from: i64,
+    to: i64,
+) -> Result<(), StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, attachments_json FROM drafts
+         WHERE account_id = ?1 AND attachments_json <> '[]'",
+    )?;
+    let lists: Vec<(DraftId, String)> = stmt
+        .query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (draft, text) in lists {
+        let Ok(mut attachments) = serde_json::from_str::<Vec<Attachment>>(&text) else {
+            continue;
+        };
+        let mut changed = false;
+        for attachment in &mut attachments {
+            if let Attachment::Part { message, .. } = attachment
+                && *message == from
+            {
+                *message = to;
+                changed = true;
+            }
+        }
+        if changed {
+            conn.execute(
+                "UPDATE drafts SET attachments_json = ?2 WHERE id = ?1",
+                params![draft, json(&attachments)],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Insert a draft; `token` is the create's client token (`None` outside `draft.save`).
 fn insert_draft(
     conn: &Connection,
