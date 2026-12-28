@@ -28,7 +28,9 @@
 //!    `foreignObject`, `desc`, `title`. A browser never lets a tag reach through one of them;
 //!    the parser does. With one open (the topmost is "the wall"), the message deviates when
 //!    - an end tag, or a start tag `a` or `nobr`, names an element whose nearest match is
-//!      open below the wall (for `h1` to `h6`, any heading);
+//!      open below the wall (for `h1` to `h6`, any heading). The nearest match is looked
+//!      for twice, among the HTML elements and among those of any namespace, and either
+//!      one below the wall deviates;
 //!    - a start tag `li`, `dd` or `dt` finds its kind open below the wall and neither its
 //!      kind nor a list, table or sectioning container above it.
 //!
@@ -163,9 +165,16 @@ pub(super) fn deviates(tag: &Tag, held: &[Held<'_>]) -> Option<bool> {
         return Some(!above && held[..wall].iter().any(|h| named(h, kinds)));
     }
     // The nearest match: the last formatting element of that name, or the topmost open one.
-    let nearest = held.iter().rev().find(|h| named(h, kinds));
-    let first = nearest.and_then(|n| held.iter().position(|h| h.0 == n.0));
-    Some(first.is_some_and(|at| at < wall))
+    // The parser's body rules match HTML elements only, so the nearest HTML one is asked
+    // for on its own: a namesake in another namespace above it (the wall itself can be one)
+    // must not hide that it lies below the wall. The nearest of any namespace is asked for
+    // as before, for the end tags the parser matches in foreign content.
+    let below = |eligible: &dyn Fn(&Held<'_>) -> bool| {
+        let nearest = held.iter().rev().find(|h| eligible(h));
+        let first = nearest.and_then(|n| held.iter().position(|h| h.0 == n.0));
+        first.is_some_and(|at| at < wall)
+    };
+    Some(below(&|h| named(h, kinds)) || below(&|h| h.1.ns == ns!(html) && named(h, kinds)))
 }
 
 /// Whether the tags of `html` have more attributes than `ATTRIBUTE_BUDGET` allows.

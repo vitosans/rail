@@ -345,6 +345,10 @@ fn a_tag_that_reaches_through_an_element_the_parser_misjudges_falls_back() {
         "<math><annotation-xml encoding=text/html><p>x</p></annotation-xml></math>",
         "<div hidden><select></div>secret",
         "<select><div hidden>x</div><option>secret</select>",
+        // The wall has the end tag's name in its own namespace: the HTML element of that
+        // name below it is the one the parser closes.
+        "<foreignobject><svg><foreignObject style=\"display:none\"><span></foreignobject>secret",
+        "<desc><svg><desc hidden><span></desc>secret",
     ] {
         assert_falls_back(html, Fallback::Deviation);
     }
