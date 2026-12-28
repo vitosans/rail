@@ -85,6 +85,8 @@ pub struct Wizard {
     /// Tokens from a finished login, kept until persist succeeds so a retry needs no new login.
     pub(super) tokens: Option<TokenSet>,
     pub(super) report: Option<DoneReport>,
+    /// What the last passed connection check warned of (TLS is off), for the Done step.
+    pub(super) warnings: Vec<String>,
     /// Names of the accounts saved in this session.
     pub(super) added: Vec<String>,
     /// No account was configured when the wizard started: the first one saved is followed by
@@ -118,6 +120,7 @@ impl Wizard {
             last_login_url: None,
             tokens: None,
             report: None,
+            warnings: Vec::new(),
             added: Vec::new(),
             first_run,
             keys: None,

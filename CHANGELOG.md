@@ -58,6 +58,10 @@ All notable changes to Rail are recorded here. The format follows
     once more: it reports `needs a login` at once. A new login or password starts the sync.
   - For an IMAP/SMTP account, the `needs a login` hint of `rail sync` and `rail doctor` names
     `rail secrets password <name>` as well as `rail account login <name>`.
+- **Small IMAP/SMTP fixes** (#291):
+  - The setup wizard no longer drops the warnings of its connection test. An account added
+    with TLS `off` for a server shows the clear-text warning on a `Warning` line of the last
+    step, as `rail account add imapsmtp` prints it.
 
 ## [0.14.1] - 2026-12-28
 

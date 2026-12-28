@@ -397,7 +397,9 @@ The wizard guides you through:
    `implicit`, `starttls`, `opportunistic` or `off`), username (defaults to your email address), and password.
 3. **SMTP settings**: hostname (required), port (default 465), TLS mode, username (defaults to
    your email address), and an optional separate password.
-4. Rail tests the IMAP and SMTP connections and credentials immediately.
+4. Rail tests the IMAP and SMTP connections and credentials immediately. If the test passes with
+   a warning (TLS is `off` for a server, so the password and mail travel in clear text), the
+   last step shows it on a `Warning` line, as `rail account add imapsmtp` prints it.
 
 Alternatively, add the account with flags from your terminal:
 
