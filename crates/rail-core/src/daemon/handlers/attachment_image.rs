@@ -175,6 +175,7 @@ pub(super) fn cached(path: &Path) -> bool {
 /// `cap`; how many went. A symlink or a directory is never counted or removed, nor another
 /// write's temporary `.part` file. An entry it cannot read or remove does not stop the rest,
 /// the first such failure coming back at the end.
+#[cfg(test)]
 pub(super) fn trim(dir: &Path, cap: u64, incoming: u64) -> std::io::Result<usize> {
     sweep_and_trim(dir, None, cap, incoming)
 }

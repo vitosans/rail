@@ -201,6 +201,7 @@ impl Composer {
     }
 
     fn start_headers(&mut self, steps: &'static [&'static str], opening: bool) {
+        self.next_seq();
         let draft = self.composing.headers.clone();
         if let Some(prompt) = header_prompt(steps, 0, &draft) {
             self.prompting = Some(Prompting::Headers(HeaderState {
@@ -295,15 +296,23 @@ impl Composer {
 
     fn header_outcome(&mut self, mut s: HeaderState, outcome: PromptOutcome) -> ComposeOutcome {
         match outcome {
-            PromptOutcome::Cancel if s.opening => return ComposeOutcome::Discard,
-            PromptOutcome::Cancel => return ComposeOutcome::Stay,
+            PromptOutcome::Cancel if s.opening => {
+                self.next_seq();
+                return ComposeOutcome::Discard;
+            }
+            PromptOutcome::Cancel => {
+                self.next_seq();
+                return ComposeOutcome::Stay;
+            }
             PromptOutcome::Done(value) => {
                 if let Err(why) = store_header(&mut s.draft, s.prompt.label(), &value) {
                     s.prompt.refuse(why);
                 } else if let Some(next) = header_prompt(s.steps, s.step + 1, &s.draft) {
+                    self.next_seq();
                     s.step += 1;
                     s.prompt = next;
                 } else {
+                    self.next_seq();
                     self.composing.headers = s.draft;
                     return ComposeOutcome::HeadersChanged;
                 }

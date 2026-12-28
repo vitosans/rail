@@ -126,8 +126,9 @@ enum Block {
 pub(super) fn lines(
     out: &mut Vec<ReaderLine>,
     index: usize,
+    message_id: i64,
     body: &RichBody,
-    unfolded: &HashSet<(usize, usize)>,
+    unfolded: &HashSet<(i64, usize)>,
     width: usize,
     placing: Option<&Placing<'_>>,
 ) {
@@ -140,12 +141,12 @@ pub(super) fn lines(
         .and_then(|p| p.remote_hint)
         .filter(|_| shown.iter().any(|p| matches!(p.source, Source::Remote(_))));
     if let Some(hint) = held {
-        let hint = escape(hint);
         let kind = LineKind::Body { message: index };
-        out.push(ReaderLine::one(kind, fit(&hint, width), Tone::Muted));
+        out.push(ReaderLine::one(kind, fit(hint, width), Tone::Muted));
     }
     let layout = Layout {
         index,
+        message_id,
         shown,
         unfolded,
         placing,
@@ -158,8 +159,9 @@ pub(super) fn lines(
 
 struct Layout<'a> {
     index: usize,
+    message_id: i64,
     shown: &'a [Inline],
-    unfolded: &'a HashSet<(usize, usize)>,
+    unfolded: &'a HashSet<(i64, usize)>,
     placing: Option<&'a Placing<'a>>,
 }
 
@@ -170,7 +172,15 @@ impl Layout<'_> {
                 picture(out, self.index, *n, &self.shown[*n], placing, width);
             }
         } else {
-            text_block(out, self.index, number, block, self.unfolded, width);
+            text_block(
+                out,
+                self.index,
+                self.message_id,
+                number,
+                block,
+                self.unfolded,
+                width,
+            );
         }
     }
 }
@@ -178,9 +188,10 @@ impl Layout<'_> {
 fn text_block(
     out: &mut Vec<ReaderLine>,
     index: usize,
+    message_id: i64,
     block_index: usize,
     block: &Block,
-    unfolded: &HashSet<(usize, usize)>,
+    unfolded: &HashSet<(i64, usize)>,
     width: usize,
 ) {
     match block {
@@ -193,7 +204,7 @@ fn text_block(
                 *source,
             );
         }
-        Block::Quote(rows) if unfolded.contains(&(index, block_index)) => {
+        Block::Quote(rows) if unfolded.contains(&(message_id, block_index)) => {
             let kind = LineKind::Quote {
                 message: index,
                 block: block_index,

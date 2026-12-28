@@ -17,7 +17,7 @@ fn render_unfolded(
     html: &str,
     width: usize,
     pictures: &Pictures,
-    unfolded: &HashSet<(usize, usize)>,
+    unfolded: &HashSet<(i64, usize)>,
 ) -> Vec<ReaderLine> {
     let body = from_html(html);
     let placing = Placing {
@@ -27,7 +27,7 @@ fn render_unfolded(
         remote_hint: None,
     };
     let mut rows = Vec::new();
-    lines(&mut rows, 0, &body, unfolded, width, Some(&placing));
+    lines(&mut rows, 0, 0, &body, unfolded, width, Some(&placing));
     rows
 }
 
@@ -280,7 +280,7 @@ fn an_unfolded_quote_in_a_cell_keeps_every_line_in_its_column() {
         unreachable!()
     };
     let column = fold.text().find("[5 quoted lines]").unwrap();
-    let open = HashSet::from([(message, block)]);
+    let open = HashSet::from([(message as i64, block)]);
     let rows = render_unfolded(QUOTE_ROW, 90, &Pictures::new(), &open);
     let first = rows.iter().position(|r| r.text().contains("q1")).unwrap();
     assert!(rows[first].text().starts_with("Left cell"));

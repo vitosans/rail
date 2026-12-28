@@ -151,8 +151,12 @@ fn flag_given_without_address(args: &AddArgs) -> Option<&'static str> {
             args.store_secret_in_1password,
         ),
         ("--imap-host", args.imap_host.is_some()),
-        ("--smtp-host", args.smtp_host.is_some()),
+        ("--imap-port", args.imap_port.is_some()),
+        ("--imap-user", args.imap_user.is_some()),
         ("--imap-tls", args.imap_tls.is_some()),
+        ("--smtp-host", args.smtp_host.is_some()),
+        ("--smtp-port", args.smtp_port.is_some()),
+        ("--smtp-user", args.smtp_user.is_some()),
         ("--smtp-tls", args.smtp_tls.is_some()),
     ]
     .into_iter()

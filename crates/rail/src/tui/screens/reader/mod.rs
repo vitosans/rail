@@ -113,7 +113,7 @@ pub struct Reader {
     /// Message ids unread when the thread was opened (opening marks them read): their cards'
     /// senders stay bold for as long as the reader is open, re-reads included.
     unread_at_open: HashSet<i64>,
-    unfolded: HashSet<(usize, usize)>,
+    unfolded: HashSet<(i64, usize)>,
     /// Message ids with a `body.fetch` in flight.
     fetching: HashSet<i64>,
     /// Message ids asked for since the thread was opened: never asked twice, so a daemon that
@@ -427,6 +427,7 @@ impl Reader {
         self.detail = detail;
         self.changed();
         self.restore(anchor);
+        self.scroll = crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
     }
 
     /// The id of the message under the cursor and the cursor's offset from its first line.
@@ -587,7 +588,10 @@ impl Reader {
     }
 
     pub fn cursor_line(&self) -> Option<ReaderLine> {
-        self.current().get(self.cursor).cloned()
+        let lines = self.current();
+        lines
+            .get(self.cursor.min(lines.len().saturating_sub(1)))
+            .cloned()
     }
 
     pub fn message_at_cursor(&self) -> Option<&MessageView> {
@@ -619,6 +623,7 @@ impl Reader {
         let lines = self.current();
         let last = lines.len().saturating_sub(1);
         let page = self.page();
+        self.cursor = self.cursor.min(last);
         match action {
             Action::ReaderDown => self.cursor = (self.cursor + 1).min(last),
             Action::ReaderUp => self.cursor = self.cursor.saturating_sub(1),
@@ -642,6 +647,8 @@ impl Reader {
             Action::ReaderTrustImages => return ReaderOutcome::TrustSender,
             _ => {}
         }
+        let fresh_last = self.current().len().saturating_sub(1);
+        self.cursor = self.cursor.min(fresh_last);
         self.scroll = crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, page);
         ReaderOutcome::Stay
     }
@@ -698,8 +705,11 @@ impl Reader {
             }
             _ => return,
         };
-        if !self.unfolded.remove(&target) {
-            self.unfolded.insert(target);
+        let Some(message_id) = self.detail.messages.get(target.0).map(|m| m.id) else {
+            return;
+        };
+        if !self.unfolded.remove(&(message_id, target.1)) {
+            self.unfolded.insert((message_id, target.1));
         }
         self.changed();
         let fresh = self.current();

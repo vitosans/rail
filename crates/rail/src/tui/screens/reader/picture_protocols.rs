@@ -160,6 +160,7 @@ impl Reader {
         let cache = &mut self.protocols;
         let visible = cache.visible.get_mut();
         cache.ready.retain(|key, _| visible.contains(key));
+        cache.pending.retain(|key, _| visible.contains(key));
         let mut work = Vec::new();
         for placement in visible.iter() {
             if cache.pending.len() >= MAX_PICTURES_IN_FLIGHT {

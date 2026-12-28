@@ -125,6 +125,7 @@ pub fn inline(images: Vec<Image>) -> Vec<Inline> {
 /// A `cid:` address's Content-ID (RFC 2392: the rest of the address, percent-decoded); `None`
 /// for any other address, or one the store would not have kept.
 pub fn content_id(src: &str) -> Option<String> {
+    let src = src.trim();
     let rest = src
         .get(..4)
         .filter(|scheme| scheme.eq_ignore_ascii_case("cid:"))
@@ -135,6 +136,7 @@ pub fn content_id(src: &str) -> Option<String> {
     while at < bytes.len() {
         let hex = bytes
             .get(at + 1..at + 3)
+            .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
             .and_then(|h| std::str::from_utf8(h).ok())
             .and_then(|h| u8::from_str_radix(h, 16).ok());
         match (bytes[at], hex) {
@@ -265,9 +267,13 @@ impl Reader {
 
     /// Pictures drawn by `picker` from now on, or none (`:images`).
     pub fn set_images(&mut self, picker: Option<Picker>) {
+        let anchor = self.anchor();
         self.picker = picker;
         self.protocols = Default::default();
         self.changed();
+        self.restore(anchor);
+        self.scroll =
+            crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
     }
 
     /// Remote pictures fetched for this thread from the start (`remote_images`) or not, the
@@ -281,8 +287,12 @@ impl Reader {
 
     /// The senders whose remote pictures are always fetched, from now on.
     pub fn set_trusted(&mut self, trusted: HashSet<String>) {
+        let anchor = self.anchor();
         self.trusted = trusted;
         self.changed();
+        self.restore(anchor);
+        self.scroll =
+            crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
     }
 
     /// The cursor message's sender, in lower case.
@@ -316,9 +326,13 @@ impl Reader {
     }
 
     pub(crate) fn release_message_pictures(&mut self, id: i64) {
+        let anchor = self.anchor();
         self.released_pictures.insert(id);
         self.retry_failed_remote(Some(id));
         self.changed();
+        self.restore(anchor);
+        self.scroll =
+            crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
     }
 
     fn retry_failed_remote(&mut self, message: Option<i64>) {
@@ -336,9 +350,13 @@ impl Reader {
 
     /// `:remote-images` flipped: from now on, this thread's remote pictures fetched or not.
     pub fn set_remote(&mut self, loaded: bool) {
+        let anchor = self.anchor();
         self.remote = loaded;
         self.released_pictures.clear();
         self.changed();
+        self.restore(anchor);
+        self.scroll =
+            crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
     }
 
     /// The key: this thread's remote pictures fetched from now on. False when they already
@@ -446,8 +464,12 @@ impl Reader {
 
     /// Store a completed fetch for the current reader.
     pub fn picture_read(&mut self, id: i64, source: Source, image: Option<DecodedPicture>) {
+        let anchor = self.anchor();
         let state = image.map_or(Picture::Failed, |image| Picture::Ready(Arc::new(image)));
         self.pictures.insert((id, source), state);
         self.changed();
+        self.restore(anchor);
+        self.scroll =
+            crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
     }
 }
