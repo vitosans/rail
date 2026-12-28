@@ -492,3 +492,31 @@ async fn implicit_tls_sends_no_login_to_a_server_that_says_logindisabled() {
         }
     }
 }
+
+/// Issue #291: async-imap hands a refusal over as `code: None, info: Some("...")`. The detail
+/// is the server's own words, and the classification still reads the same answer.
+#[test]
+fn a_refusal_keeps_the_servers_words_without_the_debug_rendering() {
+    let said = |text: &str| ImapError::No(format!("code: None, info: {:?}", Some(text)));
+
+    let refused = classify_imap_error(&said(r#"[AUTHENTICATIONFAILED] Bad "user" or password"#));
+    assert!(matches!(refused, ProviderError::NeedsAuth { .. }));
+    assert_eq!(
+        refused.detail(),
+        Some(r#"[AUTHENTICATIONFAILED] Bad "user" or password"#)
+    );
+
+    let busy = classify_imap_error(&said("[UNAVAILABLE] Temporary failure"));
+    assert_eq!(busy.class(), ErrorClass::Transient);
+    assert_eq!(busy.detail(), Some("[UNAVAILABLE] Temporary failure"));
+
+    let coded = ImapError::No(r#"code: Some(TryCreate), info: Some("No such mailbox")"#.into());
+    assert_eq!(
+        classify_imap_error(&coded).detail(),
+        Some("[TryCreate] No such mailbox")
+    );
+
+    // Another shape is shown as it came.
+    let other = classify_imap_error(&ImapError::Bad("Mailbox does not exist".into()));
+    assert_eq!(other.detail(), Some("Mailbox does not exist"));
+}

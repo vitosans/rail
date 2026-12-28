@@ -62,6 +62,14 @@ All notable changes to Rail are recorded here. The format follows
   - The setup wizard no longer drops the warnings of its connection test. An account added
     with TLS `off` for a server shows the clear-text warning on a `Warning` line of the last
     step, as `rail account add imapsmtp` prints it.
+  - A failed connection test in the wizard reads as three lines: Rail's message, the server's
+    answer after `from outside Rail`, and the hint. The answer of an IMAP server is its own
+    words (`[AUTHENTICATIONFAILED] Authentication failed.`), no longer wrapped in
+    `code: None, info: Some("...")`, here and in `rail sync`, `rail doctor` and the mail
+    screen. A refused login for an account that is being added, in the wizard or with
+    `rail account add imapsmtp`, has the hint `check the username and the password, then try
+    again` in place of `rail account login <name>`, which names an account that does not
+    exist yet.
 
 ## [0.14.1] - 2026-12-28
 
