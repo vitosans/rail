@@ -70,7 +70,7 @@ fn version_flag_prints_name_and_version() {
     let out = rail_cmd(&dir).arg("--version").output().expect("run rail");
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(stdout, "rail 0.13.1\n");
+    assert_eq!(stdout, "rail 0.14.0\n");
 }
 
 #[test]
