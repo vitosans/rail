@@ -463,7 +463,8 @@ that clean-up fail too, the error names the command to run, `rail account remove
 - Each search, fetch or listing has five minutes from the moment Rail sends it, whatever else
   the server reports meanwhile. Reading a whole message or an attachment gets more: the time
   its size takes at 8 KiB a second, on top of the five minutes. After that, or when the server
-  says `BYE`, the read fails and is tried again on a new connection.
+  says `BYE`, the read fails and is tried again on a new connection. A move, a copy, a flag
+  change and a removal have the same five minutes.
 - Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
   automatically using RFC 6154 special-use attributes.
 - You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`.
@@ -476,6 +477,14 @@ that clean-up fail too, the error names the command to run, `rail account remove
     Rail then follows the copy and no longer sees the original: it stays in its old mailbox
     on the server, where other mail clients still show it, and Rail does not remove it later
     or show it again. Delete it there with another client if you do not want both.
+  - If no answer to the copy comes (the five minutes pass, the connection drops, or the server
+    says `BYE`), Rail cannot tell whether the copy was made, so it does not copy again: the
+    move fails with `the IMAP server did not confirm the copy, so Rail will not repeat it`
+    and is not retried. The copy may be in the destination all the same; the next sync shows
+    what is there, and Rail does not remove it. With `MOVE` such a move is tried again, since
+    a move that was made finds its mail gone.
+  - A move or a copy the server refuses as its own trouble (`UNAVAILABLE`, `INUSE`, `LIMIT`,
+    `SERVERBUG`) is tried again later; any other refusal is final.
   - Mail that is already in the mailbox it is moved to is left alone.
   - Saving a draft again replaces the copy in Drafts: Rail removes the old one, then adds the new
     one. Removing one message needs `UIDPLUS`; without it, or when the server refuses, the save

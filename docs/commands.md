@@ -76,7 +76,9 @@ rail secrets password <account> [--service <imap|smtp>]
 
 Prompts for and saves the password for an IMAP/SMTP account in the configured secret store.
 
-- Password entry is non-echoing and secure.
+- Password entry is non-echoing and secure. `Esc`, `Ctrl-C` and `Ctrl-D` cancel.
+- A password piped in is read as one line of at most 4,096 bytes; a longer line, or input that
+  ends before any line, is refused.
 - Without `--service`, sets the password used for both IMAP and SMTP.
 - With `--service imap` or `--service smtp`, sets a service-specific password override.
 - The SMTP server is given the `smtp` password, else the one set without `--service`; never the
