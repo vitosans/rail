@@ -79,7 +79,9 @@ All notable changes to Rail are recorded here. The format follows
   - The refusal an agent gets for sending a password (`Rail does not take passwords from
     agents`) names commands that exist: `rail setup` or `rail account add imapsmtp` to add the
     account, `rail secrets password <account>` to change a password. It named a `--kind` flag
-    that `rail account add` does not have.
+    that `rail account add` does not have. The two refusals of a browser login for an
+    IMAP/SMTP account (`IMAP/SMTP accounts do not use OAuth browser login` and `… sign-in`)
+    named the same flag and now name `rail setup` and `rail account add imapsmtp`.
   - With `sent_folder` set, the sidebar shows one Sent row. The server's own Sent mailbox kept
     the Sent kind beside the configured one; it is now an ordinary folder, from the next sync
     on.

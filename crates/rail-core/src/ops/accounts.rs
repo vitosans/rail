@@ -187,7 +187,7 @@ impl AgentAccountAdd {
         }
         if self.kind == AccountKind::ImapSmtp {
             return Err(OpError::invalid_input(
-                "IMAP/SMTP accounts do not use OAuth browser login; configure IMAP/SMTP accounts using the setup wizard or `rail account add --kind imapsmtp` in a terminal",
+                "IMAP/SMTP accounts do not use OAuth browser login; in a terminal, add one with the setup wizard (`rail setup`) or `rail account add imapsmtp`",
             ));
         }
         let sources = [
