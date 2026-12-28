@@ -6,6 +6,18 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
+  new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
+  without asking. `op` then answered "not signed in" and Rail reported "1Password is locked
+  or not signed in", though it was unlocked. Rail now tells the two apart (one extra
+  `op whoami --debug` after such a failure, on macOS only) and reports `macOS is keeping
+  Rail's daemon from the 1Password app's data`, with the two ways out: run
+  `rail daemon uninstall` and start Rail from a terminal, or give the `rail` binary Full Disk
+  Access. `rail doctor` shows it on its secrets line, and `rail daemon install` warns about
+  it on macOS when 1Password is in use (#324).
+
 ## [0.14.0] - 2026-12-28
 
 The rich reader is rebuilt. It now reads HTML the way a browser does, so it no longer shows
@@ -29,15 +41,6 @@ migration; 0.13.1 can still open the store.
 
 ### Fixed
 
-- **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
-  new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
-  without asking. `op` then answered "not signed in" and Rail reported "1Password is locked
-  or not signed in", though it was unlocked. Rail now tells the two apart (one extra
-  `op whoami --debug` after such a failure, on macOS only) and reports `macOS is keeping
-  Rail's daemon from the 1Password app's data`, with the two ways out: run
-  `rail daemon uninstall` and start Rail from a terminal, or give the `rail` binary Full Disk
-  Access. `rail doctor` shows it on its secrets line, and `rail daemon install` warns about
-  it on macOS when 1Password is in use (#324).
 - Rich reader: badly nested HTML no longer hides the rest of a message a browser shows, and
   no longer shows text a browser hides (#249).
 - Rich reader: a link marker opens the address of the link beside it. Before, it was looked
