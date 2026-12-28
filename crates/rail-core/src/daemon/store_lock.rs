@@ -57,7 +57,11 @@ impl StoreLock {
             let holder = File::open(&path).ok().and_then(|mut f| read_holder(&mut f));
             return Err(in_use(holder));
         }
-        write_holder(&mut file, &paths.runtime_dir).map_err(io)?;
+        // The line only tells a refused client whom to stop; the lock is what keeps a second
+        // daemon out, so a line that cannot be written (a full disk) does not stop this one.
+        if let Err(error) = write_holder(&mut file, &paths.runtime_dir) {
+            tracing::warn!(%error, "could not write the holder into the store lock file");
+        }
         Ok(Self { file })
     }
 }
@@ -76,8 +80,7 @@ fn write_holder(file: &mut File, runtime_dir: &Path) -> std::io::Result<()> {
     file.set_len(0)?;
     file.seek(SeekFrom::Start(0))?;
     file.write_all(runtime_dir.as_os_str().as_bytes())?;
-    file.write_all(b"\n")?;
-    file.sync_all()
+    file.write_all(b"\n")
 }
 
 /// The runtime directory the holder wrote, if it wrote one that reads as a path.
