@@ -502,6 +502,7 @@ async fn secrets_configure_through_the_daemon_switches_the_backend() {
         vault: Some("Rail".into()),
         op_account: None,
         migrate: true,
+        replace_destination: false,
         confirm: false,
         plan: None,
     };
@@ -558,6 +559,7 @@ async fn an_unconfirmed_secrets_change_is_refused_by_the_daemon() {
         vault: Some("Rail".into()),
         op_account: None,
         migrate: true,
+        replace_destination: false,
         confirm: false,
         plan: None,
     };

@@ -3,7 +3,7 @@ use super::*;
 
 /// `switch_backend` as a front end calls it after the person said yes: with the plan
 /// digest `describe_switch` gives for the request, when it describes one.
-fn switch(
+pub(super) fn switch(
     paths: &Paths,
     ids: &ItemIdCache,
     request: &SecretsConfigureRequest,
@@ -22,7 +22,7 @@ use crate::config::load;
 use crate::ops::Secret;
 use crate::test_support::FakeOp;
 
-fn tokens(n: i64) -> TokenSet {
+pub(super) fn tokens(n: i64) -> TokenSet {
     TokenSet {
         access_token: format!("access-{n}"),
         refresh_token: format!("refresh-{n}"),
@@ -34,7 +34,7 @@ const TWO_ACCOUNTS: &str = "# mine\n[general]\nsecrets = \"file\"\n\n[[accounts]
 
 /// Two accounts on the file backend, with `op_path` set by hand to the fake, as a user
 /// would. Returns the config text as written.
-fn setup(tmp: &tempfile::TempDir) -> (Paths, FakeOp, FileSecretStore, String) {
+pub(super) fn setup(tmp: &tempfile::TempDir) -> (Paths, FakeOp, FileSecretStore, String) {
     let paths = Paths::all_in(tmp.path());
     let fake = FakeOp::install(tmp.path());
     let text = format!("{TWO_ACCOUNTS}{}", fake.config_toml());
@@ -46,12 +46,13 @@ fn setup(tmp: &tempfile::TempDir) -> (Paths, FakeOp, FileSecretStore, String) {
     (paths, fake, file, text)
 }
 
-fn to_onepassword() -> SecretsConfigureRequest {
+pub(super) fn to_onepassword() -> SecretsConfigureRequest {
     SecretsConfigureRequest {
         backend: SecretsBackend::OnePassword,
         vault: Some("Rail".into()),
         op_account: None,
         migrate: true,
+        replace_destination: false,
         confirm: true,
         plan: None,
     }
@@ -85,9 +86,9 @@ fn switching_to_1password_moves_tokens_and_deletes_the_old_copies() {
     assert_eq!(onepassword.get_tokens("b@x.com").unwrap(), Some(tokens(2)));
 }
 
-const IMAP_ACCOUNT: &str = "\n[[accounts]]\nname = \"i\"\nkind = \"imapsmtp\"\naddress = \"i@x.com\"\nimap_host = \"imap.x.com\"\nsmtp_host = \"smtp.x.com\"\n";
+pub(super) const IMAP_ACCOUNT: &str = "\n[[accounts]]\nname = \"i\"\nkind = \"imapsmtp\"\naddress = \"i@x.com\"\nimap_host = \"imap.x.com\"\nsmtp_host = \"smtp.x.com\"\n";
 
-fn exposed(store: &dyn SecretStore, key: &str) -> Option<String> {
+pub(super) fn exposed(store: &dyn SecretStore, key: &str) -> Option<String> {
     let found = store.get_password(key).unwrap();
     found.as_ref().map(|s| s.expose().to_string())
 }
@@ -132,7 +133,7 @@ fn an_imap_account_with_only_a_password_counts_as_moving() {
 /// named by the bare address holds the account's token JSON, and `get_password` on that name
 /// returns it.
 #[derive(Default)]
-struct OneNamespace(std::sync::Mutex<std::collections::BTreeMap<String, String>>);
+pub(super) struct OneNamespace(std::sync::Mutex<std::collections::BTreeMap<String, String>>);
 
 impl OneNamespace {
     fn entries(&self) -> Vec<String> {
@@ -292,6 +293,7 @@ fn the_same_backend_changes_nothing() {
         vault: None,
         op_account: None,
         migrate: true,
+        replace_destination: false,
         confirm: false,
         plan: None,
     };
@@ -312,6 +314,7 @@ fn onepassword_without_a_vault_is_invalid_input() {
         vault: None,
         op_account: None,
         migrate: true,
+        replace_destination: false,
         confirm: true,
         plan: None,
     };
@@ -446,6 +449,7 @@ fn the_summary_names_the_target_and_warns_about_the_plain_file() {
         vault: None,
         op_account: None,
         migrate: true,
+        replace_destination: false,
         confirm: true,
         plan: None,
     };
@@ -571,8 +575,10 @@ fn one_store_named_two_ways_deletes_nothing() {
 fn an_unverifiable_new_copy_keeps_the_old_one() {
     let tmp = tempfile::tempdir().unwrap();
     let (paths, fake) = on_1password(&tmp, Some("A"));
-    // Account B's third `item list` on fails: after both copies, before they are checked.
-    fake.fail_list_from("B", 3);
+    // Account B's ninth `item list` on fails: after the two looks for entries only B holds
+    // (two lists each, for the question and for the switch), both copies and the check that
+    // B holds nothing more (two lists), before the copies are checked against the old ones.
+    fake.fail_list_from("B", 9);
     let ids = ItemIdCache::default();
     let done = switch(&paths, &ids, &same_backend_other_account("B", None)).unwrap();
     assert_eq!(done.old_copies_kept, ["a@x.com", "b@x.com"], "{done:?}");
@@ -665,6 +671,7 @@ fn a_hand_edit_of_the_old_store_changes_the_plan() {
         vault: None,
         op_account: None,
         migrate: false,
+        replace_destination: false,
         confirm: false,
         plan: None,
     };

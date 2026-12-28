@@ -1,11 +1,13 @@
 //! Switching the token backend (`secrets.configure`). Tokens are copied first and read back
-//! from the new backend; only then is config written and the old copies deleted, so a failure
-//! part way leaves the old copies and the old config in charge.
+//! from the new backend, which is then checked to hold nothing more for those accounts than
+//! the old one (`stale`); only then is config written and the old copies deleted, so a
+//! failure part way leaves the old copies and the old config in charge.
 
 use std::path::PathBuf;
 
 use super::onepassword::ItemIdCache;
 
+pub use self::stale::{EntryKind, StaleEntry};
 use super::secrets::{SecretStore, open_secret_store, password_key};
 use crate::config::{
     AccountConfig, AccountKind, Config, OnePasswordConfig, SecretsBackend, load_text_or_empty,
@@ -48,6 +50,11 @@ pub struct SwitchSummary {
     pub migrate: bool,
     /// Accounts whose tokens would be copied to the new store, sorted.
     pub moving: Vec<String>,
+    /// Whether the request asks for `stale` to be deleted from the new store.
+    pub replace: bool,
+    /// Entries the new store holds for the configured accounts and the current one does not.
+    /// A move is refused while there are any, unless `replace` is set.
+    pub stale: Vec<StaleEntry>,
 }
 
 impl SwitchSummary {
@@ -67,6 +74,14 @@ impl SwitchSummary {
                 ". Tokens stay where they are and are not moved, so each account then needs `rail account login <name>`.",
             );
         }
+        if self.replace && !self.stale.is_empty() {
+            text.push_str(&format!(
+                " {} entr{} the new store already holds and the current one does not will be deleted from the new store: {}.",
+                self.stale.len(),
+                if self.stale.len() == 1 { "y" } else { "ies" },
+                stale::listed(&self.stale)
+            ));
+        }
         if self.backend == SecretsBackend::File {
             text.push(' ');
             text.push_str(FILE_WARNING);
@@ -75,9 +90,13 @@ impl SwitchSummary {
     }
 
     /// The digest the confirmed request must carry: the old and new backend, the vault, the
-    /// 1Password account, the migrate flag and the accounts whose tokens move.
+    /// 1Password account, the migrate flag, whether the new store's own entries are deleted
+    /// and which, and the accounts whose tokens move.
     pub fn plan(&self) -> String {
         let migrate = if self.migrate { "migrate" } else { "keep" };
+        let replace = if self.replace { "replace" } else { "refuse" };
+        let stale_count = self.stale.len().to_string();
+        let stale: Vec<String> = self.stale.iter().map(StaleEntry::text).collect();
         let mut parts = vec![
             "secrets.configure",
             self.previous.as_str(),
@@ -87,7 +106,10 @@ impl SwitchSummary {
             self.vault.as_deref().unwrap_or(""),
             self.account.as_deref().unwrap_or(""),
             migrate,
+            replace,
+            &stale_count,
         ];
+        parts.extend(stale.iter().map(String::as_str));
         parts.extend(self.moving.iter().map(String::as_str));
         plan_digest(&parts)
     }
@@ -173,6 +195,11 @@ fn validate_request(request: &SecretsConfigureRequest) -> Result<(), OpError> {
     {
         return Err(OpError::invalid_input("op_account must not be empty"));
     }
+    if request.replace_destination && !request.migrate {
+        return Err(OpError::invalid_input(
+            "replace_destination needs migrate: without a move nothing is deleted",
+        ));
+    }
     match request.vault.as_deref() {
         Some(v) if v.trim().is_empty() => Err(OpError::invalid_input("vault must not be empty")),
         Some(v) if v.contains('/') => Err(OpError::invalid_input("vault must not contain '/'")),
@@ -205,7 +232,7 @@ pub fn describe_switch(
     request: &SecretsConfigureRequest,
 ) -> Result<SwitchSummary, OpError> {
     let plan = Plan::load(paths, request)?;
-    Ok(summarize(&plan, paths, ids, request))
+    summarize(&plan, paths, ids, request)
 }
 
 fn summarize(
@@ -213,18 +240,19 @@ fn summarize(
     paths: &Paths,
     ids: &ItemIdCache,
     request: &SecretsConfigureRequest,
-) -> SwitchSummary {
+) -> Result<SwitchSummary, OpError> {
     let onepassword = plan.target.onepassword.as_ref();
     let old = plan.config.onepassword.as_ref();
     let moves_store = plan.changes() && plan.stores_differ();
-    let mut moving = if moves_store && request.migrate {
+    let (mut moving, mut stale) = (Vec::new(), Vec::new());
+    if moves_store && request.migrate {
         let old = open_secret_store(&plan.config, paths, ids);
-        present_accounts(&plan.config, old.as_ref())
-    } else {
-        Vec::new()
-    };
+        let new = open_secret_store(&plan.target, paths, ids);
+        moving = present_accounts(&plan.config, old.as_ref());
+        stale = stale::stale_entries(&plan.config, old.as_ref(), new.as_ref())?;
+    }
     moving.sort();
-    SwitchSummary {
+    Ok(SwitchSummary {
         changes: plan.changes(),
         previous: plan.config.general.secrets,
         previous_vault: old.map(|o| o.vault.clone()),
@@ -235,7 +263,9 @@ fn summarize(
         moves_store,
         migrate: request.migrate,
         moving,
-    }
+        replace: request.replace_destination,
+        stale,
+    })
 }
 
 /// Point config at `request.backend` and, when asked, move every account's tokens there.
@@ -258,13 +288,8 @@ pub fn switch_backend(
     if !plan.changes() {
         return Ok(response);
     }
-    let summary = summarize(&plan, paths, ids, request);
-    if !request.confirm || request.plan.as_deref() != Some(summary.plan().as_str()) {
-        return Err(OpError::not_confirmed(
-            NEEDS_CONFIRMATION,
-            summary.confirm_plan(),
-        ));
-    }
+    let summary = summarize(&plan, paths, ids, request)?;
+    check_confirmed(request, &summary)?;
     response.changed = true;
     let new_text = set_secrets(
         &plan.text,
@@ -278,6 +303,7 @@ pub fn switch_backend(
     let moving = plan.stores_differ();
     if moving && request.migrate {
         response.moved = copy_tokens(&plan.config, old.as_ref(), new.as_ref())?;
+        stale::match_source(&plan.config, old.as_ref(), new.as_ref(), &summary.stale)?;
     }
     write_config_text(&plan.path, &new_text)?;
     if moving && request.migrate {
@@ -289,6 +315,24 @@ pub fn switch_backend(
         response.old_copies_kept = present_accounts(&plan.config, old.as_ref());
     }
     Ok(response)
+}
+
+/// Refuses a move into a store that holds entries the current one does not, unless the request
+/// asks for them to be deleted; then refuses a request the user did not confirm as it stands.
+fn check_confirmed(
+    request: &SecretsConfigureRequest,
+    summary: &SwitchSummary,
+) -> Result<(), OpError> {
+    if !summary.stale.is_empty() && !request.replace_destination {
+        return Err(stale::refusal(&summary.stale));
+    }
+    if !request.confirm || request.plan.as_deref() != Some(summary.plan().as_str()) {
+        return Err(OpError::not_confirmed(
+            NEEDS_CONFIRMATION,
+            summary.confirm_plan(),
+        ));
+    }
+    Ok(())
 }
 
 /// The secret-store keys an account's passwords live under: the shared one, then `imap` and
@@ -564,5 +608,9 @@ fn kept(error: &super::secrets::SecretError, what: &str) -> Outcome {
     Outcome::Kept
 }
 
+mod stale;
+
+#[cfg(test)]
+mod stale_tests;
 #[cfg(test)]
 mod tests;

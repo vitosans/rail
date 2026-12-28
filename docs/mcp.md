@@ -53,7 +53,7 @@ The steps are the same as in [Account setup](accounts.md).
 | `rail_cancel` | Cancels a login or consent that has not reached the save. |
 | `rail_sync_status` | Each account's sync phase, counts, last success, last error and next attempt. No mail content. |
 | `rail_sync_now` | Wakes one account's sync, or all, and returns at once. No mail content. |
-| `rail_secrets_configure` | Moves tokens between the keyring, the file and 1Password. Needs your confirmation. |
+| `rail_secrets_configure` | Moves tokens between the keyring, the file and 1Password. Needs your confirmation. With `replace_destination` it also deletes what the new store already holds for your accounts and the current one does not; the confirmation lists each entry. |
 | `rail_account_remove` | Removes an account's config entry and tokens; its mail stays. Needs your confirmation. |
 
 ## What the tools cannot do

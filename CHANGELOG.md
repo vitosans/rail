@@ -8,6 +8,17 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **A move between secret stores no longer leaves older entries in charge.** After
+  `rail secrets set <backend> --no-migrate`, a new password and a move back, the store moved
+  to could still hold an old IMAP-only or SMTP-only password, which Rail then used in place of
+  the new shared one; a leftover shared password could turn SMTP on for an IMAP-only account,
+  and leftover tokens stayed behind the same way. `rail secrets set` (and
+  `rail_secrets_configure`) now refuses such a move before copying anything and lists the
+  entries by account and kind. The new `--replace-destination` flag (`replace_destination` for
+  an agent) deletes them from the new store as part of the move, and the confirmation names
+  each one. The old copies are deleted only after the new store is checked to hold nothing
+  more for those accounts. A locked or unreachable store is now reported before the question
+  rather than after it (#287).
 - **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
   new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
   without asking. `op` then answered "not signed in" and Rail reported "1Password is locked
