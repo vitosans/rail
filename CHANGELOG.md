@@ -8,6 +8,12 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **`rail daemon install` is stricter about which `rail` on `PATH` the login unit records.**
+  A directory above the binary now counts as writable by everyone only when its group can
+  write and search it too: with two `0757` directories of different groups, the members of
+  one group could redirect the `PATH` entry and not the binary. In that case the unit records
+  the binary's resolved path, as it does whenever the `PATH` entry could be pointed elsewhere
+  (#297).
 - **A draft cannot be pointed at another message while it keeps the first one's attachments.**
   An update through `draft.save` could name message B in `reply_to` and keep attachments
   forwarded from message A; on Microsoft 365 the forward was then built from B. Such an update

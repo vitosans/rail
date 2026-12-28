@@ -122,7 +122,9 @@ fn names_reversed(path: &Path) -> Vec<OsString> {
 /// group-writable, everyone when other-writable. In a sticky directory only its owner and the
 /// entry's owner can rename or remove the entry, so those two are added and no one else.
 /// On `Side::Canonical` the group and everyone also need their execute bit on the directory:
-/// without it they can rename nothing there.
+/// without it they can rename nothing there. And everyone is credited there only when the
+/// group is too: a 0757 directory shuts its group out, which may be another group than the one
+/// an alias directory shuts out.
 fn add_directory(
     found: &mut BTreeSet<Writer>,
     meta: &Metadata,
@@ -138,10 +140,12 @@ fn add_directory(
     let can = |write: u32, execute: u32| {
         meta.mode() & write != 0 && (side == Side::Alias || meta.mode() & execute != 0)
     };
-    if can(GROUP_WRITE, GROUP_EXECUTE) {
+    let group = can(GROUP_WRITE, GROUP_EXECUTE);
+    if group {
         found.insert(Writer::Group(meta.gid()));
     }
-    if can(OTHER_WRITE, OTHER_EXECUTE) {
+    // For a member of the directory's group the group bits decide, not the other bits.
+    if can(OTHER_WRITE, OTHER_EXECUTE) && (side == Side::Alias || group) {
         found.insert(Writer::Everyone);
     }
 }
@@ -289,10 +293,29 @@ mod tests {
         let l = layout();
         let cellar = l.root.join("Cellar");
         chmod(&l.alias_dir, 0o757);
-        chmod(&cellar, 0o757);
+        chmod(&cellar, 0o777);
         assert!(accepted(&l, &l.alias_dir.join("rail")));
-        chmod(&cellar, 0o756);
+        chmod(&cellar, 0o776);
         assert!(!accepted(&l, &l.alias_dir.join("rail")));
+    }
+
+    /// Issue #297: for a member of a directory's group the group bits decide, so a 0757 or
+    /// 0767 directory above the binary is not writable by everyone: its group is shut out,
+    /// and may be another group than the one shut out of the alias directory.
+    #[test]
+    fn everyone_is_credited_only_where_the_group_can_write_and_search_too() {
+        let l = layout();
+        let cellar = l.root.join("Cellar");
+        chmod(&l.alias_dir, 0o757);
+        for (mode, covered) in [
+            (0o777, true),
+            (0o757, false),
+            (0o767, false),
+            (0o775, false),
+        ] {
+            chmod(&cellar, mode);
+            assert_eq!(accepted(&l, &l.alias_dir.join("rail")), covered, "{mode:o}");
+        }
     }
 
     /// The system temp directory above both paths is sticky where it is world-writable, so it
