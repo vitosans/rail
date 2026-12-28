@@ -119,8 +119,19 @@ pub(super) fn refusal(stale: &[StaleEntry]) -> OpError {
     )
 }
 
+/// The stop when the current store holds `entry` now and did not when the move was planned.
+fn gained(entry: &StaleEntry) -> OpError {
+    let message = format!(
+        "the current store gained {} after the move was planned, so it was not deleted from the new store",
+        entry.text()
+    );
+    OpError::new(ErrorCode::Secrets, ErrorClass::Permanent, message)
+        .with_hint("run `rail secrets set` again to plan the move from what the stores hold now.")
+}
+
 /// After the copy: delete `stale` from `new`, then check that `new` holds no entry `old` does
-/// not. Any failure stops the switch before config is written or an old copy deleted.
+/// not. An entry `old` has gained since the plan is never deleted: the move stops there. Any
+/// failure stops the switch before config is written or an old copy deleted.
 pub(super) fn match_source(
     config: &Config,
     old: &dyn SecretStore,
@@ -135,6 +146,12 @@ pub(super) fn match_source(
         error
     };
     for entry in stale {
+        // The plan called this entry stale because `old` did not hold it. If `old` gained it
+        // since, the copy has just put it in `new`, and deleting it there would lose it from
+        // both stores once the old copies are retired.
+        if entry.held_by(old).map_err(|e| not_switched(e.into()))? {
+            return Err(not_switched(gained(entry)));
+        }
         entry.delete_from(new).map_err(|e| not_switched(e.into()))?;
     }
     let left = stale_entries(config, old, new).map_err(not_switched)?;

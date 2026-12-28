@@ -280,3 +280,41 @@ fn an_entry_that_survives_its_delete_stops_the_switch() {
     );
     assert!(!format!("{err:?}").contains("old-imap"));
 }
+
+/// The current store gains an entry after the plan called it stale: the copy puts it in the
+/// new store, and deleting it there as planned would lose it from both once the old copies
+/// are retired.
+#[test]
+fn an_entry_the_current_store_gained_after_the_plan_is_not_deleted() {
+    let config = crate::config::parse(IMAP_ACCOUNT, std::path::Path::new("c.toml")).unwrap();
+    let (old, new) = (OneNamespace::default(), OneNamespace::default());
+    old.set_password(&key(None), &Secret::new("new-shared"))
+        .unwrap();
+    new.set_password(&key(Some("imap")), &Secret::new("old-imap"))
+        .unwrap();
+    let planned = stale::stale_entries(&config, &old, &new).unwrap();
+    assert_eq!(planned, [stale("i@x.com", EntryKind::ImapPassword)]);
+    old.set_password(&key(Some("imap")), &Secret::new("fresh-imap"))
+        .unwrap();
+    copy_tokens(&config, &old, &new).unwrap();
+
+    let err = stale::match_source(&config, &old, &new, &planned).unwrap_err();
+
+    assert!(
+        err.message.contains("\"i@x.com\" (IMAP password)"),
+        "{}",
+        err.message
+    );
+    assert!(
+        err.message.contains("nothing was switched"),
+        "{}",
+        err.message
+    );
+    assert!(!format!("{err:?}").contains("-imap"));
+    for store in [&old, &new] {
+        assert_eq!(
+            exposed(store, &key(Some("imap"))).as_deref(),
+            Some("fresh-imap")
+        );
+    }
+}
