@@ -33,3 +33,25 @@ async fn a_configuration_pause_ignores_sync_now_and_ends_when_the_config_changes
     assert!(!synced.paused(), "{synced:?}");
     ctx.sync.shutdown(Duration::from_secs(5)).await;
 }
+
+/// Issue #294: an explicit sync of an account that needs a login says so and does not try the
+/// stored password or token once more; a login does.
+#[tokio::test]
+async fn sync_now_makes_no_attempt_for_an_account_that_needs_a_login() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = MockProvider::new();
+    mock.fail_next(Call::Folders, ProviderError::NeedsAuth { detail: None });
+    let ctx = context(&tmp, &mock);
+    ctx.sync.reconcile(&ctx).await;
+    until(&ctx, |s| s.needs_auth && s.passes_completed == 1).await;
+    let calls = mock.calls().len();
+
+    let targets = ctx.sync.wake(&ctx, Some("work")).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(targets[0].pass, 1, "the pass a client waits for is over");
+    assert_eq!(mock.calls().len(), calls, "no new attempt");
+
+    ctx.sync.logged_in(&ctx, "me@example.com").await;
+    until(&ctx, |s| s.last_success_at.is_some() && !s.needs_auth).await;
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}

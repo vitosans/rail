@@ -596,11 +596,12 @@ impl SyncManager {
     /// Wake the named account's engine (or every engine) and say which pass to wait for.
     /// `notify_one` keeps a permit, so a wake that arrives during a pass is not lost. A paused
     /// account is not woken: its target names a pass that is over, so the caller reports the
-    /// pause at once, and what ends the pause (a changed configuration) restarts the engine. An
-    /// account named here whose engine failed is tried again first, inline (the caller asked
-    /// for that account); a wake of every account retries, in the background, only the failed
-    /// accounts whose backoff has passed, so running engines are woken at once even while a
-    /// build waits on 1Password, and repeated wakes never prompt for 1Password again and again.
+    /// pause at once, and what ends the pause wakes the engine itself (a login) or restarts it
+    /// (a changed password or configuration). An account named here whose engine failed is
+    /// tried again first, inline (the caller asked for that account); a wake of every account
+    /// retries, in the background, only the failed accounts whose backoff has passed, so
+    /// running engines are woken at once even while a build waits on 1Password, and repeated
+    /// wakes never prompt for 1Password again and again.
     pub async fn wake(
         &self,
         ctx: &Arc<DaemonContext>,

@@ -16,6 +16,8 @@ All notable changes to Rail are recorded here. The format follows
   - An account with `imap_tls = "off"` on a server that says `LOGINDISABLED` no longer opens a
     connection on every poll. Its sync pauses with the same message until the account's
     configuration changes, and `rail sync` reports the failure without connecting.
+  - `rail sync` of an account that needs a login no longer tries the stored password or token
+    once more: it reports `needs a login` at once. A new login or password starts the sync.
 - **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
   new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
   without asking. `op` then answered "not signed in" and Rail reported "1Password is locked

@@ -98,10 +98,10 @@ pub struct AccountSyncStatus {
 }
 
 impl AccountSyncStatus {
-    /// True while sync waits for the user to fix the configuration (the last error's code is
-    /// `needs_config`): neither a poll nor `sync.now` tries the account.
+    /// True while sync waits for the user: for a login, or to fix the configuration (the last
+    /// error's code is `needs_config`). Neither a poll nor `sync.now` tries the account.
     pub fn paused(&self) -> bool {
-        (self.last_error.as_ref()).is_some_and(|e| e.code == NEEDS_CONFIG)
+        self.needs_auth || (self.last_error.as_ref()).is_some_and(|e| e.code == NEEDS_CONFIG)
     }
 
     pub fn new(name: &str, address: &str, kind: AccountKind) -> Self {

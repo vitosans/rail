@@ -102,6 +102,10 @@ up.
 - If the daemon restarts, or restarts its sync, during the watch, it says which and waits for the
   new pass.
 - `--no-wait` wakes it and exits 0.
+- An account that needs a login is not tried again with the password or token Rail already
+  has: `rail sync` reports `needs a login` at once. A new login, or a changed password, starts
+  its sync again. An account paused for its configuration is reported the same way, with its
+  error, until `config.toml` changes for it.
 
 | Exit code | Meaning |
 |---|---|
