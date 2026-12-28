@@ -43,7 +43,9 @@ pub enum DraftAttachment {
         path: String,
     },
     Part {
-        /// The store's id of the forwarded message.
+        /// The store's id of the forwarded message, as the last save answered it. An id the
+        /// draft's parts no longer carry (the message's row changed) still names the part
+        /// when exactly one of the draft's parts has the part id.
         message: i64,
         /// Its part id, as the stored attachment names it.
         part: String,
@@ -58,6 +60,8 @@ pub struct DraftSaveRequest {
     #[serde(default)]
     pub draft: Option<DraftId>,
     pub kind: DraftKind,
+    /// The message a reply or forward answers. An update may leave it out to keep the one the
+    /// draft has; one that names another message cannot keep parts forwarded from the first.
     #[serde(default)]
     pub reply_to: Option<ReplyTo>,
     /// Each `address` or `Name <address>`.

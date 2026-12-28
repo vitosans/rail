@@ -8,6 +8,14 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **A draft cannot be pointed at another message while it keeps the first one's attachments.**
+  An update through `draft.save` could name message B in `reply_to` and keep attachments
+  forwarded from message A; on Microsoft 365 the forward was then built from B. Such an update
+  is now refused before anything is stored or created at the provider, with
+  `reply_to: this draft keeps attachments forwarded from another message` and the hint to
+  remove the forwarded attachments or keep the original message. Rail's own composer never
+  sent one; updates that leave `reply_to` out, repeat it, or keep no forwarded attachment are
+  unchanged (#328).
 - **A forward open in the composer keeps saving after its original moved.** When a move met a
   copy of the message that sync had already stored, the forward's attachments followed the
   copy that stayed, but an open composer still named them by the one dropped, and its next

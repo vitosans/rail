@@ -3,8 +3,11 @@
 //! another message than the one the kept parts come from (#328).
 
 use super::draft_tests::{DaemonHarness, save_request};
+use crate::error::ErrorClass;
 use crate::ops::op::DraftSave;
-use crate::ops::{DraftAttachment, DraftId, DraftSaveRequest, DraftSaveResponse, ReplyTo};
+use crate::ops::{
+    DraftAttachment, DraftId, DraftSaveRequest, DraftSaveResponse, ErrorCode, ReplyTo,
+};
 use crate::store::Store;
 use crate::store::drafts::{Attachment, DraftKind};
 
@@ -132,4 +135,97 @@ async fn an_update_naming_an_old_row_is_refused_without_exactly_one_stored_match
         .await
         .unwrap();
     assert_eq!(by_row.attachments.len(), 2, "its own row still names both");
+}
+
+/// An update of `draft` that names the message `remote` and keeps the parts `kept` of m1.
+fn renamed(h: &DaemonHarness, draft: DraftId, remote: &str, kept: &[&str]) -> DraftSaveRequest {
+    let m1 = h.message_id("m1");
+    DraftSaveRequest {
+        reply_to: Some(ReplyTo {
+            message: h.message_id(remote),
+        }),
+        ..update(draft, kept.iter().map(|p| part(m1, p)).collect(), "u")
+    }
+}
+
+const OTHER_MESSAGE: &str = "reply_to: this draft keeps attachments forwarded from another message";
+
+/// #328: parts forwarded from m1 cannot ride along when the update names m2, and the refusal
+/// comes before anything is written.
+#[tokio::test]
+async fn an_update_naming_another_message_while_keeping_forwarded_parts_is_refused() {
+    let h = DaemonHarness::with_messages().await;
+    let made = h.forward_of_m1("a1").await;
+    let before = h.store(|s| s.draft(made.draft).unwrap().unwrap());
+
+    let refused = h
+        .call::<DraftSave>(&renamed(&h, made.draft, "m2", &["p1"]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+    assert_eq!(refused.class, ErrorClass::Permanent);
+    assert_eq!(refused.message, OTHER_MESSAGE);
+    assert_eq!(
+        refused.hint.as_deref(),
+        Some("remove the forwarded attachments, or keep the message the draft was made from")
+    );
+    let after = h.store(|s| s.draft(made.draft).unwrap().unwrap());
+    assert_eq!(after.source_remote_id.as_deref(), Some("m1"));
+    assert_eq!(after.attachments, before.attachments);
+    assert_eq!(after.updated_at, before.updated_at, "nothing was written");
+}
+
+/// #328: the same message named again, or another one with no forwarded part kept, saves as
+/// before.
+#[tokio::test]
+async fn an_update_naming_the_same_message_or_keeping_no_parts_is_saved() {
+    let h = DaemonHarness::with_messages().await;
+    let made = h.forward_of_m1("b1").await;
+
+    let same = h
+        .call::<DraftSave>(&renamed(&h, made.draft, "m1", &["p1", "p2"]))
+        .await
+        .unwrap();
+    assert_eq!(same.attachments.len(), 2);
+
+    let other = h
+        .call::<DraftSave>(&renamed(&h, made.draft, "m2", &[]))
+        .await
+        .unwrap();
+    assert!(other.attachments.is_empty());
+    let stored = h.store(|s| s.draft(made.draft).unwrap().unwrap());
+    assert_eq!(stored.source_remote_id.as_deref(), Some("m2"));
+}
+
+/// #328: a part saved before Rail kept its provider id comes from the message the draft
+/// records; with no such record it cannot be shown to come from the message named.
+#[tokio::test]
+async fn an_older_part_is_checked_against_the_message_the_draft_records() {
+    let h = DaemonHarness::with_messages().await;
+    let made = h.forward_of_m1("c1").await;
+    h.rewrite_parts(made.draft, |attachment| {
+        if let Attachment::Part { source, .. } = attachment {
+            *source = None;
+        }
+    });
+
+    let other = h
+        .call::<DraftSave>(&renamed(&h, made.draft, "m2", &["p1"]))
+        .await
+        .unwrap_err();
+    assert_eq!(other.message, OTHER_MESSAGE);
+    h.call::<DraftSave>(&renamed(&h, made.draft, "m1", &["p1"]))
+        .await
+        .unwrap();
+
+    h.write(
+        "UPDATE drafts SET source_remote_id = NULL WHERE id = ?1",
+        [made.draft],
+    );
+    let unrecorded = h
+        .call::<DraftSave>(&renamed(&h, made.draft, "m1", &["p1"]))
+        .await
+        .unwrap_err();
+    assert_eq!(unrecorded.message, OTHER_MESSAGE);
 }

@@ -332,6 +332,28 @@ fn kept_parts(
         .collect())
 }
 
+/// An update that names a message keeps a forwarded part only if the part comes from that
+/// message (`named`, its provider id): the provider builds the forward from the message
+/// named, so a part of another would go out under it. A part's source is its own `source`;
+/// one saved before Rail kept it comes from the message the draft records, and with no
+/// record it cannot be shown to come from the message named.
+fn check_parts_come_from(draft: &Draft, kept: &[Attachment], named: &str) -> Result<(), OpError> {
+    let recorded = draft.source_remote_id.as_deref();
+    let elsewhere = kept.iter().any(|a| match a {
+        Attachment::Part { source, .. } => source.as_deref().or(recorded) != Some(named),
+        Attachment::File { .. } => false,
+    });
+    if elsewhere {
+        return Err(OpError::invalid_input(
+            "reply_to: this draft keeps attachments forwarded from another message",
+        )
+        .with_hint(
+            "remove the forwarded attachments, or keep the message the draft was made from",
+        ));
+    }
+    Ok(())
+}
+
 /// The files to write, each taking the size the provider listed for the draft's entry with the
 /// same path, size in bytes and modification time: the same file, saved again. A file replaced
 /// since (other bytes, or the same length written later) takes none, so the next save uploads
@@ -393,6 +415,12 @@ fn compose_write(store: &Store, input: SaveInput) -> Result<DraftWrite, OpError>
         (_, reply_to) => threading_for(store, request.kind, reply_to, account_id)?,
     };
     let mut attachments = kept_parts(existing.as_ref(), &request.attachments, threading.parts)?;
+    let named = threading.source_remote_id.as_deref();
+    if let Some((draft, named)) = existing.as_ref().zip(named)
+        && request.reply_to.is_some()
+    {
+        check_parts_come_from(draft, &attachments, named)?;
+    }
     attachments.extend(with_recorded(files, existing.as_ref()));
     check_total(request.body.len(), attachments.iter(), provider)?;
     Ok(DraftWrite {
