@@ -61,6 +61,14 @@ async fn a_second_daemon_over_the_same_data_directory_refuses_to_start() {
         !second.socket_file().exists(),
         "a refused daemon binds no socket"
     );
+
+    // Its client says the same at once, and spawns no daemon that would have to refuse.
+    let (connector, spawned) = crate::test_support::in_process_connector(&second);
+    let outcome = tokio::time::timeout(LIMIT, connector.connect())
+        .await
+        .expect("bounded");
+    assert_names_the_holder(&outcome.err().expect("refused"), &first);
+    assert_eq!(spawned.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -142,28 +150,6 @@ async fn a_look_at_a_free_store_does_not_collide_with_another_look() {
 
     // Assert
     assert!(seen.is_none(), "{seen:?}");
-}
-
-/// The client that would start the second daemon says why it cannot, at once: it neither
-/// spawns a daemon that is bound to refuse nor waits out the start timeout.
-#[tokio::test]
-async fn a_client_reports_the_store_in_use_instead_of_a_start_timeout() {
-    // Arrange
-    let tmp = tempfile::tempdir().unwrap();
-    let first = Paths::all_in(tmp.path());
-    let second = other_runtime(&first, &tmp);
-    let (ctx, _) = daemon_context(&first);
-    let _running = start_daemon(ctx, ServeConfig::default()).await;
-    let (connector, spawned) = crate::test_support::in_process_connector(&second);
-
-    // Act
-    let outcome = tokio::time::timeout(LIMIT, connector.connect())
-        .await
-        .expect("bounded");
-
-    // Assert
-    assert_names_the_holder(&outcome.err().expect("refused"), &first);
-    assert_eq!(spawned.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 /// A daemon that loses the race for the store after its client looked: the client's start
