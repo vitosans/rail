@@ -73,6 +73,9 @@ All notable changes to Rail are recorded here. The format follows
   - The password prompt of `rail secrets password`, `rail account add imapsmtp` and
     `rail account login` ends the line on `Ctrl-J` as on `Enter`, clears it on `Ctrl-U`, and
     never appends a control character to the password, however the terminal reports the key.
+  - `TLS is off` is logged once per account and server for each run of the daemon, and again
+    only after the setting was changed and set back. It was logged on every read of
+    `config.toml`, which the daemon does every few seconds.
 
 ## [0.14.1] - 2026-12-28
 
