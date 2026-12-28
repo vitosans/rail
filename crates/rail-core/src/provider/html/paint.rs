@@ -1,7 +1,15 @@
 //! Solid colors and explicit hiding on one element.
+//!
+//! An inline `style` is read declaration by declaration. A CSS comment is nothing between
+//! two tokens, as in a browser: `/* x */ display: none` hides, `display: no/**/ne` does not,
+//! and an unclosed comment swallows the rest of the attribute. Rail does not decode CSS
+//! escapes (`d\69splay`), so a declaration that has one in its name, or in `display`'s
+//! value, is taken as hiding: showing too little is accepted, showing hidden text is not.
 
 #[cfg(test)]
 use super::{attribute, decode_value, lookup_attribute};
+
+use std::borrow::Cow;
 
 type Rgb = [u8; 3];
 
@@ -26,14 +34,18 @@ pub(super) fn decoded(
     let mut background = (bgcolor.and_then(solid), false);
     let mut foreground = (color.and_then(solid), false);
     let mut display = (None, false);
+    let mut unread = false;
     if let Some(style) = style {
         let mut rest = style;
         while !rest.is_empty() {
             let Some(end) = declaration_end(rest.as_bytes()) else {
                 break;
             };
-            if let Some((name, value)) = rest[..end].split_once(':') {
+            let declaration = without_comments(&rest[..end]);
+            if let Some((name, value)) = declaration.split_once(':') {
                 let name = name.trim();
+                let display_value = name.eq_ignore_ascii_case("display") && value.contains('\\');
+                unread |= name.contains('\\') || display_value;
                 if name.eq_ignore_ascii_case("background-color")
                     || name.eq_ignore_ascii_case("background")
                 {
@@ -47,8 +59,39 @@ pub(super) fn decoded(
             rest = rest.get(end + 1..).unwrap_or_default();
         }
     }
-    let hidden = hidden || display.0 == Some(true);
+    let hidden = hidden || display.0 == Some(true) || unread;
     (background.0, foreground.0, hidden)
+}
+
+/// `declaration` with every comment outside a string replaced by a space: a comment parts
+/// two tokens and is otherwise nothing. Its comments are closed (`declaration_end`).
+fn without_comments(declaration: &str) -> Cow<'_, str> {
+    if !declaration.contains("/*") {
+        return Cow::Borrowed(declaration);
+    }
+    let bytes = declaration.as_bytes();
+    let mut out = String::with_capacity(declaration.len());
+    let (mut at, mut copied, mut quote) = (0, 0, None);
+    while let Some(&b) = bytes.get(at) {
+        match (quote, b) {
+            (_, b'\\') => at += 1,
+            (Some(q), _) if b == q => quote = None,
+            (None, b'\'' | b'"') => quote = Some(b),
+            (None, b'/') if bytes.get(at + 1) == Some(&b'*') => {
+                let tail = &bytes[at + 2..];
+                let close = tail.windows(2).position(|s| s == b"*/");
+                let after = close.map_or(bytes.len(), |close| at + 4 + close);
+                out.push_str(&declaration[copied..at]);
+                out.push(' ');
+                (copied, at) = (after, after);
+                continue;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    out.push_str(declaration.get(copied..).unwrap_or_default());
+    Cow::Owned(out)
 }
 
 fn set_property<T>(property: &mut (Option<T>, bool), value: &str, parse: fn(&str) -> Option<T>) {
@@ -243,6 +286,60 @@ mod tests {
             br#" style="x:a\;color:red;" "#,
         ] {
             assert_eq!(properties(style), (None, None, false));
+        }
+    }
+
+    /// A browser reads a CSS comment as nothing between two tokens, wherever it stands.
+    #[test]
+    fn css_comments_are_read_as_a_browser_reads_them() {
+        for style in [
+            "/* preheader */ display:none",
+            "display/* x */:none",
+            "display:/* x */none",
+            "display:none/* x */",
+            "display: /* a */ none /* b */ !/* c */important; display:block",
+            "color:red;/* x */display:none;/* y */",
+            "display:none; /* never closed",
+        ] {
+            assert!(decoded(None, None, Some(style), false).2, "{style}");
+        }
+        for style in [
+            // An unclosed comment swallows the rest of the attribute.
+            "/* never closed display:none",
+            "color:red; /* display:none",
+            // A comment separates two tokens: these are no `display: none`.
+            "dis/**/play:none",
+            "display:no/**/ne",
+            "/* display:none */",
+            "font-family:'/*'; display:block; x:'*/'",
+        ] {
+            assert!(!decoded(None, None, Some(style), false).2, "{style}");
+        }
+        let paint = decoded(
+            None,
+            None,
+            Some("/* a */color/* b */:/* c */#fff/* d */"),
+            false,
+        );
+        assert_eq!(paint, (None, Some([255; 3]), false));
+        let paint = decoded(
+            None,
+            None,
+            Some("background:/**/red; color:bl/**/ue"),
+            false,
+        );
+        assert_eq!(paint, (Some([255, 0, 0]), None, false));
+    }
+
+    /// A CSS escape can spell `display` or `none` in ways Rail does not decode. Where one
+    /// stands in a name, or in `display`'s value, the element is taken as hidden.
+    #[test]
+    fn an_escape_rail_does_not_decode_hides_rather_than_shows() {
+        for style in ["d\\69splay:none", "display:n\\6fne", "displa\\y:none"] {
+            assert!(decoded(None, None, Some(style), false).2, "{style}");
+        }
+        for style in ["font-family:'\\5FAE'; color:red", "x:a\\;color:red;"] {
+            assert!(!decoded(None, None, Some(style), false).2, "{style}");
         }
     }
 

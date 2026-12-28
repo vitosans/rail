@@ -205,6 +205,22 @@ fn hidden_preheaders_leave_no_text_no_link_number_and_no_image() {
 }
 
 #[test]
+fn a_comment_in_a_style_does_not_keep_display_none_from_hiding() {
+    assert_eq!(
+        joined("<div style=\"/* preheader */ display:none\">secret</div>ok"),
+        "ok"
+    );
+    assert_eq!(
+        joined("<div style=\"display:/* x */none\">secret</div>ok"),
+        "ok"
+    );
+    assert_eq!(
+        joined("<div style=\"/* x display:none\">shown</div>"),
+        "shown"
+    );
+}
+
+#[test]
 fn hidden_content_breaks_no_line_and_a_hidden_cell_keeps_its_column() {
     assert_eq!(joined("A<div hidden>x</div>B"), "AB");
     assert_eq!(joined("<p>A</p><div hidden>x</div><p>B</p>"), "A\n\nB");
