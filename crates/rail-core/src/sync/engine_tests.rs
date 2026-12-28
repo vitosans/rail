@@ -24,15 +24,15 @@ fn ago(days: i64, extra: i64) -> i64 {
     (NOW - days * DAY_SECS) * 1000 + extra
 }
 
-struct Harness {
+pub(super) struct Harness {
     _tmp: tempfile::TempDir,
-    db: PathBuf,
+    pub(super) db: PathBuf,
     writer: WriterHandle,
     _task: WriterTask,
     board: StatusBoard,
 }
 
-fn harness(accounts: &[&str]) -> Harness {
+pub(super) fn harness(accounts: &[&str]) -> Harness {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("rail.db");
     let store = Store::open(&db).unwrap();
@@ -100,11 +100,11 @@ fn engine_at(
     })
 }
 
-fn engine(h: &Harness, mock: &MockProvider, history_days: u32) -> Engine {
+pub(super) fn engine(h: &Harness, mock: &MockProvider, history_days: u32) -> Engine {
     engine_at(h, mock, "a@example.com", settings(history_days), NOW)
 }
 
-fn stored(h: &Harness) -> Vec<String> {
+pub(super) fn stored(h: &Harness) -> Vec<String> {
     let store = Store::open_reader(&h.db).unwrap();
     let mut stmt = store
         .conn()

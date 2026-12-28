@@ -27,6 +27,9 @@ All notable changes to Rail are recorded here. The format follows
   the store` and the draft stays open for editing. A forward saved by an older version is sent
   only while the mail it points at is still the message the draft forwards and lists that
   attachment with the same name and size; otherwise it fails the same way (#317).
+- IMAP: mail deleted or moved away in another mail client leaves Rail on the next sync.
+  Before, it stayed in the inbox and in search until the account was synced from scratch
+  (#314). See [IMAP / SMTP](docs/accounts.md#mailbox-discovery-and-capabilities).
 
 ## [0.14.0] - 2026-12-28
 

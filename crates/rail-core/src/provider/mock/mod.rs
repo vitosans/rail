@@ -25,6 +25,7 @@ pub(crate) enum Call {
     Profile,
     Backfill,
     Changes,
+    Removed,
     Body,
     Search,
     Envelopes,
@@ -139,6 +140,11 @@ pub(crate) struct Mailbox {
     pub sent_mail: Vec<OutgoingMail>,
     /// What `standing_error` answers.
     pub standing_error: Option<ProviderError>,
+    /// What `removal_check` answers: set, the mock plays a provider whose `changes` cannot
+    /// report removals (IMAP), and `removed` names the held ids it no longer has.
+    pub removal_prefix: Option<String>,
+    /// The held ids each `removed` call was given, in order.
+    pub removals_asked: Vec<Vec<RemoteId>>,
 }
 
 /// The one folder a new mock mailbox has.
@@ -196,6 +202,8 @@ impl Default for Mailbox {
             graph_model: false,
             sent_mail: Vec::new(),
             standing_error: None,
+            removal_prefix: None,
+            removals_asked: Vec::new(),
         }
     }
 }
@@ -573,6 +581,22 @@ impl Provider for MockProvider {
             }
         }
         Ok(set)
+    }
+
+    fn removal_check(&self, _cursor: &SyncCursor) -> Option<String> {
+        self.lock().removal_prefix.clone()
+    }
+
+    async fn removed(
+        &self,
+        _cursor: &SyncCursor,
+        held: &[RemoteId],
+    ) -> Result<Vec<RemoteId>, ProviderError> {
+        self.enter(Call::Removed, None)?;
+        let mut m = self.lock();
+        m.removals_asked.push(held.to_vec());
+        let gone = held.iter().filter(|id| !m.messages.contains_key(*id));
+        Ok(gone.cloned().collect())
     }
 
     async fn body(&self, id: &str) -> Result<Body, ProviderError> {

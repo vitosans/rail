@@ -86,7 +86,8 @@ impl Store {
             store_folders(&tx, account, folders, batch.partial_folders)?;
         }
         outcome.upserted = write_messages(&tx, batch, now, &mut touched)?;
-        outcome.deleted = delete(&tx, account, &batch.deletes, &mut touched)?;
+        outcome.deleted = delete(&tx, account, &batch.deletes, &mut touched)?
+            + delete_gone_from_inbox(&tx, account, &batch.gone_from_inbox, &mut touched)?;
         // Fresh server state settles the threads' failed actions.
         outcome.failed_cleared = super::outbox::clear_failed(&tx, account, &touched)?;
         for (id, body) in &batch.bodies {
@@ -439,6 +440,39 @@ fn delete(
     for id in ids {
         if let Some((message, thread)) = message_row(tx, account, id)? {
             tx.execute("DELETE FROM messages WHERE id = ?1", params![message])?;
+            touched.insert(thread);
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
+}
+
+/// Delete the `ids` a listing of the inbox no longer found, each only if it is certain that
+/// the listing is why it is missing. Judged here, in the transaction that deletes, so that
+/// nothing changes between the check and the delete:
+/// - the message is in the inbox now. Mail Rail moved out of it (archived, trashed, moved)
+///   keeps its inbox id when the server gives no new one; the inbox not listing it says
+///   nothing, and Rail's row is the only copy it shows.
+/// - no outbox row waits on or is sending for its thread. A move in progress has left the
+///   inbox before its new id is stored, and deleting the thread would drop the action.
+fn delete_gone_from_inbox(
+    tx: &Transaction,
+    account: i64,
+    ids: &[RemoteId],
+    touched: &mut BTreeSet<i64>,
+) -> Result<usize, StoreError> {
+    let mut gone = tx.prepare_cached(
+        "DELETE FROM messages WHERE account_id = ?1 AND remote_id = ?2
+           AND EXISTS (SELECT 1 FROM message_folders mf JOIN folders f ON f.id = mf.folder_id
+                       WHERE mf.message_id = messages.id AND f.kind = 'inbox')
+           AND NOT EXISTS (SELECT 1 FROM outbox o, json_each(o.thread_ids) t
+                           WHERE o.state IN ('pending', 'inflight')
+                             AND t.value = messages.thread_id)
+         RETURNING thread_id",
+    )?;
+    let mut deleted = 0;
+    for id in ids {
+        if let Some(thread) = (gone.query_row(params![account, id], |r| r.get(0))).optional()? {
             touched.insert(thread);
             deleted += 1;
         }

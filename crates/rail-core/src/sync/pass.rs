@@ -29,6 +29,7 @@ impl Engine {
         let window = self.settings.window_start_ms(now);
         self.labels().await?;
         self.envelopes(window).await?;
+        self.removals().await?;
         self.bodies(now).await?;
         self.prune(now, window).await
     }
@@ -72,6 +73,39 @@ impl Engine {
             }
             other => other.map(|()| false),
         }
+    }
+
+    /// Mail that left the mailbox, for a provider whose delta cannot say so (IMAP): when it
+    /// says a check is due, ask which of the ids the store holds are gone and delete those.
+    /// A check that fails removes nothing and fails the pass.
+    async fn removals(&self) -> Result<(), SyncError> {
+        let Some(cursor) = self.state().await?.cursor.map(SyncCursor) else {
+            return Ok(());
+        };
+        let Some(prefix) = self.provider.removal_check(&cursor) else {
+            return Ok(());
+        };
+        self.phase(SyncPhase::Delta);
+        let id = self.account_id;
+        let held = (self.read(move |store| store.remote_ids_under(id, &prefix))).await?;
+        let asked = self.provider.removed(&cursor, &held);
+        let gone = match self.call(SyncPhase::Delta, asked).await {
+            // The mailbox was reset since the delta read it: the next pass resyncs.
+            Err(ProviderError::CursorExpired) => return Ok(()),
+            answer => answer?,
+        };
+        if gone.is_empty() {
+            return Ok(());
+        }
+        // The writer judges each id again in its transaction: mail Rail moved out of the inbox,
+        // or is acting on, stays (`gone_from_inbox`).
+        let batch = Batch {
+            gone_from_inbox: gone,
+            ..Batch::new(self.account_id)
+        };
+        let removed = self.write(batch).await?.deleted;
+        tracing::info!(account = %self.account.name, removed, "removed mail the server no longer has");
+        Ok(())
     }
 
     async fn state(&self) -> Result<SyncStateRow, SyncError> {
