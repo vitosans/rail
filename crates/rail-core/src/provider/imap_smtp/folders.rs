@@ -25,12 +25,17 @@ impl DiscoveredFolders {
     }
 
     /// `new`, with the account's `sent_folder` setting: the one listed mailbox it names
-    /// becomes the Sent mailbox.
+    /// becomes the Sent mailbox, and the only one. Any other the server marks `\\Sent`, or
+    /// whose name reads like one, is then an ordinary folder, so the sidebar has one Sent row.
+    /// A setting that names no listed mailbox changes no kind.
     fn with_sent_folder(mut folders: Vec<RemoteFolder>, sent_folder: Option<&str>) -> Self {
         let configured_sent = sent_folder.map(|configured| {
             let Some(row) = configured_row(&folders, configured) else {
                 return configured.to_string();
             };
+            for other in folders.iter_mut().filter(|f| f.kind == FolderKind::Sent) {
+                other.kind = FolderKind::User;
+            }
             folders[row].kind = FolderKind::Sent;
             folders[row].remote_id.clone()
         });

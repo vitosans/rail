@@ -493,7 +493,9 @@ that clean-up fail too, the error names the command to run, `rail account remove
   change and a removal have the same five minutes.
 - Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
   automatically using RFC 6154 special-use attributes.
-- You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`.
+- You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`. The
+  mailbox it names is then the only Sent folder in the sidebar: the one the server itself marks
+  as Sent is listed as an ordinary folder.
 - Rail detects server capabilities dynamically:
   - If the server has `MOVE`, Rail uses it. Without `MOVE`, Rail copies and deletes with `UID
     EXPUNGE`, which needs `UIDPLUS`; without both it refuses the move rather than remove mail
