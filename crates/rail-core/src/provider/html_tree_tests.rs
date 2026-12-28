@@ -400,6 +400,36 @@ fn a_tag_with_a_long_quoted_value_is_drawn() {
     assert_eq!(rich.images.len(), 1);
 }
 
+/// A quote that ends early turns the rest of a value into attributes, hundreds of them. On
+/// a tag that is not a formatting element they are dropped unread; what Rail reads stays.
+#[test]
+fn a_tag_whose_value_spilled_into_hundreds_of_attributes_is_drawn() {
+    let spilled = "don't miss ".repeat(350);
+    let html = format!(
+        "<table><tr><td bgcolor=#ff0000 title='{spilled}'>Hello \
+         <img alt='{spilled}' src=cid:a width=20></td></tr></table><p hidden {spilled}>no</p>"
+    );
+    let rich = html_styled(&html);
+    assert_eq!(rich.fallback, None);
+    assert_eq!(joined(&html), "Hello");
+    assert_eq!(rich.runs[0].style.background, Some([255, 0, 0]));
+    assert_eq!((rich.images.len(), rich.images[0].width), (1, Some(20)));
+}
+
+/// The tree builder compares a formatting tag's attributes with those of every later tag of
+/// its name, so there the parsed count itself is capped.
+#[test]
+fn a_formatting_tag_with_too_many_attributes_falls_back() {
+    let bold = |count: usize| {
+        let attributes: String = (0..count).map(|n| format!(" a{n}=1")).collect();
+        format!("shown<b{attributes}>more</b>")
+    };
+    assert_eq!(joined(&bold(64)), "shownmore");
+    assert_falls_back(&bold(65), Fallback::Cap);
+    assert_falls_back(&bold(65).replace("<b", "<font"), Fallback::Cap);
+    assert_eq!(joined(&bold(65).replace("b", "div")), "shown\nmore");
+}
+
 fn with_attributes(count: usize) -> String {
     let attributes: String = (0..count).map(|n| format!(" a{n}=1")).collect();
     format!("shown<p{attributes}>more")
@@ -473,6 +503,7 @@ fn hostile_trees_stay_bounded() {
     };
     let attributes: String = (0..60).map(|n| format!(" a{n}=1")).collect();
     let fonts: String = (0..500).map(|n| format!("<font size={n}>")).collect();
+    let crowd: String = (0..5_000).map(|n| format!(" a{n}=1")).collect();
     for html in [
         filled("<u>".repeat(64), "</q>x"),
         filled("<span>".repeat(400), "<div>x</div>"),
@@ -484,6 +515,11 @@ fn hostile_trees_stay_bounded() {
         filled("<search>".to_string() + &"<span>".repeat(400), "<i>x</i>"),
         filled("<table>".to_string(), "x<b>"),
         filled(String::new(), "<a<a<a<a x=\"<a x='"),
+        // One formatting tag crowded with attributes, which the parser copies and sorts
+        // again for every formatting tag and every paragraph after it.
+        filled(format!("<b{crowd}>"), "<b>x</b>"),
+        filled(format!("<b{attributes}>"), "<b>x</b>"),
+        filled(format!("<p><b{crowd}>"), "</p><p>x"),
     ] {
         let started = Instant::now();
         let rich = html_styled(&html);

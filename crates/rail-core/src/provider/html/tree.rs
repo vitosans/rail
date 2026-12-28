@@ -6,7 +6,8 @@
 //! `parse` gives no tree, only the reason (`Fallback`), when the result could not be trusted:
 //!
 //! - a cap is passed. Bytes: `MAX_BYTES`, the stored body's own cap. Attributes, as the squares of the
-//!   tags' counts summed over the body: `guard::crowded`, before the parse. Nodes, depth and work (`MAX_NODES`, `MAX_DEPTH`,
+//!   tags' counts summed over the body: `guard::crowded`, before the parse; and more than
+//!   `guard::MAX_ATTRIBUTES` parsed on one formatting tag (`guard::thin`). Nodes, depth and work (`MAX_NODES`, `MAX_DEPTH`,
 //!   `MAX_WORK`): the parser is fed `PIECE` bytes at a time and stopped after the piece that
 //!   passed one, so what a hostile body can cost is the caps plus one piece;
 //! - the parser panics (caught here; only that it happened and the body's length are logged);
@@ -371,8 +372,13 @@ struct Watch(TreeBuilder<u32, Sink>);
 impl TokenSink for Watch {
     type Handle = u32;
 
-    fn process_token(&self, token: Token, line: u64) -> TokenSinkResult<u32> {
-        if let Token::TagToken(tag) = &token {
+    fn process_token(&self, mut token: Token, line: u64) -> TokenSinkResult<u32> {
+        if let Token::TagToken(tag) = &mut token {
+            if !guard::thin(tag) {
+                // Not handed on: the parse stops with this piece.
+                self.0.sink.stop(Fallback::Cap);
+                return TokenSinkResult::Continue;
+            }
             self.0.sink.check(tag, &self.0);
         }
         self.0.process_token(token, line)

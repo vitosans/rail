@@ -9,6 +9,13 @@
 //! attributes too: real mail has tags with hundreds of words in an `alt` or a `style`, which
 //! a cap on one tag refused and the budget lets through.
 //!
+//! **At each parsed tag** (`thin`): past the tokenizer, the tree builder copies and sorts a
+//! formatting tag's attributes again for every later formatting tag of its name and for
+//! every paragraph it is carried into. Here the count is exact, so a tag with more than
+//! `MAX_ATTRIBUTES` parsed attributes (in real mail, a value whose quote ended early) is
+//! either a formatting tag, which is a cap passed, or loses the attributes neither Rail nor
+//! the tree builder reads, which changes nothing in the tree.
+//!
 //! **During the parse** (`deviates`): the parser differs from browsers in three known ways.
 //! Each is checked on every tag met while such an element is open, against the parser's own
 //! stack of open elements.
@@ -34,6 +41,34 @@ use html5ever::{QualName, ns};
 /// of its tags' attribute counts. One tag alone may hold 11,585; 10 MiB of ordinary mail
 /// (a tag of ten attributes every hundred bytes) spends about a tenth of it.
 pub(super) const ATTRIBUTE_BUDGET: u64 = 1 << 27;
+
+/// Parsed attributes a tag keeps whole: mail's fullest tags have a few dozen.
+pub(super) const MAX_ATTRIBUTES: usize = 64;
+/// The attributes Rail reads (paint, `hidden`, a link's address, a picture) and the ones the
+/// tree builder's rules look at.
+const READ: &[&str] = &[
+    "style", "bgcolor", "color", "hidden", "href", "src", "alt", "width", "height", "type",
+    "encoding", "face", "size",
+];
+/// The formatting elements: the tree builder compares their attributes to tell them apart,
+/// so theirs cannot be dropped.
+const FORMATTING: &[&str] = &[
+    "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u",
+];
+
+/// Bound what `tag` costs the tree builder. `false` when it cannot be: a formatting tag with
+/// more than `MAX_ATTRIBUTES`. Any other such tag keeps only the attributes in `READ`.
+pub(super) fn thin(tag: &mut Tag) -> bool {
+    if tag.attrs.len() <= MAX_ATTRIBUTES {
+        return true;
+    }
+    if FORMATTING.contains(&&*tag.name) {
+        return false;
+    }
+    tag.attrs
+        .retain(|a| a.name.ns == ns!() && READ.contains(&&*a.name.local));
+    true
+}
 
 /// How an element stands among the parser's known differences from browsers.
 #[derive(Clone, Copy, PartialEq, Eq)]
