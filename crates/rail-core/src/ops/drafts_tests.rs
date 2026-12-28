@@ -111,7 +111,10 @@ fn a_new_message_refuses_a_reply_to() {
     let mut reply = save();
     reply.kind = DraftKind::Reply;
     reply.reply_to = Some(ReplyTo { message: 5 });
-    assert!(reply.checked().is_ok(), "a reply names the message it answers");
+    assert!(
+        reply.checked().is_ok(),
+        "a reply names the message it answers"
+    );
 }
 
 #[test]
