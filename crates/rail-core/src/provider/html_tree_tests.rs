@@ -456,28 +456,42 @@ fn what_a_browsers_own_sheet_does_not_draw_is_not_drawn() {
     assert_only_visible(&format!("<dialog{crowd}>secret</dialog>Visible"));
 }
 
-/// `display: inherit` takes the parent's display, which can be `contents`: on an element
-/// `contents` draws nothing of, or Rail cannot say what, the style has no reading. On any
-/// other element what the parent's display does to it, the tree already does.
+/// `display: inherit` takes the parent's display. That can be `contents`, straight from the
+/// parent or handed down through parents that inherit too, and `contents` draws nothing of
+/// an element that cannot be unboxed. Any other display of the parent leaves the element as
+/// the tree already has it: shown, or inside a hidden parent.
 #[test]
-fn display_inherit_falls_back_on_what_cannot_be_unboxed() {
+fn display_inherit_takes_the_display_of_the_parent_in_the_finished_tree() {
+    let picture = html_styled("<div><img style=\"display:inherit\" src=\"cid:x\"></div>");
+    assert_eq!((picture.fallback, picture.images.len()), (None, 1));
     for html in [
         "<div style=\"display:contents\"><textarea style=\"display:inherit\">secret</textarea>\
-         <img style=\"display:inherit\" src=\"cid:x\"></div>",
-        "<textarea style=\"display:INHERIT\">secret</textarea>",
-        "<img style=\"display:none; display:inherit !important\" src=\"cid:x\">",
-        "<svg><text style=\"display:inherit\">secret</text></svg>",
-        "<math style=\"display:inherit\"><mi>secret</mi></math>",
+         <img style=\"display:inherit\" src=\"cid:x\" alt=\"secret\"></div>Visible",
+        "<div style=\"display:contents\"><span style=\"display:inherit\">Visible\
+         <img style=\"display:INHERIT\" src=\"cid:x\"></span></div>",
+        "<div style=\"display:contents\"><b style=\"display:inherit\"><i style=\"display:inherit\">\
+         <textarea style=\"display:none; display:inherit !important\">secret</textarea></i></b></div>Visible",
+        // The parent the parser gives it, not the tag it was written in.
+        "<table style=\"display:contents\"><textarea style=\"display:inherit\">Visible</textarea></table>",
+        "<div style=\"display:contents\"><table><textarea style=\"display:inherit\">secret</textarea>\
+         </table></div>Visible",
     ] {
-        assert_falls_back(html, Fallback::Deviation);
+        assert_only_visible(html);
+        assert!(html_styled(html).images.is_empty(), "{html}");
     }
     for html in [
         "<div style=\"display:inherit\">Visible</div>",
         "<span style=\"display:inherit\">Visible</span>",
+        "<textarea style=\"display:inherit\">Visible</textarea>",
+        "<div style=\"display:block\"><textarea style=\"display:inherit\">Visible</textarea></div>",
+        // A parent that shows its own way stops the chain.
+        "<div style=\"display:contents\"><p style=\"display:block\"><span style=\"display:inherit\">\
+         <textarea style=\"display:inherit\">Visible</textarea></span></p></div>",
         "<div style=\"display:contents\"><span style=\"display:none;display:inherit\">Visible</span></div>",
         "<div style=\"display:none\"><span style=\"display:inherit\">secret</span></div>Visible",
+        "<svg><text style=\"display:inherit\"></text></svg>Visible",
         // Another display wins, or the `hidden` attribute hides: read as before.
-        "<textarea style=\"display:inherit; display:none\">secret</textarea>Visible",
+        "<div style=\"display:contents\"><textarea style=\"display:inherit; display:block\">Visible</textarea></div>",
         "<textarea hidden style=\"display:inherit\">secret</textarea>Visible",
         // The other CSS-wide keywords never give `contents`.
         "<object style=\"display:none; display:initial\">Visible</object>",
@@ -486,6 +500,14 @@ fn display_inherit_falls_back_on_what_cannot_be_unboxed() {
         "<object style=\"display:revert-layer\">Visible</object>",
     ] {
         assert_only_visible(html);
+    }
+    // Of an SVG or MathML element `contents` cannot say, inherited or its own.
+    for html in [
+        "<div style=\"display:contents\"><svg style=\"display:inherit\"><text>secret</text></svg></div>",
+        "<div style=\"display:contents\"><span style=\"display:inherit\"><math style=\"display:inherit\">\
+         <mi>secret</mi></math></span></div>",
+    ] {
+        assert_falls_back(html, Fallback::Deviation);
     }
 }
 

@@ -27,6 +27,9 @@ use cssparser::{
 
 type Rgb = [u8; 3];
 
+/// An element's own background, text color and hidden state.
+pub(super) type Paint = (Option<Rgb>, Option<Rgb>, bool);
+
 /// A property's value, and whether it is `!important`.
 type Property<T> = (Option<T>, bool);
 
@@ -38,11 +41,23 @@ pub(super) fn properties(attributes: &[u8]) -> (Option<Rgb>, Option<Rgb>, bool) 
     let style = attribute(attributes, b"style").and_then(decode_value);
     let hidden = lookup_attribute(attributes, b"hidden", true).is_some();
     let (bgcolor, color) = (text(b"bgcolor"), text(b"color"));
-    read(bgcolor, color, style.as_deref(), hidden, Unboxed::Children).expect("a readable style")
+    let read = read(bgcolor, color, style.as_deref(), hidden, Unboxed::Children);
+    read.expect("a readable style").0
+}
+
+/// The winning inline `display`, as far as an element's children need it to resolve their
+/// own `inherit`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Winning {
+    #[default]
+    Other,
+    Contents,
+    /// The parent's: the walk over the finished tree, which knows the parent, resolves it.
+    Inherit,
 }
 
 /// What `display: contents` makes of an element, which depends on what the element is.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Unboxed {
     /// Its children are drawn as if it were not there.
     Children,
@@ -53,10 +68,9 @@ pub(super) enum Unboxed {
 }
 
 /// The same from attribute values already decoded: `bgcolor`, `color`, `style`, and whether
-/// there is a `hidden` attribute. `None` when Rail cannot say what a browser draws: browsers
+/// there is a `hidden` attribute; with it the winning display the children may inherit. `None` when Rail cannot say what a browser draws: browsers
 /// do not agree on what the style says (`readings`), or its display is a column's
 /// (`Display::Column`), or is `contents` on an element of which `contents` cannot say, or
-/// is `inherit` on an element `contents` would not leave shown, or
 /// is what a function gives (`Declared::computed`).
 pub(super) fn read(
     bgcolor: Option<&str>,
@@ -64,7 +78,7 @@ pub(super) fn read(
     style: Option<&str>,
     hidden: bool,
     contents: Unboxed,
-) -> Option<(Option<Rgb>, Option<Rgb>, bool)> {
+) -> Option<(Paint, Winning)> {
     let style = style.unwrap_or_default();
     let attributes = Declared {
         background: (bgcolor.and_then(solid), false),
@@ -80,10 +94,9 @@ pub(super) fn read(
         (Some(Display::Contents), Unboxed::Children) => Some(Display::Shown),
         (Some(Display::Contents), Unboxed::Nothing) => Some(Display::None),
         (Some(Display::Contents), Unboxed::Unknown) => Some(Display::Column),
-        // The parent's display, `contents` perhaps: what that does to any other element,
-        // the tree does (a hidden parent hides its children, an unboxed one shows them).
-        (Some(Display::Inherit), Unboxed::Children) => Some(Display::Shown),
-        (Some(Display::Inherit), _) => Some(Display::Column),
+        // The parent's display: shown here, and hidden by the walk where the parent hands
+        // down a `contents` that draws nothing of this element (`Winning::Inherit`).
+        (Some(Display::Inherit), _) => Some(Display::Shown),
         (display, _) => display,
     };
     let unknown = declared.computed || display == Some(Display::Column);
@@ -91,7 +104,13 @@ pub(super) fn read(
         return None;
     }
     let hidden = hidden || display == Some(Display::None);
-    Some((declared.background.0, declared.foreground.0, hidden))
+    let winning = match declared.display.0 {
+        Some(Display::Contents) => Winning::Contents,
+        Some(Display::Inherit) => Winning::Inherit,
+        _ => Winning::Other,
+    };
+    let paint = (declared.background.0, declared.foreground.0, hidden);
+    Some((paint, winning))
 }
 
 /// The other ways a browser in use reads `style`, beside `cssparser`'s own with no nested

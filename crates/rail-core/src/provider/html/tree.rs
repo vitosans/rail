@@ -68,6 +68,8 @@ pub(super) struct Element {
     pub(super) name: QualName,
     /// Its own background, text colour and hidden state, before inheritance.
     pub(super) paint: (Option<Rgb>, Option<Rgb>, bool),
+    /// Its winning inline display, for an `inherit` on it or below it.
+    pub(super) display: paint::Winning,
     /// An HTML `a`'s address, decoded and trimmed, format characters percent-encoded.
     pub(super) href: Option<String>,
     /// An HTML `img` with an address.
@@ -274,9 +276,11 @@ fn element(name: QualName, attrs: &[Attribute], integration_point: bool) -> Elem
     // A browser's own sheet displays no `dialog` that is not open, as if it were `hidden`.
     let closed = is("dialog") && value("open").is_none();
     let paint = own_paint(&value, unboxed(&name), closed);
+    let (own, display) = paint.unwrap_or_default();
     Element {
         unread: paint.is_none(),
-        paint: paint.unwrap_or_default(),
+        paint: own,
+        display,
         href: value("href")
             .filter(|_| is("a"))
             .and_then(address)
@@ -298,7 +302,7 @@ const NEVER_UNBOXED: &[&str] = &[
 
 /// What `display: contents` makes of the element called `name`. In SVG and MathML it goes
 /// by the element and where it stands, which Rail does not read.
-fn unboxed(name: &QualName) -> paint::Unboxed {
+pub(super) fn unboxed(name: &QualName) -> paint::Unboxed {
     if name.ns == ns!(svg) || name.ns == ns!(mathml) {
         paint::Unboxed::Unknown
     } else if name.ns == ns!(html) && NEVER_UNBOXED.contains(&&*name.local) {
@@ -312,7 +316,7 @@ fn own_paint<'a>(
     value: &impl Fn(&str) -> Option<&'a str>,
     contents: paint::Unboxed,
     closed: bool,
-) -> Option<(Option<Rgb>, Option<Rgb>, bool)> {
+) -> Option<(paint::Paint, paint::Winning)> {
     paint::read(
         value("bgcolor"),
         value("color"),
@@ -422,10 +426,13 @@ impl TreeSink for Sink {
         if added.unread {
             self.stop(Fallback::Deviation);
         }
-        let added = added.paint;
+        let (added, display) = (added.paint, added.display);
         if let Kind::Element(element) = &mut self.nodes.borrow_mut()[*target as usize].kind {
             let paint = &mut element.paint;
             *paint = (paint.0.or(added.0), paint.1.or(added.1), paint.2 || added.2);
+            if element.display == paint::Winning::Other {
+                element.display = display;
+            }
         }
     }
 

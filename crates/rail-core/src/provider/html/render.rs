@@ -20,8 +20,9 @@
 //!   no line break, no picture, no link. A hidden element still open at the end of the body,
 //!   with text in it, sets `hidden_text_at_eof`.
 
-use super::tree::{DOCUMENT, Element, Kind, Tree};
-use super::{Image, MAX_IMAGES, MAX_NEWLINES, Run, Style, Styled};
+use super::paint::{Unboxed, Winning};
+use super::tree::{DOCUMENT, Element, Kind, Tree, unboxed};
+use super::{Fallback, Image, MAX_IMAGES, MAX_NEWLINES, Run, Style, Styled};
 use crate::config::is_format_char;
 use crate::provider::links::Numbering;
 
@@ -85,6 +86,8 @@ struct Frame<'a> {
     row: Option<Row>,
     /// A link's address, and how much had been shown when it opened.
     link: Option<(&'a str, u64)>,
+    /// Its display is `contents`, its own or inherited: what its children inherit.
+    contents: bool,
 }
 
 #[derive(Default)]
@@ -177,6 +180,9 @@ struct Walk<'a> {
     rows: u32,
     shapes: Vec<RowShape>,
     hidden_text_at_eof: bool,
+    /// An SVG or MathML element inherits `display: contents`, of which Rail cannot say what
+    /// it draws there: the body falls back.
+    unreadable: bool,
 }
 
 /// `tree` as the rich reader shows it (see the module documentation).
@@ -189,6 +195,7 @@ pub(super) fn render(tree: &Tree) -> Styled {
         rows: 0,
         shapes: Vec::new(),
         hidden_text_at_eof: false,
+        unreadable: false,
     };
     let mut stack = vec![Frame {
         node: DOCUMENT,
@@ -198,6 +205,7 @@ pub(super) fn render(tree: &Tree) -> Styled {
         cell: (None, None, None),
         row: None,
         link: None,
+        contents: false,
     }];
     while let Some(frame) = stack.last_mut() {
         match tree.0[frame.node as usize].children.get(frame.next) {
@@ -212,6 +220,12 @@ pub(super) fn render(tree: &Tree) -> Styled {
                 stack.pop();
             }
         }
+    }
+    if walk.unreadable {
+        return Styled {
+            fallback: Some(Fallback::Deviation),
+            ..Styled::default()
+        };
     }
     let mut runs = walk.text.finish();
     collapse_wrappers(&mut walk.shapes, &mut runs, &mut walk.images);
@@ -242,7 +256,16 @@ impl<'a> Walk<'a> {
         if UNDRAWN.contains(&local) {
             return None;
         }
-        if element.paint.2 {
+        // `inherit` takes the display of the parent in the finished tree, which the frame
+        // holds: a `contents` handed down draws nothing of what cannot be unboxed.
+        let inherited = !element.paint.2 && element.display == Winning::Inherit && parent.contents;
+        let unboxed = if inherited {
+            unboxed(&element.name)
+        } else {
+            Unboxed::Children
+        };
+        self.unreadable |= unboxed == Unboxed::Unknown;
+        if element.paint.2 || unboxed != Unboxed::Children {
             let open = self.tree.0[node as usize].open;
             self.hidden_text_at_eof |= open && self.has_text(node);
             // A hidden cell still takes its column, so the cells after it keep theirs.
@@ -310,6 +333,11 @@ impl<'a> Walk<'a> {
             },
             row,
             link: link.map(|address| (address, self.text.shown)),
+            contents: match element.display {
+                Winning::Contents => true,
+                Winning::Inherit => parent.contents,
+                Winning::Other => false,
+            },
         }
     }
 

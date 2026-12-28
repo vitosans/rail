@@ -9,7 +9,7 @@ fn read(
     style: Option<&str>,
     hidden: bool,
 ) -> Option<(Option<Rgb>, Option<Rgb>, bool)> {
-    super::read(bgcolor, color, style, hidden, Unboxed::Children)
+    super::read(bgcolor, color, style, hidden, Unboxed::Children).map(|(paint, _)| paint)
 }
 
 /// `read` of a style every browser reads alike.
@@ -347,7 +347,8 @@ fn a_display_not_known_everywhere_does_not_unhide_and_a_column_is_unreadable() {
         ("display:contents; display:none", Some(true), Some(true)),
         ("display:contents foo", Some(false), Some(false)),
     ] {
-        let hidden = |contents| super::read(None, None, Some(style), false, contents).map(|p| p.2);
+        let hidden =
+            |contents| super::read(None, None, Some(style), false, contents).map(|p| p.0.2);
         assert_eq!(
             hidden(Unboxed::Children),
             Some(style.ends_with("none")),
@@ -356,26 +357,33 @@ fn a_display_not_known_everywhere_does_not_unhide_and_a_column_is_unreadable() {
         assert_eq!(hidden(Unboxed::Nothing), on_a_control, "{style}");
         assert_eq!(hidden(Unboxed::Unknown), on_svg, "{style}");
     }
-    // `inherit` may take a parent's `contents`: no reading where that could hide.
-    for (style, ordinary, on_a_control) in [
-        ("display:inherit", false, None),
-        ("display:none; display:Inherit", false, None),
+    // `inherit` is a winning value of its own, which the tree resolves: here it only shows.
+    for (style, winning, hidden) in [
+        ("display:inherit", Winning::Inherit, false),
+        ("display:none; display:Inherit", Winning::Inherit, false),
         (
             "display:none; display:inherit !important; display:block",
+            Winning::Inherit,
             false,
-            None,
         ),
-        ("display:inherit; display:block", false, Some(false)),
-        ("display:inherit; display:none", true, Some(true)),
-        ("display:none; display:inherit x", true, Some(true)),
+        ("display:inherit; display:block", Winning::Other, false),
+        ("display:inherit; display:none", Winning::Other, true),
+        ("display:none; display:inherit x", Winning::Other, true),
+        (
+            "display:inherit; display:contents",
+            Winning::Contents,
+            false,
+        ),
+        ("", Winning::Other, false),
     ] {
-        let hidden = |contents| super::read(None, None, Some(style), false, contents).map(|p| p.2);
-        assert_eq!(hidden(Unboxed::Children), Some(ordinary), "{style}");
-        assert_eq!(hidden(Unboxed::Nothing), on_a_control, "{style}");
-        assert_eq!(hidden(Unboxed::Unknown), on_a_control, "{style}");
+        for contents in [Unboxed::Children, Unboxed::Nothing] {
+            let read = super::read(None, None, Some(style), false, contents);
+            let hidden = hidden || (winning == Winning::Contents && contents == Unboxed::Nothing);
+            assert_eq!(read, Some(((None, None, hidden), winning)), "{style}");
+        }
     }
     let hidden = super::read(None, None, Some("display:contents"), true, Unboxed::Unknown);
-    assert_eq!(hidden, Some((None, None, true)));
+    assert_eq!(hidden.map(|read| read.0), Some((None, None, true)));
     // The `hidden` attribute hides whatever the style says, as before.
     let hidden = read(None, None, Some("display:table-column"), true);
     assert_eq!(hidden, Some((None, None, true)));
