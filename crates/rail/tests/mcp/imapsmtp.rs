@@ -181,6 +181,12 @@ async fn imapsmtp_account_add_and_login_refused_cleanly() {
         t_imap.contains("IMAP/SMTP accounts do not use OAuth browser login"),
         "actual: {t_imap}"
     );
+    // Issue #291: the command it names exists (`rail account add` has no `--kind`).
+    assert!(!t_imap.contains("--kind"), "actual: {t_imap}");
+    assert!(
+        t_imap.contains("`rail account add imapsmtp`"),
+        "actual: {t_imap}"
+    );
 
     // 3. Refuse rail_account_login for imapsmtp
     let res_login = call(

@@ -30,7 +30,9 @@ OAuth tokens and account passwords are never written to `config.toml`. They live
   be another company's relay.
 - TLS is required by default. `required`, `implicit`, `starttls` and `opportunistic` all refuse
   to authenticate without TLS, on any port; a failed STARTTLS handshake is final. `off` sends the password and mail in clear text, logs a warning
-  when the config is loaded, and is meant only for a trusted local server. Even then, an IMAP
+  the first time the config is loaded with it (once per account and server for each run of the
+  daemon, and again if the setting is changed and set back), and is meant only for a trusted
+  local server. Even then, an IMAP
   server that advertises `LOGINDISABLED` is never sent the password.
 - Files that hold mail or credentials are created owner-only (0600 files, 0700 directories) and
   written atomically.

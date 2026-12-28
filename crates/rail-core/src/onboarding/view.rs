@@ -322,6 +322,8 @@ impl Wizard {
         if let Some(keys) = self.keys {
             lines.push(("Keys".to_string(), keys.as_str().to_string()));
         }
+        lines
+            .extend((self.warnings.iter()).map(|warning| ("Warning".to_string(), warning.clone())));
         Body::Report {
             lines,
             choices: strings(&DONE_CHOICES),

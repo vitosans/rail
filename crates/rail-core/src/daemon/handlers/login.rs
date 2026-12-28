@@ -34,7 +34,7 @@ pub(super) async fn add_begin(
 ) -> Result<BeginResponse, OpError> {
     if request.kind == AccountKind::ImapSmtp {
         return Err(OpError::invalid_input(
-            "IMAP/SMTP accounts do not use OAuth browser sign-in; add them using `rail account add --kind imapsmtp` or the setup wizard",
+            "IMAP/SMTP accounts do not use OAuth browser sign-in; in a terminal, add one with the setup wizard (`rail setup`) or `rail account add imapsmtp`",
         ));
     }
     let ctx = call.ctx.clone();

@@ -64,3 +64,32 @@ async fn read_store_pools_readers_and_invalidates_when_db_is_replaced() {
     assert_eq!(accounts.len(), 1);
     assert_eq!(accounts[0].address, "new@example.com");
 }
+
+/// Another daemon over the same data directory (a second runtime directory) can migrate the
+/// store under this one; a pooled reader must not go on reading a schema this build does not
+/// know.
+#[tokio::test]
+async fn read_store_refuses_a_pooled_reader_once_the_schema_version_changed() {
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let store = crate::store::Store::open(&paths.db_file()).unwrap();
+    let ctx = daemon_context(&paths).0;
+    ctx.read_store(|s| Ok(s.list_accounts()?)).await.unwrap();
+    assert_eq!(ctx.pooled_readers(), 1);
+    let newer = crate::store::migrations::LATEST_VERSION + 1;
+    store
+        .conn()
+        .pragma_update(None, "user_version", newer)
+        .unwrap();
+
+    // Act
+    let error = ctx
+        .read_store(|s| Ok(s.list_accounts()?))
+        .await
+        .expect_err("the pooled reader is for another schema");
+
+    // Assert
+    assert_eq!(error.code, crate::ops::ErrorCode::Store);
+    assert_eq!(ctx.pooled_readers(), 0, "the stale reader is not kept");
+}

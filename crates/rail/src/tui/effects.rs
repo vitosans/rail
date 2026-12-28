@@ -15,9 +15,9 @@ use rail_core::error::ErrorClass;
 use rail_core::onboarding::{Action, DoneReport, Event, Failure, Preset, PresetEntry};
 use rail_core::ops::op::{AccountAddBegin, ConsentBegin, PendingWait, PresetFetch, PresetsList};
 use rail_core::ops::{
-    AccountAddRequest, BrowserEnv, ClientSecretInput, ConsentBeginRequest, ErrorCode, OpError,
-    PendingId, PendingOutcome, PendingState, PresetFetchRequest, PresetSummary, PresetsListRequest,
-    SavedAccount, WaitRequest, WaitResponse,
+    AccountAddRequest, AccountValidateResponse, BrowserEnv, ClientSecretInput, ConsentBeginRequest,
+    ErrorCode, OpError, PendingId, PendingOutcome, PendingState, PresetFetchRequest, PresetSummary,
+    PresetsListRequest, SavedAccount, WaitRequest, WaitResponse,
 };
 use rail_core::paths::Paths;
 use tokio::sync::Notify;
@@ -408,13 +408,17 @@ async fn validate_imapsmtp(
         smtp_username: account.smtp_user.or_else(|| Some(account.address.clone())),
         smtp_password,
     };
-    let result = ctx
+    let answer = ctx
         .daemon
         .call::<rail_core::ops::op::AccountValidate>(&req)
-        .await
-        .map(|_| ())
-        .map_err(|e| failure(&e));
-    send(&sink, Event::ImapSmtpValidated(result));
+        .await;
+    send(&sink, validated(answer));
+}
+
+/// What `account.validate` answered, for the wizard: a pass keeps its warnings (TLS is off),
+/// which the Done step shows.
+fn validated(answer: Result<AccountValidateResponse, OpError>) -> Event {
+    Event::ImapSmtpValidated(answer.map(|ok| ok.warnings).map_err(|e| failure(&e)))
 }
 
 /// Write the account, then its password (`add_imap_account`). The account goes first because

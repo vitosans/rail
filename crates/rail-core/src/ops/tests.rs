@@ -615,6 +615,14 @@ fn an_agent_cannot_pass_a_client_secret_or_unknown_fields() {
     let err_pw = add_pw.into_request().unwrap_err();
     assert_eq!(err_pw.code, ErrorCode::InvalidInput);
     assert_eq!(err_pw.message, crate::ops::NO_PASSWORDS_FROM_AGENTS);
+    // Issue #291: it names the commands that exist (`rail account add` has no `--kind`).
+    assert!(!err_pw.message.contains("--kind"), "{}", err_pw.message);
+    for command in [
+        "`rail account add imapsmtp`",
+        "`rail secrets password <account>`",
+    ] {
+        assert!(err_pw.message.contains(command), "{}", err_pw.message);
+    }
 
     let imap_add = AgentAccountAdd {
         kind: AccountKind::ImapSmtp,

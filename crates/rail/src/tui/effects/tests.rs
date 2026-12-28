@@ -542,6 +542,27 @@ fn outside_text_in_a_failure_is_escaped_and_labelled_on_its_own_line() {
     assert!(!shown.message.contains('\u{1b}'));
 }
 
+/// `account.validate` can pass and still warn (TLS is off): the wizard gets the warnings.
+#[test]
+fn a_validation_that_passes_hands_its_warnings_to_the_wizard() {
+    let response = rail_core::ops::AccountValidateResponse {
+        imap_ok: true,
+        smtp_ok: true,
+        imap_capabilities: Vec::new(),
+        special_use_mailboxes: Vec::new(),
+        warnings: vec!["IMAP TLS is off".to_string()],
+    };
+
+    let event = validated(Ok(response));
+
+    assert_eq!(
+        event,
+        Event::ImapSmtpValidated(Ok(vec!["IMAP TLS is off".to_string()]))
+    );
+    let refused = validated(Err(OpError::internal("boom")));
+    assert!(matches!(refused, Event::ImapSmtpValidated(Err(_))));
+}
+
 /// The setup wizard's Keys step writes `keymap` and keeps the rest of the config.
 #[test]
 fn save_keymap_writes_the_preset_and_keeps_the_rest() {

@@ -13,12 +13,31 @@ use crate::provider::imap_smtp::smtp::{build_smtp_transport, validate_smtp_conne
 /// What to do when only an IMAP-only password is stored: it is never sent to the SMTP server.
 const SMTP_PASSWORD_HINT: &str = "the password stored for IMAP only is never sent to the SMTP server; store one for both with `rail secrets password <account>`, or one for SMTP with `rail secrets password <account> --service smtp`";
 
+/// What to do when the servers refuse the login of an account that is not configured yet.
+const NEW_ACCOUNT_HINT: &str = "check the username and the password, then try again";
+
 /// Validates IMAP and SMTP connections and credentials.
 pub(super) async fn validate(
     call: Call,
     request: AccountValidateRequest,
 ) -> Result<AccountValidateResponse, OpError> {
-    let (imap, smtp) = resolve_params(&call, &request).await?;
+    (check(call, &request).await).map_err(|error| for_request(&request, error))
+}
+
+/// A refused login's usual hint names `rail account login <name>`, which cannot help with an
+/// account that is not configured yet: a request that names none gets a hint of its own.
+fn for_request(request: &AccountValidateRequest, error: OpError) -> OpError {
+    if request.account.is_none() && error.code == ErrorCode::Auth {
+        return error.with_hint(NEW_ACCOUNT_HINT);
+    }
+    error
+}
+
+async fn check(
+    call: Call,
+    request: &AccountValidateRequest,
+) -> Result<AccountValidateResponse, OpError> {
+    let (imap, smtp) = resolve_params(&call, request).await?;
 
     let (mut session, caps) = connect_and_login_imap(
         &imap.host,
@@ -230,6 +249,29 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(capability_names(&only_idle), ["IDLE"]);
+    }
+
+    /// Issue #291: a refused login for an account that is not configured yet cannot be fixed
+    /// with `rail account login <name>`; an account that exists keeps that hint.
+    #[test]
+    fn a_refused_login_for_a_new_account_does_not_name_the_login_command() {
+        let refused = || OpError::from(crate::provider::ProviderError::NeedsAuth { detail: None });
+        assert!(refused().hint.unwrap().contains("rail account login"));
+
+        let new = for_request(&AccountValidateRequest::default(), refused());
+        assert_eq!(new.hint.as_deref(), Some(NEW_ACCOUNT_HINT));
+        assert_eq!(new.code, ErrorCode::Auth);
+
+        let named = AccountValidateRequest {
+            account: Some("work".into()),
+            ..Default::default()
+        };
+        assert_eq!(for_request(&named, refused()), refused());
+        let other = OpError::invalid_input("missing imap_host").with_hint("add it");
+        assert_eq!(
+            for_request(&AccountValidateRequest::default(), other.clone()),
+            other
+        );
     }
 
     #[test]

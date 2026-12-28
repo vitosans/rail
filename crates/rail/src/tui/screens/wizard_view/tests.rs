@@ -430,6 +430,29 @@ fn the_login_url_comes_with_the_copy_hint() {
     assert_shows(&screen, &["accounts.example/auth", "Press c to copy"]);
 }
 
+/// Issue #291: a failure's outside text and its hint each start a line of their own.
+#[test]
+fn a_failure_breaks_the_line_before_the_outside_text_and_the_hint() {
+    let mut screen = wizard_screen();
+    for k in gmail_own_app_keys("me@gmail.com") {
+        screen.update(Msg::Key(k));
+    }
+    let message =
+        "refused\nfrom outside Rail (the provider or the system): \"no\"\nhint: retype it";
+    let failure = Failure::new(message, ErrorClass::Permanent);
+    feed(&mut screen, Event::LoginFinished(Err(failure)));
+
+    for (width, height) in SIZES {
+        let text = draw(&screen, width, height);
+        let starts = |needle: &str| {
+            (text.lines()).any(|line| line.split('│').any(|cell| cell.trim().starts_with(needle)))
+        };
+        assert!(starts("Error: refused"), "{text}");
+        assert!(starts("from outside Rail"), "{text}");
+        assert!(starts("hint: retype it"), "{text}");
+    }
+}
+
 #[test]
 fn a_panic_with_nothing_in_flight_still_shows_a_failure() {
     let mut screen = wizard_screen();
