@@ -245,9 +245,7 @@ impl Provider for ImapSmtpProvider {
 
     fn removal_check(&self, cursor: &SyncCursor) -> Option<String> {
         let parsed = sync::ImapSyncCursor::parse(cursor)?;
-        let checks = self.removal_checks.lock();
-        let due = checks.unwrap_or_else(PoisonError::into_inner).due();
-        due.then(|| removals::id_prefix(&parsed.mailbox, parsed.uidvalidity))
+        removals::check_due(&self.removal_checks, &parsed)
     }
 
     async fn removed(

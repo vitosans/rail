@@ -466,6 +466,10 @@ that clean-up fail too, the error names the command to run, `rail account remove
     nothing was missing, so a mailbox nobody touched costs nothing extra. After the daemon
     starts it asks once. A server that does not send the next UID (`UIDNEXT`) is asked on
     every sync, because new mail cannot be told from no change there.
+  - With `RUST_LOG=rail_core=debug` each sync leaves one line for it in the log:
+    `IMAP removal check: listed` with three counts (`held`, `listed`, `gone`), or
+    `IMAP removal check: skipped, mailbox unchanged`. The lines carry counts and the kind of
+    mailbox (`inbox`), never a subject, an address, a folder name or a UID.
   - Nothing is removed on an answer Rail cannot trust whole: a refused command, a connection
     that ends, a listing that skips a message, a search the server does not answer, or a
     search that returns anything but the one message it should fails the sync with its

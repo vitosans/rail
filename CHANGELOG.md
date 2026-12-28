@@ -83,6 +83,10 @@ All notable changes to Rail are recorded here. The format follows
   - With `sent_folder` set, the sidebar shows one Sent row. The server's own Sent mailbox kept
     the Sent kind beside the configured one; it is now an ordinary folder, from the next sync
     on.
+  - At `RUST_LOG=rail_core=debug` the IMAP removal check logs one line a sync,
+    `IMAP removal check: listed` (with the counts `held`, `listed` and `gone`) or
+    `IMAP removal check: skipped, mailbox unchanged`, so a pass that removes nothing can be
+    confirmed from the log. It logged nothing unless mail was removed.
 
 ## [0.14.1] - 2026-12-28
 
