@@ -74,8 +74,10 @@ pub(super) fn read(
 /// - With nested rules a bad declaration that holds a `{}` block ends after the block, not
 ///   at the next `;`: `x{} display:none` hides.
 /// - `cssparser` skips a `}` that closes nothing where a declaration could start. Browsers
-///   that take it for a bad token swallow the declaration after it (the style with `!` in
-///   its place reads so), and CSS Syntax ends a style there (the style cut short).
+///   that take it for a bad token swallow the declaration it stands in, to the next `;`
+///   (Chromium does). The style with `?` in its place reads so: to `cssparser` a `?` is a
+///   lone delimiter that is part of no value, name or priority. And CSS Syntax ends a style
+///   at such a `}` (the style cut short).
 fn readings(style: &str) -> Vec<(String, bool)> {
     let strays = stray_braces(style);
     let modes: &[bool] = match style.contains('{') {
@@ -86,7 +88,7 @@ fn readings(style: &str) -> Vec<(String, bool)> {
     let mut texts = vec![style.to_string()];
     if let Some(&first) = strays.first() {
         let swallowed = |(at, c)| match strays.binary_search(&at) {
-            Ok(_) => '!',
+            Ok(_) => '?',
             Err(_) => c,
         };
         texts.push(style.char_indices().map(swallowed).collect());

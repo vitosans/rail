@@ -392,6 +392,11 @@ fn a_closing_brace_that_matches_nothing_makes_the_style_unreadable_where_it_matt
         "} display:block !important; display:none",
         "display:none; } display:none !important; display:block",
         "} x; display:none",
+        // A browser that takes each `}` for a bad token is left with the important `none`:
+        // nothing may stand in for the `}` that makes `}important` a priority.
+        "display:block!important;};display:none!important;}display:block!important;\
+         display:block}important",
+        "display:none; display:block } important",
         "display:none}",
         "display:none; display:block}",
     ] {
