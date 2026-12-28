@@ -96,6 +96,28 @@ fn save_checks_every_bound_without_echoing_an_address() {
 }
 
 #[test]
+fn a_new_message_refuses_a_reply_to() {
+    let mut create = save();
+    create.reply_to = Some(ReplyTo { message: 5 });
+    let error = create.checked().unwrap_err();
+    assert!(error.message.starts_with("reply_to: "), "{}", error.message);
+    let mut update = save();
+    update.draft = Some(7);
+    update.reply_to = Some(ReplyTo { message: 5 });
+    assert!(
+        update.checked().is_err(),
+        "an update of a new message refuses a reply_to too"
+    );
+    let mut reply = save();
+    reply.kind = DraftKind::Reply;
+    reply.reply_to = Some(ReplyTo { message: 5 });
+    assert!(
+        reply.checked().is_ok(),
+        "a reply names the message it answers"
+    );
+}
+
+#[test]
 fn a_message_id_has_the_shape_and_the_domain() {
     let id = new_message_id("Dana@Example.com");
     assert!(id.starts_with('<') && id.ends_with("@example.com>"), "{id}");

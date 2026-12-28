@@ -351,6 +351,9 @@ keeps in the `draft-files` folder of the data directory (folders 0700, files 060
   (`reply_to: this draft keeps attachments forwarded from another message`), before anything
   is stored or sent to the provider. Rail's own composer never does this; another client of
   the daemon's `draft.save` can.
+- A new message answers no message, so a save with `kind: new` and a `reply_to` is refused
+  too (`reply_to: a new message answers no message`), for a new draft and for an update.
+  Rail's own composer never sends that pair either.
 
 ## Your address and signature
 
