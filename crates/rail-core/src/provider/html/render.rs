@@ -9,8 +9,10 @@
 //! - `script`, `style`, `title`, `head`, `noscript`, `template`, `iframe`, `noembed` and
 //!   `noframes` content is dropped, as a browser draws none of it; `textarea`, `xmp` and
 //!   `plaintext` content is text, tags and all;
-//! - an `a` with an address Rail keeps is numbered when its marker is written, after its
-//!   content, and only if that content showed something (text or a picture);
+//! - an `a` with an address Rail keeps is numbered where it opens, as the plain scan numbers
+//!   it: the reader on `main` still looks a marker up in the stored list, so on ordinary mail
+//!   the two lists must agree. Its marker follows its content, and is written only if that
+//!   content showed something (text or a picture);
 //! - what stands in an element hidden by `hidden` or `display: none` is written in runs
 //!   marked `hidden`, never shown, and its pictures are not listed. The reader on `main`
 //!   still counts stored lines through those runs, so they stay until it stops; a hidden
@@ -77,8 +79,8 @@ struct Frame<'a> {
     style: Style,
     cell: CellPaint,
     row: Option<Row>,
-    /// A link's address, and how much had been shown when it opened.
-    link: Option<(&'a str, u64)>,
+    /// A link's number, and how much had been shown when it opened.
+    link: Option<(usize, u64)>,
 }
 
 #[derive(Default)]
@@ -260,7 +262,8 @@ impl<'a> Walk<'a> {
     /// The frame of `element`: its style from `parent`'s, and its row or cell.
     fn frame(&mut self, node: u32, element: &'a Element, parent: &mut Frame<'a>) -> Frame<'a> {
         let local = &*element.name.local;
-        let link = element.href.as_deref().filter(|a| self.links.numbers(a));
+        let link = element.href.as_deref();
+        let link = link.and_then(|address| self.links.number(address));
         let mut style = Style {
             strong: parent.style.strong || STRONG.contains(&local),
             emphasis: parent.style.emphasis || matches!(local, "i" | "em"),
@@ -296,7 +299,7 @@ impl<'a> Walk<'a> {
                 parent.cell
             },
             row,
-            link: link.map(|address| (address, self.text.shown)),
+            link: link.map(|number| (number, self.text.shown)),
         }
     }
 
@@ -307,9 +310,8 @@ impl<'a> Walk<'a> {
         } else if matches!(frame.local, "td" | "th") {
             self.text.space = true;
         }
-        if let Some((address, before)) = frame.link
+        if let Some((number, before)) = frame.link
             && (frame.style.hidden || self.text.shown > before)
-            && let Some(number) = self.links.number(address)
         {
             let style = frame.style;
             self.text.write(&format!("[{number}]"), style);

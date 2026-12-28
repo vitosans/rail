@@ -274,8 +274,9 @@ fn text_inside_an_attribute_or_a_comment_is_not_shown() {
     }
 }
 
-/// A marker is shown for a link that is itself shown, with something to show in it, and the
-/// list holds the addresses of the markers shown, in their order.
+/// A marker is shown for a link that is itself shown, with something to show in it. Links
+/// are numbered where they open, hidden and empty ones too, as the stored list numbers them:
+/// the reader on `main` looks a rich marker up there.
 #[test]
 fn link_markers_follow_the_tree() {
     for (html, links) in [
@@ -286,8 +287,8 @@ fn link_markers_follow_the_tree() {
         ("<div><a hidden href=\"https://e.test\">secret</div></a>", 1),
         ("<div hidden><a href=\"https://e.test\">secret</div></a>", 1),
         ("<iframe><a href=\"https://e.test\">x</iframe>", 0),
-        ("<a href=\"https://e.test\"><span hidden>x</span></a>", 0),
-        ("<a href=\"https://e.test\"></a>", 0),
+        ("<a href=\"https://e.test\"><span hidden>x</span></a>", 1),
+        ("<a href=\"https://e.test\"></a>", 1),
     ] {
         assert_eq!(joined(html).trim(), "", "{html}");
         assert_eq!(html_styled(html).links.len(), links, "{html}");
@@ -295,15 +296,12 @@ fn link_markers_follow_the_tree() {
     let html = "<a href=\"https://example.com\">Visible <span hidden>x</a>";
     assert_eq!(joined(html), "Visible [1]");
     assert_eq!(html_styled(html).links, ["https://example.com"]);
-    // While hidden runs are kept for the reader, a hidden link still takes a number.
     let html = "<a href=https://a.test hidden>x</a><a href=https://b.test>b</a> \
-                <a href=https://c.test><img src=cid:c></a> <a href=https://b.test>again</a>";
-    assert_eq!(joined(html), "b[2] [3] again[2]");
-    let links = html_styled(html).links;
-    assert_eq!(
-        links,
-        ["https://a.test", "https://b.test", "https://c.test"]
-    );
+                <a href=https://c.test><img src=cid:c></a> <a href=https://d.test></a> \
+                <a href=https://e.test>e</a> <a href=https://b.test>again</a>";
+    assert_eq!(joined(html), "b[2] [3] e[5] again[2]");
+    assert_eq!(html_styled(html).links, html_render(html).links);
+    assert_eq!(html_styled(html).links.len(), 5);
 }
 
 #[test]
