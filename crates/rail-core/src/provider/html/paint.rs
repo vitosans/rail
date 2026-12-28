@@ -6,7 +6,8 @@
 //! values are trimmed of CSS white space as written, then their escapes are decoded, then
 //! compared whole: `d\69splay: none` hides, `display: none foo` and `display:&nbsp;none` do
 //! not. Browsers disagree on one shape, a declaration right after a `{}` block; where that
-//! would matter there is no reading at all (`read` gives `None`).
+//! would matter there is no reading at all (`read` gives `None`). Nor is there one for an
+//! element displayed as a table column, which is drawn or not by rules Rail does not read.
 
 #[cfg(test)]
 use super::{attribute, decode_value, lookup_attribute};
@@ -26,8 +27,9 @@ pub(super) fn properties(attributes: &[u8]) -> (Option<Rgb>, Option<Rgb>, bool) 
 }
 
 /// The same from attribute values already decoded: `bgcolor`, `color`, `style`, and whether
-/// there is a `hidden` attribute. `None` when browsers do not agree on what the style says
-/// (`Piece::after_brace`).
+/// there is a `hidden` attribute. `None` when Rail cannot say what a browser draws: browsers
+/// do not agree on what the style says (`Piece::after_brace`), or its display is a column's
+/// (`Display::Column`).
 pub(super) fn read(
     bgcolor: Option<&str>,
     color: Option<&str>,
@@ -37,7 +39,7 @@ pub(super) fn read(
     let mut background = (bgcolor.and_then(solid), false);
     let mut foreground = (color.and_then(solid), false);
     let mut display = (None, false);
-    for piece in pieces(style.unwrap_or_default()) {
+    for piece in pieces(&line_breaks(style.unwrap_or_default())) {
         let Some(at) = colon(&piece.text).filter(|_| !piece.braced) else {
             continue;
         };
@@ -51,14 +53,42 @@ pub(super) fn read(
         } else if name.eq_ignore_ascii_case("color") {
             set_property(&mut foreground, value, solid);
         } else if name.eq_ignore_ascii_case("display") {
-            set_property(&mut display, value, display_none);
+            set_property(&mut display, value, shown);
         }
         if piece.after_brace && before != (background, foreground, display) {
             return None;
         }
     }
-    let hidden = hidden || display.0 == Some(true);
+    if !hidden && display.0 == Some(Display::Column) {
+        return None;
+    }
+    let hidden = hidden || display.0 == Some(Display::None);
     Some((background.0, foreground.0, hidden))
+}
+
+/// `style` with every line break a line feed, as CSS reads its input: CR LF is one, and a
+/// lone CR or a form feed is one too.
+fn line_breaks(style: &str) -> Cow<'_, str> {
+    if !style.contains(['\r', '\x0c']) {
+        return Cow::Borrowed(style);
+    }
+    Cow::Owned(style.replace("\r\n", "\n").replace(['\r', '\x0c'], "\n"))
+}
+
+/// How many bytes after the backslash at `at` its escape takes: up to six hex digits and one
+/// white-space character after them, or else the next byte (the rest of a longer character
+/// follows as part of the same word). `bytes` has line feeds only (`line_breaks`).
+fn escape_len(bytes: &[u8], at: usize) -> usize {
+    let after = bytes.get(at + 1..).unwrap_or_default();
+    let hex = after
+        .iter()
+        .take(6)
+        .take_while(|b| b.is_ascii_hexdigit())
+        .count();
+    match after.get(hex) {
+        Some(b' ' | b'\t' | b'\n') if hex > 0 => hex + 1,
+        _ => hex.max(1),
+    }
 }
 
 /// A stretch of a style that is one declaration, or is not one: its text with each comment
@@ -82,7 +112,11 @@ struct Piece {
 ///   is known inside it.
 /// - `(`, `[` and `{` open a block that ends at its own closing bracket or with the style;
 ///   a closing bracket that matches nothing open is a token like any other.
-/// - A backslash takes the next character with it.
+/// - A backslash takes its escape with it (`escape_len`), and the escape is part of the
+///   identifier around it. Before a line break it is no escape: a token of its own, except
+///   in a string, where the two together are nothing.
+///
+/// `style` has line feeds only (`line_breaks`).
 fn pieces(style: &str) -> Vec<Piece> {
     let bytes = style.as_bytes();
     let mut scan = Scan::default();
@@ -90,9 +124,9 @@ fn pieces(style: &str) -> Vec<Piece> {
     while let Some(&b) = bytes.get(at) {
         let word = scan.word.take();
         match b {
-            b'\\' => {
+            b'\\' if bytes.get(at + 1) != Some(&b'\n') => {
                 scan.word = word.or(Some(at));
-                at += 1;
+                at += escape_len(bytes, at);
             }
             b'"' | b'\'' => at = string_end(bytes, at),
             b'/' if bytes.get(at + 1) == Some(&b'*') => {
@@ -169,7 +203,7 @@ fn string_end(bytes: &[u8], at: usize) -> usize {
         match b {
             b'\\' => end += 1,
             _ if b == bytes[at] => return end,
-            b'\n' | b'\r' | b'\x0c' => return end - 1,
+            b'\n' => return end - 1,
             _ => {}
         }
         end += 1;
@@ -287,15 +321,29 @@ fn set_property<T>(property: &mut (Option<T>, bool), value: &str, parse: fn(&str
     }
 }
 
-/// Honor literal display keywords in source order. Unknown declarations leave the
-/// last recognized value in force. A column box draws none of its content, so it hides as
-/// `none` does. `VISIBLE` holds only keywords every browser in use knows: one that some do
-/// not (`flow`, `revert-layer`, two keywords together) would leave an earlier `none`
-/// standing there.
-fn display_none(value: &str) -> Option<bool> {
-    const UNDRAWN: &[&str] = &["none", "table-column", "table-column-group"];
-    if UNDRAWN.iter().any(|s| value.eq_ignore_ascii_case(s)) {
-        return Some(true);
+/// What a `display` Rail knows does to an element's text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Display {
+    Shown,
+    None,
+    /// `table-column` or `table-column-group`: nothing of it is drawn, unless a float, a
+    /// position or a flex or grid parent makes a block of it. Rail reads none of those.
+    Column,
+}
+
+/// Honor literal display keywords in source order. Unknown declarations leave the last
+/// recognized value in force. `VISIBLE` holds only keywords every browser in use knows:
+/// one that some do not (`flow`, `revert-layer`, two keywords together) would leave an
+/// earlier `none` standing there.
+fn shown(value: &str) -> Option<Display> {
+    if value.eq_ignore_ascii_case("none") {
+        return Some(Display::None);
+    }
+    if ["table-column", "table-column-group"]
+        .iter()
+        .any(|s| value.eq_ignore_ascii_case(s))
+    {
+        return Some(Display::Column);
     }
     const VISIBLE: &[&str] = &[
         "block",
@@ -324,7 +372,7 @@ fn display_none(value: &str) -> Option<bool> {
     VISIBLE
         .iter()
         .any(|s| value.eq_ignore_ascii_case(s))
-        .then_some(false)
+        .then_some(Display::Shown)
 }
 
 fn solid(value: &str) -> Option<Rgb> {
@@ -675,18 +723,18 @@ mod tests {
         }
     }
 
-    /// A column box draws none of its content, and a keyword only newer browsers know
-    /// leaves an earlier `none` standing in the others.
+    /// A keyword only newer browsers know leaves an earlier `none` standing in the others.
+    /// A column box draws none of its content unless something makes a block of it (a
+    /// float, a position, a flex parent), which Rail does not read: no reading at all.
     #[test]
-    fn a_display_that_draws_nothing_or_is_not_known_everywhere_does_not_unhide() {
+    fn a_display_not_known_everywhere_does_not_unhide_and_a_column_is_unreadable() {
         for style in [
-            "display:table-column",
-            "display:table-column-group",
-            "display:none; display:table-column",
             "display:none; display:flow",
             "display:none; display:revert-layer",
             "display:none; display:block flow",
             "display:none; display:-webkit-box",
+            "display:table-column; display:none",
+            "display:none !important; display:table-column",
         ] {
             assert!(decoded(None, None, Some(style), false).2, "{style}");
         }
@@ -694,8 +742,48 @@ mod tests {
             "display:flow",
             "display:none; display:flow-root",
             "display:contents",
+            "display:table-column; display:block",
         ] {
             assert!(!decoded(None, None, Some(style), false).2, "{style}");
+        }
+        for style in [
+            "display:table-column",
+            "display:TABLE-COLUMN-GROUP",
+            "display:none; display:table-column",
+            "display:block; display:table-column; float:left",
+        ] {
+            assert_eq!(read(None, None, Some(style), false), None, "{style}");
+        }
+        // The `hidden` attribute hides whatever the style says, as before.
+        let hidden = read(None, None, Some("display:table-column"), true);
+        assert_eq!(hidden, Some((None, None, true)));
+    }
+
+    /// An escape is read whole wherever it stands: its hex digits and the one white space
+    /// after them are part of the identifier, a backslash before a line break is no escape
+    /// outside a string and a continuation inside one, and CR LF is one line break.
+    #[test]
+    fn escapes_and_line_breaks_are_read_whole_when_a_style_is_parted() {
+        for style in [
+            "background:\\75 rl(/*);display:none",
+            "background:\\000075\trl(/*);display:none",
+            "background:u\\72\nl(/*);display:none",
+            "background:\\\nurl(/*);display:none",
+            "background:\\\r\nurl(/*);display:none",
+            // `aburl(` is a function, not a URL: its comment swallows `display:block`.
+            "display:none;x:a\\62 url(/*);display:block;y:*/)",
+            "x:'a\r\n;display:none",
+        ] {
+            assert!(decoded(None, None, Some(style), false).2, "{style:?}");
+        }
+        for style in [
+            "font-family:'a\\\r\n;display:none",
+            "font-family:'a\\\r;display:none",
+            "font-family:'a\\\x0c;display:none",
+            "display:none;display:block\r",
+            "display:none;\x0c\r\ndisplay\r:\x0cblock",
+        ] {
+            assert!(!decoded(None, None, Some(style), false).2, "{style:?}");
         }
     }
 

@@ -348,6 +348,9 @@ fn a_style_is_read_as_css_and_an_ambiguous_one_falls_back() {
         "<p>a</p><body style=\"x{} color:red\">b",
         Fallback::Deviation,
     );
+    // A column box is drawn or not by rules Rail does not read.
+    let column = "<div style=\"display:table-column;float:left\">text</div>";
+    assert_falls_back(column, Fallback::Deviation);
 }
 
 /// A `template` with `shadowrootmode` is a shadow root in a browser, which puts the host's
