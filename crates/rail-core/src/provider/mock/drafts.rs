@@ -77,7 +77,8 @@ pub(super) fn find(m: &Mailbox, message: &str) -> Option<RemoteId> {
 }
 
 impl MockProvider {
-    /// Keep every send in flight until the test releases it.
+    /// Keep sends in flight until the test releases them: one send per
+    /// `release.notify_one()`.
     pub(crate) fn hold_sends(&self) -> std::sync::Arc<super::SendHold> {
         let hold = std::sync::Arc::new(super::SendHold::default());
         self.with(|m| m.send_hold = Some(hold.clone()));

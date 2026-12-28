@@ -54,25 +54,34 @@ fn timed(name: &str, html: &str, limit: Duration) -> (String, Duration) {
     (text, took)
 }
 
-/// Both sizes within their limits, and the large one within `MOST_GROWTH` times the small
-/// one's time: the check that catches a quadratic shape too quick to reach `LARGE_LIMIT`.
-fn both_sizes(name: &str, prefix: &str, pattern: &str, ends_visible: bool) {
-    let mut times = Vec::new();
-    for (size, limit) in [(SMALL, SMALL_LIMIT), (LARGE, LARGE_LIMIT)] {
+/// The time at `LARGE` within `MOST_GROWTH` times the time at `SMALL`: the check that catches
+/// a quadratic shape too quick to reach `LARGE_LIMIT`. Prints both times (`--nocapture`), to
+/// compare one machine with another.
+fn grows_linearly(name: &str, small: Duration, large: Duration) {
+    println!("{name}: {small:?} at 256 KiB, {large:?} at 10 MiB");
+    let most = small.max(TIMER_FLOOR) * MOST_GROWTH;
+    assert!(large <= most, "{name}: {small:?} then {large:?}");
+}
+
+/// `prefix` and `pattern` built at both sizes: each within its limit and passing `check`, and
+/// the growth between them linear.
+fn each_size(name: &str, prefix: &str, pattern: &str, check: impl Fn(&str)) {
+    let [small, large] = [(SMALL, SMALL_LIMIT), (LARGE, LARGE_LIMIT)].map(|(size, limit)| {
         let html = build(prefix, pattern, size);
         let (text, took) = timed(&format!("{name} @{size}"), &html, limit);
+        check(&text);
+        took
+    });
+    grows_linearly(name, small, large);
+}
+
+/// `each_size`, with the tail still the last thing in the text if `ends_visible`.
+fn both_sizes(name: &str, prefix: &str, pattern: &str, ends_visible: bool) {
+    each_size(name, prefix, pattern, |text| {
         if ends_visible {
-            assert!(text.ends_with("zzend"), "{name}: {:?}", tail(&text));
+            assert!(text.ends_with("zzend"), "{name}: {:?}", tail(text));
         }
-        times.push(took);
-    }
-    let most = times[0].max(TIMER_FLOOR) * MOST_GROWTH;
-    assert!(
-        times[1] <= most,
-        "{name}: {:?} then {:?}",
-        times[0],
-        times[1]
-    );
+    });
 }
 
 fn tail(text: &str) -> &str {
@@ -86,11 +95,7 @@ fn tail(text: &str) -> &str {
 #[test]
 fn thousands_of_distinct_attributes_in_one_tag() {
     let attributes: String = (0..20_000).map(|i| format!(" a{i:05}")).collect();
-    for (size, limit) in [(SMALL, SMALL_LIMIT), (LARGE, LARGE_LIMIT)] {
-        let html = build("", &format!("<p{attributes}>"), size);
-        let text = bounded(&format!("distinct attributes @{size}"), &html, limit);
-        assert!(text.ends_with("zzend"));
-    }
+    both_sizes("distinct attributes", "", &format!("<p{attributes}>"), true);
 }
 
 #[test]
@@ -150,22 +155,19 @@ fn entity_floods() {
 
 #[test]
 fn unterminated_markup() {
-    for (size, limit) in [(SMALL, SMALL_LIMIT), (LARGE, LARGE_LIMIT)] {
-        let comment = build("<!--", "text ", size);
-        let text = bounded(&format!("unterminated comment @{size}"), &comment, limit);
+    each_size("unterminated comment", "<!--", "text ", |text| {
         assert!(text.is_empty(), "a comment runs to the end");
-        let tag = build("<div a=\"", "text ", size);
-        let text = bounded(&format!("unterminated tag @{size}"), &tag, limit);
+    });
+    each_size("unterminated tag", "<div a=\"", "text ", |text| {
         assert!(
             text.ends_with("zzend"),
             "the tag ends after {MAX_TAG_BYTES} bytes"
         );
-        let brackets = build("", "<", size);
-        bounded(&format!("bare brackets @{size}"), &brackets, limit);
-        let script = build("<script>", "x = 1; ", size);
-        let text = bounded(&format!("unterminated script @{size}"), &script, limit);
+    });
+    each_size("bare brackets", "", "<", |_| {});
+    each_size("unterminated script", "<script>", "x = 1; ", |text| {
         assert!(text.is_empty());
-    }
+    });
 }
 
 #[test]
@@ -358,10 +360,9 @@ fn link_floods_stay_linear_and_short() {
         ("bare anchors", "<a href=http:>"),
         ("unclosed anchors", "<a href=\"https://e.com/\">"),
     ] {
-        for (size, limit) in [(SMALL, SMALL_LIMIT), (LARGE, LARGE_LIMIT)] {
-            let text = bounded(&format!("{name} @{size}"), &build("", pattern, size), limit);
-            assert!(text.ends_with("zzend\n[1]"), "{name}: {:?}", tail(&text));
-        }
+        each_size(name, "", pattern, |text| {
+            assert!(text.ends_with("zzend\n[1]"), "{name}: {:?}", tail(text));
+        });
     }
     // Many attributes before href, still within one tag's byte cap.
     let attributes: String = (0..300).map(|i| format!(" x{i}=\"v\"")).collect();
