@@ -6,6 +6,15 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-28
+
+Fixes only. One mail store now has one daemon: a second one over the same store refuses to
+start and says where the first is running. IMAP moves on servers without `MOVE` remove only
+what the server confirmed copying. A new password followed by `rail sync` waits for the new
+login. `rail daemon stop` always returns within its limit, and `rail daemon install` is
+stricter about which `rail` on `PATH` the login unit records. No store migration; a new file,
+`store.lock`, appears beside the mail store.
+
 ### Fixed
 
 - **One mail store has one daemon.** Two daemons started with different `RAIL_RUNTIME_DIR`s
