@@ -27,7 +27,6 @@ use crate::ops::{
 };
 use crate::paths::{Paths, create_private_dir};
 use crate::provider::http::{RetryPolicy, with_retry_policy};
-use crate::store::Store;
 use crate::store::view::AttachmentView;
 use crate::sync::manager::Reach;
 
@@ -98,12 +97,9 @@ async fn inline_part(
     account_id: i64,
     request: &AttachmentImageRequest,
 ) -> Result<Option<AttachmentView>, OpError> {
-    let db = ctx.paths.db_file();
     let (message, content_id) = (request.message_id.clone(), request.content_id.clone());
-    ctx.blocking(move || {
-        Ok(Store::open_reader(&db)?.inline_part(account_id, &message, &content_id)?)
-    })
-    .await
+    ctx.read_store(move |store| Ok(store.inline_part(account_id, &message, &content_id)?))
+        .await
 }
 
 /// Never the Content-ID: it is the sender's text, and the front end already knows it.

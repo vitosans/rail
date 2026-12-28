@@ -349,8 +349,7 @@ fn with_recorded(files: Vec<Attachment>, existing: Option<&Draft>) -> Vec<Attach
 /// The draft to write: the existing one (the account's, not being sent) updated, or a new
 /// one with a fresh `Message-ID`. An update keeps the forwarded parts the request lists; the
 /// request's files replace its files.
-fn compose_write(db: &Path, input: SaveInput) -> Result<DraftWrite, OpError> {
-    let store = Store::open_reader(db)?;
+fn compose_write(store: &Store, input: SaveInput) -> Result<DraftWrite, OpError> {
     let SaveInput {
         account_id,
         address,
@@ -359,12 +358,12 @@ fn compose_write(db: &Path, input: SaveInput) -> Result<DraftWrite, OpError> {
         files,
         provider,
     } = input;
-    let existing = editable(&store, request.draft, account_id)?;
+    let existing = editable(store, request.draft, account_id)?;
     let threading = match (&existing, request.reply_to.as_ref()) {
         // An update that names no message keeps what the draft was created with (the
         // message it answers may have left the store since).
         (Some(d), None) => kept_threading(d),
-        (_, reply_to) => threading_for(&store, request.kind, reply_to, account_id)?,
+        (_, reply_to) => threading_for(store, request.kind, reply_to, account_id)?,
     };
     let mut attachments = kept_parts(existing.as_ref(), &request.attachments, threading.parts)?;
     attachments.extend(with_recorded(files, existing.as_ref()));
@@ -404,10 +403,8 @@ fn summary(attachment: &Attachment) -> AttachmentSummary {
 }
 
 /// The saved draft as the store holds it now.
-fn saved(db: &Path, id: DraftId) -> Result<DraftSaveResponse, OpError> {
-    let draft = Store::open_reader(db)?
-        .draft(id)?
-        .ok_or_else(no_such_draft)?;
+fn saved(store: &Store, id: DraftId) -> Result<DraftSaveResponse, OpError> {
+    let draft = store.draft(id)?.ok_or_else(no_such_draft)?;
     Ok(DraftSaveResponse {
         draft: id,
         message_id: draft.message_id,
@@ -444,7 +441,7 @@ pub(super) async fn save(
         })
         .collect();
     let files = call.ctx.blocking(move || file_attachments(paths)).await?;
-    let (db, client_token) = (call.ctx.paths.db_file(), request.client_token.clone());
+    let client_token = request.client_token.clone();
     let input = SaveInput {
         account_id: target.account_id,
         address: target.address.clone(),
@@ -453,10 +450,9 @@ pub(super) async fn save(
         files,
         provider: target.kind.provider_name(),
     };
-    let reader = db.clone();
     let write = call
         .ctx
-        .blocking(move || compose_write(&reader, input))
+        .read_store(move |store| compose_write(store, input))
         .await?;
     let outcome = call
         .ctx
@@ -469,15 +465,14 @@ pub(super) async fn save(
         })
         .await?;
     let id = saved_id(outcome)?;
-    let response = call.ctx.blocking(move || saved(&db, id)).await?;
+    let response = call.ctx.read_store(move |store| saved(store, id)).await?;
     let attachments = response.attachments.len();
     tracing::info!(account = %target.name, draft = id, attachments, "a draft was saved");
     Ok(response)
 }
 
 /// The draft and its account's address.
-pub(super) fn draft_and_address(db: &Path, id: DraftId) -> Result<(Draft, String), OpError> {
-    let store = Store::open_reader(db)?;
+pub(super) fn draft_and_address(store: &Store, id: DraftId) -> Result<(Draft, String), OpError> {
     let draft = store.draft(id)?.ok_or_else(no_such_draft)?;
     if !store.draft_attachments_readable(id)? {
         return Err(OpError::invalid_input(
@@ -516,8 +511,8 @@ fn check_sendable(draft: &Draft, provider: &str) -> Result<(), OpError> {
 }
 
 /// Why an enqueue wrote no row: the draft is being sent, or it is gone.
-pub(super) fn not_queued(db: &Path, id: DraftId) -> Result<OpError, OpError> {
-    let draft = Store::open_reader(db)?.draft(id)?;
+pub(super) fn not_queued(store: &Store, id: DraftId) -> Result<OpError, OpError> {
+    let draft = store.draft(id)?;
     Ok(match draft {
         Some(d) if d.state == DraftState::Queued => {
             OpError::invalid_input("draft: this draft is already being sent")
@@ -527,10 +522,8 @@ pub(super) fn not_queued(db: &Path, id: DraftId) -> Result<OpError, OpError> {
 }
 
 /// A token already in the outbox answers its row: refuse it unless that row is this draft's.
-pub(super) fn row_of_draft(db: &Path, row: i64, id: DraftId) -> Result<(), OpError> {
-    let owner = Store::open_reader(db)?
-        .outbox_row(row)?
-        .and_then(|r| r.draft_id);
+pub(super) fn row_of_draft(store: &Store, row: i64, id: DraftId) -> Result<(), OpError> {
+    let owner = store.outbox_row(row)?.and_then(|r| r.draft_id);
     if owner != Some(id) {
         return Err(token_used());
     }
@@ -555,11 +548,10 @@ pub(super) async fn send(
 ) -> Result<DraftSendResponse, OpError> {
     checked_client_token(&request.client_token)?;
     checked_id(request.draft)?;
-    let (db, id) = (call.ctx.paths.db_file(), request.draft);
-    let reader = db.clone();
+    let id = request.draft;
     let (draft, address) = call
         .ctx
-        .blocking(move || draft_and_address(&reader, id))
+        .read_store(move |store| draft_and_address(store, id))
         .await?;
     let target = call
         .ctx
@@ -585,41 +577,42 @@ pub(super) async fn send(
     let OutboxOutcome::Enqueued { rows, .. } = outcome else {
         return Err(unexpected());
     };
-    let reader = db.clone();
     let Some(&row) = rows.first() else {
-        return Err(call.ctx.blocking(move || not_queued(&reader, id)).await?);
+        return Err(call
+            .ctx
+            .read_store(move |store| not_queued(store, id))
+            .await?);
     };
     call.ctx
-        .blocking(move || row_of_draft(&db, row, id))
+        .read_store(move |store| row_of_draft(store, row, id))
         .await?;
     tracing::info!(account = %target.name, draft = id, row, "a send was queued");
     call.ctx.sync.outbox_changed(&call.ctx).await;
     Ok(DraftSendResponse { row })
 }
 
-/// The import directory the draft owns: the one its own client token names, when it exists
-/// (an import made it; tokens are unique across accounts). None when the draft is gone.
-fn owned_files(db: &Path, paths: &Paths, id: DraftId) -> Result<Vec<PathBuf>, OpError> {
-    let token = Store::open_reader(db)?.draft_client_token(id)?;
-    Ok(token
+/// The account kind and import directory draft `id` owns, read together in one pooled store call.
+fn discard_info(
+    store: &Store,
+    paths: &Paths,
+    id: DraftId,
+) -> Result<(AccountKind, Vec<PathBuf>), OpError> {
+    let kind = match store.draft(id)? {
+        Some(draft) => store
+            .list_accounts()?
+            .into_iter()
+            .find(|a| a.id == draft.account_id)
+            .map_or(AccountKind::Gmail, |a| a.kind),
+        None => AccountKind::Gmail,
+    };
+    let owned = store
+        .draft_client_token(id)?
         // A token that is not one plain path segment names no directory, so owns none.
         .and_then(|t| import_dir(paths, &t).ok())
         .filter(|dir| dir.is_dir())
         .into_iter()
-        .collect())
-}
-
-/// The kind of account draft `id` belongs to; `None` when the draft is gone.
-fn draft_owner(db: &Path, id: DraftId) -> Result<Option<AccountKind>, OpError> {
-    let store = Store::open_reader(db)?;
-    let Some(draft) = store.draft(id)? else {
-        return Ok(None);
-    };
-    Ok(store
-        .list_accounts()?
-        .into_iter()
-        .find(|a| a.id == draft.account_id)
-        .map(|a| a.kind))
+        .collect();
+    Ok((kind, owned))
 }
 
 pub(super) async fn discard(
@@ -628,20 +621,10 @@ pub(super) async fn discard(
 ) -> Result<DraftDiscardResponse, OpError> {
     checked_id(request.draft)?;
     // The provider's name for a refusal; a draft already gone is a no-op.
-    let (db, id) = (call.ctx.paths.db_file(), request.draft);
-    let kind = call
+    let (paths, id) = (call.ctx.paths.clone(), request.draft);
+    let (kind, owned) = call
         .ctx
-        .blocking(move || draft_owner(&db, id))
-        .await?
-        .unwrap_or(AccountKind::Gmail);
-    let (db, paths, id) = (
-        call.ctx.paths.db_file(),
-        call.ctx.paths.clone(),
-        request.draft,
-    );
-    let owned = call
-        .ctx
-        .blocking(move || owned_files(&db, &paths, id))
+        .read_store(move |store| discard_info(store, &paths, id))
         .await?;
     let outcome = call
         .ctx

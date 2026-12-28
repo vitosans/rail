@@ -28,3 +28,48 @@ async fn a_config_write_waits_while_another_process_holds_the_lock() {
         .unwrap()
         .unwrap();
 }
+
+#[tokio::test]
+async fn read_store_pools_readers_and_invalidates_when_db_is_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let store = crate::store::Store::open(&paths.db_file()).unwrap();
+    drop(store);
+    let ctx = daemon_context(&paths).0;
+    assert_eq!(ctx.pooled_readers(), 0);
+
+    let first = ctx
+        .read_store(|s| Ok(s.schema_version()?))
+        .await
+        .unwrap();
+    assert_eq!(first, crate::store::migrations::LATEST_VERSION);
+    assert_eq!(ctx.pooled_readers(), 1);
+
+    // Second sequential read reuses the single idle handle instead of growing the pool.
+    let second = ctx
+        .read_store(|s| Ok(s.schema_version()?))
+        .await
+        .unwrap();
+    assert_eq!(second, first);
+    assert_eq!(ctx.pooled_readers(), 1);
+
+    // Replacing the database file on disk invalidates the cached handle and reads the new DB.
+    let replacement = tmp.path().join("fresh.db");
+    let fresh = crate::store::Store::open(&replacement).unwrap();
+    fresh
+        .conn()
+        .execute(
+            "INSERT INTO accounts (name, kind, address) VALUES ('new', 'gmail', 'new@example.com')",
+            [],
+        )
+        .unwrap();
+    drop(fresh);
+    std::fs::rename(&replacement, paths.db_file()).unwrap();
+
+    let accounts = ctx
+        .read_store(|s| Ok(s.list_accounts()?))
+        .await
+        .unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].address, "new@example.com");
+}

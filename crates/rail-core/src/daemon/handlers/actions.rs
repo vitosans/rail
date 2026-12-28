@@ -2,7 +2,6 @@
 //! reaches them. Ids are checked against the store before anything is written; errors never
 //! quote an id.
 
-use std::path::Path;
 
 use crate::auth::unix_now;
 use crate::config::FolderModel;
@@ -31,12 +30,11 @@ struct InStore {
 }
 
 fn read_in_store(
-    db: &Path,
+    store: &Store,
     account_id: i64,
     threads: &[i64],
     action: &Action,
 ) -> Result<InStore, OpError> {
-    let store = Store::open_reader(db)?;
     let model = store.folder_model(account_id)?;
     let labelled = match action {
         Action::Labels { .. } => store.user_labels(account_id, &action.label_ids())?,
@@ -68,10 +66,10 @@ pub(super) async fn check_in_store(
     threads: Vec<i64>,
     action: &Action,
 ) -> Result<(), OpError> {
-    let (db, wanted, action) = (call.ctx.paths.db_file(), threads.len(), action.clone());
+    let (wanted, action) = (threads.len(), action.clone());
     let found = call
         .ctx
-        .blocking(move || read_in_store(&db, account_id, &threads, &action))
+        .read_store(move |store| read_in_store(store, account_id, &threads, &action))
         .await?;
     if found.held != wanted {
         return Err(OpError::invalid_input(

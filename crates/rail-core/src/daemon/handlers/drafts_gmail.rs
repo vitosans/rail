@@ -55,10 +55,9 @@ fn check_pushable(draft: &Draft) -> Result<(), OpError> {
 
 /// The draft's account, checked as a send checks it, and the draft pushable.
 async fn push_account(call: &Call, id: DraftId) -> Result<(i64, String), OpError> {
-    let db = call.ctx.paths.db_file();
     let (draft, address) = call
         .ctx
-        .blocking(move || draft_and_address(&db, id))
+        .read_store(move |store| draft_and_address(store, id))
         .await?;
     let target = call
         .ctx
@@ -98,32 +97,28 @@ pub(super) async fn push(
     let OutboxOutcome::Enqueued { rows, .. } = outcome else {
         return Err(unexpected());
     };
-    let db = call.ctx.paths.db_file();
-    let reader = db.clone();
     let Some(&row) = rows.first() else {
-        return Err(call.ctx.blocking(move || not_queued(&reader, id)).await?);
+        return Err(call
+            .ctx
+            .read_store(move |store| not_queued(store, id))
+            .await?);
     };
     call.ctx
-        .blocking(move || row_of_draft(&db, row, id))
+        .read_store(move |store| row_of_draft(store, row, id))
         .await?;
     call.ctx.sync.outbox_changed(&call.ctx).await;
     tracing::info!(account = %name, draft = id, row, "a draft push was queued");
     Ok(DraftPushResponse { row })
 }
 
-fn read_source(db: &Path, message: i64) -> Result<Option<ImportSource>, OpError> {
-    Ok(Store::open_reader(db)?.import_source(message)?)
-}
-
 /// What an earlier call left for this import: the draft that already holds the Gmail
 /// message `remote` (a replay), or a refusal when `token` made another draft.
 fn earlier_import(
-    db: &Path,
+    store: &Store,
     account_id: i64,
     remote: &str,
     token: &str,
 ) -> Result<Option<DraftId>, OpError> {
-    let store = Store::open_reader(db)?;
     if let Some(draft) = store.draft_by_remote_message(account_id, remote)? {
         return Ok(Some(draft));
     }
@@ -139,9 +134,8 @@ async fn import_source(
     message: i64,
     account_id: i64,
 ) -> Result<ImportSource, OpError> {
-    let db = ctx.paths.db_file();
     let source = ctx
-        .blocking(move || read_source(&db, message))
+        .read_store(move |store| Ok(store.import_source(message)?))
         .await?
         .ok_or_else(no_such_message)?;
     if source.account_id != account_id {
@@ -182,9 +176,9 @@ async fn with_body(
     {
         return Err(error);
     }
-    let (db, message) = (ctx.paths.db_file(), source.message);
+    let message = source.message;
     let fetched = ctx
-        .blocking(move || read_source(&db, message))
+        .read_store(move |store| Ok(store.import_source(message)?))
         .await?
         .ok_or_else(no_such_message)?;
     if fetched.body_text.is_none() {
@@ -299,8 +293,13 @@ struct RemoteIds {
 
 /// The stored draft is the one this import answers: it holds the Gmail message, or the Gmail
 /// draft (Rail's copy of a draft edited elsewhere). `dir` goes unless the draft names it.
-fn verified(db: &Path, id: DraftId, remote: &RemoteIds, dir: PathBuf) -> Result<DraftId, OpError> {
-    let draft = Store::open_reader(db)?.draft(id)?;
+fn verified(
+    store: &Store,
+    id: DraftId,
+    remote: &RemoteIds,
+    dir: PathBuf,
+) -> Result<DraftId, OpError> {
+    let draft = store.draft(id)?;
     let owns = |d: &Draft| owned_dirs_contain(d, &dir);
     if !draft.as_ref().is_some_and(owns) {
         remove_dirs(std::slice::from_ref(&dir));
@@ -353,12 +352,12 @@ async fn write_import(ctx: &DaemonContext, import: ImportWrite) -> Result<DraftI
             return Err(e);
         }
     };
-    let db = ctx.paths.db_file();
     let remote = RemoteIds {
         draft: remote_draft_id,
         message: remote_message_id,
     };
-    ctx.blocking(move || verified(&db, id, &remote, dir)).await
+    ctx.read_store(move |store| verified(store, id, &remote, dir))
+        .await
 }
 
 /// The Gmail draft that holds `source`, or the account's local draft already bound to it
@@ -380,11 +379,9 @@ async fn find_gmail_draft(
         .draft_find(&source.remote_id)
         .await?
         .ok_or_else(|| OpError::not_found(format!("{provider_name} no longer has this draft")))?;
-    let (db, held) = (ctx.paths.db_file(), remote_draft_id.clone());
+    let held = remote_draft_id.clone();
     let bound = ctx
-        .blocking(move || -> Result<Option<DraftId>, OpError> {
-            Ok(Store::open_reader(&db)?.draft_by_remote_draft(account_id, &held)?)
-        })
+        .read_store(move |store| Ok(store.draft_by_remote_draft(account_id, &held)?))
         .await?;
     Ok(match bound {
         Some(draft) => Found::Held(draft),
@@ -434,10 +431,10 @@ pub(super) async fn import(
     let provider_name = target.kind.provider_name();
     let source = import_source(ctx, request.message, target.account_id).await?;
     let _imports = IMPORTS.lock().await;
-    let (db, remote, held) = (ctx.paths.db_file(), source.remote_id.clone(), token.clone());
+    let (remote, held) = (source.remote_id.clone(), token.clone());
     let account_id = target.account_id;
     if let Some(draft) = ctx
-        .blocking(move || earlier_import(&db, account_id, &remote, &held))
+        .read_store(move |store| earlier_import(store, account_id, &remote, &held))
         .await?
     {
         return Ok(DraftImportResponse { draft });

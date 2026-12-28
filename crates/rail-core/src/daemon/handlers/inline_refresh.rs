@@ -18,7 +18,6 @@ use crate::daemon::DaemonContext;
 use crate::ops::{BodyOutcome, OpError};
 use crate::provider::RemoteId;
 use crate::provider::http::{RetryPolicy, with_retry_policy};
-use crate::store::Store;
 use crate::sync::body_fetch;
 use crate::sync::manager::SearchTarget;
 
@@ -161,8 +160,8 @@ pub(super) async fn refresh_once(
 }
 
 async fn names_cid(ctx: &DaemonContext, account_id: i64, id: &RemoteId) -> Result<bool, OpError> {
-    let (db, id) = (ctx.paths.db_file(), id.clone());
-    ctx.blocking(move || Ok(Store::open_reader(&db)?.names_cid(account_id, &id)?))
+    let id = id.clone();
+    ctx.read_store(move |store| Ok(store.names_cid(account_id, &id)?))
         .await
 }
 

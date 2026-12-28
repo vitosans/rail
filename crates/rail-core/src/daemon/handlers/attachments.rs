@@ -26,7 +26,6 @@ use crate::paths::{Paths, canonical_dir, create_private_dir};
 use crate::provider::ProviderError;
 use crate::provider::gmail::mime::{MAX_FILENAME_BYTES, sanitize_filename};
 use crate::provider::http::{RetryPolicy, with_retry_policy};
-use crate::store::Store;
 use crate::store::view::AttachmentView;
 use crate::sync::manager::{Reach, SearchTarget};
 
@@ -126,8 +125,7 @@ pub(super) async fn listed(
     account_id: i64,
     message_id: String,
 ) -> Result<Vec<AttachmentView>, OpError> {
-    let db = ctx.paths.db_file();
-    ctx.blocking(move || Ok(Store::open_reader(&db)?.listed_attachments(account_id, &message_id)?))
+    ctx.read_store(move |store| Ok(store.listed_attachments(account_id, &message_id)?))
         .await
 }
 
