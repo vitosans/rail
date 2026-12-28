@@ -6,12 +6,6 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.14.1] - 2026-12-28
-
-Three fixes. IMAP mail deleted or moved in another mail client now leaves Rail. A saved forward
-can no longer send an attachment taken from other mail. On macOS, Rail says when the system is
-keeping its login daemon from 1Password. No store migration.
-
 ### Fixed
 
 - **A draft cannot be pointed at another message while it keeps the first one's attachments.**
@@ -42,6 +36,23 @@ keeping its login daemon from 1Password. No store migration.
   deleted: the move stops instead. `rail_secrets_configure` is now marked destructive for agent
   clients, since it can delete entries. A locked or unreachable store is now reported before the question
   rather than after it (#287).
+- **Reader: `i` downloads again only the pictures whose download failed.** A remote picture
+  that arrived but could not be decoded or drawn was fetched from its host again on every
+  press, to fail the same way. It now keeps its `[image unavailable]` placeholder and is not
+  asked for again (#225).
+- **Reader: a picture scrolled off screen and back is not encoded again.** Rail kept a
+  picture's terminal encoding only while it was on screen, so scrolling through a long mail
+  encoded the same pictures over and over. An open message's encodings are now kept (up to 12
+  per reader) until the message is closed or the pane changes width (#225).
+
+## [0.14.1] - 2026-12-28
+
+Three fixes. IMAP mail deleted or moved in another mail client now leaves Rail. A saved forward
+can no longer send an attachment taken from other mail. On macOS, Rail says when the system is
+keeping its login daemon from 1Password. No store migration.
+
+### Fixed
+
 - **macOS: a login daemon that macOS keeps from 1Password says so.** After an upgrade (or any
   new `rail` binary) macOS can refuse the daemon started at login the 1Password app's data
   without asking. `op` then answered "not signed in" and Rail reported "1Password is locked
@@ -64,14 +75,6 @@ keeping its login daemon from 1Password. No store migration.
 - IMAP: mail deleted or moved away in another mail client leaves Rail on the next sync.
   Before, it stayed in the inbox and in search until the account was synced from scratch
   (#314). See [IMAP / SMTP](docs/accounts.md#mailbox-discovery-and-capabilities).
-- **Reader: `i` downloads again only the pictures whose download failed.** A remote picture
-  that arrived but could not be decoded or drawn was fetched from its host again on every
-  press, to fail the same way. It now keeps its `[image unavailable]` placeholder and is not
-  asked for again (#225).
-- **Reader: a picture scrolled off screen and back is not encoded again.** Rail kept a
-  picture's terminal encoding only while it was on screen, so scrolling through a long mail
-  encoded the same pictures over and over. An open message's encodings are now kept (up to 12
-  per reader) until the message is closed or the pane changes width (#225).
 
 ## [0.14.0] - 2026-12-28
 
