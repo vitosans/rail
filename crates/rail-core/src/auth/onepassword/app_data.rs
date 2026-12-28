@@ -11,8 +11,9 @@ pub(super) const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The failures worth a second look: `op` saw no session. A dismissed prompt is not one (the
 /// app was reached, and asking again would prompt again).
 const SIGNED_OUT_MARKERS: [&str; 3] = ["not currently signed in", "not signed in", "op signin"];
-const DENIED_MARKER: &str = "operation not permitted";
-const APP_MARKER: &str = "1password";
+/// The end of the path of the app's settings file and the system's refusal, as `op --debug`
+/// prints them (lower case). Another refused file or socket of 1Password's is not this block.
+const DENIED_SETTINGS: &str = "/1password/data/settings/settings.json: operation not permitted";
 
 /// Whether `text` (an `op` error, already cleaned) is the "not signed in" answer.
 pub(super) fn reads_as_signed_out(text: &str) -> bool {
@@ -20,13 +21,12 @@ pub(super) fn reads_as_signed_out(text: &str) -> bool {
     SIGNED_OUT_MARKERS.iter().any(|m| lower.contains(m))
 }
 
-/// Whether `op --debug`'s stderr says the system refused it a file of the 1Password app.
+/// Whether `op --debug`'s stderr says the system refused it the 1Password app's settings file.
 /// The output is only scanned: it is never stored, logged or returned.
 pub(super) fn names_denied_app_data(debug_stderr: &[u8]) -> bool {
-    String::from_utf8_lossy(debug_stderr).lines().any(|line| {
-        let lower = line.to_lowercase();
-        lower.contains(DENIED_MARKER) && lower.contains(APP_MARKER)
-    })
+    String::from_utf8_lossy(debug_stderr)
+        .lines()
+        .any(|line| line.to_lowercase().contains(DENIED_SETTINGS))
 }
 
 #[cfg(test)]
@@ -148,18 +148,29 @@ mod tests {
         assert_eq!(debug_calls(&fake), 0, "{}", fake.argv());
     }
 
+    /// The line `op --debug` prints under the block (macOS 27.2.1, op 2.42.0).
+    const REAL_LINE: &str = "Skipped loading desktop app settings file. The desktop app might not be installed: read file: open /Users/x/Library/Group Containers/2BUA8C4S2C.com.1password/Library/Application Support/1Password/Data/settings/settings.json: operation not permitted";
+
     #[test]
-    fn only_a_refused_1password_file_counts() {
-        assert!(names_denied_app_data(
-            b"DBG x\nDBG open /Users/me/Library/Group Containers/2BUA8C4S2C.com.1password/settings.json: Operation Not Permitted\n"
+    fn only_the_refused_settings_file_counts() {
+        assert!(names_denied_app_data(REAL_LINE.as_bytes()));
+        let framed = format!("DBG x\n8:00AM DBG {}\n", REAL_LINE.to_uppercase());
+        assert!(names_denied_app_data(framed.as_bytes()));
+        // Something else of 1Password's that was refused, here a socket.
+        assert!(!names_denied_app_data(
+            b"DBG dial unix /Users/x/Library/Group Containers/2BUA8C4S2C.com.1password/t/s.sock: connect: operation not permitted\n"
         ));
         assert!(!names_denied_app_data(
             b"DBG open /tmp/x: operation not permitted\n"
         ));
         assert!(!names_denied_app_data(
-            b"DBG operation not permitted\nDBG com.1password\n"
+            b"DBG operation not permitted\nDBG /1Password/Data/settings/settings.json\n"
         ));
         assert!(!names_denied_app_data(b""));
+    }
+
+    #[test]
+    fn only_the_signed_out_answer_is_worth_a_second_look() {
         assert!(reads_as_signed_out("You are not currently signed in."));
         assert!(!reads_as_signed_out(
             "authorization prompt dismissed, please try again"

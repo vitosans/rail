@@ -235,7 +235,7 @@ dir="$state/items/$acct/$vault"
 if [ -f "$state/app_data_denied" ]; then
   if [ -n "$debug" ]; then
     echo '8:00AM DBG session token candidate: @DEBUG_SECRET@' >&2
-    echo '8:00AM DBG Skipped loading desktop app settings file. The desktop app might not be installed: read file: open /Users/me/Library/Group Containers/2BUA8C4S2C.com.1password/Library/Application Support/1Password/Data/settings/settings.json: operation not permitted' >&2
+    echo '8:00AM DBG Skipped loading desktop app settings file. The desktop app might not be installed: read file: open /Users/x/Library/Group Containers/2BUA8C4S2C.com.1password/Library/Application Support/1Password/Data/settings/settings.json: operation not permitted' >&2
     echo '8:00AM DBG not signed in reason: session token not set in environment' >&2
   fi
   echo '[ERROR] 2026/10/10 08:00:00 You are not currently signed in. Please run `op signin --help` for instructions' >&2
