@@ -279,3 +279,62 @@ fn step(state: usize, byte: u8) -> Option<(usize, bool)> {
         _ => (ATTRIBUTE, true),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use html5ever::tendril::StrTendril;
+    use html5ever::{Attribute, LocalName};
+
+    use super::*;
+
+    fn tag(name: &str, attributes: &[&str]) -> Tag {
+        let attribute = |name: &&str| Attribute {
+            name: QualName::new(None, ns!(), LocalName::from(*name)),
+            value: StrTendril::from("v"),
+        };
+        Tag {
+            kind: TagKind::StartTag,
+            name: LocalName::from(name),
+            self_closing: false,
+            attrs: attributes.iter().map(attribute).collect(),
+            had_duplicate_attributes: false,
+        }
+    }
+
+    fn names(tag: &Tag) -> Vec<&str> {
+        tag.attrs.iter().map(|a| &*a.name.local).collect()
+    }
+
+    #[test]
+    fn a_crowded_tag_keeps_only_what_is_read_and_a_formatting_one_is_refused() {
+        let crowd: Vec<String> = (0..MAX_ATTRIBUTES - 2).map(|n| format!("w{n}")).collect();
+        let mut with: Vec<&str> = vec!["style", "hidden"];
+        with.extend(crowd.iter().map(String::as_str));
+        // At the cap nothing is dropped, on any tag.
+        for name in ["td", "b"] {
+            let mut full = tag(name, &with);
+            assert!(thin(&mut full));
+            assert_eq!(full.attrs.len(), MAX_ATTRIBUTES);
+        }
+        // One more: every attribute Rail or the tree builder reads stays, in order.
+        with.splice(
+            1..1,
+            READ.iter()
+                .copied()
+                .filter(|n| !matches!(*n, "style" | "hidden")),
+        );
+        with.push("class");
+        let mut over = tag("td", &with);
+        assert!(thin(&mut over));
+        let mut kept = vec!["style"];
+        kept.extend(
+            READ.iter()
+                .copied()
+                .filter(|n| !matches!(*n, "style" | "hidden")),
+        );
+        kept.push("hidden");
+        assert_eq!(names(&over), kept);
+        assert!(!thin(&mut tag("b", &with)));
+        assert!(!thin(&mut tag("font", &with)));
+    }
+}

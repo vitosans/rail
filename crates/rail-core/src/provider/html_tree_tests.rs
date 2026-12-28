@@ -432,10 +432,11 @@ fn a_tag_with_a_long_quoted_value_is_drawn() {
 /// a tag that is not a formatting element they are dropped unread; what Rail reads stays.
 #[test]
 fn a_tag_whose_value_spilled_into_hundreds_of_attributes_is_drawn() {
-    let spilled = "don't miss ".repeat(350);
+    // Each word a name of its own: the tokenizer drops a repeated name before the cap.
+    let words: String = (0..700).map(|n| format!("w{n} ")).collect();
     let html = format!(
-        "<table><tr><td bgcolor=#ff0000 title='{spilled}'>Hello \
-         <img alt='{spilled}' src=cid:a width=20></td></tr></table><p hidden {spilled}>no</p>"
+        "<table><tr><td bgcolor=#ff0000 title='don't {words}'>Hello \
+         <img alt='it's {words}' src=cid:a width=20></td></tr></table><p {words} hidden>no</p>"
     );
     let rich = html_styled(&html);
     assert_eq!(rich.fallback, None);
@@ -553,6 +554,9 @@ fn hostile_trees_stay_bounded() {
         // again for every formatting tag and every paragraph after it.
         filled(format!("<b{crowd}>"), "<b>x</b>"),
         filled(format!("<b{attributes}>"), "<b>x</b>"),
+        // Text the parser holds back in a table and replays, token by token, at the next
+        // tag: a carriage return is a token of its own.
+        filled("<table>x".to_string(), "\r\r\r\r\r\r\r\r") + "<p>",
         // Many formatting tags of one name, each told apart from every one after it.
         filled(
             (0..500).map(|n| format!("<b{attributes} n={n}>")).collect(),
