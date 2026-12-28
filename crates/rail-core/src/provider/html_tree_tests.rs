@@ -121,8 +121,7 @@ fn joined(html: &str) -> String {
     assert!(rich.runs.iter().all(|r| !r.text.is_empty()), "{html}");
     let placed = rich.images.iter().all(|i| i.at <= rich.runs.len());
     assert!(placed, "{html}");
-    let shown = rich.runs.iter().filter(|r| !r.style.hidden);
-    shown.map(|r| r.text.as_str()).collect()
+    rich.runs.iter().map(|r| r.text.as_str()).collect()
 }
 
 /// Rich mode shows exactly `Visible`, with no notice of hidden text.
@@ -279,19 +278,17 @@ fn text_inside_an_attribute_or_a_comment_is_not_shown() {
 /// the reader on `main` looks a rich marker up there.
 #[test]
 fn link_markers_follow_the_tree() {
-    for (html, links) in [
-        (
-            "<span><div hidden><a href=\"https://e.test\">secret</span></a>",
-            1,
-        ),
-        ("<div><a hidden href=\"https://e.test\">secret</div></a>", 1),
-        ("<div hidden><a href=\"https://e.test\">secret</div></a>", 1),
-        ("<iframe><a href=\"https://e.test\">x</iframe>", 0),
-        ("<a href=\"https://e.test\"><span hidden>x</span></a>", 1),
-        ("<a href=\"https://e.test\"></a>", 1),
+    // A link that shows nothing has no marker and takes no number.
+    for html in [
+        "<span><div hidden><a href=\"https://e.test\">secret</span></a>",
+        "<div><a hidden href=\"https://e.test\">secret</div></a>",
+        "<div hidden><a href=\"https://e.test\">secret</div></a>",
+        "<iframe><a href=\"https://e.test\">x</iframe>",
+        "<a href=\"https://e.test\"><span hidden>x</span></a>",
+        "<a href=\"https://e.test\"></a>",
     ] {
-        assert_eq!(joined(html).trim(), "", "{html}");
-        assert_eq!(html_styled(html).links.len(), links, "{html}");
+        assert_eq!(joined(html), "", "{html}");
+        assert!(html_styled(html).links.is_empty(), "{html}");
     }
     let html = "<a href=\"https://example.com\">Visible <span hidden>x</a>";
     assert_eq!(joined(html), "Visible [1]");
@@ -299,9 +296,13 @@ fn link_markers_follow_the_tree() {
     let html = "<a href=https://a.test hidden>x</a><a href=https://b.test>b</a> \
                 <a href=https://c.test><img src=cid:c></a> <a href=https://d.test></a> \
                 <a href=https://e.test>e</a> <a href=https://b.test>again</a>";
-    assert_eq!(joined(html), "b[2] [3] e[5] again[2]");
-    assert_eq!(html_styled(html).links, html_render(html).links);
-    assert_eq!(html_styled(html).links.len(), 5);
+    // Numbered by first marker shown; the stored list numbers the hidden and empty ones too.
+    assert_eq!(joined(html), "b[1] [2] e[3] again[1]");
+    assert_eq!(
+        html_styled(html).links,
+        ["https://b.test", "https://c.test", "https://e.test"]
+    );
+    assert_eq!(html_render(html).links.len(), 5);
 }
 
 #[test]

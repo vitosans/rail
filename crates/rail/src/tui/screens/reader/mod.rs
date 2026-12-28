@@ -16,6 +16,7 @@ mod pictures;
 #[cfg(test)]
 mod pictures_tests;
 mod rich;
+mod rich_state;
 #[cfg(test)]
 mod rich_tests;
 #[cfg(test)]
@@ -225,87 +226,6 @@ impl Reader {
     pub fn with_rich(mut self, on: bool) -> Self {
         self.rich = on;
         self
-    }
-
-    /// HTML bodies drawn rich (`on`) or plain from now on (`:rich-html`); the cursor goes to the
-    /// start of the message it was in, since the lines change under it.
-    pub fn set_rich(&mut self, on: bool) {
-        if on == self.rich {
-            return;
-        }
-        let message = self.message_near();
-        self.rich = on;
-        if !on {
-            self.protocols = Default::default();
-        }
-        self.changed();
-        self.land(message);
-        self.scroll =
-            crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
-    }
-
-    /// In rich mode, the open messages whose HTML part is stored and not asked for yet.
-    pub fn rich_wanted(&self) -> Vec<i64> {
-        if !self.rich {
-            return Vec::new();
-        }
-        self.detail
-            .messages
-            .iter()
-            .zip(&self.expanded)
-            .filter(|(m, open)| **open && m.has_html && matches!(m.body, BodyState::Text { .. }))
-            .map(|(m, _)| m.id)
-            .filter(|id| !self.rich_asked.contains(id))
-            .collect()
-    }
-
-    pub fn mark_rich_asked(&mut self, ids: &[i64]) {
-        self.rich_asked.extend(ids.iter().copied());
-    }
-
-    /// The HTML of message `id` read for rich mode; `None` (no HTML part, or the read failed)
-    /// leaves it plain. The cursor stays on its line of the stored text (or the fold that now
-    /// hides it): a fold rich mode draws where the plain text had none moves the lines under it.
-    pub fn rich_read(&mut self, id: i64, body: Option<RichBody>) {
-        let Some(mut body) = body else { return };
-        let stored = self.detail.messages.iter().find(|m| m.id == id);
-        if let Some(BodyState::Text { text, .. }) = stored.map(|m| &m.body) {
-            body = body.noting_cut(text);
-        }
-        let (line, anchor) = (self.line_anchor(), self.anchor());
-        self.rich_bodies.insert(id, Rc::new(body));
-        self.changed();
-        match line.and_then(|line| self.find_line(&line)) {
-            Some(at) => self.cursor = at,
-            None => self.restore(anchor),
-        }
-        self.scroll =
-            crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
-    }
-
-    /// The cursor's place in its message's stored text: the message's index, the stored line
-    /// its body line draws, and which wrapped row of it. `None` off the body.
-    fn line_anchor(&self) -> Option<(usize, usize, usize)> {
-        let lines = self.current();
-        let line = lines.get(self.cursor)?;
-        let message = line.kind.message()?;
-        let (first, _) = line.source()?;
-        let row = lines[..self.cursor]
-            .iter()
-            .filter(|l| l.kind.message() == Some(message) && l.draws_source(first))
-            .count();
-        Some((message, first, row))
-    }
-
-    /// Where `line_anchor`'s place is drawn now: the same row of its stored line (or its
-    /// last row), or the fold that hides it.
-    fn find_line(&self, &(message, first, row): &(usize, usize, usize)) -> Option<usize> {
-        let lines = self.current();
-        let drawing: Vec<usize> = (0..lines.len())
-            .filter(|&at| lines[at].kind.message() == Some(message))
-            .filter(|&at| lines[at].draws_source(first))
-            .collect();
-        drawing.get(row).or(drawing.last()).copied()
     }
 
     pub fn thread_id(&self) -> i64 {
@@ -600,24 +520,25 @@ impl Reader {
         self.detail.messages.get(message)
     }
 
-    /// The links of the cursor's message and the marker numbers on the cursor line.
+    /// The links of the cursor's message as it is drawn (`links_of`) and the marker numbers
+    /// on the cursor line.
     pub fn links_at_cursor(&self) -> Option<(Vec<String>, Vec<usize>)> {
         let line = self.cursor_line()?;
-        let message = self.detail.messages.get(line.kind.message()?)?;
-        if message.links.is_empty() {
+        let links = self.links_of(line.kind.message()?)?;
+        if links.is_empty() {
             return None;
         }
         let numbers = match line.kind {
             // A fold line can stand beside other cells of its table row, links included.
             LineKind::Body { .. } | LineKind::Quote { .. } | LineKind::Fold { .. } => {
-                markers(line.text(), message.links.len())
+                markers(line.text(), links.len())
                     .into_iter()
                     .map(|m| m.number)
                     .collect()
             }
             _ => Vec::new(),
         };
-        Some((message.links.clone(), numbers))
+        Some((links.to_vec(), numbers))
     }
 
     pub fn act(&mut self, action: Action) -> ReaderOutcome {

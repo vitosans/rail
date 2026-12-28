@@ -252,7 +252,8 @@ impl Reader {
                 | LineKind::Fold { message, .. } => message,
                 _ => continue,
             };
-            let Some(links) = self.detail.messages.get(message).map(|m| &m.links) else {
+            // The same list `g x` follows: a rich body's own, else the stored one.
+            let Some(links) = self.links_of(message) else {
                 continue;
             };
             for marker in markers(line.text(), links.len()) {

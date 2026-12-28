@@ -1,6 +1,7 @@
 //! An HTML body's lines in rich mode: each stretch in its style, wrapping that keeps the
 //! styles, quoted runs folded as plain bodies fold them, outside text escaped, and the cap;
-//! a rich body arriving in an open reader keeps the cursor's line and the 10 MiB note.
+//! a rich body arriving in an open reader moves the cursor to the nearest line and keeps the
+//! 10 MiB note; its markers open its own links; a body with no rich text is drawn plain.
 
 use std::collections::HashSet;
 
@@ -80,12 +81,10 @@ fn table_siblings_share_a_wide_row_and_stack_in_a_narrow_pane() {
     let wide = built(&body, &HashSet::new(), 80);
     let row = wide.iter().find(|r| r.text().contains("First")).unwrap();
     assert!(row.text().find("Next[1]").unwrap() >= 20);
-    assert_eq!(row.source(), Some((0, 1)));
 
     let narrow = built(&body, &HashSet::new(), 17);
     let rows: Vec<_> = narrow.iter().map(ReaderLine::text).collect();
     assert_eq!(rows, ["First", "Next[1]"]);
-    assert!(narrow.iter().all(|row| row.source() == Some((0, 1))));
 }
 
 #[test]
@@ -115,8 +114,6 @@ fn a_line_break_inside_hidden_inline_content_does_not_split_the_visible_line() {
     let rows = built(&body, &HashSet::new(), 80);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].text(), "beforeafter");
-    assert!(rows[0].draws_source(0));
-    assert!(rows[0].draws_source(1));
 }
 
 #[test]
@@ -178,6 +175,8 @@ fn outside_text_is_escaped() {
         }],
         cut: false,
         pictures: Vec::new(),
+        links: Vec::new(),
+        unavailable: false,
         hidden_text_at_eof: false,
     };
     let out = built(&body, &HashSet::new(), 80);
@@ -197,7 +196,7 @@ fn a_body_past_the_shown_limit_is_cut_and_says_so() {
     assert!(!from_html("<p>short</p>").cut);
 }
 
-/// A blockquote of four lines: rich mode folds it, its stored text (no `>`) does not.
+/// A blockquote of four lines: rich mode folds it, the plain text (no `>`) does not.
 const QUOTING: &str = "<p>Reply</p><blockquote>a<br>b<br>c<br>d</blockquote><p>Tail line</p>";
 
 fn joined(body: &RichBody) -> String {
@@ -224,7 +223,9 @@ fn hidden_eof_warns_in_rich_mode_and_keeps_the_stored_text_in_plain_mode() {
     for prefix in ["", "<p>Visible</p>"] {
         let body = from_html(&format!("{prefix}{hidden}"));
         assert!(body.pictures.is_empty());
-        let mut reader = rich_reader(joined(&body));
+        assert!(body.links.is_empty(), "a hidden link takes no number");
+        // The stored text keeps what rich mode hides.
+        let mut reader = rich_reader(format!("{}previewlink[1]", joined(&body)));
         assert_eq!(reader.rich_wanted(), [4]);
         reader.rich_read(4, Some(body));
         for width in [90, 150] {
@@ -244,7 +245,11 @@ fn hidden_eof_warns_in_rich_mode_and_keeps_the_stored_text_in_plain_mode() {
         }
         reader.set_rich(false);
         let plain = reader.lines(90);
-        assert!(plain.iter().any(|line| line.text() == "previewlink[1]"));
+        assert!(
+            plain
+                .iter()
+                .any(|line| line.text().ends_with("previewlink[1]"))
+        );
         assert!(
             !plain
                 .iter()
@@ -285,7 +290,7 @@ fn hidden_eof_ignores_closed_previews_and_empty_unclosed_elements() {
 }
 
 #[test]
-fn a_rich_body_arriving_keeps_the_cursor_on_its_line() {
+fn a_rich_body_arriving_moves_the_cursor_to_the_nearest_line_by_position() {
     let body = from_html(QUOTING);
     let mut reader = rich_reader(joined(&body));
     let lines = reader.lines(80);
@@ -316,49 +321,190 @@ fn a_body_rail_cut_at_10_mib_says_so_in_rich_mode_too() {
     assert!(reader.lines(80).iter().any(|l| l.text() == note));
 }
 
-/// Four `x` lines quoted (rich mode folds them, the stored text does not), then six more.
-const REPEATED: &str = "<p>Reply</p><blockquote>x<br>x<br>x<br>x</blockquote>\
-                        <p>x<br>x<br>x<br>x<br>x<br>x</p>";
+/// Four lines quoted (rich mode folds them, the plain text does not), then six more.
+const LETTERED: &str = "<p>Reply</p><blockquote>a<br>b<br>c<br>d</blockquote>\
+                        <p>e<br>f<br>g<br>h<br>i<br>j</p>";
 
-/// A reader of `REPEATED` with the cursor on the `nth` `x` line of the plain text, after the
-/// rich body arrived.
-fn repeated_after_rich(nth: usize) -> (Reader, Vec<ReaderLine>) {
-    let body = from_html(REPEATED);
+/// The cursor's line after `LETTERED`'s rich body arrived with the cursor on the plain line
+/// that reads `on`.
+fn lettered_after_rich(on: &str) -> String {
+    let body = from_html(LETTERED);
     let mut reader = rich_reader(joined(&body));
+    let lines = reader.lines(80);
+    reader.cursor = lines.iter().position(|l| l.text() == on).unwrap();
+    reader.rich_read(4, Some(body));
+    reader.cursor_line().unwrap().text().to_string()
+}
+
+#[test]
+fn the_cursor_lands_at_the_same_share_of_the_way_through_the_body() {
+    // Plain: Reply, a blank, a to d, a blank, e to j (13 lines). Rich: Reply, a blank, the
+    // fold, a blank, e to j (10 lines). Line k of 13 goes to line k * 10 / 13, rounded.
+    assert_eq!(
+        lettered_after_rich("Reply"),
+        "Reply",
+        "the first stays first"
+    );
+    assert_eq!(lettered_after_rich("b"), "[4 quoted lines]", "3 goes to 2");
+    assert_eq!(lettered_after_rich("f"), "g", "8 goes to 6");
+    assert_eq!(lettered_after_rich("j"), "j", "12 goes to 9, the last");
+}
+
+#[test]
+fn a_rich_body_arriving_leaves_a_cursor_outside_that_body_where_it_was() {
+    let body = from_html(LETTERED);
+    let mut reader = rich_reader(joined(&body));
+    for at in [0, 2] {
+        reader.cursor = at;
+        let before = reader.cursor_line().unwrap();
+        assert!(!matches!(before.kind, LineKind::Body { .. }), "{before:?}");
+        reader.rich_read(4, Some(from_html(LETTERED)));
+        assert_eq!(reader.cursor, at);
+        assert_eq!(reader.cursor_line().unwrap(), before);
+        reader.rich_bodies.clear();
+        reader.changed();
+    }
+}
+
+#[test]
+fn the_attachments_line_under_a_body_keeps_the_cursor_when_the_rich_body_arrives() {
+    let body = from_html(LETTERED);
+    let mut detail = four(0);
+    let newest = detail.messages.last_mut().unwrap();
+    newest.has_html = true;
+    newest.body = BodyState::Text {
+        text: joined(&body),
+        cut: false,
+    };
+    newest.attachments = vec![rail_core::store::view::AttachmentView {
+        part_id: "1".into(),
+        filename: "plan.pdf".into(),
+        mime_type: "application/pdf".into(),
+        size: 10,
+    }];
+    let mut reader = reader_of(detail, ThreadOrder::Oldest).with_rich(true);
     let lines = reader.lines(80);
     reader.cursor = lines
         .iter()
-        .enumerate()
-        .filter(|(_, l)| l.text() == "x")
-        .nth(nth)
-        .unwrap()
-        .0;
-    reader.rich_read(4, Some(body));
-    let lines = reader.lines(80).to_vec();
-    (reader, lines)
-}
-
-#[test]
-fn a_rich_body_folding_lines_that_read_the_same_keeps_the_cursor_on_its_own() {
-    // The cursor on the second `x` after the quote: two of the four above it fold away.
-    let (reader, lines) = repeated_after_rich(5);
-    let fold = lines
-        .iter()
-        .position(|l| l.text() == "[4 quoted lines]")
+        .position(|l| l.text().contains("plan.pdf"))
         .unwrap();
-    let second_after = lines
+    reader.rich_read(4, Some(body));
+    assert!(reader.cursor_line().unwrap().text().contains("plan.pdf"));
+}
+
+/// A tag reaching through `search`: `html_styled` falls back (`Fallback::Deviation`).
+const UNTRUSTED: &str = "<span><search hidden>x</span>secret</search>";
+
+#[test]
+fn a_body_with_no_rich_text_is_drawn_plain_with_a_notice_in_rich_mode_only() {
+    let body = from_html(UNTRUSTED);
+    assert!(body.unavailable && body.runs.is_empty() && body.links.is_empty());
+    let stored = "first\nx secret [1]\nlast";
+    let mut reader = rich_reader(stored.into());
+    reader.detail.messages[3].links = vec!["https://stored.test/".into()];
+    let plain = reader.lines(80).to_vec();
+    reader.cursor = plain.iter().position(|l| l.text() == "last").unwrap();
+
+    reader.rich_read(4, Some(body));
+
+    let lines = reader.lines(80);
+    let notice = lines
         .iter()
-        .enumerate()
-        .skip(fold)
-        .filter(|(_, l)| l.text() == "x")
-        .nth(1)
-        .unwrap()
-        .0;
-    assert_eq!(reader.cursor, second_after);
+        .position(|l| l.text() == "Rich view unavailable for this message")
+        .expect("the notice");
+    assert_eq!(lines[notice].kind, LineKind::Status { message: 3 });
+    assert_eq!(
+        segments(&lines[notice]),
+        [("Rich view unavailable for this message", Tone::Muted)]
+    );
+    assert_eq!(lines[notice - 1].text(), "last", "under the plain body");
+    let without: Vec<&ReaderLine> = lines
+        .iter()
+        .filter(|l| l.text() != lines[notice].text())
+        .collect();
+    assert_eq!(without, plain.iter().collect::<Vec<_>>(), "the plain lines");
+    assert_eq!(reader.cursor_line().unwrap().text(), "last");
+    // The plain text's markers open the stored list.
+    reader.cursor = lines
+        .iter()
+        .position(|l| l.text() == "x secret [1]")
+        .unwrap();
+    let links = reader.links_at_cursor().unwrap();
+    assert_eq!(links, (vec!["https://stored.test/".to_string()], vec![1]));
+
+    reader.set_rich(false);
+    assert_eq!(reader.lines(80).to_vec(), plain, "no notice in plain mode");
 }
 
 #[test]
-fn a_rich_body_folding_the_cursors_line_puts_the_cursor_on_the_fold() {
-    let (reader, _) = repeated_after_rich(2);
-    assert_eq!(reader.cursor_line().unwrap().text(), "[4 quoted lines]");
+fn a_body_with_no_rich_text_logs_why_and_its_size_but_none_of_its_text() {
+    let (body, log) =
+        crate::tui::test_util::logged_at(tracing::Level::DEBUG, || from_html(UNTRUSTED));
+    assert!(body.unavailable);
+    assert!(log.contains("reason=Deviation"), "{log}");
+    assert!(log.contains(&format!("bytes={}", UNTRUSTED.len())), "{log}");
+    assert!(!log.contains("secret"), "{log}");
+    let (_, quiet) =
+        crate::tui::test_util::logged_at(tracing::Level::DEBUG, || from_html("<p>fine</p>"));
+    assert!(!quiet.contains("rich view"), "{quiet}");
+}
+
+/// The stored list numbers the hidden link first; the rich text numbers what it shows.
+const TWO_LISTS: &str = "<a href='https://hidden.test/' hidden>h</a>\
+                         <p><a href='https://shown.test/'>go</a></p>";
+
+fn two_lists_reader() -> Reader {
+    let mut reader = rich_reader("h[1]\ngo[2]".into());
+    reader.detail.messages[3].links =
+        vec!["https://hidden.test/".into(), "https://shown.test/".into()];
+    reader.rich_read(4, Some(from_html(TWO_LISTS)));
+    reader
+}
+
+fn cursor_on(reader: &mut Reader, text: &str) {
+    let lines = reader.lines(80);
+    reader.cursor = lines.iter().position(|l| l.text() == text).unwrap();
+}
+
+#[test]
+fn a_rich_marker_opens_the_rich_bodys_own_link_and_a_plain_one_the_stored_link() {
+    let mut reader = two_lists_reader();
+    cursor_on(&mut reader, "go[1]");
+    let rich = reader.links_at_cursor().unwrap();
+    assert_eq!(rich, (vec!["https://shown.test/".to_string()], vec![1]));
+
+    reader.set_rich(false);
+    cursor_on(&mut reader, "go[2]");
+    let (links, numbers) = reader.links_at_cursor().unwrap();
+    assert_eq!(links, ["https://hidden.test/", "https://shown.test/"]);
+    assert_eq!(numbers, [2]);
+}
+
+#[test]
+fn a_rich_markers_hyperlink_is_the_address_the_key_follows() {
+    let mut reader = two_lists_reader();
+    let symbols = |reader: &Reader| -> Vec<String> {
+        let backend = ratatui::backend::TestBackend::new(80, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let theme = crate::tui::theme::Theme::default();
+        let depth = crate::tui::theme::choice::ColorDepth::TrueColor;
+        terminal
+            .draw(|frame| reader.render(frame, frame.area(), &theme, true, true, depth))
+            .unwrap();
+        let cells = terminal.backend().buffer().content().iter();
+        cells
+            .map(|c| c.symbol().to_string())
+            .filter(|s| s.starts_with("\u{1b}]8;;"))
+            .collect()
+    };
+    let rich = symbols(&reader);
+    assert_eq!(rich.len(), 1, "{rich:?}");
+    assert!(rich[0].contains("https://shown.test/"), "{rich:?}");
+    cursor_on(&mut reader, "go[1]");
+    assert_eq!(reader.links_at_cursor().unwrap().0, ["https://shown.test/"]);
+
+    reader.set_rich(false);
+    let plain = symbols(&reader);
+    assert!(plain[0].contains("https://hidden.test/"), "{plain:?}");
+    assert!(plain[1].contains("https://shown.test/"), "{plain:?}");
 }

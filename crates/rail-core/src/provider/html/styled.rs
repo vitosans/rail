@@ -21,8 +21,6 @@ pub struct Style {
     pub column_background: Option<[u8; 3]>,
     pub background: Option<[u8; 3]>,
     pub foreground: Option<[u8; 3]>,
-    /// Hidden text stays in the runs, marked, and in the link numbering: the reader drops it.
-    pub hidden: bool,
 }
 
 impl Style {
@@ -36,7 +34,6 @@ impl Style {
         column_background: None,
         background: None,
         foreground: None,
-        hidden: false,
     };
 
     /// A collapsed space shares only the styling that continues across it.
@@ -55,7 +52,6 @@ impl Style {
             foreground: self
                 .foreground
                 .filter(|_| self.foreground == next.foreground),
-            hidden: self.hidden && next.hidden,
         }
     }
 }
@@ -116,7 +112,7 @@ impl fmt::Debug for Styled {
 }
 
 /// `html` as the rich reader shows it (see the module documentation): control and format
-/// characters removed as from stored body text, hidden text marked, hidden pictures left out.
+/// characters removed as from stored body text, hidden text and pictures left out.
 pub fn html_styled(html: &str) -> Styled {
     match tree::parse(html) {
         Ok(tree) => render::render(&tree),

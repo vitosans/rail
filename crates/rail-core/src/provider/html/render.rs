@@ -9,15 +9,13 @@
 //! - `script`, `style`, `title`, `head`, `noscript`, `template`, `iframe`, `noembed` and
 //!   `noframes` content is dropped, as a browser draws none of it; `textarea`, `xmp` and
 //!   `plaintext` content is text, tags and all;
-//! - an `a` with an address Rail keeps is numbered where it opens, as the plain scan numbers
-//!   it: the reader on `main` still looks a marker up in the stored list, so on ordinary mail
-//!   the two lists must agree. Its marker follows its content, and is written only if that
-//!   content showed something (text or a picture);
-//! - what stands in an element hidden by `hidden` or `display: none` is written in runs
-//!   marked `hidden`, never shown, and its pictures are not listed. The reader on `main`
-//!   still counts stored lines through those runs, so they stay until it stops; a hidden
-//!   link is numbered and marked there as the plain scan would. A hidden element still open
-//!   at the end of the body, with text in it, sets `hidden_text_at_eof`.
+//! - an `a` with an address Rail keeps gets a marker after its content, only if that content
+//!   showed something (text or a picture). Links are numbered by their first marker, the same
+//!   address the same number, so an empty or hidden link takes none. The list is the rich
+//!   text's own: the stored list numbers every link and may differ;
+//! - what stands in an element hidden by `hidden` or `display: none` is not walked: no text,
+//!   no line break, no picture, no link. A hidden element still open at the end of the body,
+//!   with text in it, sets `hidden_text_at_eof`.
 
 use super::tree::{DOCUMENT, Element, Kind, Tree};
 use super::{Image, MAX_IMAGES, MAX_NEWLINES, Run, Style, Styled};
@@ -79,8 +77,8 @@ struct Frame<'a> {
     style: Style,
     cell: CellPaint,
     row: Option<Row>,
-    /// A link's number, and how much had been shown when it opened.
-    link: Option<(usize, u64)>,
+    /// A link's address, and how much had been shown when it opened.
+    link: Option<(&'a str, u64)>,
 }
 
 #[derive(Default)]
@@ -120,7 +118,7 @@ impl Text {
         self.space = false;
         self.run(style).push_str(text);
         self.newlines = 0;
-        self.shown += u64::from(!style.hidden);
+        self.shown += 1;
     }
 
     fn characters(&mut self, text: &str, style: Style) {
@@ -238,11 +236,18 @@ impl<'a> Walk<'a> {
         if UNDRAWN.contains(&local) {
             return None;
         }
-        if parent.style.hidden {
-        } else if element.paint.2 {
+        if element.paint.2 {
             let open = self.tree.0[node as usize].open;
             self.hidden_text_at_eof |= open && self.has_text(node);
-        } else if let Some(image) = &element.image {
+            // A hidden cell still takes its column, so the cells after it keep theirs.
+            if matches!(local, "td" | "th")
+                && let Some(row) = parent.row.as_mut()
+            {
+                self.next_cell(row);
+            }
+            return None;
+        }
+        if let Some(image) = &element.image {
             self.image(image, parent.style);
         }
         let mut frame = self.frame(node, element, parent);
@@ -263,7 +268,7 @@ impl<'a> Walk<'a> {
     fn frame(&mut self, node: u32, element: &'a Element, parent: &mut Frame<'a>) -> Frame<'a> {
         let local = &*element.name.local;
         let link = element.href.as_deref();
-        let link = link.and_then(|address| self.links.number(address));
+        let link = link.filter(|address| self.links.accepts(address));
         let mut style = Style {
             strong: parent.style.strong || STRONG.contains(&local),
             emphasis: parent.style.emphasis || matches!(local, "i" | "em"),
@@ -271,7 +276,6 @@ impl<'a> Walk<'a> {
             link: parent.style.link || link.is_some(),
             background: element.paint.0.or(parent.style.background),
             foreground: element.paint.1.or(parent.style.foreground),
-            hidden: parent.style.hidden || element.paint.2,
             ..parent.style
         };
         let mut row = None;
@@ -299,7 +303,7 @@ impl<'a> Walk<'a> {
                 parent.cell
             },
             row,
-            link: link.map(|number| (number, self.text.shown)),
+            link: link.map(|address| (address, self.text.shown)),
         }
     }
 
@@ -310,11 +314,11 @@ impl<'a> Walk<'a> {
         } else if matches!(frame.local, "td" | "th") {
             self.text.space = true;
         }
-        if let Some((number, before)) = frame.link
-            && (frame.style.hidden || self.text.shown > before)
+        if let Some((address, before)) = frame.link
+            && self.text.shown > before
+            && let Some(number) = self.links.number(address)
         {
-            let style = frame.style;
-            self.text.write(&format!("[{number}]"), style);
+            self.text.write(&format!("[{number}]"), frame.style);
         }
     }
 
@@ -380,9 +384,10 @@ impl<'a> Walk<'a> {
 /// A blank line inside a painted cell belongs to that cell. Between nested rows the nearest
 /// cell is the enclosing one, even while the row itself has no address.
 fn line_break(frame: &Frame<'_>) -> Style {
-    let (hidden, painted) = (frame.style.hidden, frame.style.background.is_some());
     match frame.cell {
-        (cell @ Some(_), cell_background @ Some(_), column_background) if painted && !hidden => {
+        (cell @ Some(_), cell_background @ Some(_), column_background)
+            if frame.style.background.is_some() =>
+        {
             Style {
                 cell,
                 cell_background,
@@ -390,10 +395,7 @@ fn line_break(frame: &Frame<'_>) -> Style {
                 ..Style::PLAIN
             }
         }
-        _ => Style {
-            hidden,
-            ..Style::PLAIN
-        },
+        _ => Style::PLAIN,
     }
 }
 

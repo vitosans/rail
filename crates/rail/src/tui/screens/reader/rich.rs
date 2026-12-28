@@ -1,5 +1,7 @@
-//! An HTML body in rich mode (`rich_html`): the scanner's styled runs (`html_styled`, the same
-//! text Rail stores) as reader lines, each stretch in its style. Quoted runs fold as a plain
+//! An HTML body in rich mode (`rich_html`): the styled runs of its tree (`html_styled`; its own
+//! text and its own link list, not the stored ones) as reader lines, each stretch in its
+//! style. A body `html_styled` could not trust has no rich text: the reader draws the stored
+//! plain text and says `UNAVAILABLE`. Quoted runs fold as a plain
 //! body's do: a line is quoted when its first visible stretch is in a `blockquote` or its text
 //! starts with `>`. Every outside string is escaped before it is measured or wrapped. With
 //! images on, each picture (`pictures`) stands where the mail puts it, breaking the line it
@@ -18,7 +20,7 @@ use rail_core::provider::gmail::TRUNCATED_MARKER;
 use rail_core::provider::html::{Run, Style, html_styled};
 use rail_core::store::view::MAX_SHOWN_BODY_CHARS;
 
-use super::lines::{LineKind, ReaderLine, Tone, status, tag};
+use super::lines::{LineKind, ReaderLine, Tone, status};
 use super::pictures::{self, Inline, Picture, Pictures, Source};
 use crate::tui::text::{QUOTE_FOLD_MIN, escape, fit, fold_label, wrap_markers};
 
@@ -30,6 +32,11 @@ pub struct RichBody {
     pub cut: bool,
     /// Its `cid:` pictures, in order, each before run `at`.
     pub pictures: Vec<Inline>,
+    /// The addresses of its `[n]` markers: link `n` is `links[n - 1]`. Its own numbering,
+    /// which the stored list need not share.
+    pub links: Vec<String>,
+    /// `html_styled` fell back: there is no rich text, and the stored plain text is drawn.
+    pub(super) unavailable: bool,
     /// An unclosed hidden element suppressed text through the end of the HTML part.
     pub(super) hidden_text_at_eof: bool,
 }
@@ -41,14 +48,26 @@ impl fmt::Debug for RichBody {
             .field("runs", &self.runs.len())
             .field("cut", &self.cut)
             .field("pictures", &self.pictures.len())
+            .field("links", &self.links.len())
+            .field("unavailable", &self.unavailable)
             .field("hidden_text_at_eof", &self.hidden_text_at_eof)
             .finish()
     }
 }
 
-/// `html` scanned for the reader.
+/// What a message says, in rich mode, when its HTML has no rich text.
+pub(super) const UNAVAILABLE: &str = "Rich view unavailable for this message";
+
+/// `html` read for the reader.
 pub fn from_html(html: &str) -> RichBody {
     let styled = html_styled(html);
+    if let Some(reason) = styled.fallback {
+        tracing::debug!(
+            ?reason,
+            bytes = html.len(),
+            "no rich view; plain text shown"
+        );
+    }
     let mut runs = styled.runs;
     let (mut left, mut keep, mut cut) = (MAX_SHOWN_BODY_CHARS, runs.len(), false);
     for (index, run) in runs.iter_mut().enumerate() {
@@ -71,6 +90,8 @@ pub fn from_html(html: &str) -> RichBody {
         runs,
         cut,
         pictures,
+        links: styled.links,
+        unavailable: styled.fallback.is_some(),
         hidden_text_at_eof: styled.hidden_text_at_eof,
     }
 }
@@ -87,10 +108,9 @@ pub(super) struct Placing<'a> {
 
 impl RichBody {
     /// The body with the note that Rail kept only the first 10 MiB, unstyled, when the stored
-    /// text `stored` ends with it: the scanner never writes it, and the runs joined stay the
-    /// stored text.
+    /// text `stored` ends with it: the rich text never holds it.
     pub(super) fn noting_cut(mut self, stored: &str) -> Self {
-        if !self.cut && stored.ends_with(TRUNCATED_MARKER) {
+        if !self.cut && !self.unavailable && stored.ends_with(TRUNCATED_MARKER) {
             self.runs.push(Run {
                 text: TRUNCATED_MARKER.into(),
                 style: Style::PLAIN,
@@ -101,11 +121,7 @@ impl RichBody {
 }
 
 /// One line of the body: its stretches, unescaped.
-type Segments = Vec<(String, Style)>;
-
-/// The stored lines drawn by a rich line. Hidden HTML may contain line breaks of its own.
-type SourceRange = (usize, usize);
-type Line = (Segments, SourceRange);
+type Line = Vec<(String, Style)>;
 
 /// A line of the body, or picture `n` of `RichBody::pictures`.
 enum Item {
@@ -195,22 +211,16 @@ fn text_block(
     width: usize,
 ) {
     match block {
-        Block::Line((segments, source)) => {
-            push_rows(
-                out,
-                LineKind::Body { message: index },
-                segments,
-                width,
-                *source,
-            );
+        Block::Line(segments) => {
+            push_rows(out, LineKind::Body { message: index }, segments, width);
         }
         Block::Quote(rows) if unfolded.contains(&(message_id, block_index)) => {
             let kind = LineKind::Quote {
                 message: index,
                 block: block_index,
             };
-            for (segments, source) in rows {
-                push_rows(out, kind, segments, width, *source);
+            for segments in rows {
+                push_rows(out, kind, segments, width);
             }
         }
         Block::Quote(rows) => {
@@ -220,10 +230,6 @@ fn text_block(
             };
             let label = fit(&fold_label(rows.len()), width);
             out.push(ReaderLine::one(kind, label, Tone::Muted));
-            if let (Some((_, first)), Some((_, last))) = (rows.first(), rows.last()) {
-                let from = out.len() - 1;
-                tag(&mut out[from..], first.0, last.1);
-            }
         }
         Block::Picture(_) => {}
     }
@@ -290,7 +296,7 @@ fn blocks(runs: &[Run], pictures: &[Inline]) -> Vec<Block> {
                 continue;
             }
         };
-        if is_quoted(&line.0) {
+        if is_quoted(&line) {
             quoted.push(line);
             continue;
         }
@@ -312,68 +318,41 @@ fn end_quote(out: &mut Vec<Block>, quoted: &mut Vec<Line>) {
 /// The runs as lines, with each picture where it stood: a picture inside a line ends it.
 fn split(runs: &[Run], pictures: &[Inline]) -> Vec<Item> {
     let mut items = Vec::new();
-    let mut current = Segments::new();
-    let (mut first, mut source) = (0, 0);
+    let mut current = Line::new();
     let mut pending = pictures.iter().enumerate().peekable();
-    let mut hidden = false;
-    let mut place = |items: &mut Vec<Item>, current: &mut Segments, range, before: usize| {
+    let mut place = |items: &mut Vec<Item>, current: &mut Line, before: usize| {
         while let Some((index, _)) = pending.next_if(|(_, p)| p.at <= before) {
             if !current.is_empty() {
-                items.push(Item::Line((std::mem::take(current), range)));
+                items.push(Item::Line(std::mem::take(current)));
             }
             items.push(Item::Picture(index));
         }
     };
     for (k, run) in runs.iter().enumerate() {
-        place(&mut items, &mut current, (first, source + 1), k);
+        place(&mut items, &mut current, k);
         for (n, piece) in run.text.split('\n').enumerate() {
             if n > 0 {
-                if run.style.hidden {
-                    hidden = true;
-                } else if !hidden || !current.is_empty() {
-                    finish_text_line(&mut items, &mut current, (first, source + 1), run.style);
-                    hidden = false;
+                // An empty line in a colored table cell still paints the cell's background.
+                if current.is_empty() && run.style.cell_background.is_some() {
+                    current.push((String::new(), run.style));
                 }
-                source += 1;
-                if current.is_empty() {
-                    first = source;
-                }
+                items.push(Item::Line(std::mem::take(&mut current)));
             }
-            if piece.is_empty() {
-                continue;
-            }
-            hidden = run.style.hidden;
-            if !hidden {
-                if current.is_empty() {
-                    first = source;
-                }
+            if !piece.is_empty() {
                 current.push((piece.to_string(), run.style));
             }
         }
     }
-    place(&mut items, &mut current, (first, source + 1), usize::MAX);
+    place(&mut items, &mut current, usize::MAX);
     // The last line, unless a picture already ended it.
-    if !current.is_empty() || (!hidden && !matches!(items.last(), Some(Item::Picture(_)))) {
-        items.push(Item::Line((current, (first, source + 1))));
+    if !current.is_empty() || !matches!(items.last(), Some(Item::Picture(_))) {
+        items.push(Item::Line(current));
     }
     items
 }
 
-fn finish_text_line(
-    items: &mut Vec<Item>,
-    current: &mut Segments,
-    range: SourceRange,
-    style: Style,
-) {
-    // An empty line in a colored table cell still paints the cell's background.
-    if current.is_empty() && style.cell_background.is_some() {
-        current.push((String::new(), style));
-    }
-    items.push(Item::Line((std::mem::take(current), range)));
-}
-
 /// The first visible stretch is in a `blockquote`, or the text starts with `>`.
-fn is_quoted(line: &Segments) -> bool {
+fn is_quoted(line: &Line) -> bool {
     line.iter()
         .map(|(text, style)| (text.trim_start_matches([' ', '\t']), style))
         .find(|(text, _)| !text.is_empty())
@@ -382,15 +361,7 @@ fn is_quoted(line: &Segments) -> bool {
 
 /// `segments` escaped and wrapped to `width`, each row keeping each character's style.
 /// `wrap` only drops spaces, so every character of a row is found, in order, in the line.
-/// The rows draw the stored text's line `source`.
-fn push_rows(
-    out: &mut Vec<ReaderLine>,
-    kind: LineKind,
-    segments: &Segments,
-    width: usize,
-    source: SourceRange,
-) {
-    let from = out.len();
+fn push_rows(out: &mut Vec<ReaderLine>, kind: LineKind, segments: &Line, width: usize) {
     let cap: usize = segments.iter().map(|(text, _)| text.len()).sum();
     let mut line = String::with_capacity(cap);
     let mut runs: Vec<(usize, Tone)> = Vec::with_capacity(segments.len());
@@ -434,7 +405,6 @@ fn push_rows(
         }
         out.push(ReaderLine::of(kind, parts));
     }
-    tag(&mut out[from..], source.0, source.1);
 }
 
 /// Plain text in the body's own tone, anything else in its style.

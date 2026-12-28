@@ -9,8 +9,7 @@ use super::html::{Fallback, Run, Style, html_styled, html_text};
 /// The text the reader shows: the runs not marked hidden.
 fn joined(html: &str) -> String {
     let runs = html_styled(html).runs;
-    let shown = runs.iter().filter(|r| !r.style.hidden);
-    shown.map(|r| r.text.as_str()).collect()
+    runs.iter().map(|r| r.text.as_str()).collect()
 }
 
 fn runs(html: &str) -> Vec<(String, Style)> {
@@ -190,18 +189,15 @@ fn singleton_wrappers_inherit_the_column_that_has_a_sibling() {
 
 /// Hidden text is marked and never shown, its links are numbered, its pictures left out.
 #[test]
-fn hidden_preheaders_are_marked_and_numbered_without_exposing_their_images() {
+fn hidden_preheaders_leave_no_text_no_link_number_and_no_image() {
     let html = "<head hidden bgcolor=red><title>title</title></head>\
                 <span style='display:none'><b>preview</b><a href='https://hidden.test'>x</a>\
                 <img src=cid:tracking></span><img hidden src=cid:hidden><div hidden>again</div>\
                 <p><a href='https://shown.test'>read</a><img src=cid:visible></p>";
     let rich = html_styled(html);
-    assert_eq!(joined(html).trim(), "read[2]");
-    let hidden = rich.runs.iter().filter(|r| r.style.hidden);
-    let hidden: String = hidden.map(|r| r.text.as_str()).collect();
-    assert_eq!(hidden.trim(), "previewx[1]\nagain");
+    assert_eq!(joined(html), "read[1]");
     assert!(rich.runs.iter().all(|r| r.style.background.is_none()));
-    assert_eq!(rich.links, ["https://hidden.test", "https://shown.test"]);
+    assert_eq!(rich.links, ["https://shown.test"]);
     assert_eq!(rich.images.len(), 1);
     assert_eq!(rich.images[0].src, "cid:visible");
     assert!(!rich.hidden_text_at_eof);
@@ -209,16 +205,21 @@ fn hidden_preheaders_are_marked_and_numbered_without_exposing_their_images() {
 }
 
 #[test]
+fn hidden_content_breaks_no_line_and_a_hidden_cell_keeps_its_column() {
+    assert_eq!(joined("A<div hidden>x</div>B"), "AB");
+    assert_eq!(joined("<p>A</p><div hidden>x</div><p>B</p>"), "A\n\nB");
+    assert_eq!(joined("A<br><span hidden>x<br>y</span><br>B"), "A\n\nB");
+    let cells = runs("<table><tr><td hidden>x</td><td>B</td></tr></table>");
+    assert_eq!(cells.len(), 1);
+    assert_eq!((cells[0].0.as_str(), cells[0].1.cell), ("B", Some((1, 1))));
+}
+
+#[test]
 fn optional_paragraph_and_list_end_tags_do_not_hide_visible_siblings() {
     let html = "<p hidden>preview<div>body</div><ul><li hidden>old<ul><li>nested</li></ul>\
                 <li>new</ul>";
     let rich = html_styled(html);
-    let visible: String = rich
-        .runs
-        .iter()
-        .filter(|r| !r.style.hidden)
-        .map(|r| r.text.as_str())
-        .collect();
+    let visible: String = rich.runs.iter().map(|r| r.text.as_str()).collect();
     assert!(visible.contains("body"));
     assert!(visible.contains("new"));
     assert!(!visible.contains("old"));
@@ -227,12 +228,7 @@ fn optional_paragraph_and_list_end_tags_do_not_hide_visible_siblings() {
 
 fn assert_paragraph_visibility(html: &str) {
     let rich = html_styled(html);
-    let visible: String = rich
-        .runs
-        .iter()
-        .filter(|r| !r.style.hidden)
-        .map(|r| r.text.as_str())
-        .collect();
+    let visible: String = rich.runs.iter().map(|r| r.text.as_str()).collect();
     assert_eq!(visible.trim(), "Visible");
     assert_eq!(joined(html).trim(), "Visible");
     assert!(html_text(html).contains("preview"));

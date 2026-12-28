@@ -1,4 +1,4 @@
-//! Rich rows keep adjacent pictures, text, paint and their positions in the stored body.
+//! Rich rows keep adjacent pictures, text and paint.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -197,19 +197,11 @@ fn an_unloaded_picture_without_alt_occupies_no_column() {
 }
 
 #[test]
-fn a_hidden_preheader_consumes_stored_lines_without_displaying_blank_rows() {
+fn a_hidden_preheader_draws_no_rows_not_even_blank_ones() {
     let html = "<div style='display:none'>Preview<br>more preview</div><div>Visible title</div>";
-    let body = from_html(html);
-    let stored: String = body.runs.iter().map(|r| r.text.as_str()).collect();
-    let source = stored
-        .lines()
-        .position(|l| l.contains("Visible title"))
-        .unwrap();
-    assert!(source > 0);
     let rows = render(html, 90, &Pictures::new());
-    assert_eq!(rows[0].text(), "Visible title");
-    assert!(rows[0].draws_source(source));
-    assert!(!rows[0].draws_source(0));
+    let texts: Vec<_> = rows.iter().map(ReaderLine::text).collect();
+    assert_eq!(texts, ["Visible title"]);
 }
 
 #[test]
@@ -231,16 +223,17 @@ fn empty_table_cells_do_not_make_a_sparse_grid() {
 }
 
 #[test]
-fn a_shared_row_draws_only_its_cells_stored_lines() {
+fn a_shared_row_draws_each_cells_lines_side_by_side() {
     let html = "<table><tr><td>First<br>Middle<br>Last</td><td>Next<br>Final</td></tr></table>";
-    let body = from_html(html);
-    let stored: String = body.runs.iter().map(|r| r.text.as_str()).collect();
-    let source = |word| stored.lines().position(|l| l.contains(word)).unwrap();
     let rows = render(html, 90, &Pictures::new());
-    let row = rows.iter().find(|r| r.text().contains("First")).unwrap();
-    assert!(row.text().contains("Next"));
-    assert!(row.draws_source(source("First")) && row.draws_source(source("Next")));
-    assert!(!row.draws_source(source("Middle")));
+    let texts: Vec<Vec<&str>> = rows
+        .iter()
+        .map(|r| r.text().split_whitespace().collect())
+        .collect();
+    assert_eq!(
+        texts,
+        [vec!["First", "Next"], vec!["Middle", "Final"], vec!["Last"]]
+    );
 }
 
 const QUOTE_ROW: &str = concat!(
