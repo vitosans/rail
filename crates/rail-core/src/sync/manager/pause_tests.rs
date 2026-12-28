@@ -6,8 +6,11 @@ use std::time::Duration;
 
 use super::tests::{context, until};
 use crate::daemon::DaemonContext;
+use crate::ops::Action;
 use crate::provider::ProviderError;
-use crate::provider::mock::{Call, MockProvider};
+use crate::provider::mock::{Call, MockProvider, envelope};
+use crate::store::Store;
+use crate::store::outbox::{NewAction, OutboxWrite};
 
 /// Issue #294: an account whose configuration cannot work is not tried again by a poll or by
 /// an explicit sync, which reports the pause at once; a changed `config.toml` tries it again.
@@ -111,19 +114,41 @@ fn the_needs_a_login_hint_names_the_password_command_for_imap() {
     );
 }
 
-/// An account that needs a login, its failed pass over, and the next `folders` call slowed so
-/// a new engine's first pass is still in flight when the test looks.
+/// An account that needs a login after one good pass (so the store has a thread), its
+/// refused pass over, and the next `folders` call slowed so a new engine's first pass is
+/// still in flight when the test looks.
 async fn needing_a_login(tmp: &tempfile::TempDir, mock: &MockProvider) -> Arc<DaemonContext> {
-    mock.fail_next(Call::Folders, ProviderError::NeedsAuth { detail: None });
+    mock.seed(envelope("m1", "t1", crate::auth::unix_now() * 1000 - 1_000));
     let ctx = context(tmp, mock);
     ctx.sync.reconcile(&ctx).await;
-    until(&ctx, |s| s.needs_auth && s.passes_completed == 1).await;
+    until(&ctx, |s| s.passes_completed == 1).await;
+    mock.fail_next(Call::Folders, ProviderError::NeedsAuth { detail: None });
+    ctx.sync.wake(&ctx, Some("work")).await.unwrap();
+    until(&ctx, |s| s.needs_auth && s.passes_completed == 2).await;
     mock.with(|m| m.folders_delay = Duration::from_millis(300));
     ctx
 }
 
+/// Queue an action for the account's one thread, as a client does while it needs a login.
+async fn queue_a_star(ctx: &DaemonContext) {
+    let store = Store::open_reader(&ctx.paths.db_file()).unwrap();
+    let thread = store
+        .conn()
+        .query_row("SELECT id FROM threads LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    let new = NewAction {
+        account_id: 1,
+        action: Action::Star { on: true },
+        threads: vec![thread],
+        not_before: 0,
+        client_token: "t".into(),
+    };
+    let writer = ctx.sync.writer(ctx).await.unwrap();
+    writer.outbox(OutboxWrite::Enqueue(new)).await.unwrap();
+}
+
 fn stored_needs_auth(ctx: &DaemonContext) -> bool {
-    let store = crate::store::Store::open_reader(&ctx.paths.db_file()).unwrap();
+    let store = Store::open_reader(&ctx.paths.db_file()).unwrap();
     store.sync_state(1).unwrap().needs_auth
 }
 
@@ -171,12 +196,14 @@ async fn a_changed_config_clears_needs_auth_before_the_new_login() {
 }
 
 /// Issue #339 with #294: a new password the server refuses as well is tried once. The sync
-/// that follows the password waits for that one login and wakes no second attempt.
+/// that follows the password waits for that one login and wakes no second attempt, and an
+/// action queued while the account needed a login is not sent with it either.
 #[tokio::test]
 async fn a_new_password_that_is_refused_is_tried_once() {
     let tmp = tempfile::tempdir().unwrap();
     let mock = MockProvider::new();
     let ctx = needing_a_login(&tmp, &mock).await;
+    queue_a_star(&ctx).await;
     let calls = mock.calls().len();
     mock.fail_next(Call::Folders, ProviderError::NeedsAuth { detail: None });
 
@@ -188,6 +215,8 @@ async fn a_new_password_that_is_refused_is_tried_once() {
     assert!(refused.needs_auth, "{refused:?}");
     assert!(stored_needs_auth(&ctx), "the pause is remembered again");
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(mock.calls().len(), calls + 1, "one attempt and no second");
+    assert_eq!(mock.calls()[calls..], [Call::Folders], "one login only");
+    let store = Store::open_reader(&ctx.paths.db_file()).unwrap();
+    assert_eq!(store.outbox_depth(1).unwrap().pending, 1, "still queued");
     ctx.sync.shutdown(Duration::from_secs(5)).await;
 }

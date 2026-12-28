@@ -144,6 +144,7 @@ impl Rig {
             sync_wake,
             draft_files_dir: self.draft_files_dir(),
             kind,
+            new_login: false,
         })
     }
 

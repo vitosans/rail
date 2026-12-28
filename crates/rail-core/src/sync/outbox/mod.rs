@@ -2,7 +2,7 @@
 //! due row, sends it through the account's provider (outside the engine's retry status), and
 //! completes or fails it through the writer. It sleeps until the earliest `not_before` (at
 //! least `MIN_IDLE`, at most `MAX_IDLE`) or the new-row signal; it pauses while the account
-//! needs a login or its configuration fixed (rows stay queued, no call is made, and a row
+//! needs a login, makes a new login's first pass, or needs its configuration fixed (rows stay queued, no call is made, and a row
 //! that lands late does not wake the paused engine); stopping drops a call in flight (the row stays inflight, and the restart rule
 //! sends it again), except a draft being sent or pushed to Gmail, which it lets finish (and
 //! records) within the manager's stop deadline, so a create is never cut off before its ids are
@@ -104,6 +104,9 @@ pub struct WorkerParts {
     pub draft_files_dir: PathBuf,
     /// The account's kind: its provider's name in a failure.
     pub kind: AccountKind,
+    /// The engine beside it starts with a new login (the account needed one, and its password
+    /// or configuration changed): the queue is held until that first pass ends.
+    pub new_login: bool,
 }
 
 pub struct Worker {
@@ -122,6 +125,7 @@ pub struct Worker {
     sync_wake: Arc<Notify>,
     draft_files_dir: PathBuf,
     kind: AccountKind,
+    new_login: bool,
     /// Rows found in flight at start, until they settle (`sending`).
     recovered: Mutex<HashSet<OutboxId>>,
     /// True while a claimed `Send` or `PushDraft` row is being carried out: a stop lets it
@@ -183,6 +187,7 @@ impl Worker {
             sync_wake: parts.sync_wake,
             draft_files_dir: parts.draft_files_dir,
             kind: parts.kind,
+            new_login: parts.new_login,
             recovered: Mutex::new(HashSet::new()),
             sending: AtomicBool::new(false),
             wake_retry: Mutex::new(None),
@@ -235,9 +240,12 @@ impl Worker {
 
     /// True while the account waits for the user: for a login, or for a configuration that
     /// can work (`AccountSyncStatus::paused`). Every call would be refused or make the paused
-    /// engine's connection in its place, so nothing is claimed.
+    /// engine's connection in its place, so nothing is claimed. The same holds until the
+    /// first pass of a new login ends: the engine alone tries a password not yet proven.
     fn paused(&self) -> bool {
-        self.board.get(&self.address).is_some_and(|s| s.paused())
+        self.board
+            .get(&self.address)
+            .is_some_and(|s| s.paused() || (self.new_login && s.passes_completed == 0))
     }
 
     async fn read<T: Send + 'static>(

@@ -33,7 +33,8 @@ All notable changes to Rail are recorded here. The format follows
     makes. For an account that needed a login it printed `needs a login` and exited 2 while
     that login was still in flight, and so did a `rail sync` right after a change to the
     account in `config.toml`. The new login is made once: if the server refuses it too,
-    `rail sync` says `needs a login` then.
+    `rail sync` says `needs a login` then, and the actions queued for the account still
+    wait (they are sent only after that login has worked).
   - Actions, drafts and sends queued for an account whose sync is paused for its
     configuration wait for the pause to end, as they do for an account that needs a login.
     Rail connected once for each of them (no password was sent) and recorded each as failed,

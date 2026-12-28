@@ -522,6 +522,7 @@ impl SyncManager {
             sync_wake: wake.clone(),
             draft_files_dir,
             kind: account.kind,
+            new_login: prepared.new_login,
         });
         let (stop, stopped) = watch::channel(false);
         let outbox_task = tokio::spawn(worker.run(stopped.clone()));
