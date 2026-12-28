@@ -85,7 +85,7 @@ async fn check(mailbox: &'static [(u32, u32)], held_uids: &[u32]) -> Checked {
 async fn mail_the_server_no_longer_lists_is_reported_gone() {
     let (gone, commands) = check(&[(1, 4), (2, 6)], &[4, 5, 6]).await;
     assert_eq!(gone.unwrap(), ["INBOX:100:5"]);
-    assert_eq!(commands, ["UID FETCH 4:6 (UID)", "UID SEARCH UID 5"]);
+    assert_eq!(commands, ["UID FETCH 4:6 (UID)", "UID SEARCH UID 4,5"]);
 
     let (gone, _) = check(&[(1, 4), (2, 5), (3, 6), (4, 7)], &[4, 5, 6]).await;
     assert_eq!(gone.unwrap(), Vec::<String>::new());
@@ -131,7 +131,7 @@ async fn the_listing_is_asked_in_bounded_pages_around_what_is_held() {
             "UID FETCH 1:1000 (UID)",
             "UID FETCH 1001:1001 (UID)",
             "UID FETCH 5000:5000 (UID)",
-            "UID SEARCH UID 500,1000,5000"
+            "UID SEARCH UID 1,500,1000,5000"
         ]
     );
 }
@@ -145,7 +145,7 @@ async fn flag_updates_inside_a_listing_are_not_part_of_it() {
         if command.starts_with("EXAMINE") {
             return examined(3, 100, 50);
         } else if command.starts_with("UID SEARCH") {
-            return found(&[]);
+            return found(&[4]);
         }
         let noise = "* 9 FETCH (FLAGS (\\Seen))\r\n* 7 FETCH (UID 77 FLAGS ())\r\n";
         format!(
@@ -289,7 +289,7 @@ fn unconfirmed(gone: Result<Vec<String>, ProviderError>) {
 async fn a_listing_cut_short_at_its_end_removes_nothing() {
     let (gone, commands) = check_answers(FOUR_AND_FIVE, found(&[6])).await;
     unconfirmed(gone);
-    assert_eq!(commands, ["UID FETCH 4:6 (UID)", "UID SEARCH UID 6"]);
+    assert_eq!(commands, ["UID FETCH 4:6 (UID)", "UID SEARCH UID 4,6"]);
 }
 
 /// A listing with no record at all passes any gap check. The search says the mail exists.
@@ -311,8 +311,39 @@ async fn a_search_that_gives_no_answer_removes_nothing() {
     unconfirmed(gone);
     assert_eq!(commands.len(), 2);
 
-    let (gone, _) = check_answers(FOUR_AND_FIVE, found(&[])).await;
+    let (gone, _) = check_answers(FOUR_AND_FIVE, found(&[4])).await;
     assert_eq!(gone.unwrap(), ["INBOX:100:6"]);
+}
+
+/// Each search also names one message the listing found (here UID 4). An answer without it
+/// came from a server that answers "nothing" whatever is asked, or the message left
+/// meanwhile: either way it does not say the candidates are gone.
+#[tokio::test]
+async fn a_search_that_misses_the_message_known_present_removes_nothing() {
+    let (gone, _) = check_answers(FOUR_AND_FIVE, found(&[])).await;
+    unconfirmed(gone);
+}
+
+/// A UID nobody asked about shows the answer is not to this question.
+#[tokio::test]
+async fn a_search_that_names_mail_not_asked_about_removes_nothing() {
+    let (gone, _) = check_answers(FOUR_AND_FIVE, found(&[4, 7])).await;
+    unconfirmed(gone);
+
+    let (gone, _) = check_answers("", found(&[7])).await;
+    unconfirmed(gone);
+}
+
+/// When the listing named nothing there is no message known present to ask about: only an
+/// explicit empty `SEARCH` response confirms, never the tagged `OK` alone.
+#[tokio::test]
+async fn with_nothing_listed_only_an_explicit_empty_search_confirms() {
+    let (gone, commands) = check_answers("", found(&[])).await;
+    assert_eq!(gone.unwrap(), ["INBOX:100:4", "INBOX:100:5", "INBOX:100:6"]);
+    assert_eq!(commands, ["UID FETCH 4:6 (UID)", "UID SEARCH UID 4,5,6"]);
+
+    let (gone, _) = check_answers("", ok()).await;
+    unconfirmed(gone);
 }
 
 /// The mailbox was reset while it was being checked: every UID heard may be of the new one.
@@ -327,14 +358,14 @@ async fn a_uidvalidity_that_changes_during_the_check_removes_nothing() {
     );
     assert_eq!(commands.len(), 1, "nothing is asked after the reset");
 
-    let (gone, _) = check_answers(FOUR_AND_FIVE, format!("{RESET}{}", found(&[]))).await;
+    let (gone, _) = check_answers(FOUR_AND_FIVE, format!("{RESET}{}", found(&[4]))).await;
     assert!(
         matches!(gone, Err(ProviderError::CursorExpired)),
         "{gone:?}"
     );
 
     // The same UIDVALIDITY said again changes nothing.
-    let same = format!("* OK [UIDVALIDITY 100] valid\r\n{}", found(&[]));
+    let same = format!("* OK [UIDVALIDITY 100] valid\r\n{}", found(&[4]));
     let (gone, _) = check_answers(FOUR_AND_FIVE, same).await;
     assert_eq!(gone.unwrap(), ["INBOX:100:6"]);
 }
@@ -348,6 +379,13 @@ async fn candidates_are_confirmed_in_bounded_groups() {
     assert_eq!(gone.unwrap().len(), uids.len());
     assert_eq!(commands.len(), 3, "{commands:?}");
     assert_eq!(commands[2], format!("UID SEARCH UID {}", uids.len()));
+
+    // The message known present is one of the 200.
+    let (gone, commands) = check_with(&checks, &[(1, 1)], 50, &held(&uids)).await;
+    assert_eq!(gone.unwrap().len(), CONFIRM_GROUP);
+    assert_eq!(commands.len(), 3, "{commands:?}");
+    assert_eq!(commands[1].split(',').count(), CONFIRM_GROUP);
+    assert_eq!(commands[2], format!("UID SEARCH UID 1,{}", uids.len()));
 }
 
 /// One delta from `INBOX:100:9` against a mailbox in this state.

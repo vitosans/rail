@@ -1,9 +1,10 @@
 //! Mail that left a mailbox. IMAP keeps no log of removals, so Rail lists the UIDs the server
 //! still has for the ones the store holds; the held ones it does not name are candidates. A
-//! second, independent question (`UID SEARCH UID <candidates>`) must then agree that none of
-//! them exists before any is reported gone. A refused command, a connection that ends, a new
-//! UIDVALIDITY at any point, a gap in the listing, a search without an answer or the two
-//! answers disagreeing is an error, and then nothing is removed.
+//! second, independent question (`UID SEARCH UID <candidates>`, with one UID the listing did
+//! name) must then agree that none of them exists before any is reported gone. A refused
+//! command, a connection that ends, a new UIDVALIDITY at any point, a gap in the listing, a
+//! search without an answer or the two answers disagreeing is an error, and then nothing is
+//! removed.
 //!
 //! The listing is skipped while the mailbox cannot have lost mail. A removal lowers `EXISTS`
 //! unless new mail arrived too, and new mail raises `UIDNEXT`; so while both equal what they
@@ -28,7 +29,8 @@ pub(super) const LISTING_SPAN: u32 = 1000;
 pub(super) const LISTING_GAP: &str =
     "the IMAP server's listing of the mailbox had a gap, so Rail removed nothing";
 
-/// UIDs one confirming search names at most, so no command line grows with the mailbox.
+/// UIDs one confirming search names at most (the one known present included), so no command
+/// line grows with the mailbox.
 pub(super) const CONFIRM_GROUP: usize = 200;
 
 /// The error of a listing whose missing mail a search could not confirm as gone.
@@ -113,7 +115,8 @@ pub(super) async fn removed(
         present.extend(listed(session, cursor.uidvalidity, low, high).await?);
     }
     let missing: Vec<u32> = held.difference(&present).copied().collect();
-    confirm_gone(session, cursor.uidvalidity, &missing).await?;
+    let known_present = present.first().copied();
+    confirm_gone(session, cursor.uidvalidity, &missing, known_present).await?;
     let gone: Vec<RemoteId> = (missing.iter())
         .map(|uid| ImapMessageId::new(&cursor.mailbox, cursor.uidvalidity, *uid).to_remote_id())
         .collect();
@@ -123,18 +126,22 @@ pub(super) async fn removed(
 
 /// The listing only names candidates: an answer that ends early with a tagged `OK` leaves
 /// mail out and shows no gap. So the server is asked again, another way, whether any of
-/// `missing` exists. One it finds, or a reply without a `SEARCH` response, means the two
-/// answers cannot both be believed, and nothing is removed this pass.
+/// `missing` exists, together with `known_present`, a UID the listing named. The only answer
+/// believed is a `SEARCH` response naming exactly that UID: a server that answers "nothing"
+/// to everything, or about something else, fails it. When the listing named no UID there is
+/// nothing to ask with, and only an explicit empty `SEARCH` response is believed. Anything
+/// else means the two answers cannot both be believed, and nothing is removed this pass.
 async fn confirm_gone(
     session: &mut Session<ImapStream>,
     uidvalidity: u32,
     missing: &[u32],
+    known_present: Option<u32>,
 ) -> Result<(), ProviderError> {
-    for group in missing.chunks(CONFIRM_GROUP) {
-        let set: Vec<String> = group.iter().map(u32::to_string).collect();
+    let expected: BTreeSet<u32> = known_present.into_iter().collect();
+    for group in missing.chunks(CONFIRM_GROUP - expected.len()) {
+        let set: Vec<String> = (expected.iter().chain(group)).map(u32::to_string).collect();
         let found = checked::uids_present(session, uidvalidity, &set.join(",")).await?;
-        let none_exists = |found: Vec<u32>| !found.iter().any(|uid| group.contains(uid));
-        if !found.is_some_and(none_exists) {
+        if found.map(BTreeSet::from_iter) != Some(expected.clone()) {
             return Err(ProviderError::transient(LISTING_UNCONFIRMED));
         }
     }

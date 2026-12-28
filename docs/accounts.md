@@ -456,15 +456,18 @@ that clean-up fail too, the error names the command to run, `rail account remove
   IMAP keeps no record of removals, so Rail asks the server which of the INBOX messages it
   holds are still there (`UID FETCH <range> (UID)`, at most 1,000 UIDs a command). For the
   ones that answer leaves out it asks a second time, another way (`UID SEARCH UID <uids>`, at
-  most 200 a command), and removes only those both answers agree are gone.
+  most 200 a command), and removes only those both answers agree are gone. Each search also
+  names one message the first answer listed, and counts only when the server returns exactly
+  that message; when the first answer listed nothing, the server must return an explicit
+  empty `SEARCH` response.
   - It asks only when the INBOX's message count or next UID differs from the last time
     nothing was missing, so a mailbox nobody touched costs nothing extra. After the daemon
     starts it asks once. A server that does not send the next UID (`UIDNEXT`) is asked on
     every sync, because new mail cannot be told from no change there.
   - Nothing is removed on an answer Rail cannot trust whole: a refused command, a connection
     that ends, a listing that skips a message, a search the server does not answer, or a
-    search that still finds a message the listing left out fails the sync with its error, and
-    the next sync asks again. A mailbox the server reset (a new `UIDVALIDITY`, also when it
+    search that returns anything but the one message it should fails the sync with its
+    error, and the next sync asks again. A mailbox the server reset (a new `UIDVALIDITY`, also when it
     changes during the check) is read again from the start instead.
   - A message with an action of yours still waiting in Rail (an archive, a move, a flag
     change) is left until that action has gone through.
