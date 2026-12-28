@@ -521,7 +521,8 @@ that clean-up fail too, the error names the command to run, `rail account remove
     and the move fails with the same error and is not retried. A message the answer leaves
     out because it was already deleted elsewhere is not an error: before removing anything
     Rail asks the server which of the messages it still holds, and the move is whole when
-    those are exactly the ones named. A `COPYUID` Rail cannot read names none. A server that
+    those are exactly the ones named. If that question fails, Rail removes nothing and the
+    move fails with the same error. A `COPYUID` Rail cannot read names none. A server that
     sends no `COPYUID` confirms the whole copy with its `OK`.
   - A move or a copy the server refuses as its own trouble (`UNAVAILABLE`, `INUSE`, `LIMIT`,
     `SERVERBUG`) is tried again later; any other refusal is final.

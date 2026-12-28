@@ -229,8 +229,15 @@ async fn copy_then_delete(
     // that still held the old ids would copy the mail a second time.
     let (originals, pairs) = confirmed(source, copyuid);
     let moves = moves_from_copyuid(source, destination, pairs);
-    // Asked before any delete, of the mailbox as the copy left it.
-    let rest = rest_is_gone(session, source, &originals).await;
+    // Asked before any delete. An error leaves the session, or the mailbox under it, in no
+    // known state (a reset mailbox's UIDs are other messages): nothing is removed then.
+    let whole = match rest_is_gone(session, source, &originals).await {
+        Ok(whole) => whole,
+        Err(error) => {
+            let result = Err(copy_unconfirmed(&error));
+            return Applied { moves, result };
+        }
+    };
     let mut result = match originals.is_empty() {
         true => Ok(()),
         false => delete_uids(session, &sequence_set(&originals)).await,
@@ -241,39 +248,32 @@ async fn copy_then_delete(
             "mail was copied to its new mailbox but the original could not be removed"
         );
     }
-    if let Err(unconfirmed) = rest {
+    if !whole {
         // Not retried, whatever the delete said: the server may have copied these all the same.
         tracing::warn!("the IMAP server's COPYUID did not name every message; the rest stay");
-        result = Err(unconfirmed);
+        result = Err(copy_unconfirmed(&ProviderError::permanent(
+            "COPYUID did not name every message of the copy",
+        )));
     }
     Applied { moves, result }
 }
 
-/// `Ok` when every original was copied or was no longer there to copy. A `UID COPY` skips a
+/// True when every original was copied or was no longer there to copy. A `UID COPY` skips a
 /// UID the mailbox no longer holds (another client deleted it) and `COPYUID` names the rest,
 /// so when it names some and not all, the server is asked which of them it holds. Only an
 /// answer naming exactly the confirmed ones is believed: they are known to be there, so a
-/// server that finds nothing, or does not answer, proves nothing about the others.
+/// server that finds nothing, or does not answer, proves nothing about the others. When all
+/// are gone no `COPYUID` is sent at all, so one that names none of them is wrong unasked.
 async fn rest_is_gone(
     session: &mut Session<ImapStream>,
     source: &Source<'_>,
     originals: &BTreeSet<u32>,
-) -> Result<(), ProviderError> {
-    if originals.len() == source.wanted.len() {
-        return Ok(());
+) -> Result<bool, ProviderError> {
+    if originals.len() == source.wanted.len() || originals.is_empty() {
+        return Ok(!originals.is_empty());
     }
-    let unnamed = || ProviderError::permanent("COPYUID did not name every message of the copy");
-    // When all are gone no `COPYUID` is sent at all: one that names none of them is wrong.
-    if originals.is_empty() {
-        return Err(copy_unconfirmed(&unnamed()));
-    }
-    let held = super::checked::uids_present(session, source.uidvalidity, &source.uids).await;
-    let cause = match held {
-        Ok(Some(held)) if BTreeSet::from_iter(held.iter().copied()) == *originals => return Ok(()),
-        Ok(_) => unnamed(),
-        Err(error) => error,
-    };
-    Err(copy_unconfirmed(&cause))
+    let held = super::checked::uids_present(session, source.uidvalidity, &source.uids).await?;
+    Ok(held.is_some_and(|held| BTreeSet::from_iter(held) == *originals))
 }
 
 /// The originals a copy's answer confirms, and the `COPYUID` pairs of those. A server with

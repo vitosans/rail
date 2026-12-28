@@ -657,8 +657,8 @@ const REMOVES_42_ONLY: [&str; 3] = [
 /// one is there: an answer that is refused, missing, or names neither is not believed.
 #[tokio::test]
 async fn a_copy_confirmed_in_part_removes_only_the_confirmed_originals() {
-    use super::test_server::{found, no, ok};
-    for search in [found(&[42, 43]), found(&[]), ok(), no()] {
+    use super::test_server::{found, ok};
+    for search in [found(&[42, 43]), found(&[]), ok()] {
         let (applied, seen) = copy_answered("[COPYUID 777 42 1042] ", search.clone()).await;
         assert_eq!(seen[2..], REMOVES_42_ONLY, "{search}: 43 stays");
         assert_eq!(applied.moves, [pair("INBOX:100:42", "Trash:777:1042")]);
@@ -668,6 +668,21 @@ async fn a_copy_confirmed_in_part_removes_only_the_confirmed_originals() {
             error.to_string(),
             "the IMAP server did not confirm the copy, so Rail will not repeat it"
         );
+    }
+}
+
+/// The question itself failing (refused, or the mailbox reset under it so that its UIDs are
+/// another mailbox's) leaves the session and the UIDs unknown: the copy is reported and
+/// nothing at all is removed.
+#[tokio::test]
+async fn a_copy_confirmed_in_part_removes_nothing_when_the_check_fails() {
+    let reset = "* OK [UIDVALIDITY 101] reset\r\n* SEARCH 42\r\n{tag} OK done\r\n";
+    for search in [super::test_server::no(), reset.to_string()] {
+        let (applied, seen) = copy_answered("[COPYUID 777 42 1042] ", search.clone()).await;
+        assert_eq!(seen[2..], ["UID SEARCH UID 42,43"], "{search}");
+        assert_eq!(applied.moves, [pair("INBOX:100:42", "Trash:777:1042")]);
+        let error = applied.result.expect_err("the move was not confirmed");
+        assert_eq!(error.class(), ErrorClass::Permanent, "{search}: {error:?}");
     }
 }
 
