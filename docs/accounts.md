@@ -609,6 +609,11 @@ refuses passwords on an unencrypted connection; set imap_tls = "required" for th
 The account's sync then pauses: Rail does not connect again on later polls or for `rail sync`,
 and `rail sync`, `rail doctor` and the status line keep showing the failure. Sync starts again
 when the account's entry in `config.toml` changes.
+When it is the server that changes (its administrator allows password logins again) and your
+configuration was right, Rail does not notice: the pause lasts until you make it try again. Run
+`rail secrets password <account>` and give the password again, or change a value in the
+account's entry in `config.toml`, or restart the daemon with `rail daemon stop`. See
+[Troubleshooting](troubleshooting.md#imap-and-smtp-connections).
 A server that does not list its capabilities at all is not sent one either. After STARTTLS Rail
 reads the server's capabilities again, as what it listed before TLS no longer counts; a server
 that still says `LOGINDISABLED` is not sent the password, and the error says *the IMAP server

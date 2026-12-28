@@ -38,6 +38,10 @@ All notable changes to Rail are recorded here. The format follows
     configuration wait for the pause to end, as they do for an account that needs a login.
     Rail connected once for each of them (no password was sent) and recorded each as failed,
     and one that landed made the paused sync connect once more.
+  - The docs say what makes Rail try a paused account again when it is the server's
+    administrator, not your configuration, that fixed the cause: `rail secrets password
+    <name>`, a changed value in the account's entry in `config.toml`, or a daemon restart
+    (`rail daemon stop`).
 - **Small IMAP/SMTP fixes** (#291):
   - The setup wizard no longer drops the warnings of its connection test. An account added
     with TLS `off` for a server shows the clear-text warning on a `Warning` line of the last
