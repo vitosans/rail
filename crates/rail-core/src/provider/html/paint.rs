@@ -1,10 +1,12 @@
 //! Solid colors and explicit hiding on one element.
 //!
-//! An inline `style` is read declaration by declaration. A CSS comment is nothing between
-//! two tokens, as in a browser: `/* x */ display: none` hides, `display: no/**/ne` does not,
-//! and a comment never closed swallows the rest of the attribute but not what stands before
-//! it. CSS escapes are decoded before a name or a value is compared: `d\69splay: none`
-//! hides, and `ba\ckground-repeat` (`\c` is a form feed) is no property Rail reads.
+//! An inline `style` is parted into declarations as CSS parts them (`pieces`): comments are
+//! nothing between two tokens, an unquoted `url(` is one token to its `)`, a string ends at
+//! a line break, and a closing bracket that matches nothing is only a bad token. Names and
+//! values are trimmed of CSS white space as written, then their escapes are decoded, then
+//! compared whole: `d\69splay: none` hides, `display: none foo` and `display:&nbsp;none` do
+//! not. Browsers disagree on one shape, a declaration right after a `{}` block; where that
+//! would matter there is no reading at all (`read` gives `None`).
 
 #[cfg(test)]
 use super::{attribute, decode_value, lookup_attribute};
@@ -20,46 +22,189 @@ pub(super) fn properties(attributes: &[u8]) -> (Option<Rgb>, Option<Rgb>, bool) 
     let text = |name| attribute(attributes, name).and_then(|bytes| std::str::from_utf8(bytes).ok());
     let style = attribute(attributes, b"style").and_then(decode_value);
     let hidden = lookup_attribute(attributes, b"hidden", true).is_some();
-    decoded(text(b"bgcolor"), text(b"color"), style.as_deref(), hidden)
+    read(text(b"bgcolor"), text(b"color"), style.as_deref(), hidden).expect("a readable style")
 }
 
 /// The same from attribute values already decoded: `bgcolor`, `color`, `style`, and whether
-/// there is a `hidden` attribute.
-pub(super) fn decoded(
+/// there is a `hidden` attribute. `None` when browsers do not agree on what the style says
+/// (`Piece::after_brace`).
+pub(super) fn read(
     bgcolor: Option<&str>,
     color: Option<&str>,
     style: Option<&str>,
     hidden: bool,
-) -> (Option<Rgb>, Option<Rgb>, bool) {
+) -> Option<(Option<Rgb>, Option<Rgb>, bool)> {
     let mut background = (bgcolor.and_then(solid), false);
     let mut foreground = (color.and_then(solid), false);
     let mut display = (None, false);
-    if let Some(style) = style {
-        let mut rest = style;
-        while !rest.is_empty() {
-            let Some(end) = declaration_end(rest.as_bytes()) else {
-                break;
-            };
-            let declaration = without_comments(&rest[..end]);
-            if let Some(at) = colon(&declaration) {
-                // Trimmed as written, then decoded: what an escape gives is part of the name.
-                let name = unescape(css_trim(&declaration[..at]));
-                let value = &declaration[at + 1..];
-                if name.eq_ignore_ascii_case("background-color")
-                    || name.eq_ignore_ascii_case("background")
-                {
-                    set_property(&mut background, value, solid);
-                } else if name.eq_ignore_ascii_case("color") {
-                    set_property(&mut foreground, value, solid);
-                } else if name.eq_ignore_ascii_case("display") {
-                    set_property(&mut display, value, display_none);
-                }
-            }
-            rest = rest.get(end + 1..).unwrap_or_default();
+    for piece in pieces(style.unwrap_or_default()) {
+        let Some(at) = colon(&piece.text).filter(|_| !piece.braced) else {
+            continue;
+        };
+        let before = (background, foreground, display);
+        // Trimmed as written, then decoded: what an escape gives is part of the name.
+        let name = unescape(css_trim(&piece.text[..at]));
+        let value = &piece.text[at + 1..];
+        if name.eq_ignore_ascii_case("background-color") || name.eq_ignore_ascii_case("background")
+        {
+            set_property(&mut background, value, solid);
+        } else if name.eq_ignore_ascii_case("color") {
+            set_property(&mut foreground, value, solid);
+        } else if name.eq_ignore_ascii_case("display") {
+            set_property(&mut display, value, display_none);
+        }
+        if piece.after_brace && before != (background, foreground, display) {
+            return None;
         }
     }
     let hidden = hidden || display.0 == Some(true);
-    (background.0, foreground.0, hidden)
+    Some((background.0, foreground.0, hidden))
+}
+
+/// A stretch of a style that is one declaration, or is not one: its text with each comment
+/// replaced by a space (a comment parts two tokens and is otherwise nothing).
+struct Piece {
+    text: String,
+    /// It holds a `{}` block of its own: no declaration of a property Rail reads.
+    braced: bool,
+    /// It stands right after such a block, with no `;` between. Older browsers read it as
+    /// the rest of the bad declaration the block is in; newer ones, which know nested
+    /// rules, start afresh after the block. Read alone, it must change nothing.
+    after_brace: bool,
+}
+
+/// `style` parted where CSS ends a declaration: at a `;` outside every string, comment,
+/// URL and bracket, and after a `{}` block that stands outside the others.
+///
+/// - A string ends at its quote, at a line break (a bad string) or with the style.
+/// - A comment ends at `*/` or with the style.
+/// - `url(` not followed by a quote is one token to its `)`: no comment, string or bracket
+///   is known inside it.
+/// - `(`, `[` and `{` open a block that ends at its own closing bracket or with the style;
+///   a closing bracket that matches nothing open is a token like any other.
+/// - A backslash takes the next character with it.
+fn pieces(style: &str) -> Vec<Piece> {
+    let bytes = style.as_bytes();
+    let mut scan = Scan::default();
+    let mut at = 0;
+    while let Some(&b) = bytes.get(at) {
+        let word = scan.word.take();
+        match b {
+            b'\\' => {
+                scan.word = word.or(Some(at));
+                at += 1;
+            }
+            b'"' | b'\'' => at = string_end(bytes, at),
+            b'/' if bytes.get(at + 1) == Some(&b'*') => {
+                let close = bytes[at + 2..].windows(2).position(|s| s == b"*/");
+                let after = close.map_or(bytes.len(), |close| at + 4 + close);
+                scan.blank(style, at, after);
+                at = after;
+                continue;
+            }
+            b'(' if is_url(style, word, at) => at = url_end(bytes, at),
+            b'(' => scan.open.push(b')'),
+            b'[' => scan.open.push(b']'),
+            b'{' => {
+                scan.braced |= scan.open.is_empty();
+                scan.open.push(b'}');
+            }
+            b')' | b']' | b'}' if scan.open.last() == Some(&b) => {
+                scan.open.pop();
+                if b == b'}' && scan.open.is_empty() {
+                    scan.cut(style, at + 1, at + 1, true);
+                }
+            }
+            b';' if scan.open.is_empty() => scan.cut(style, at, at + 1, false),
+            _ if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || !b.is_ascii() => {
+                scan.word = word.or(Some(at));
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    scan.cut(style, bytes.len(), bytes.len(), false);
+    scan.pieces
+}
+
+#[derive(Default)]
+struct Scan {
+    pieces: Vec<Piece>,
+    /// The piece being read, up to `copied` of the style.
+    text: String,
+    copied: usize,
+    /// The closing brackets of the blocks that are open.
+    open: Vec<u8>,
+    braced: bool,
+    after_brace: bool,
+    /// Where the identifier being read started.
+    word: Option<usize>,
+}
+
+impl Scan {
+    /// A comment from `at` to `after`: a space.
+    fn blank(&mut self, style: &str, at: usize, after: usize) {
+        self.text.push_str(&style[self.copied.min(at)..at]);
+        self.text.push(' ');
+        self.copied = after;
+    }
+
+    /// The piece ends at `end`; the next starts at `resume`, right after a block or not.
+    fn cut(&mut self, style: &str, end: usize, resume: usize, brace: bool) {
+        self.text.push_str(&style[self.copied.min(end)..end]);
+        self.pieces.push(Piece {
+            text: std::mem::take(&mut self.text),
+            braced: self.braced,
+            after_brace: self.after_brace,
+        });
+        (self.copied, self.braced, self.after_brace) = (resume, false, brace);
+    }
+}
+
+/// The last byte of the string whose quote stands at `at`: its closing quote, the byte
+/// before a line break, or the style's last.
+fn string_end(bytes: &[u8], at: usize) -> usize {
+    let mut end = at + 1;
+    while let Some(&b) = bytes.get(end) {
+        match b {
+            b'\\' => end += 1,
+            _ if b == bytes[at] => return end,
+            b'\n' | b'\r' | b'\x0c' => return end - 1,
+            _ => {}
+        }
+        end += 1;
+    }
+    bytes.len()
+}
+
+/// Whether the `(` at `at` starts a URL token: the identifier before it, from `word`, is
+/// `url` (escapes decoded, any case, and no `#` or `@` in front, which make another token
+/// of it), and no quote follows the white space after it.
+fn is_url(style: &str, word: Option<usize>, at: usize) -> bool {
+    let Some(from) = word else { return false };
+    let bytes = style.as_bytes();
+    let prefixed = from
+        .checked_sub(1)
+        .is_some_and(|before| matches!(bytes[before], b'#' | b'@'));
+    // Only the white space in front is skipped: trimming the far end too would read the
+    // rest of the style again for every `(`.
+    let after = style[at + 1..].trim_start_matches([' ', '\t', '\n', '\r', '\x0c']);
+    let quoted = after.starts_with(['"', '\'']);
+    !prefixed && !quoted && unescape(&style[from..at]).eq_ignore_ascii_case("url")
+}
+
+/// The `)` that ends the URL token whose `(` stands at `at`, or the style's end.
+fn url_end(bytes: &[u8], at: usize) -> usize {
+    let mut end = at + 1;
+    while let Some(&b) = bytes.get(end) {
+        match b {
+            b'\\' => end += 1,
+            b')' => return end,
+            _ => {}
+        }
+        end += 1;
+    }
+    bytes.len()
 }
 
 /// Where the colon between a declaration's name and its value stands: the first one that
@@ -126,37 +271,6 @@ fn unescape(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// `declaration` with every comment outside a string replaced by a space: a comment parts
-/// two tokens and is otherwise nothing. Its comments are closed (`declaration_end`).
-fn without_comments(declaration: &str) -> Cow<'_, str> {
-    if !declaration.contains("/*") {
-        return Cow::Borrowed(declaration);
-    }
-    let bytes = declaration.as_bytes();
-    let mut out = String::with_capacity(declaration.len());
-    let (mut at, mut copied, mut quote) = (0, 0, None);
-    while let Some(&b) = bytes.get(at) {
-        match (quote, b) {
-            (_, b'\\') => at += 1,
-            (Some(q), _) if b == q => quote = None,
-            (None, b'\'' | b'"') => quote = Some(b),
-            (None, b'/') if bytes.get(at + 1) == Some(&b'*') => {
-                let tail = &bytes[at + 2..];
-                let close = tail.windows(2).position(|s| s == b"*/");
-                let after = close.map_or(bytes.len(), |close| at + 4 + close);
-                out.push_str(&declaration[copied..at]);
-                out.push(' ');
-                (copied, at) = (after, after);
-                continue;
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    out.push_str(declaration.get(copied..).unwrap_or_default());
-    Cow::Owned(out)
-}
-
 /// Give `property` the value written in `value` (a declaration's, as written), if it is one
 /// `parse` knows and `!important` allows it. The `!` is one that is written, not escaped;
 /// both sides are trimmed as written and then decoded, so nothing an escape gives is trimmed.
@@ -211,54 +325,6 @@ fn display_none(value: &str) -> Option<bool> {
         .iter()
         .any(|s| value.eq_ignore_ascii_case(s))
         .then_some(false)
-}
-
-/// A semicolon separates declarations only outside strings, comments and balanced blocks.
-/// Unbalanced or excessively nested CSS ends the scan at the last complete declaration; a
-/// comment never closed ends the last declaration where the comment starts.
-fn declaration_end(bytes: &[u8]) -> Option<usize> {
-    let mut closing = [0; 16];
-    let mut depth = 0;
-    let mut quote = None;
-    let mut at = 0;
-    while let Some(&b) = bytes.get(at) {
-        if b == b'\\' {
-            at += 2;
-            continue;
-        }
-        if let Some(q) = quote {
-            if b == q {
-                quote = None;
-            }
-        } else {
-            match b {
-                b';' if depth == 0 => return Some(at),
-                b'\'' | b'"' => quote = Some(b),
-                b'/' if bytes.get(at + 1) == Some(&b'*') => {
-                    let tail = &bytes[at + 2..];
-                    let Some(close) = tail.windows(2).position(|s| s == b"*/") else {
-                        // The comment runs to the end: what stands before it is a whole
-                        // declaration, unless a block is still open.
-                        return (depth == 0).then_some(bytes.len());
-                    };
-                    at += 3 + close;
-                }
-                b'(' | b'[' | b'{' => {
-                    *closing.get_mut(depth)? = if b == b'(' { b')' } else { b + 2 };
-                    depth += 1;
-                }
-                b')' | b']' | b'}' => {
-                    depth = depth.checked_sub(1)?;
-                    if closing[depth] != b {
-                        return None;
-                    }
-                }
-                _ => {}
-            }
-        }
-        at += 1;
-    }
-    (quote.is_none() && depth == 0).then_some(bytes.len())
 }
 
 fn solid(value: &str) -> Option<Rgb> {
@@ -325,6 +391,16 @@ const NAMED: &[(&str, Rgb)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `read` of a style every browser reads alike.
+    fn decoded(
+        bgcolor: Option<&str>,
+        color: Option<&str>,
+        style: Option<&str>,
+        hidden: bool,
+    ) -> (Option<Rgb>, Option<Rgb>, bool) {
+        read(bgcolor, color, style, hidden).expect("a readable style")
+    }
 
     fn unescaped(text: &str) -> String {
         unescape(text).into_owned()
@@ -517,6 +593,85 @@ mod tests {
             "display:block; x display:none",
         ] {
             assert!(!decoded(None, None, Some(style), false).2, "{style}");
+        }
+    }
+
+    /// Where a declaration ends is decided as CSS decides it: an unquoted `url(` runs to its
+    /// `)` with no comment or string inside, a string ends at a line break, and a closing
+    /// bracket that matches nothing is only a bad token.
+    #[test]
+    fn declarations_end_where_css_ends_them() {
+        for style in [
+            "background:url(https://example.org/*);display:none",
+            "background:URL( https://example.org/*x );display:none",
+            "background:\\75rl(a/*b);display:none",
+            "background:url(a\\)/*);display:none",
+            "background:url('a/*');display:none",
+            "background:url(a'b);display:none",
+            "color:red);display:none",
+            "color:red];display:none",
+            "x:(a]b);display:none",
+            "font-family:'abc\n;display:none",
+            "font-family:\"abc\r;display:none",
+            "x:#url(/* ) */);display:none",
+            "background:my-url(/* ) */);display:none",
+            // Only an identifier that is `url` starts a URL: in these the comment is one,
+            // and swallows `display:block`.
+            "display:none;background:my-url(/*);display:block;x:*/)",
+            "display:none;background:#url(/*);display:block;x:*/)",
+        ] {
+            assert!(decoded(None, None, Some(style), false).2, "{style:?}");
+        }
+        for style in [
+            "background:url(a;display:none",
+            // The comment a wrong reading sees here would swallow `display:block`.
+            "display:none;background:url(a/*);display:block;x:(*/)",
+            "x:(;display:none",
+            "x:[(;display:none]",
+            "x:';display:none",
+            "font-family:'a\\\n;display:none",
+        ] {
+            assert!(!decoded(None, None, Some(style), false).2, "{style:?}");
+        }
+        let paint = decoded(
+            None,
+            None,
+            Some("background:url(x/*.png) #fff;color:red)"),
+            false,
+        );
+        assert_eq!(paint, (None, None, false));
+        let paint = decoded(None, None, Some("background:url(x/*.png);color:red"), false);
+        assert_eq!(paint, (None, Some([255, 0, 0]), false));
+    }
+
+    /// Browsers disagree on one thing: whether what follows a `{}` block, with no `;`
+    /// between, is a declaration of its own. Where that would set something Rail reads,
+    /// the style cannot be read; everywhere else the block is only a bad declaration.
+    #[test]
+    fn a_declaration_right_after_a_brace_block_makes_the_style_unreadable() {
+        for style in [
+            "x{} display:none",
+            "color:red{} display:none",
+            "{a} color:red",
+            "display:none; x{y} display:block",
+            "x{}/* c */background:#fff",
+        ] {
+            assert_eq!(read(None, None, Some(style), false), None, "{style}");
+        }
+        for (style, hidden) in [
+            ("{{a}} {{b}}", false),
+            ("color:{c}; display:none", true),
+            ("x{}; display:none", true),
+            ("x{display:none}", false),
+            ("x{} display:bogus", false),
+            ("x{} font-size:1px", false),
+            ("display:none; x{} display:none", true),
+            ("x{display:none", false),
+            ("x} display:none", false),
+            ("x:({}) y; display:none", true),
+        ] {
+            let paint = read(None, None, Some(style), false);
+            assert_eq!(paint.map(|p| p.2), Some(hidden), "{style}");
         }
     }
 

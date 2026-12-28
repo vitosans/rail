@@ -327,6 +327,29 @@ fn tables_foster_text_and_keep_paragraphs_as_a_browser_does() {
     );
 }
 
+/// A style is read as CSS reads it; one that browsers read differently from each other has
+/// no rich view.
+#[test]
+fn a_style_is_read_as_css_and_an_ambiguous_one_falls_back() {
+    for style in [
+        "background:url(https://example.org/*);display:none",
+        "color:red);display:none",
+        "font-family:'abc&#10;;display:none",
+    ] {
+        let html = format!("<div style=\"{style}\">secret</div>Visible");
+        assert_only_visible(&html);
+    }
+    assert_only_visible("<div style=\"{{a}} {{b}}\">Visible</div>");
+    assert_falls_back(
+        "<div style=\"x{} display:none\">text</div>",
+        Fallback::Deviation,
+    );
+    assert_falls_back(
+        "<p>a</p><body style=\"x{} color:red\">b",
+        Fallback::Deviation,
+    );
+}
+
 /// A `template` with `shadowrootmode` is a shadow root in a browser, which puts the host's
 /// own children where its `slot` stands. The parser builds none.
 #[test]

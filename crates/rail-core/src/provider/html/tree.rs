@@ -12,7 +12,8 @@
 //!   bytes at a time and stopped after the piece that passed one, so what a hostile body can
 //!   cost is the caps plus one piece;
 //! - the parser panics (caught here; only that it happened and the body's length are logged);
-//! - the parser is known to differ from browsers at a tag (`guard::deviates`).
+//! - the parser is known to differ from browsers at a tag (`guard::deviates`), or browsers
+//!   differ among themselves on an element's `style` (`paint::read`).
 //!
 //! Nothing here recurses on depth.
 
@@ -73,6 +74,8 @@ pub(super) struct Element {
     risk: Risk,
     /// How many attributes its tag had.
     attributes: u16,
+    /// Its `style` is one browsers do not read alike (`paint::read`): the body falls back.
+    unread: bool,
 }
 
 pub(super) struct Node {
@@ -266,8 +269,10 @@ fn element(name: QualName, attrs: &[Attribute], integration_point: bool) -> Elem
     };
     let is = |local: &str| name.ns == ns!(html) && &*name.local == local;
     let address = |v: &str| (v.len() <= 2 * MAX_LINK_BYTES).then(|| v.trim().to_string());
+    let paint = own_paint(&value);
     Element {
-        paint: own_paint(&value),
+        unread: paint.is_none(),
+        paint: paint.unwrap_or_default(),
         href: value("href")
             .filter(|_| is("a"))
             .and_then(address)
@@ -280,8 +285,10 @@ fn element(name: QualName, attrs: &[Attribute], integration_point: bool) -> Elem
     }
 }
 
-fn own_paint<'a>(value: &impl Fn(&str) -> Option<&'a str>) -> (Option<Rgb>, Option<Rgb>, bool) {
-    paint::decoded(
+fn own_paint<'a>(
+    value: &impl Fn(&str) -> Option<&'a str>,
+) -> Option<(Option<Rgb>, Option<Rgb>, bool)> {
+    paint::read(
         value("bgcolor"),
         value("color"),
         value("style"),
@@ -318,6 +325,9 @@ impl TreeSink for Sink {
         self.spend(8 + attrs.iter().map(|a| a.value.len()).sum::<usize>() / 16);
         let point = flags.mathml_annotation_xml_integration_point;
         let element = element(name, &attrs, point);
+        if element.unread {
+            self.stop(Fallback::Deviation);
+        }
         if element.risk != Risk::None {
             self.watching.set(true);
         }
@@ -382,8 +392,11 @@ impl TreeSink for Sink {
             QualName::new(None, ns!(), LocalName::from("")),
             &attrs,
             false,
-        )
-        .paint;
+        );
+        if added.unread {
+            self.stop(Fallback::Deviation);
+        }
+        let added = added.paint;
         if let Kind::Element(element) = &mut self.nodes.borrow_mut()[*target as usize].kind {
             let paint = &mut element.paint;
             *paint = (paint.0.or(added.0), paint.1.or(added.1), paint.2 || added.2);
