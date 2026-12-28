@@ -441,6 +441,10 @@ impl Screen for WizardScreen {
         self.render(frame, theme);
     }
 
+    fn tick_changed(&self) -> bool {
+        self.model.busy.is_some()
+    }
+
     fn captures_text(&self) -> bool {
         self.text_field().is_some()
     }

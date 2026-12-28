@@ -132,8 +132,9 @@ async fn drive_loop<E: Stream<Item = io::Result<TermEvent>> + Unpin>(
             _ = tick.tick() => Msg::Tick,
             () = signals.recv() => continue,
         };
-        dispatch(msg, app, &mut tasks, &mut hands);
-        if !app.quit {
+        let is_tick = matches!(msg, Msg::Tick);
+        let ran_effects = dispatch(msg, app, &mut tasks, &mut hands);
+        if !app.quit && (!is_tick || ran_effects || app.screen.tick_changed()) {
             redraw(terminal, app, hands.suspend)?;
             run_effects(app.screen.after_draw(), app, &mut tasks, &mut hands);
         }
@@ -227,14 +228,23 @@ fn to_msg(event: TermEvent) -> Option<Msg> {
 }
 
 /// Run `msg` through `update` and apply its effects. An effect that reports back (a copy)
-/// yields a follow-up message, which is handled before the next event.
-fn dispatch<S: Screen>(msg: Msg, app: &mut App<S>, tasks: &mut Tasks, hand: &mut impl Hand) {
+/// yields a follow-up message, which is handled before the next event. Returns whether any
+/// effect was produced.
+fn dispatch<S: Screen>(
+    msg: Msg,
+    app: &mut App<S>,
+    tasks: &mut Tasks,
+    hand: &mut impl Hand,
+) -> bool {
+    let mut ran_effects = false;
     let mut pending = VecDeque::from([msg]);
     while let Some(msg) = pending.pop_front() {
         for effect in update(app, msg) {
+            ran_effects = true;
             pending.extend(apply(effect, app, tasks, hand));
         }
     }
+    ran_effects
 }
 
 fn apply<S: Screen>(
@@ -662,5 +672,46 @@ mod tests {
             vec!["consent url".to_string()]
         );
         assert_eq!(app.screen.copied, vec![Ok(())]);
+    }
+
+    #[tokio::test]
+    async fn idle_tick_skips_redraw_when_tick_changed_is_false() {
+        struct CountingScreen {
+            draws: std::cell::Cell<usize>,
+            ticks: usize,
+            dirty_on_tick: bool,
+        }
+        impl Screen for CountingScreen {
+            fn update(&mut self, msg: Msg) -> Vec<Effect> {
+                if matches!(msg, Msg::Tick) {
+                    self.ticks += 1;
+                    self.dirty_on_tick = self.ticks == 2;
+                    if self.ticks >= 3 {
+                        return vec![Effect::Quit];
+                    }
+                }
+                Vec::new()
+            }
+            fn view(&self, _frame: &mut ratatui::Frame, _theme: &Theme) {
+                self.draws.set(self.draws.get() + 1);
+            }
+            fn tick_changed(&self) -> bool {
+                self.dirty_on_tick
+            }
+        }
+        let screen = CountingScreen {
+            draws: std::cell::Cell::new(0),
+            ticks: 0,
+            dirty_on_tick: false,
+        };
+        let mut terminal = terminal();
+        let mut app = App::new(screen, Box::new(RecordingClipboard::default()));
+        let never = stream::pending::<io::Result<TermEvent>>();
+        run_loop(&mut terminal, &mut app, once(never), &mut ())
+            .await
+            .unwrap();
+        // 1 initial draw + 1 dirty tick draw (tick 1 skipped, tick 3 quit without drawing).
+        assert_eq!(app.screen.ticks, 3);
+        assert_eq!(app.screen.draws.get(), 2);
     }
 }

@@ -177,6 +177,16 @@ impl MailScreen {
         }
     }
 
+    pub(super) fn on_tick(&mut self) -> Vec<Effect> {
+        self.tick = self.tick.wrapping_add(1);
+        self.opened_attachments.expire(self.tick);
+        let trial_active = self.keymap_trial.is_some();
+        let effects = self.keymap_trial_tick();
+        let minute = self.ctx.clock.now().div_euclid(60);
+        self.status.on_tick(self.tick, minute, trial_active);
+        effects
+    }
+
     pub(super) fn on_daemon(&mut self, event: DaemonEvent) -> Vec<Effect> {
         match event {
             DaemonEvent::Connected(statuses) => {
