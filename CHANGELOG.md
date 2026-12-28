@@ -6,6 +6,12 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-28
+
+A release of fixes and performance work across the store, the mail providers, the daemon and
+the mail screen. The store gets new indexes (schema 15, see Upgrading), the daemon reuses its
+read connections, and the mail screen no longer redraws while nothing happens.
+
 ### Fixed
 
 - **IMAP: a move made by copying is never repeated when the server's answer is lost.** On a
