@@ -6,6 +6,13 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-28
+
+Five fixes. A draft keeps the right attachments when its original moves or its `reply_to`
+changes. A move between secret stores no longer leaves older entries in charge. IMAP logins
+open fewer connections and send no password where it cannot help. The reader fetches and
+encodes pictures less often. No store migration.
+
 ### Fixed
 
 - **A draft cannot be pointed at another message while it keeps the first one's attachments.**
