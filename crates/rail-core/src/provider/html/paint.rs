@@ -288,16 +288,19 @@ fn set_property<T>(property: &mut (Option<T>, bool), value: &str, parse: fn(&str
 }
 
 /// Honor literal display keywords in source order. Unknown declarations leave the
-/// last recognized value in force.
+/// last recognized value in force. A column box draws none of its content, so it hides as
+/// `none` does. `VISIBLE` holds only keywords every browser in use knows: one that some do
+/// not (`flow`, `revert-layer`, two keywords together) would leave an earlier `none`
+/// standing there.
 fn display_none(value: &str) -> Option<bool> {
-    if value.eq_ignore_ascii_case("none") {
+    const UNDRAWN: &[&str] = &["none", "table-column", "table-column-group"];
+    if UNDRAWN.iter().any(|s| value.eq_ignore_ascii_case(s)) {
         return Some(true);
     }
     const VISIBLE: &[&str] = &[
         "block",
         "inline",
         "inline-block",
-        "flow",
         "flow-root",
         "contents",
         "list-item",
@@ -309,17 +312,14 @@ fn display_none(value: &str) -> Option<bool> {
         "inline-table",
         "table-row",
         "table-cell",
-        "table-column",
         "table-caption",
         "table-row-group",
         "table-header-group",
         "table-footer-group",
-        "table-column-group",
         "initial",
         "inherit",
         "unset",
         "revert",
-        "revert-layer",
     ];
     VISIBLE
         .iter()
@@ -672,6 +672,30 @@ mod tests {
         ] {
             let paint = read(None, None, Some(style), false);
             assert_eq!(paint.map(|p| p.2), Some(hidden), "{style}");
+        }
+    }
+
+    /// A column box draws none of its content, and a keyword only newer browsers know
+    /// leaves an earlier `none` standing in the others.
+    #[test]
+    fn a_display_that_draws_nothing_or_is_not_known_everywhere_does_not_unhide() {
+        for style in [
+            "display:table-column",
+            "display:table-column-group",
+            "display:none; display:table-column",
+            "display:none; display:flow",
+            "display:none; display:revert-layer",
+            "display:none; display:block flow",
+            "display:none; display:-webkit-box",
+        ] {
+            assert!(decoded(None, None, Some(style), false).2, "{style}");
+        }
+        for style in [
+            "display:flow",
+            "display:none; display:flow-root",
+            "display:contents",
+        ] {
+            assert!(!decoded(None, None, Some(style), false).2, "{style}");
         }
     }
 
