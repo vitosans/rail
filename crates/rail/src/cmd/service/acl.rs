@@ -87,7 +87,7 @@ fn listing_shows_acl(listing: &[u8]) -> Option<Acl> {
 }
 
 /// Whether `line` is ` <number>: <who> [inherited] deny <permissions>`, as `ls -le` prints an
-/// entry that denies.
+/// entry that denies. A later `allow` means the `deny` was the end of a name with a space.
 fn is_deny_entry(line: &[u8]) -> bool {
     let Ok(line) = std::str::from_utf8(line) else {
         return false;
@@ -102,7 +102,7 @@ fn is_deny_entry(line: &[u8]) -> bool {
         Some("inherited") => words.next(),
         other => other,
     };
-    numbered && kind == Some("deny")
+    numbered && kind == Some("deny") && words.all(|word| word != "allow")
 }
 
 #[cfg(test)]
@@ -153,7 +153,8 @@ mod tests {
     }
 
     /// A line that is not an entry Rail can read refuses: a group name with a space, a name
-    /// that holds a line break, text that is not UTF-8, a `deny` that is not the entry's type.
+    /// that holds a line break, text that is not UTF-8, a `deny` that is not the entry's type
+    /// (a group named `x deny` that is allowed something).
     #[test]
     fn a_listing_with_a_line_that_cannot_be_parsed_has_an_acl() {
         let first = "drwxr-xr-x+ 2 me  staff  64 Jan  1 00:00 /Users/me/bin\n";
@@ -163,6 +164,7 @@ mod tests {
             " 0: group:everyone",
             " x: group:everyone deny delete",
             " 0: user:deny allow delete",
+            " 0: group:x deny allow add_file",
             " 0: group:everyone inherited inherited deny delete",
         ] {
             let listing = format!("{first}{line}\n");
