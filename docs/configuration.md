@@ -468,10 +468,12 @@ The login unit written by `rail daemon install`:
   directory above the binary counts only when everyone can traverse every directory above it
   (a group-writable `~/bin` in a home closed to others covers nothing), and as writable by
   everyone only when its group can write and search it too (mode `0757` shuts the group out).
-  When a directory on either way carries an extended ACL (`setfacl` on Linux, `chmod +a` on
-  macOS), or Rail cannot tell whether it does (a file system that does not answer the
-  question, such as NFSv4), the unit records the resolved path as well: the
-  owner, group and mode no longer say who can write there;
+  When a directory on either way carries an extended ACL (`setfacl` on Linux; on macOS an
+  entry that allows something, as `chmod +a "… allow …"` adds, while entries that only deny,
+  like the one macOS puts on your home directory, are passed over), or Rail cannot tell
+  whether it does (a file system that does not answer the question, such as NFSv4), the unit
+  records the resolved path as well: the owner, group and mode no longer say who can write
+  there;
 - pins the `RAIL_*` directories your shell resolved at install time;
 - restarts the daemon if it fails, at most five times in five minutes, and not after a clean
   `rail daemon stop`;

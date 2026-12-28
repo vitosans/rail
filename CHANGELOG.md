@@ -12,8 +12,9 @@ All notable changes to Rail are recorded here. The format follows
   A directory above the binary now counts as writable by everyone only when its group can
   write and search it too: with two `0757` directories of different groups, the members of
   one group could redirect the `PATH` entry and not the binary. And a directory with an
-  extended ACL (`setfacl` on Linux, `chmod +a` on macOS) on the way to the `PATH` entry or to
-  the binary is no longer judged by its mode bits, which do not show whom the ACL lets write.
+  extended ACL (`setfacl` on Linux, an entry that allows on macOS) on the way to the `PATH`
+  entry or to the binary is no longer judged by its mode bits, which do not show whom the ACL
+  lets write.
   In both cases the unit records the binary's resolved path, as it does whenever the `PATH`
   entry could be pointed elsewhere. The `rail` looked for on `PATH` is now the first one
   you can execute, as your shell picks it, not the first with an execute bit for anyone
