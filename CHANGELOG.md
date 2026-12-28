@@ -70,6 +70,9 @@ All notable changes to Rail are recorded here. The format follows
     `rail account add imapsmtp`, has the hint `check the username and the password, then try
     again` in place of `rail account login <name>`, which names an account that does not
     exist yet.
+  - The password prompt of `rail secrets password`, `rail account add imapsmtp` and
+    `rail account login` ends the line on `Ctrl-J` as on `Enter`, clears it on `Ctrl-U`, and
+    never appends a control character to the password, however the terminal reports the key.
 
 ## [0.14.1] - 2026-12-28
 
