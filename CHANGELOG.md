@@ -8,6 +8,10 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **IMAP: opening a mailbox has a time limit.** `SELECT` and `EXAMINE` were the only commands
+  without one, so a server that stopped answering there held a sync pass or the account's
+  queued actions for good. They now get the five minutes every other command has, and fail
+  with `the IMAP server stopped answering`, to be tried again (#334).
 - **IMAP: a move by copy-then-delete removes only the originals the server confirmed.** On a
   server without `MOVE`, Rail removed every message it had asked to copy once the copy was
   answered `OK`. It now removes only those the answer's `COPYUID` names; any other stays in

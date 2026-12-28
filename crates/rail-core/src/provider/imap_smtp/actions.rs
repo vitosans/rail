@@ -133,9 +133,9 @@ async fn apply_to_mailbox(
     source: &Source<'_>,
     change: &Change,
 ) -> Applied {
-    let status = match session.select(source.mailbox).await {
+    let status = match super::checked::select(session, source.mailbox).await {
         Ok(status) => status,
-        Err(error) => return Applied::failed(classify_imap_error(&error)),
+        Err(error) => return Applied::failed(error),
     };
     if status.uid_validity.unwrap_or(0) != source.uidvalidity {
         return Applied::failed(ProviderError::CursorExpired);
@@ -266,11 +266,12 @@ fn confirmed(source: &Source<'_>, copyuid: CopyUid) -> Copied {
     let (uidvalidity, pairs) = match copyuid {
         CopyUid::Pairs(uidvalidity, pairs) => (uidvalidity, pairs),
         CopyUid::Absent | CopyUid::Unusable => {
-            let all = matches!(copyuid, CopyUid::Absent);
-            return Copied {
-                originals: (all.then(|| source.wanted.clone())).unwrap_or_default(),
-                pairs: None,
+            let originals = match copyuid {
+                CopyUid::Absent => source.wanted.clone(),
+                _ => BTreeSet::new(),
             };
+            let pairs = None;
+            return Copied { originals, pairs };
         }
     };
     let pairs: Vec<(u32, u32)> = (pairs.into_iter())

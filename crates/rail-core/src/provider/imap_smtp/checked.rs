@@ -1,7 +1,8 @@
 //! Reads whose tagged reply is checked. async-imap 0.12's `uid_search`, `uid_fetch` and `list`
 //! stop at the tagged reply without reading its status, so a `NO` or `BAD` there looks like an
 //! empty answer: nothing new, no such message, no mailboxes. Every read of this provider goes
-//! through `read_checked` instead (`SELECT`, `EXAMINE` and `APPEND` check their own reply).
+//! through `read_checked` instead (`SELECT`, `EXAMINE` and `APPEND` check their own reply;
+//! `select` and `examine` here give the first two the same time limit).
 
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use async_imap::imap_proto::{
     AttributeValue, MailboxDatum, MessageSection, NameAttribute, Response, ResponseCode,
     SectionPath, Status,
 };
-use async_imap::types::Flag;
+use async_imap::types::{Flag, Mailbox};
 
 use super::client::{
     IMAP_COMMAND_BUDGET, IMAP_MIN_BYTES_PER_SECOND, ImapStream, classify_imap_error,
@@ -82,6 +83,32 @@ async fn exchange(
             untagged => each(untagged),
         }
     }
+}
+
+/// `SELECT mailbox`, within the command budget. async-imap checks the tagged reply itself
+/// but sets no limit, so a server that stops answering would hold the outbox worker.
+pub(super) async fn select(
+    session: &mut Session<ImapStream>,
+    mailbox: &str,
+) -> Result<Mailbox, ProviderError> {
+    opened(session.select(mailbox)).await
+}
+
+/// `EXAMINE mailbox`, within the command budget, like `select`.
+pub(super) async fn examine(
+    session: &mut Session<ImapStream>,
+    mailbox: &str,
+) -> Result<Mailbox, ProviderError> {
+    opened(session.examine(mailbox)).await
+}
+
+async fn opened(
+    opening: impl Future<Output = Result<Mailbox, ImapError>>,
+) -> Result<Mailbox, ProviderError> {
+    tokio::time::timeout(IMAP_COMMAND_BUDGET, opening)
+        .await
+        .map_err(|_| ProviderError::transient("the IMAP server stopped answering"))?
+        .map_err(|e| classify_imap_error(&e))
 }
 
 /// `UID SEARCH criteria`: the UIDs found, in no order.

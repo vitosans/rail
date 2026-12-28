@@ -17,7 +17,7 @@ use async_imap::Session;
 use async_imap::types::Mailbox;
 
 use super::checked;
-use super::client::{ImapStream, classify_imap_error};
+use super::client::ImapStream;
 use super::identity::ImapMessageId;
 use super::sync::ImapSyncCursor;
 use crate::provider::{ProviderError, RemoteId};
@@ -123,7 +123,7 @@ pub(super) async fn removed(
         .map(|id| id.uid)
         .filter(|uid| *uid > 0)
         .collect();
-    let status = (session.examine(&cursor.mailbox).await).map_err(|e| classify_imap_error(&e))?;
+    let status = checked::examine(session, &cursor.mailbox).await?;
     let state = MailboxState::of(&cursor.mailbox, &status);
     if state.uidvalidity != cursor.uidvalidity {
         return Err(ProviderError::CursorExpired);

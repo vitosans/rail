@@ -77,10 +77,7 @@ pub async fn delete_draft(
         None => Some(placeholder_message_id(drafts_mailbox, draft_id)?),
     };
     let mailbox = parsed.as_ref().map_or(drafts_mailbox, |id| &id.mailbox);
-    let status = session
-        .select(mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
+    let status = checked::select(session, mailbox).await?;
     if parsed
         .as_ref()
         .is_some_and(|id| status.uid_validity.unwrap_or(0) != id.uidvalidity)
@@ -277,10 +274,7 @@ pub async fn find_draft(
     drafts_mailbox: &str,
     message_id: &str,
 ) -> Result<Option<RemoteId>, ProviderError> {
-    let examine_status = session
-        .examine(drafts_mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
+    let examine_status = checked::examine(session, drafts_mailbox).await?;
     let uidvalidity = examine_status.uid_validity.unwrap_or(0);
 
     let uids = checked::uid_search(session, &message_id_criteria(message_id)).await?;

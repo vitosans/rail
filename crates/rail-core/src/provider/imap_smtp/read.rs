@@ -7,7 +7,7 @@ use async_imap::types::Flag;
 use mail_parser::{Address, HeaderValue, Message, MessageParser, MimeHeaders};
 
 use super::checked::{self, Record};
-use super::client::{ImapStream, classify_imap_error};
+use super::client::ImapStream;
 use super::identity::{ImapMessageId, compute_thread_id};
 use crate::provider::gmail::body::{Kind as BodyKind, render as render_gmail_body};
 use crate::provider::gmail::metadata::believed;
@@ -215,10 +215,7 @@ async fn examine_uidvalidity(
     session: &mut Session<ImapStream>,
     mailbox: &str,
 ) -> Result<u32, ProviderError> {
-    let status = session
-        .examine(mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
+    let status = checked::examine(session, mailbox).await?;
     status.uid_validity.ok_or_else(|| {
         ProviderError::permanent("the IMAP server gave no UIDVALIDITY for this mailbox")
     })
@@ -365,10 +362,7 @@ async fn fetch_mailbox_envelopes(
     uidvalidity: u32,
     uids: &[u32],
 ) -> Result<Vec<Envelope>, ProviderError> {
-    let status = session
-        .examine(mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
+    let status = checked::examine(session, mailbox).await?;
     if status.uid_validity.unwrap_or(0) != uidvalidity {
         return Err(ProviderError::CursorExpired);
     }
@@ -425,10 +419,7 @@ async fn message_size(
     session: &mut Session<ImapStream>,
     id: &ImapMessageId,
 ) -> Result<u32, ProviderError> {
-    let status = session
-        .examine(&id.mailbox)
-        .await
-        .map_err(|e| classify_imap_error(&e))?;
+    let status = checked::examine(session, &id.mailbox).await?;
     if status.uid_validity.unwrap_or(0) != id.uidvalidity {
         return Err(ProviderError::NotFound);
     }

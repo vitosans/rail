@@ -6,10 +6,18 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{Instant, sleep, timeout};
 
+use std::sync::Mutex;
+
+use super::actions::apply_change;
 use super::checked::uid_search;
-use super::client::IMAP_COMMAND_BUDGET;
-use super::read::fetch_body;
+use super::client::{IMAP_COMMAND_BUDGET, ImapCapabilities, ImapStream};
+use super::drafts::{delete_draft, find_draft};
+use super::folders::DiscoveredFolders;
+use super::read::{fetch_body, fetch_envelopes, search_messages};
+use super::removals::{RemovalChecks, removed};
+use super::sync::{ImapSyncCursor, sync_changes};
 use super::test_server::{selected, session};
+use crate::provider::{Change, FolderKind, ProviderError, SyncCursor, TargetMessage, ThreadTarget};
 
 const STOPPED: &str = "the IMAP server stopped answering";
 
@@ -97,4 +105,77 @@ async fn a_large_body_on_a_slow_link_is_given_time_for_its_size() {
     assert!(body.unwrap().text.starts_with("aaaa"));
     drop(session);
     server.await.unwrap();
+}
+
+/// What `work` makes of a server that takes every command and answers none, and how long
+/// that took.
+async fn stalled<T: std::fmt::Debug>(
+    work: impl AsyncFnOnce(&mut async_imap::Session<ImapStream>) -> Result<T, ProviderError>,
+) -> (ProviderError, Duration) {
+    let (mut session, mut io) = session().await;
+    let server = tokio::spawn(async move {
+        let mut buf = vec![0u8; 1024];
+        while io.read(&mut buf).await.unwrap_or(0) > 0 {}
+    });
+    let started = Instant::now();
+    let answer = timeout(IMAP_COMMAND_BUDGET * 3, work(&mut session)).await;
+    let error = answer.expect("the command gives up").unwrap_err();
+    let took = started.elapsed();
+    drop(session);
+    server.await.unwrap();
+    (error, took)
+}
+
+fn assert_stopped((error, took): (ProviderError, Duration)) {
+    assert_eq!(error.to_string(), STOPPED);
+    assert_eq!(error.class(), crate::error::ErrorClass::Transient);
+    assert_eq!(took, IMAP_COMMAND_BUDGET);
+}
+
+/// #334: `SELECT` had no limit, so a server that stopped answering it held the outbox worker.
+#[tokio::test(start_paused = true)]
+async fn a_select_the_server_does_not_answer_times_out() {
+    let caps = ImapCapabilities {
+        move_support: true,
+        uidplus_support: true,
+        idle_support: false,
+        starttls_support: false,
+    };
+    let target = ThreadTarget {
+        thread_id: "thread".to_string(),
+        messages: vec![TargetMessage {
+            id: "INBOX:100:42".to_string(),
+            folder: Some(FolderKind::Inbox),
+            folder_remote: Some("INBOX".to_string()),
+            unread: true,
+            ..Default::default()
+        }],
+    };
+    let folders = DiscoveredFolders::new(Vec::new());
+    let change = Change::Read { on: true };
+    assert_stopped(
+        stalled(async |s| {
+            apply_change(s, &caps, &folders, &[target], &change)
+                .await
+                .result
+        })
+        .await,
+    );
+    assert_stopped(stalled(async |s| delete_draft(s, &caps, "Drafts", "Drafts:100:7").await).await);
+}
+
+/// #334: `EXAMINE` had no limit either, so one could hold a sync pass or a read.
+#[tokio::test(start_paused = true)]
+async fn an_examine_the_server_does_not_answer_times_out() {
+    let cursor = SyncCursor("INBOX:100:4".into());
+    assert_stopped(stalled(async |s| sync_changes(s, &cursor, 50).await).await);
+    let checks = Mutex::new(RemovalChecks::default());
+    let parsed = ImapSyncCursor::new("INBOX", 100, 4);
+    let held = ["INBOX:100:3".to_string()];
+    assert_stopped(stalled(async |s| removed(s, &checks, &parsed, &held).await).await);
+    assert_stopped(stalled(async |s| find_draft(s, "Drafts", "<a@example.com>").await).await);
+    let id = "INBOX:100:7".to_string();
+    assert_stopped(stalled(async |s| fetch_body(s, &id).await).await);
+    assert_stopped(stalled(async |s| fetch_envelopes(s, std::slice::from_ref(&id)).await).await);
+    assert_stopped(stalled(async |s| search_messages(s, "INBOX", "x", 10).await).await);
 }

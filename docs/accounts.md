@@ -494,7 +494,8 @@ that clean-up fail too, the error names the command to run, `rail account remove
   the server reports meanwhile. Reading a whole message or an attachment gets more: the time
   its size takes at 8 KiB a second, on top of the five minutes. After that, or when the server
   says `BYE`, the read fails and is tried again on a new connection. A move, a copy, a flag
-  change and a removal have the same five minutes.
+  change and a removal have the same five minutes, and so does opening a mailbox (`SELECT`,
+  `EXAMINE`).
 - Rail discovers server mailboxes and maps standard roles (`\Sent`, `\Drafts`, `\Trash`, `\Archive`)
   automatically using RFC 6154 special-use attributes.
 - You can override the Sent mailbox with `sent_folder = "Sent Items"` in `config.toml`. The
