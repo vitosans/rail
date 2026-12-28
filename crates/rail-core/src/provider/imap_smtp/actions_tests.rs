@@ -611,3 +611,77 @@ async fn a_temporary_refusal_of_a_move_or_a_copy_is_transient() {
         );
     }
 }
+
+const INBOX_42_43: &[(&str, FolderKind)] = &[
+    ("INBOX:100:42", FolderKind::Inbox),
+    ("INBOX:100:43", FolderKind::Inbox),
+];
+
+/// A copy-then-delete of UIDs 42 and 43 on a server whose `UID COPY` answers with `copy_code`.
+async fn copy_answered(copy_code: &'static str) -> (crate::provider::Applied, Vec<String>) {
+    use super::test_server::{ok, selected, serve, session, within};
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, move |command| {
+        if command.starts_with("SELECT") {
+            selected(100)
+        } else if command.starts_with("UID COPY") {
+            format!("{{tag}} OK {copy_code}done\r\n")
+        } else {
+            ok()
+        }
+    }));
+    let targets = threads(INBOX_42_43);
+    let folders = standard_folders();
+    let applied = within(apply_change(
+        &mut session,
+        &COPY_ONLY,
+        &folders,
+        &targets,
+        &Change::Trash,
+    ))
+    .await;
+    drop(session);
+    (applied, server.await.unwrap())
+}
+
+/// #334: RFC 3501 makes `COPY` all or nothing, but a server that copies part and says so in
+/// `COPYUID` must not lose the rest: only the originals it confirmed are removed.
+#[tokio::test]
+async fn a_copy_confirmed_in_part_removes_only_the_confirmed_originals() {
+    let (applied, seen) = copy_answered("[COPYUID 777 42 1042] ").await;
+    assert_eq!(
+        seen[2..],
+        ["UID STORE 42 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 42"],
+        "43 was not confirmed and stays"
+    );
+    assert_eq!(applied.moves, [pair("INBOX:100:42", "Trash:777:1042")]);
+    let error = applied.result.expect_err("part of the move was not made");
+    assert_eq!(error.class(), ErrorClass::Permanent, "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "the IMAP server did not confirm the copy, so Rail will not repeat it"
+    );
+}
+
+/// #334: a `COPYUID` that names none of the messages asked for confirms none of them.
+#[tokio::test]
+async fn a_copyuid_naming_other_messages_removes_nothing() {
+    let (applied, seen) = copy_answered("[COPYUID 777 8,9 1008,1009] ").await;
+    assert_eq!(seen, ["SELECT \"INBOX\"", "UID COPY 42,43 \"Trash\""]);
+    assert!(applied.result.is_err(), "{applied:?}");
+    assert!(applied.moves.is_empty(), "{applied:?}");
+}
+
+/// #334: without a `COPYUID` the tagged `OK` is all there is to go by, as before.
+#[tokio::test]
+async fn a_copy_without_copyuid_still_removes_every_original() {
+    let (applied, seen) = copy_answered("").await;
+    assert_eq!(applied, crate::provider::Applied::moved(Vec::new()));
+    assert_eq!(
+        seen[2..],
+        [
+            "UID STORE 42,43 +FLAGS.SILENT (\\Deleted)",
+            "UID EXPUNGE 42,43"
+        ]
+    );
+}

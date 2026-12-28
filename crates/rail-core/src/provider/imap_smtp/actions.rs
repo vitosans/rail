@@ -5,6 +5,7 @@
 //! Flag changes execute via `UID STORE`. Moves use the IMAP `MOVE` extension when available;
 //! without it they use `UID COPY` followed by `UID STORE +FLAGS (\Deleted)` and `UID EXPUNGE`,
 //! which needs UIDPLUS. A plain EXPUNGE could remove another client's deleted mail.
+//! Only the originals a `COPYUID` names are removed; without one the tagged `OK` confirms all.
 //!
 //! Every function here answers with an `Applied`: the ids that changed and whether the change
 //! finished. A move that was made is reported even when a later step fails.
@@ -31,9 +32,9 @@ type MoveMap = Vec<(RemoteId, RemoteId)>;
 struct Source<'a> {
     mailbox: &'a str,
     uidvalidity: u32,
-    /// The UIDs as a sequence set (`4,7,9`), and how many there are.
+    /// The UIDs, and the same as a sequence set (`4,7,9`).
+    wanted: &'a BTreeSet<u32>,
     uids: String,
-    count: usize,
 }
 
 /// Executes a mail action on threads belonging to an IMAP account. Mailboxes are taken in
@@ -54,8 +55,8 @@ pub async fn apply_change(
         let source = Source {
             mailbox: &mailbox,
             uidvalidity,
-            count: uids.len(),
-            uids: (uids.iter().map(u32::to_string).collect::<Vec<_>>()).join(","),
+            wanted: &uids,
+            uids: sequence_set(&uids),
         };
         let step = apply_to_mailbox(session, caps, folders, &source, change).await;
         moves.extend(step.moves);
@@ -83,6 +84,11 @@ fn by_mailbox(threads: &[ThreadTarget], change: &Change) -> BTreeMap<(String, u3
         }
     }
     grouped
+}
+
+fn sequence_set<'a>(uids: impl IntoIterator<Item = &'a u32>) -> String {
+    let uids: Vec<String> = uids.into_iter().map(u32::to_string).collect();
+    uids.join(",")
 }
 
 fn labels_unsupported() -> ProviderError {
@@ -158,7 +164,7 @@ async fn move_uids(
     };
     if caps.move_support {
         let command = format!("UID MOVE {} {to}", source.uids);
-        return match command_copyuid(session, &command, source.count).await {
+        return match command_copyuid(session, &command, source.wanted.len()).await {
             Ok(copyuid) => Applied::moved(moves_from_copyuid(source, destination, copyuid)),
             // Sent again, a move that was made finds its mail gone from the source: no harm.
             Err(Unfinished::Refused(error) | Unfinished::Unknown(error)) => Applied::failed(error),
@@ -169,23 +175,77 @@ async fn move_uids(
             "this IMAP server supports neither MOVE nor UIDPLUS, so Rail cannot move mail safely",
         ));
     }
+    copy_then_delete(session, source, destination, &to).await
+}
+
+/// `UID COPY` to `to` (the quoted `destination`), then removal of the originals the answer
+/// confirms.
+async fn copy_then_delete(
+    session: &mut Session<ImapStream>,
+    source: &Source<'_>,
+    destination: &str,
+    to: &str,
+) -> Applied {
     let command = format!("UID COPY {} {to}", source.uids);
-    let copyuid = match command_copyuid(session, &command, source.count).await {
+    let copyuid = match command_copyuid(session, &command, source.wanted.len()).await {
         Ok(copyuid) => copyuid,
         Err(Unfinished::Refused(error)) => return Applied::failed(error),
         Err(Unfinished::Unknown(error)) => return Applied::failed(copy_unconfirmed(&error)),
     };
     // The copy exists from here on. Its ids are reported whatever the delete does: a retry
     // that still held the old ids would copy the mail a second time.
-    let moves = moves_from_copyuid(source, destination, copyuid);
-    let result = delete_uids(session, &source.uids).await;
+    let copied = confirmed(source, copyuid);
+    let moves = moves_from_copyuid(source, destination, copied.pairs);
+    let mut result = match copied.originals.is_empty() {
+        true => Ok(()),
+        false => delete_uids(session, &sequence_set(&copied.originals)).await,
+    };
     if let Err(error) = &result {
         tracing::warn!(
             code = error.code(),
             "mail was copied to its new mailbox but the original could not be removed"
         );
     }
+    let left = source.wanted.len() - copied.originals.len();
+    if left > 0 {
+        // Not retried, whatever the delete said: the server may have copied these all the same.
+        tracing::warn!(
+            left,
+            "the IMAP server's COPYUID did not name every message; the rest stay in place"
+        );
+        result = Err(copy_unconfirmed(&ProviderError::permanent(
+            "COPYUID did not name every message of the copy",
+        )));
+    }
     Applied { moves, result }
+}
+
+/// What a copy's answer lets Rail act on.
+struct Copied {
+    /// The originals to remove.
+    originals: BTreeSet<u32>,
+    /// The `COPYUID` of those, if the server sent one.
+    pairs: Option<(u32, Vec<(u32, u32)>)>,
+}
+
+/// The originals a copy's answer confirms. A server with UIDPLUS says in `COPYUID` what it
+/// copied; RFC 3501 makes `COPY` all or nothing, but should a server copy only part, only the
+/// originals it names (and Rail asked for) are removed. Without a `COPYUID` (the destination
+/// keeps no stable UIDs, say) the tagged `OK` is all there is, and it confirms every one.
+fn confirmed(source: &Source<'_>, copyuid: Option<(u32, Vec<(u32, u32)>)>) -> Copied {
+    let Some((uidvalidity, pairs)) = copyuid else {
+        return Copied {
+            originals: source.wanted.clone(),
+            pairs: None,
+        };
+    };
+    let pairs: Vec<(u32, u32)> = (pairs.into_iter())
+        .filter(|(old, _)| source.wanted.contains(old))
+        .collect();
+    Copied {
+        originals: pairs.iter().map(|(old, _)| *old).collect(),
+        pairs: Some((uidvalidity, pairs)),
+    }
 }
 
 /// Why a copy or a move gave no result.
