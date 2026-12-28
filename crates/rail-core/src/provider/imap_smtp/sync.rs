@@ -1,6 +1,7 @@
 //! The IMAP sync cursor and one delta pass: new mail above the cursor, and flag changes.
 
 use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
 
 use async_imap::Session;
 use async_imap::types::Flag;
@@ -9,6 +10,7 @@ use super::checked;
 use super::client::{ImapStream, classify_imap_error};
 use super::identity::ImapMessageId;
 use super::read::fetch_examined_mailbox_envelopes;
+use super::removals::{MailboxState, RemovalChecks};
 use crate::provider::{ChangeSet, ProviderError, Relabel, SyncCursor};
 
 /// Parsed representation of an IMAP sync cursor.
@@ -59,6 +61,18 @@ pub async fn sync_changes(
     cursor: &SyncCursor,
     page_size: usize,
 ) -> Result<ChangeSet, ProviderError> {
+    let unused = Mutex::new(RemovalChecks::default());
+    sync_changes_for(session, &unused, cursor, page_size).await
+}
+
+/// `sync_changes`, telling `checks` how it found the mailbox: a removal check is due when
+/// that differs from what the last clean listing saw. A delta never reports removals itself.
+pub async fn sync_changes_for(
+    session: &mut Session<ImapStream>,
+    checks: &Mutex<RemovalChecks>,
+    cursor: &SyncCursor,
+    page_size: usize,
+) -> Result<ChangeSet, ProviderError> {
     let parsed = ImapSyncCursor::parse(cursor).ok_or(ProviderError::CursorExpired)?;
     let examine_status = session
         .examine(&parsed.mailbox)
@@ -74,6 +88,8 @@ pub async fn sync_changes(
     let relabeled = fetch_flag_updates(session, &parsed).await?;
 
     let next_cursor = ImapSyncCursor::new(&parsed.mailbox, parsed.uidvalidity, next_uid);
+    let state = MailboxState::of(&parsed.mailbox, &examine_status);
+    (checks.lock().unwrap_or_else(PoisonError::into_inner)).saw(state);
 
     Ok(ChangeSet {
         added: added.envelopes,

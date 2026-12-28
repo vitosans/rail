@@ -128,6 +128,28 @@ pub(super) async fn uid_fetch_sized(
     .await
 }
 
+/// `UID FETCH low:high (UID)`: the sequence number and UID of every message in that UID
+/// range. A record without a UID, or with one outside the range, is a flag change the server
+/// reports meanwhile and not part of the answer.
+pub(super) async fn uid_listing(
+    session: &mut Session<ImapStream>,
+    low: u32,
+    high: u32,
+) -> Result<Vec<(u32, u32)>, ProviderError> {
+    let mut listed = Vec::new();
+    let command = format!("UID FETCH {low}:{high} (UID)");
+    read_checked(session, &command, IMAP_COMMAND_BUDGET, |response| {
+        if let Response::Fetch(sequence, attributes) = response
+            && let Some(uid) = Record(attributes).uid()
+            && (low..=high).contains(&uid)
+        {
+            listed.push((*sequence, uid));
+        }
+    })
+    .await?;
+    Ok(listed)
+}
+
 /// `LIST "" "*"`: `each` gets every mailbox's name, attributes and hierarchy delimiter.
 pub(super) async fn list_all(
     session: &mut Session<ImapStream>,

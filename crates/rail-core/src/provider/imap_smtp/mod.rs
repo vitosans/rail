@@ -23,6 +23,9 @@ mod identity_tests;
 pub mod read;
 #[cfg(test)]
 mod read_tests;
+pub mod removals;
+#[cfg(test)]
+mod removals_tests;
 pub mod send;
 #[cfg(test)]
 mod send_tests;
@@ -81,6 +84,8 @@ pub struct ImapSmtpProvider {
     /// Gmail and iCloud that file their own copy of submitted mail.
     pub append_to_sent: bool,
     pub relay_accepted: Arc<Mutex<HashSet<String>>>,
+    /// What the removal check remembers between passes (`removals`).
+    pub removal_checks: Arc<Mutex<removals::RemovalChecks>>,
 }
 
 impl ImapSmtpProvider {
@@ -112,6 +117,7 @@ impl ImapSmtpProvider {
             sent_mailbox_name,
             append_to_sent: true,
             relay_accepted: Arc::new(Mutex::new(HashSet::new())),
+            removal_checks: Arc::default(),
         }
     }
 
@@ -233,7 +239,25 @@ impl Provider for ImapSmtpProvider {
             return Err(ProviderError::CursorExpired);
         }
         let (mut session, _) = self.connect_imap().await?;
-        sync::sync_changes(&mut session, cursor, self.list_page_size()).await
+        let page_size = self.list_page_size();
+        sync::sync_changes_for(&mut session, &self.removal_checks, cursor, page_size).await
+    }
+
+    fn removal_check(&self, cursor: &SyncCursor) -> Option<String> {
+        let parsed = sync::ImapSyncCursor::parse(cursor)?;
+        let checks = self.removal_checks.lock();
+        let due = checks.unwrap_or_else(PoisonError::into_inner).due();
+        due.then(|| removals::id_prefix(&parsed.mailbox, parsed.uidvalidity))
+    }
+
+    async fn removed(
+        &self,
+        cursor: &SyncCursor,
+        held: &[RemoteId],
+    ) -> Result<Vec<RemoteId>, ProviderError> {
+        let parsed = sync::ImapSyncCursor::parse(cursor).ok_or(ProviderError::CursorExpired)?;
+        let (mut session, _) = self.connect_imap().await?;
+        removals::removed(&mut session, &self.removal_checks, &parsed, held).await
     }
 
     async fn body(&self, id: &str) -> Result<Body, ProviderError> {

@@ -6,6 +6,12 @@ All notable changes to Rail are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- IMAP: mail deleted or moved away in another mail client leaves Rail on the next sync.
+  Before, it stayed in the inbox and in search until the account was synced from scratch
+  (#314). See [IMAP / SMTP](docs/accounts.md#mailbox-discovery-and-capabilities).
+
 ## [0.14.0] - 2026-12-28
 
 The rich reader is rebuilt. It now reads HTML the way a browser does, so it no longer shows

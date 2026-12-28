@@ -1,0 +1,317 @@
+//! Issue #314: mail removed on the server is reported gone, and only from a listing Rail can
+//! trust whole.
+
+use std::sync::Mutex;
+
+use super::removals::{LISTING_GAP, RemovalChecks, removed};
+use super::sync::{ImapSyncCursor, sync_changes_for};
+use super::test_server::{
+    HANG_UP, REFUSALS, found, is_refusal, ok, refused, serve, session, within,
+};
+use crate::provider::{ProviderError, SyncCursor};
+
+/// The reply to `EXAMINE` of a mailbox in this state.
+fn examined(exists: usize, uidvalidity: u32, uid_next: u32) -> String {
+    format!(
+        "* {exists} EXISTS\r\n* OK [UIDVALIDITY {uidvalidity}] valid\r\n* OK [UIDNEXT {uid_next}] next\r\n{{tag}} OK done\r\n"
+    )
+}
+
+/// The records a `UID FETCH low:high (UID)` gets from a mailbox of (sequence number, UID).
+fn records(command: &str, mailbox: &[(u32, u32)]) -> String {
+    let range = command
+        .strip_prefix("UID FETCH ")
+        .and_then(|rest| rest.strip_suffix(" (UID)"))
+        .expect("a UID listing");
+    let (low, high) = range.split_once(':').unwrap();
+    let (low, high): (u32, u32) = (low.parse().unwrap(), high.parse().unwrap());
+    (mailbox.iter())
+        .filter(|(_, uid)| (low..=high).contains(uid))
+        .map(|(sequence, uid)| format!("* {sequence} FETCH (UID {uid})\r\n"))
+        .collect()
+}
+
+fn held(uids: &[u32]) -> Vec<String> {
+    uids.iter().map(|uid| format!("INBOX:100:{uid}")).collect()
+}
+
+fn cursor() -> ImapSyncCursor {
+    ImapSyncCursor::new("INBOX", 100, 9)
+}
+
+type Checked = (Result<Vec<String>, ProviderError>, Vec<String>);
+
+/// What a check of `held` makes of a server whose INBOX (UIDVALIDITY 100, `uid_next`) holds
+/// `mailbox`, as (sequence number, UID); and the commands after `EXAMINE`.
+async fn check_with(
+    checks: &Mutex<RemovalChecks>,
+    mailbox: &'static [(u32, u32)],
+    uid_next: u32,
+    held: &[String],
+) -> Checked {
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, move |command| {
+        if command.starts_with("EXAMINE") {
+            examined(mailbox.len(), 100, uid_next)
+        } else {
+            format!("{}{}", records(command, mailbox), ok())
+        }
+    }));
+    let result = within(removed(&mut session, checks, &cursor(), held)).await;
+    drop(session);
+    let commands = server.await.unwrap();
+    assert!(commands[0].starts_with("EXAMINE"), "{commands:?}");
+    (result, commands[1..].to_vec())
+}
+
+async fn check(mailbox: &'static [(u32, u32)], held_uids: &[u32]) -> Checked {
+    let checks = Mutex::new(RemovalChecks::default());
+    check_with(&checks, mailbox, 50, &held(held_uids)).await
+}
+
+#[tokio::test]
+async fn mail_the_server_no_longer_lists_is_reported_gone() {
+    let (gone, commands) = check(&[(1, 4), (2, 6)], &[4, 5, 6]).await;
+    assert_eq!(gone.unwrap(), ["INBOX:100:5"]);
+    assert_eq!(commands, ["UID FETCH 4:6 (UID)"]);
+
+    let (gone, _) = check(&[(1, 4), (2, 5), (3, 6), (4, 7)], &[4, 5, 6]).await;
+    assert_eq!(gone.unwrap(), Vec::<String>::new());
+}
+
+/// An empty mailbox, listed whole, is a valid answer: everything held is gone.
+#[tokio::test]
+async fn an_emptied_mailbox_reports_everything_held_as_gone() {
+    let (gone, _) = check(&[], &[4, 5]).await;
+    assert_eq!(gone.unwrap(), ["INBOX:100:4", "INBOX:100:5"]);
+}
+
+/// Mail Rail moved carries its new mailbox's id, and an id of an older UIDVALIDITY belongs to
+/// the resync: neither is INBOX's to report.
+#[tokio::test]
+async fn ids_of_another_mailbox_or_uidvalidity_are_not_looked_at() {
+    let checks = Mutex::new(RemovalChecks::default());
+    let others: Vec<String> = ["Archive:100:5", "INBOX:99:5", "INBOX:100:0", "odd"]
+        .map(String::from)
+        .to_vec();
+    let (gone, commands) = check_with(&checks, &[], 50, &others).await;
+    assert_eq!(gone.unwrap(), Vec::<String>::new());
+    assert_eq!(commands, Vec::<String>::new());
+}
+
+/// One command spans at most 1,000 UIDs and starts and ends at a held one, so a sparse
+/// mailbox costs no listing of the mail between.
+#[tokio::test]
+async fn the_listing_is_asked_in_bounded_pages_around_what_is_held() {
+    let (gone, commands) = check(&[(1, 1), (2, 1001)], &[1, 500, 1000, 1001, 5000]).await;
+    assert_eq!(
+        gone.unwrap(),
+        ["INBOX:100:500", "INBOX:100:1000", "INBOX:100:5000"]
+    );
+    assert_eq!(
+        commands,
+        [
+            "UID FETCH 1:1000 (UID)",
+            "UID FETCH 1001:1001 (UID)",
+            "UID FETCH 5000:5000 (UID)"
+        ]
+    );
+}
+
+/// A server may report a flag change at any time: a record without a UID, one for a UID
+/// outside the range, and a second record for the same message are not gaps and not mail.
+#[tokio::test]
+async fn flag_updates_inside_a_listing_are_not_part_of_it() {
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, |command| {
+        if command.starts_with("EXAMINE") {
+            return examined(3, 100, 50);
+        }
+        let noise = "* 9 FETCH (FLAGS (\\Seen))\r\n* 7 FETCH (UID 77 FLAGS ())\r\n";
+        format!(
+            "* 1 FETCH (UID 4)\r\n{noise}* 1 FETCH (UID 4 FLAGS (\\Seen))\r\n* 2 FETCH (UID 6)\r\n{}",
+            ok()
+        )
+    }));
+    let checks = Mutex::new(RemovalChecks::default());
+    let gone = within(removed(&mut session, &checks, &cursor(), &held(&[4, 5, 6]))).await;
+    drop(session);
+    server.await.unwrap();
+    assert_eq!(gone.unwrap(), ["INBOX:100:5"]);
+}
+
+/// A refused listing is an error, never "the mailbox is empty".
+#[tokio::test]
+async fn a_refused_listing_removes_nothing() {
+    for refusal in REFUSALS {
+        let (gone, commands) = refused(
+            "UID FETCH",
+            refusal,
+            |_| examined(2, 100, 50),
+            async |session| {
+                let checks = Mutex::new(RemovalChecks::default());
+                removed(session, &checks, &cursor(), &held(&[4, 5])).await
+            },
+        )
+        .await;
+        assert!(is_refusal(&gone), "{gone:?}");
+        assert_eq!(commands.len(), 2);
+    }
+}
+
+/// The second page is refused after the first found mail gone: the answer is not whole, so
+/// not even the first page's finding is reported.
+#[tokio::test]
+async fn a_listing_refused_part_way_removes_nothing() {
+    let (gone, commands) = refused(
+        "UID FETCH 2000",
+        super::test_server::no,
+        |command| match command.starts_with("EXAMINE") {
+            true => examined(0, 100, 50),
+            false => ok(),
+        },
+        async |session| {
+            let checks = Mutex::new(RemovalChecks::default());
+            let gone = removed(session, &checks, &cursor(), &held(&[4, 2000])).await;
+            (gone, checks.lock().unwrap().due())
+        },
+    )
+    .await;
+    assert!(is_refusal(&gone.0), "{gone:?}");
+    assert!(gone.1, "a failed listing is not remembered as clean");
+    assert_eq!(commands.len(), 3);
+}
+
+/// The connection ends inside the answer: the records that came say nothing.
+#[tokio::test]
+async fn a_connection_lost_inside_a_listing_removes_nothing() {
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, |command| {
+        if command.starts_with("EXAMINE") {
+            examined(2, 100, 50)
+        } else {
+            format!("* 1 FETCH (UID 4)\r\n{HANG_UP}")
+        }
+    }));
+    let checks = Mutex::new(RemovalChecks::default());
+    let gone = within(removed(&mut session, &checks, &cursor(), &held(&[4, 5]))).await;
+    server.await.unwrap();
+    let error = gone.unwrap_err();
+    assert!(
+        matches!(error, ProviderError::Transient { .. }),
+        "{error:?}"
+    );
+}
+
+/// A new UIDVALIDITY makes every held UID meaningless: the cursor expired, no listing is
+/// asked for and nothing is removed here (the resync deals with the old mail).
+#[tokio::test]
+async fn a_new_uidvalidity_removes_nothing() {
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, |_| examined(0, 101, 1)));
+    let checks = Mutex::new(RemovalChecks::default());
+    let gone = within(removed(&mut session, &checks, &cursor(), &held(&[4, 5]))).await;
+    drop(session);
+    assert!(
+        matches!(gone, Err(ProviderError::CursorExpired)),
+        "{gone:?}"
+    );
+    assert_eq!(server.await.unwrap().len(), 1);
+}
+
+/// Messages of one UID range have consecutive sequence numbers. A listing that skips one
+/// left a message out, so a UID missing from it proves nothing.
+#[tokio::test]
+async fn a_gap_in_a_listing_removes_nothing() {
+    let (gone, _) = check(&[(1, 4), (3, 6)], &[4, 5, 6]).await;
+    let error = gone.unwrap_err();
+    assert!(
+        matches!(error, ProviderError::Transient { .. }),
+        "{error:?}"
+    );
+    assert_eq!(error.to_string(), LISTING_GAP);
+}
+
+/// One delta from `INBOX:100:9` against a mailbox in this state.
+async fn delta(checks: &Mutex<RemovalChecks>, exists: usize, uid_next: u32) {
+    let (mut session, io) = session().await;
+    let server = tokio::spawn(serve(io, move |command| {
+        if command.starts_with("EXAMINE") {
+            examined(exists, 100, uid_next)
+        } else if command.starts_with("UID SEARCH") {
+            found(&[])
+        } else {
+            ok()
+        }
+    }));
+    let cursor = SyncCursor("INBOX:100:9".into());
+    within(sync_changes_for(&mut session, checks, &cursor, 10))
+        .await
+        .unwrap();
+    drop(session);
+    server.await.unwrap();
+}
+
+fn due(checks: &Mutex<RemovalChecks>) -> bool {
+    checks.lock().unwrap().due()
+}
+
+/// The cost bound: a removal lowers EXISTS unless new mail came, and new mail raises UIDNEXT.
+/// While both are what a clean listing saw, no listing is due.
+#[tokio::test]
+async fn a_listing_is_due_only_when_the_mailbox_changed_since_a_clean_one() {
+    const TWO: &[(u32, u32)] = &[(1, 4), (2, 5)];
+    let checks = Mutex::new(RemovalChecks::default());
+    assert!(due(&checks), "nothing is known yet");
+    delta(&checks, 2, 50).await;
+    assert!(due(&checks), "never listed");
+
+    let (gone, _) = check_with(&checks, TWO, 50, &held(&[4, 5])).await;
+    assert_eq!(gone.unwrap(), Vec::<String>::new());
+    delta(&checks, 2, 50).await;
+    assert!(!due(&checks), "nothing changed since the clean listing");
+
+    delta(&checks, 2, 51).await;
+    assert!(
+        due(&checks),
+        "one arrived and one left: EXISTS alone hides it"
+    );
+    delta(&checks, 1, 50).await;
+    assert!(due(&checks), "one left");
+
+    // A listing that found mail gone is not remembered: the store may not have removed it.
+    let (gone, _) = check_with(&checks, &[(1, 4)], 50, &held(&[4, 5])).await;
+    assert_eq!(gone.unwrap(), ["INBOX:100:5"]);
+    delta(&checks, 1, 50).await;
+    assert!(due(&checks));
+    let (gone, _) = check_with(&checks, &[(1, 4)], 50, &held(&[4])).await;
+    assert_eq!(gone.unwrap(), Vec::<String>::new());
+    delta(&checks, 1, 50).await;
+    assert!(!due(&checks));
+}
+
+/// Without UIDNEXT new mail cannot be told from none, so every pass lists.
+#[tokio::test]
+async fn a_server_without_uidnext_is_listed_every_pass() {
+    let checks = Mutex::new(RemovalChecks::default());
+    for _ in 0..2 {
+        let (mut session, io) = session().await;
+        let bare = "* 0 EXISTS\r\n* OK [UIDVALIDITY 100] valid\r\n{tag} OK done\r\n";
+        let server = tokio::spawn(serve(io, move |command| {
+            match command.starts_with("EXAMINE") {
+                true => bare.to_string(),
+                false => found(&[]),
+            }
+        }));
+        let cursor = SyncCursor("INBOX:100:0".into());
+        within(sync_changes_for(&mut session, &checks, &cursor, 10))
+            .await
+            .unwrap();
+        within(removed(&mut session, &checks, &self::cursor(), &[]))
+            .await
+            .unwrap();
+        drop(session);
+        server.await.unwrap();
+        assert!(due(&checks));
+    }
+}

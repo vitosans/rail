@@ -203,6 +203,41 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Every remote id the account holds that begins with `prefix` (IMAP: a mailbox and its
+    /// UIDVALIDITY), whatever brought the message in.
+    pub fn remote_ids_under(
+        &self,
+        account_id: i64,
+        prefix: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT remote_id FROM messages
+             WHERE account_id = ?1 AND substr(remote_id, 1, length(?2)) = ?2",
+        )?;
+        let rows = stmt.query_map(params![account_id, prefix], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The `ids` the account holds whose thread no outbox row still waits on or is sending
+    /// for. A message Rail itself is moving has left its mailbox before its new id is
+    /// stored; removing it then would lose the row the move is about to rename.
+    pub fn without_live_actions(
+        &self,
+        account_id: i64,
+        ids: &[String],
+    ) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.remote_id FROM messages m
+             WHERE m.account_id = ?1 AND m.remote_id IN (SELECT value FROM json_each(?2))
+               AND NOT EXISTS (SELECT 1 FROM outbox o, json_each(o.thread_ids) t
+                               WHERE o.state IN ('pending', 'inflight')
+                                 AND t.value = m.thread_id)",
+        )?;
+        let ids = serde_json::Value::from(ids.to_vec()).to_string();
+        let rows = stmt.query_map(params![account_id, ids], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Which of `ids` the store already holds for the account.
     pub fn known_remote_ids(
         &self,

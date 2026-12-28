@@ -451,7 +451,23 @@ that clean-up fail too, the error names the command to run, `rail account remove
 ### Mailbox discovery and capabilities
 
 - Rail syncs the **INBOX only** in this version. Other folders are discovered and can be
-  targeted by moves, but their mail is not synced, and `deleted` is always empty.
+  targeted by moves, but their mail is not synced.
+- Mail deleted or moved out of the INBOX in another mail client leaves Rail on the next sync.
+  IMAP keeps no record of removals, so Rail asks the server which of the INBOX messages it
+  holds are still there (`UID FETCH <range> (UID)`, at most 1,000 UIDs a command) and removes
+  the rest.
+  - It asks only when the INBOX's message count or next UID differs from the last time
+    nothing was missing, so a mailbox nobody touched costs nothing extra. After the daemon
+    starts it asks once.
+  - Nothing is removed on an answer Rail cannot trust whole: a refused command, a connection
+    that ends, or a listing that skips a message fails the sync with its error, and the next
+    sync asks again. A mailbox the server reset (a new `UIDVALIDITY`) is read again from the
+    start instead.
+  - A message with an action of yours still waiting in Rail (an archive, a move, a flag
+    change) is left until that action has gone through.
+  - Only the INBOX is checked. Mail Rail moved to another folder stays in Rail even when
+    another client deletes it there.
+  - `CONDSTORE` and `QRESYNC` are not used.
 - Flag updates cover the newest 500 UIDs on each pass.
 - New mail is fetched in UID order. If the server does not return a message Rail asked for,
   Rail stops there and asks again on the next pass; it never moves past a message it has not

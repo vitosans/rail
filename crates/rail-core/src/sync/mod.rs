@@ -21,6 +21,8 @@ mod graph_body_tests;
 mod graph_engine_tests;
 #[cfg(test)]
 mod imap_engine_tests;
+#[cfg(test)]
+mod removal_tests;
 
 pub use batch::{Batch, BatchOutcome, Origin, Prune, ResumeToken, StateUpdate, Sweep};
 pub use engine::{Clock, Engine, EngineParts, SyncError};

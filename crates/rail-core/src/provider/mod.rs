@@ -82,6 +82,23 @@ pub trait Provider: Send + Sync {
     }
     /// What changed since `cursor`. `ProviderError::CursorExpired` means a full resync.
     async fn changes(&self, cursor: &SyncCursor) -> Result<ChangeSet, ProviderError>;
+    /// For a provider whose `changes` cannot say what left the mailbox (IMAP keeps no log of
+    /// removals): the prefix of the stored ids that are due a check after the delta at
+    /// `cursor`. The engine reads the ids the store holds under it and asks `removed`. `None`
+    /// (the default, and whenever no check is due) asks for nothing.
+    fn removal_check(&self, _cursor: &SyncCursor) -> Option<String> {
+        None
+    }
+    /// Which of `held`, ids the store holds, the mailbox at `cursor` no longer has. Every id
+    /// returned is certain: an answer the provider cannot trust whole is an error, and then
+    /// nothing is removed.
+    async fn removed(
+        &self,
+        _cursor: &SyncCursor,
+        _held: &[RemoteId],
+    ) -> Result<Vec<RemoteId>, ProviderError> {
+        Ok(Vec::new())
+    }
     /// One message's body, rendered to text.
     async fn body(&self, id: &str) -> Result<Body, ProviderError>;
     /// The provider's own search over the whole mailbox: matching message ids.
