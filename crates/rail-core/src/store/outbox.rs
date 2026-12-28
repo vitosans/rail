@@ -419,7 +419,7 @@ pub(crate) fn claim_next(
                          WHERE o.account_id = ?1 AND o.state = 'pending' AND o.not_before <= ?2
                            AND NOT EXISTS (
                              SELECT 1 FROM outbox p
-                             WHERE p.id < o.id AND p.state IN ('pending', 'inflight')
+                             WHERE p.account_id = o.account_id AND p.id < o.id AND p.state IN ('pending', 'inflight')
                                AND (EXISTS (SELECT 1 FROM json_each(p.thread_ids) pt
                                             WHERE pt.value IN (SELECT value FROM json_each(o.thread_ids)))
                                     OR (p.draft_id IS NOT NULL AND p.draft_id = o.draft_id)))
@@ -720,7 +720,7 @@ impl Store {
              WHERE o.account_id = ?1 AND o.state = 'pending'
                AND NOT EXISTS (
                  SELECT 1 FROM outbox p
-                 WHERE p.id < o.id AND p.state IN ('pending', 'inflight')
+                 WHERE p.account_id = o.account_id AND p.id < o.id AND p.state IN ('pending', 'inflight')
                    AND (EXISTS (SELECT 1 FROM json_each(p.thread_ids) pt
                                 WHERE pt.value IN (SELECT value FROM json_each(o.thread_ids)))
                         OR (p.draft_id IS NOT NULL AND p.draft_id = o.draft_id)))",

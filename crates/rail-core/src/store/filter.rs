@@ -221,12 +221,11 @@ impl Filter {
     /// The message-level conditions as one `EXISTS` over the thread `t`'s messages `m`, with
     /// its parameters in order; `None` when there are none.
     pub(crate) fn message_sql(&self, utc_offset: i32) -> Option<(String, Vec<Value>)> {
+        let fts = fts_query(&self.words.join(" "));
         let mut conds: Vec<String> = Vec::new();
         let mut params: Vec<Value> = Vec::new();
-        if let Some(query) = fts_query(&self.words.join(" ")) {
-            conds
-                .push("m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)".into());
-            params.push(Value::Text(query));
+        if let Some(query) = fts.as_ref() {
+            params.push(Value::Text(query.clone()));
         }
         for value in &self.from {
             conds.push(mailbox_like(&["m.from_json"]));
@@ -250,6 +249,21 @@ impl Filter {
                 conds.push(format!("m.internal_date {op} ?"));
                 params.push(Value::Integer(day.start_ms(utc_offset)));
             }
+        }
+        if fts.is_some() {
+            let extra = if conds.is_empty() {
+                String::new()
+            } else {
+                format!(" AND {}", conds.join(" AND "))
+            };
+            return Some((
+                format!(
+                    "t.id IN (SELECT m.thread_id FROM messages_fts f \
+                     JOIN messages m ON m.id = f.rowid \
+                     WHERE messages_fts MATCH ?{extra})"
+                ),
+                params,
+            ));
         }
         (!conds.is_empty()).then(|| {
             let all = conds.join(" AND ");

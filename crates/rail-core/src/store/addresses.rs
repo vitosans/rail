@@ -1,5 +1,7 @@
 //! The addresses mail has taught the store, for `To:` completion.
 
+use std::borrow::Cow;
+
 use rusqlite::{Transaction, params};
 
 use super::{Store, StoreError};
@@ -26,6 +28,13 @@ impl std::fmt::Debug for AddressEntry {
 /// Upsert the from, to and cc of `envelope`, keyed by the lower-cased address: hits + 1, the
 /// latest non-empty name, last seen. Anything without an `@` is not an address and is skipped.
 pub(super) fn remember(tx: &Transaction, envelope: &Envelope, now: i64) -> Result<(), StoreError> {
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO addresses (address, name, hits, last_seen) VALUES (?1, ?2, 1, ?3)
+         ON CONFLICT(address) DO UPDATE SET
+           hits = hits + 1,
+           name = COALESCE(excluded.name, name),
+           last_seen = max(last_seen, excluded.last_seen)",
+    )?;
     let all = envelope.from.iter().chain(&envelope.to).chain(&envelope.cc);
     for Mailbox { name, address } in all {
         let key = address.trim().to_ascii_lowercase();
@@ -33,14 +42,7 @@ pub(super) fn remember(tx: &Transaction, envelope: &Envelope, now: i64) -> Resul
             continue;
         }
         let name = name.as_deref().map(str::trim).filter(|n| !n.is_empty());
-        tx.execute(
-            "INSERT INTO addresses (address, name, hits, last_seen) VALUES (?1, ?2, 1, ?3)
-             ON CONFLICT(address) DO UPDATE SET
-               hits = hits + 1,
-               name = COALESCE(excluded.name, name),
-               last_seen = max(last_seen, excluded.last_seen)",
-            params![key, name, now],
-        )?;
+        stmt.execute(params![key, name, now])?;
     }
     Ok(())
 }
@@ -56,7 +58,7 @@ impl Store {
     ) -> Result<Vec<AddressEntry>, StoreError> {
         let limit = limit.min(MAX_SUGGESTIONS);
         let needle = prefix.trim().to_lowercase();
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT address, name FROM addresses ORDER BY hits DESC, last_seen DESC, address",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -83,7 +85,13 @@ fn matches(entry: &AddressEntry, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
     }
-    let address = entry.address.to_lowercase();
+    let address: Cow<'_, str> = if entry.address.is_ascii()
+        && !entry.address.bytes().any(|b| b.is_ascii_uppercase())
+    {
+        Cow::Borrowed(&entry.address)
+    } else {
+        Cow::Owned(entry.address.to_lowercase())
+    };
     if address.starts_with(needle) {
         return true;
     }
