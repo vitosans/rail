@@ -512,6 +512,12 @@ fn a_body_past_a_cap_falls_back() {
         Fallback::Cap,
     );
     assert_falls_back(&"x".repeat(10 * 1024 * 1024 + 1), Fallback::Cap);
+    // Depth counts through a template's content, and a subtree the parser moves keeps its
+    // true depth: neither resets the count.
+    assert_only_visible(&("<template>".repeat(100) + "x" + &"</template>".repeat(100) + "Visible"));
+    assert_falls_back(&("<template>".repeat(600) + "x"), Fallback::Cap);
+    assert_only_visible(&("<b><div><span></b>".repeat(100) + "Visible"));
+    assert_falls_back(&("<b><div><span></b>".repeat(600) + "x"), Fallback::Cap);
     // Formatting elements opened again for every paragraph: the tree outgrows the mail.
     let fonts: String = (0..200).map(|n| format!("<font size={n}>")).collect();
     let html = format!("<p>{fonts}{}", "</p><p>x".repeat(40_000));

@@ -145,12 +145,30 @@ impl Sink {
             }
         };
         self.spend(2);
-        let depth = nodes[parent as usize].depth.saturating_add(1);
-        if depth > MAX_DEPTH {
-            self.stop(Fallback::Cap);
-        }
         nodes[parent as usize].children.insert(at, child);
-        (nodes[child as usize].parent, nodes[child as usize].depth) = (parent, depth);
+        nodes[child as usize].parent = parent;
+        self.deepen(&mut nodes, parent, vec![child]);
+    }
+
+    /// Give `moved`, now children of `parent`, and all below them their depth, and stop past
+    /// `MAX_DEPTH`. A node the parser moves brings its subtree, and a template's content
+    /// lies one below its template, so neither starts the count again.
+    fn deepen(&self, nodes: &mut [Node], parent: u32, moved: Vec<u32>) {
+        let mut todo: Vec<(u32, u32)> = moved.into_iter().map(|node| (parent, node)).collect();
+        while let Some((parent, node)) = todo.pop() {
+            let depth = nodes[parent as usize].depth.saturating_add(1);
+            if depth > MAX_DEPTH {
+                return self.stop(Fallback::Cap);
+            }
+            nodes[node as usize].depth = depth;
+            self.spend(1);
+            // A content root is the node made right after its template (`create_element`).
+            let content = nodes.get(node as usize + 1);
+            let content = content.is_some_and(|next| matches!(next.kind, Kind::Root));
+            todo.extend(content.then_some((node, node + 1)));
+            let below = nodes[node as usize].children.iter();
+            todo.extend(below.map(|&below| (node, below)));
+        }
     }
 
     /// `node`'s parent and its place among the children, searched from the end, where the
@@ -382,12 +400,11 @@ impl TreeSink for Sink {
     fn reparent_children(&self, node: &u32, new_parent: &u32) {
         let mut nodes = self.nodes.borrow_mut();
         let children = std::mem::take(&mut nodes[*node as usize].children);
-        self.spend(children.len());
-        let depth = nodes[*new_parent as usize].depth.saturating_add(1);
         for &child in &children {
-            (nodes[child as usize].parent, nodes[child as usize].depth) = (*new_parent, depth);
+            nodes[child as usize].parent = *new_parent;
         }
-        nodes[*new_parent as usize].children.extend(children);
+        nodes[*new_parent as usize].children.extend(&children);
+        self.deepen(&mut nodes, *new_parent, children);
     }
 
     fn is_mathml_annotation_xml_integration_point(&self, handle: &u32) -> bool {
