@@ -37,6 +37,7 @@ fastrand.workspace = true
 httpdate.workspace = true
 mail-parser.workspace = true
 html5ever.workspace = true
+cssparser.workspace = true
 base64.workspace = true
 mail-builder.workspace = true
 uuid.workspace = true

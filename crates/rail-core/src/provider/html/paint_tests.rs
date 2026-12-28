@@ -12,10 +12,6 @@ fn decoded(
     read(bgcolor, color, style, hidden).expect("a readable style")
 }
 
-fn unescaped(text: &str) -> String {
-    unescape(text).into_owned()
-}
-
 #[test]
 fn solid_colors_obey_priority_and_only_match_whole_values() {
     let attrs = br##" bgcolor="#123456" color=Teal style="background:#AbC; color:RGB(1, 23, 255)!IMPORTANT; color:red" >"##;
@@ -57,6 +53,7 @@ fn punctuation_in_css_data_cannot_insert_declarations() {
 fn css_comments_are_read_as_a_browser_reads_them() {
     for style in [
         "/* preheader */ display:none",
+        "/* x */ display:none",
         "display/* x */:none",
         "display:/* x */none",
         "display:none/* x */",
@@ -73,6 +70,7 @@ fn css_comments_are_read_as_a_browser_reads_them() {
     for style in [
         // An unclosed comment swallows the rest of the attribute.
         "/* never closed display:none",
+        "/* x display:none",
         "color:red; /* display:none",
         // A comment separates two tokens: these are no `display: none`.
         "dis/**/play:none",
@@ -135,13 +133,23 @@ fn css_escapes_are_decoded_before_names_and_values_are_compared() {
         false,
     );
     assert_eq!(paint, (None, Some([255, 0, 0]), false));
-    assert_eq!(unescaped("a\\"), "a\u{fffd}");
-    assert_eq!(
-        unescaped("\\0 \\d800 \\110000 x"),
-        "\u{fffd}\u{fffd}\u{fffd}x"
-    );
-    assert_eq!(unescaped("\\41\r\nb\\42\tc\\1F600!"), "AbBc\u{1f600}!");
-    assert_eq!(unescaped("\\0000410"), "A0");
+    // The same decoding, seen through a name: U+FFFD for zero, a surrogate, a code point
+    // past the last and a backslash the style ends in; one white space ends an escape.
+    for (style, hidden) in [
+        (
+            "display:none;x\\0 \\d800 \\110000 y:0;\\64\r\nisplay\\3a\tx:0",
+            true,
+        ),
+        ("display:none;\\000064isplay:block", false),
+        ("display:none;\\0000640isplay:block", true),
+        ("display:none;display:block\\", true),
+    ] {
+        assert_eq!(
+            decoded(None, None, Some(style), false).2,
+            hidden,
+            "{style:?}"
+        );
+    }
 }
 
 /// Only CSS white space is trimmed (a no-break space is part of a keyword), and what an
@@ -354,6 +362,97 @@ fn escapes_and_line_breaks_are_read_whole_when_a_style_is_parted() {
     ] {
         assert!(!decoded(None, None, Some(style), false).2, "{style:?}");
     }
+}
+
+/// An at-rule in a style ends at its `{}` block in every browser: what follows is a
+/// declaration of its own, read as one.
+#[test]
+fn a_declaration_after_an_at_rule_is_read() {
+    for (style, hidden) in [
+        ("@media x {} display:none", true),
+        ("@media x { display:none }", false),
+        ("@x; display:none", true),
+        ("display:none; @x {} display:block", false),
+        ("@x display:none", false),
+    ] {
+        let paint = read(None, None, Some(style), false);
+        assert_eq!(paint.map(|p| p.2), Some(hidden), "{style}");
+    }
+}
+
+/// A `}` that closes nothing is skipped by some browsers, swallows the declaration it
+/// stands in for others, and ends the style for the rest. Where those three readings set
+/// different things, the style cannot be read.
+#[test]
+fn a_closing_brace_that_matches_nothing_makes_the_style_unreadable_where_it_matters() {
+    for style in [
+        "} display:none",
+        "display:none; } display:block",
+        "color:red; } color:blue",
+        "} display:block !important; display:none",
+        "display:none; } display:none !important; display:block",
+        "} x; display:none",
+        "display:none}",
+        "display:none; display:block}",
+    ] {
+        assert_eq!(read(None, None, Some(style), false), None, "{style}");
+    }
+    for (style, hidden) in [
+        ("display:none;}", true),
+        ("display:block !important; } display:none", false),
+        ("color:red; }", false),
+        ("x} display:none", false),
+        ("display:none; } font-size:1px", true),
+        ("x:(}); display:none", true),
+        ("x:'}'; display:none", true),
+    ] {
+        let paint = read(None, None, Some(style), false);
+        assert_eq!(paint.map(|p| p.2), Some(hidden), "{style}");
+    }
+}
+
+/// A color in a style is read from CSS tokens: an escape spells a keyword or a hex digit,
+/// never a number, only CSS white space is skipped, and a function the style ends in is
+/// closed there.
+#[test]
+fn a_style_color_is_read_from_css_tokens() {
+    for (style, color) in [
+        ("color:r\\65 d", Some([255, 0, 0])),
+        ("color:#\\66 ff", Some([255; 3])),
+        ("color:#FFF/**/!important;color:red", Some([255; 3])),
+        ("color:rgb( 1 ,/**/2 , 3 )", Some([1, 2, 3])),
+        ("color:rgb(1,2,3", Some([1, 2, 3])),
+        ("color:\u{a0}red", None),
+        ("color:red\u{2003}", None),
+        ("color:rgb(\\31,2,3)", None),
+        ("color:rgb(1,2,3,)", None),
+        ("color:rgb(1 2 3)", None),
+        ("color:rgb(+1,2,3)", None),
+        ("color:rgb(1.0,2,3)", None),
+        ("color:rgb(1e0,2,3)", None),
+        ("color:rgb(1,2,3) x", None),
+        ("color:red{}", None),
+    ] {
+        assert_eq!(
+            decoded(None, None, Some(style), false).1,
+            color,
+            "{style:?}"
+        );
+    }
+}
+
+/// Reading a style takes time in line with its length and no stack in line with its
+/// nesting, whatever it opens and never closes.
+#[test]
+fn deep_nesting_in_a_style_costs_no_stack_and_little_time() {
+    let started = std::time::Instant::now();
+    for open in ["(", "[", "{", "rgb(", "x{", "}", "{}", "x:(;"] {
+        for prefix in ["", "color:", "x "] {
+            let style = format!("display:none;{prefix}{}", open.repeat(100_000));
+            let _ = read(None, None, Some(&style), false);
+        }
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
 
 #[test]
