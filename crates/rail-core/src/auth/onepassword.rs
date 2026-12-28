@@ -402,9 +402,12 @@ impl OnePasswordSecretStore {
         Ok(self.look_up(title)?.map(|id| (id, false)))
     }
 
-    /// Ask `op item list` for the item (never `--reveal`, never the cache), and remember its id.
+    /// Ask `op item list` for every `rail`-tagged item (never `--reveal`, never the cache),
+    /// warm `self.ids` with all returned items so subsequent accounts avoid extra `op` spawns,
+    /// and return `title`'s id when present.
     fn look_up(&self, title: &str) -> Result<Option<String>, SecretError> {
         let vault = self.vault()?;
+        let scope = self.scope(vault);
         let args = [
             "item", "list", "--vault", vault, "--tags", TAG, "--format", "json",
         ];
@@ -414,12 +417,17 @@ impl OnePasswordSecretStore {
         } else {
             parse_json(&out)?
         };
-        let id = items.into_iter().find(|i| i.title == title).map(|i| i.id);
-        match &id {
-            Some(id) => self.ids.put(&self.scope(vault), title, id),
-            None => self.ids.forget(&self.scope(vault), title),
+        let mut found = None;
+        for item in items {
+            self.ids.put(&scope, &item.title, &item.id);
+            if found.is_none() && item.title == title {
+                found = Some(item.id);
+            }
         }
-        Ok(id)
+        if found.is_none() {
+            self.ids.forget(&scope, title);
+        }
+        Ok(found)
     }
 
     /// The item's tokens, revealed. `OnePasswordNoItem` when the id is gone.

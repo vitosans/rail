@@ -399,7 +399,7 @@ mod wire {
         const RAW: &str = "Subject: hi\r\n\r\nhello there";
         if command.starts_with("EXAMINE") {
             selected(100)
-        } else if command.contains("BODY.PEEK[HEADER]") {
+        } else if command.contains("BODY.PEEK[HEADER.FIELDS") {
             format!("{}{}", envelope_record(7), ok())
         } else if command.contains("RFC822.SIZE") {
             format!("* 1 FETCH (UID 7 RFC822.SIZE {})\r\n{}", RAW.len(), ok())
@@ -435,7 +435,7 @@ mod wire {
         use super::super::test_server::{REFUSALS, is_refusal, refused};
         let id = "INBOX:100:7".to_string();
         for refusal in REFUSALS {
-            let (page, _) = refused("BODY.PEEK[HEADER]", refusal, message, async |s| {
+            let (page, _) = refused("BODY.PEEK[HEADER.FIELDS", refusal, message, async |s| {
                 fetch_envelopes(s, std::slice::from_ref(&id)).await
             })
             .await;

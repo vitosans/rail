@@ -755,11 +755,11 @@ impl SyncManager {
             tracing::warn!("the sync engines were still busy at shutdown");
             return;
         };
-        let stopping: Vec<Running> = engines.running.drain().map(|(_, r)| r).collect();
         futures_util::future::join_all(
-            stopping
-                .into_iter()
-                .map(|running| stop_engine_within(running, left())),
+            engines
+                .running
+                .drain()
+                .map(|(_, running)| stop_engine_within(running, left())),
         )
         .await;
         finish_writer(engines.writer.take(), left()).await;

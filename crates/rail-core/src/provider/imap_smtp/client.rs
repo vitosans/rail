@@ -152,14 +152,19 @@ impl ImapCapabilities {
     }
 }
 
-/// Builds a TLS connector trust-anchored by `webpki-roots`.
+/// Builds a TLS connector trust-anchored by `webpki-roots`, reusing a shared `ClientConfig`
+/// so connecting does not clone the root store on every IMAP session.
 pub fn build_tls_connector() -> Result<TlsConnector, ProviderError> {
-    let mut root_store = RootCertStore::empty();
-    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = ClientConfig::builder()
-        .with_root_certificates(root_store)
-        .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+    static CONFIG: std::sync::LazyLock<Arc<ClientConfig>> = std::sync::LazyLock::new(|| {
+        let mut root_store = RootCertStore::empty();
+        root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        Arc::new(
+            ClientConfig::builder()
+                .with_root_certificates(root_store)
+                .with_no_client_auth(),
+        )
+    });
+    Ok(TlsConnector::from(Arc::clone(&CONFIG)))
 }
 
 /// Parse server name for TLS handshake.

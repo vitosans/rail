@@ -352,6 +352,11 @@ pub async fn fetch_listed_envelopes(
 /// UIDs per `UID FETCH`: IMAP command lines and server answers stay bounded.
 const ENVELOPE_CHUNK: usize = 200;
 
+/// Header fields `parse_envelope` reads; fetching only these avoids downloading multi-KiB
+/// `Received`/`DKIM`/`ARC`/`X-*` headers on every envelope.
+const ENVELOPE_HEADER_ITEMS: &str = "(UID INTERNALDATE RFC822.SIZE FLAGS \
+    BODY.PEEK[HEADER.FIELDS (From To Cc Bcc Reply-To Subject Date Message-ID In-Reply-To References)])";
+
 /// Fetches and parses the envelopes of `uids` in one mailbox. Any failure is returned: the
 /// caller must not advance its cursor past messages that were not received.
 async fn fetch_mailbox_envelopes(
@@ -367,7 +372,17 @@ async fn fetch_mailbox_envelopes(
     if status.uid_validity.unwrap_or(0) != uidvalidity {
         return Err(ProviderError::CursorExpired);
     }
+    fetch_examined_mailbox_envelopes(session, mailbox, uidvalidity, uids).await
+}
 
+/// Fetches and parses the envelopes of `uids` in a mailbox the caller already examined and
+/// verified `uidvalidity` for.
+pub(super) async fn fetch_examined_mailbox_envelopes(
+    session: &mut Session<ImapStream>,
+    mailbox: &str,
+    uidvalidity: u32,
+    uids: &[u32],
+) -> Result<Vec<Envelope>, ProviderError> {
     let mut envelopes = Vec::new();
     for chunk in uids.chunks(ENVELOPE_CHUNK) {
         let uids_str = chunk
@@ -375,8 +390,7 @@ async fn fetch_mailbox_envelopes(
             .map(u32::to_string)
             .collect::<Vec<_>>()
             .join(",");
-        let items = "(UID INTERNALDATE RFC822.SIZE FLAGS BODY.PEEK[HEADER])";
-        checked::uid_fetch(session, &uids_str, items, |record| {
+        checked::uid_fetch(session, &uids_str, ENVELOPE_HEADER_ITEMS, |record| {
             envelopes.extend(envelope_from_fetch(mailbox, uidvalidity, &record));
         })
         .await?;
@@ -434,15 +448,16 @@ async fn message_size(
     size.ok_or(ProviderError::NotFound)
 }
 
-/// Checks a message's size, fetches it whole and hands its bytes to `read`. `NotFound` only
-/// when the server answered `OK` without the message.
+/// Checks a message's size, fetches it whole and hands its bytes to `read` on the blocking
+/// pool so MIME/HTML parsing does not stall async workers. `NotFound` only when the server
+/// answered `OK` without the message.
 async fn with_whole_message<T>(
     session: &mut Session<ImapStream>,
     id: &RemoteId,
-    read: impl Fn(&[u8]) -> Result<T, ProviderError> + Send + Sync,
+    read: impl FnOnce(Vec<u8>) -> Result<T, ProviderError> + Send + 'static,
 ) -> Result<T, ProviderError>
 where
-    T: Send,
+    T: Send + 'static,
 {
     let parsed_id = ImapMessageId::parse(id.as_str())
         .ok_or_else(|| ProviderError::permanent("invalid IMAP message ID"))?;
@@ -452,19 +467,22 @@ where
             "this message is larger than Rail reads",
         ));
     }
-    let mut message = None;
+    let mut raw: Option<Vec<u8>> = None;
     let uid = parsed_id.uid.to_string();
     // Only a record that carries the body is the answer; a flag update for this UID is not.
     checked::uid_fetch_sized(session, &uid, "(BODY.PEEK[])", size, |record| {
         let body = record
             .body()
             .filter(|_| record.uid() == Some(parsed_id.uid));
-        if let (Some(body), None) = (body, &message) {
-            message = Some(read(body));
+        if let (Some(body), None) = (body, &raw) {
+            raw = Some(body.to_vec());
         }
     })
     .await?;
-    message.unwrap_or(Err(ProviderError::NotFound))
+    let raw = raw.ok_or(ProviderError::NotFound)?;
+    tokio::task::spawn_blocking(move || read(raw))
+        .await
+        .map_err(|_| ProviderError::transient("message parsing task cancelled"))?
 }
 
 /// Fetches the full message body for a given remote ID.
@@ -472,7 +490,7 @@ pub async fn fetch_body(
     session: &mut Session<ImapStream>,
     id: &RemoteId,
 ) -> Result<Body, ProviderError> {
-    with_whole_message(session, id, parse_body).await
+    with_whole_message(session, id, |raw| parse_body(&raw)).await
 }
 
 /// Fetches raw attachment bytes for a message ID and part identifier.
@@ -481,7 +499,8 @@ pub async fn fetch_attachment(
     id: &RemoteId,
     part: &str,
 ) -> Result<Vec<u8>, ProviderError> {
-    with_whole_message(session, id, |raw| extract_attachment(raw, part)).await
+    let part = part.to_string();
+    with_whole_message(session, id, move |raw| extract_attachment(&raw, &part)).await
 }
 
 /// Performs an IMAP search on the given mailbox matching text query terms. Hits carry the

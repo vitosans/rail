@@ -8,8 +8,8 @@ use async_imap::types::Flag;
 use super::checked;
 use super::client::{ImapStream, classify_imap_error};
 use super::identity::ImapMessageId;
-use super::read::fetch_envelopes;
-use crate::provider::{ChangeSet, ProviderError, Relabel, RemoteId, SyncCursor};
+use super::read::fetch_examined_mailbox_envelopes;
+use crate::provider::{ChangeSet, ProviderError, Relabel, SyncCursor};
 
 /// Parsed representation of an IMAP sync cursor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,12 +118,17 @@ async fn fetch_new_messages(
         let nothing = crate::provider::EnvelopePage::default();
         return Ok((nothing, parsed.last_uid, false));
     }
-    let ids: Vec<RemoteId> = page_uids
-        .iter()
-        .map(|&uid| ImapMessageId::new(&parsed.mailbox, parsed.uidvalidity, uid).to_remote_id())
-        .collect();
-
-    let envelopes = fetch_envelopes(session, &ids).await?;
+    let envelopes = crate::provider::EnvelopePage {
+        envelopes: fetch_examined_mailbox_envelopes(
+            session,
+            &parsed.mailbox,
+            parsed.uidvalidity,
+            page_uids,
+        )
+        .await?,
+        skipped: Vec::new(),
+        next: None,
+    };
     let received: HashSet<u32> = (envelopes.envelopes.iter())
         .filter_map(|e| ImapMessageId::parse(&e.remote_id).map(|id| id.uid))
         .collect();
