@@ -4,6 +4,8 @@
 pub mod auth_results;
 #[cfg(test)]
 mod auth_results_tests;
+#[cfg(test)]
+mod cpu_clock;
 pub mod error;
 pub mod gmail;
 pub mod graph;

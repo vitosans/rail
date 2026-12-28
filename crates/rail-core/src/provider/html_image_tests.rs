@@ -1,8 +1,7 @@
 //! The images of the rich text: where each stands among the runs, what its tag says
 //! (address, alt text, declared size), the caps, and that a flood of tags stays bounded.
 
-use std::time::Instant;
-
+use super::cpu_clock::CpuClock;
 use super::gmail::SLOWDOWN;
 use super::html::{Image, MAX_ALT_CHARS, MAX_IMAGES, html_styled};
 
@@ -83,7 +82,7 @@ fn a_flood_of_image_tags_stays_bounded() {
             html.push_str("<img src=cid:a alt=b width=1 height=1 style=\"width:1px\">x");
         }
         html.push_str("<p>zzend</p>");
-        let started = Instant::now();
+        let started = CpuClock::start();
         let styled = html_styled(&html);
         let took = started.elapsed();
         assert!(took.as_secs() < 5 * u64::from(SLOWDOWN), "took {took:?}");

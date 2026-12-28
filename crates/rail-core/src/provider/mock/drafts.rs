@@ -77,6 +77,14 @@ pub(super) fn find(m: &Mailbox, message: &str) -> Option<RemoteId> {
 }
 
 impl MockProvider {
+    /// Keep sends in flight until the test releases them: one send per
+    /// `release.notify_one()`.
+    pub(crate) fn hold_sends(&self) -> std::sync::Arc<super::SendHold> {
+        let hold = std::sync::Arc::new(super::SendHold::default());
+        self.with(|m| m.send_hold = Some(hold.clone()));
+        hold
+    }
+
     /// Gmail's `messages.send` of `raw`, played on the mailbox and recorded.
     pub(crate) async fn send_raw(
         &self,
@@ -84,7 +92,11 @@ impl MockProvider {
         thread_id: Option<&str>,
     ) -> Result<SentReceipt, ProviderError> {
         self.enter(Call::Send, None)?;
-        let delay = self.lock().action_delay;
+        let (delay, hold) = self.with(|m| (m.action_delay, m.send_hold.clone()));
+        if let Some(hold) = hold {
+            hold.started.notify_one();
+            hold.release.notified().await;
+        }
         tokio::time::sleep(delay).await;
         let mut m = self.lock();
         if thread_id.is_some_and(|t| m.missing_threads.contains(t)) {
