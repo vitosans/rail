@@ -178,6 +178,10 @@ async fn a_refused_listing_removes_nothing() {
 /// not even the first page's finding is reported.
 #[tokio::test]
 async fn a_listing_refused_part_way_removes_nothing() {
+    // The delta saw the mailbox as the listing will: only a listing wrongly remembered as
+    // clean could make the next check not due.
+    let checks = Mutex::new(RemovalChecks::default());
+    delta(&checks, 0, 50).await;
     let (gone, commands) = refused(
         "UID FETCH 2000",
         super::test_server::no,
@@ -185,15 +189,11 @@ async fn a_listing_refused_part_way_removes_nothing() {
             true => examined(0, 100, 50),
             false => ok(),
         },
-        async |session| {
-            let checks = Mutex::new(RemovalChecks::default());
-            let gone = removed(session, &checks, &cursor(), &held(&[4, 2000])).await;
-            (gone, checks.lock().unwrap().due())
-        },
+        async |session| removed(session, &checks, &cursor(), &held(&[4, 2000])).await,
     )
     .await;
-    assert!(is_refusal(&gone.0), "{gone:?}");
-    assert!(gone.1, "a failed listing is not remembered as clean");
+    assert!(is_refusal(&gone), "{gone:?}");
+    assert!(due(&checks), "a failed listing is not remembered as clean");
     assert_eq!(commands.len(), 3);
 }
 
