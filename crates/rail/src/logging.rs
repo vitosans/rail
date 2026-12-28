@@ -47,7 +47,15 @@ const PINNED: &[&str] = &[
 /// Libraries capped at `warn` with no way round it: at trace async-imap logs every command
 /// it sends, `LOGIN` with the password among them, and lettre logs what it writes, `AUTH
 /// PLAIN` and the message among it. A password does not expire as an access token does.
-const CAPPED: &[&str] = &["async_imap", "imap_proto", "lettre"];
+/// html5ever (the rich reader's HTML parser) logs the characters it reads at trace and the
+/// tags at debug: mail text.
+const CAPPED: &[&str] = &[
+    "async_imap",
+    "imap_proto",
+    "lettre",
+    "html5ever",
+    "markup5ever",
+];
 
 /// `RUST_LOG`, or `info`, with `PINNED` on top; for `rail mcp` also `rmcp=error`.
 fn filter(mcp: bool) -> EnvFilter {
@@ -187,6 +195,22 @@ mod tests {
         let log = logged("warn,async_imap::client=trace", false, a_login_and_a_send);
         assert!(log.contains("a warning is kept"), "{log}");
         assert!(!log.contains("hunter2"), "{log}");
+    }
+
+    /// The HTML parser logs the characters it reads at trace, and the tags at debug.
+    #[test]
+    fn the_html_parser_never_writes_mail_text_to_the_log() {
+        let parsing = || {
+            tracing::trace!(target: "html5ever::tokenizer", "got characters \"dear Dana\"");
+            tracing::debug!(target: "html5ever::tree_builder", "processing dear Dana");
+            tracing::trace!(target: "markup5ever::interface", "dear Dana");
+            tracing::warn!(target: "html5ever::tokenizer", "a warning is kept");
+        };
+        for rust_log in ["trace", "info,html5ever::tokenizer=trace,markup5ever=trace"] {
+            let log = logged(rust_log, false, parsing);
+            assert!(!log.contains("dear Dana"), "{rust_log}: {log}");
+            assert!(log.contains("a warning is kept"), "{rust_log}: {log}");
+        }
     }
 
     /// A crate whose name only starts like a capped one is not capped.
