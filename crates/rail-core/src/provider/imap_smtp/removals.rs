@@ -40,7 +40,7 @@ pub(super) const LISTING_UNCONFIRMED: &str = "the IMAP server gave two different
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailboxState {
     mailbox: String,
-    uidvalidity: u32,
+    pub(super) uidvalidity: u32,
     exists: u32,
     uid_next: Option<u32>,
 }

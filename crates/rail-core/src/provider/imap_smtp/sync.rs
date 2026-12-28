@@ -77,7 +77,7 @@ pub async fn sync_changes_for(
     let examine_status = checked::examine(session, &parsed.mailbox).await?;
 
     let state = MailboxState::of(&parsed.mailbox, &examine_status)?;
-    if checked::uidvalidity(&examine_status)? != parsed.uidvalidity {
+    if state.uidvalidity != parsed.uidvalidity {
         return Err(ProviderError::CursorExpired);
     }
 
