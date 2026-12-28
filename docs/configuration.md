@@ -456,7 +456,7 @@ reinstalling `rail` while a daemon runs is enough.
 The login unit written by `rail daemon install`:
 
 - runs the `rail` you installed it with (install again after moving it). When that `rail` is the
-  first one on your `PATH`, the unit records the `PATH` entry itself, without following symlinks,
+  first one on your `PATH` that you can run (as your shell picks it), the unit records the `PATH` entry itself, without following symlinks,
   so a Homebrew or Nix profile upgrade that replaces the versioned directory behind it needs no
   new install. Otherwise (and when that `PATH` entry holds a character the unit cannot hold,
   such as a quote or `*` for systemd) it records the binary's resolved path. It also records

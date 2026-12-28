@@ -15,7 +15,9 @@ All notable changes to Rail are recorded here. The format follows
   extended ACL (`setfacl` on Linux, `chmod +a` on macOS) on the way to the `PATH` entry or to
   the binary is no longer judged by its mode bits, which do not show whom the ACL lets write.
   In both cases the unit records the binary's resolved path, as it does whenever the `PATH`
-  entry could be pointed elsewhere (#297).
+  entry could be pointed elsewhere. The `rail` looked for on `PATH` is now the first one
+  you can execute, as your shell picks it, not the first with an execute bit for anyone
+  (#297).
 - **`rail doctor` no longer blames the login daemon for another configuration's `op_path`.**
   Beside an installed login unit that pins another `RAIL_CONFIG_DIR`, the warning about a
   refused `op_path` now says that a daemon started with this configuration cannot read

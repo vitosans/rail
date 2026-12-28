@@ -579,6 +579,30 @@ fn a_rail_on_path_that_cannot_run_or_is_dangling_is_skipped() {
     );
 }
 
+/// Issue #297: an execute bit for someone else is not enough. The owner of a 0611 file cannot
+/// run it, so the shell passes it over, and so does the unit.
+#[test]
+fn a_rail_on_path_the_installing_user_cannot_execute_is_skipped() {
+    if current_uid() == 0 {
+        return; // root may execute a file with any execute bit
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let running = versioned_binary(dir.path(), "0.12.0");
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let others = root.join("others");
+    std::fs::create_dir_all(&others).unwrap();
+    std::fs::write(others.join("rail"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(others.join("rail"), std::fs::Permissions::from_mode(0o611)).unwrap();
+    let bin = dir_linking_to(dir.path(), "bin", &running);
+    let path = path_of(&[&others, &bin]);
+
+    assert!(!is_executable_file(&others.join("rail")));
+    assert_eq!(
+        exe_to_record(&running, Some(&path), current_uid()),
+        bin.join("rail")
+    );
+}
+
 /// A `PATH` entry that cannot go into a unit must not make install fail where the canonical
 /// path would have worked: a control character is refused by both units.
 #[test]

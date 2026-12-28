@@ -182,10 +182,12 @@ fn fits_unit(exe: &Path) -> bool {
     }
 }
 
-/// Whether `path` is (or links to) a regular file with an execute bit; a dangling link is not.
+/// Whether `path` is (or links to) a regular file the user running Rail may execute, by the
+/// system's own answer (`access(2)`): an execute bit for someone else does not count. A
+/// dangling link is not.
 pub(super) fn is_executable_file(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    std::fs::metadata(path).is_ok_and(|m| m.is_file())
+        && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
 /// `setup` for a given `HOME` and config home.
