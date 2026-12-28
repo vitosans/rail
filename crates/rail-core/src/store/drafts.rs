@@ -494,15 +494,19 @@ pub(super) fn save_in(
         update_draft(conn, id, w, now)?;
         return Ok(DraftSaved::Saved(id));
     }
-    let known: Option<DraftId> = conn
+    let known: Option<(DraftId, i64)> = conn
         .query_row(
-            "SELECT id FROM drafts WHERE client_token = ?1 AND account_id = ?2",
-            params![token, w.account_id],
-            |r| r.get(0),
+            "SELECT id, account_id FROM drafts WHERE client_token = ?1",
+            params![token],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    if let Some(id) = known {
-        return Ok(DraftSaved::Saved(id));
+    if let Some((id, owner)) = known {
+        return Ok(if owner == w.account_id {
+            DraftSaved::Saved(id)
+        } else {
+            DraftSaved::TokenUsed
+        });
     }
     insert_draft(conn, w, Some(token), now)?;
     Ok(DraftSaved::Saved(conn.last_insert_rowid()))

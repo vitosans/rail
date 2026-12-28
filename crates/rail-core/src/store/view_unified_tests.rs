@@ -256,3 +256,39 @@ fn sidebar_counts_the_starred_unread_threads_and_the_drafts() {
         0
     );
 }
+
+#[test]
+fn empty_older_or_newer_page_reports_anchor_as_present_beyond() {
+    let mut store = two_kinds();
+    put(&mut store, 1, vec![in_folder("only", "INBOX", 10)]);
+    let q = query(
+        Scope::Inbox { account_id: 1 },
+        "",
+    );
+    let first = store.thread_page(&q, PageAt::First).unwrap();
+    assert_eq!(first.rows.len(), 1);
+    let anchor = first.rows[0].key;
+    let older = store.thread_page(&q, PageAt::Older(anchor)).unwrap();
+    assert!(older.rows.is_empty());
+    assert!(older.newer, "anchor itself exists newer than the empty older page");
+    let newer = store.thread_page(&q, PageAt::Newer(anchor)).unwrap();
+    assert!(newer.rows.is_empty());
+    assert!(newer.older, "anchor itself exists older than the empty newer page");
+}
+
+#[test]
+fn mailbox_filters_ignore_non_object_json_elements() {
+    let mut store = two_kinds();
+    put(&mut store, 1, vec![in_folder("m1", "INBOX", 10)]);
+    store
+        .conn()
+        .execute(
+            "UPDATE messages SET from_json = '[\"alice\"]' WHERE remote_id = 'm1'",
+            [],
+        )
+        .unwrap();
+    let like_q = query(Scope::Inbox { account_id: 1 }, "from:alice");
+    assert!(store.thread_page(&like_q, PageAt::First).unwrap().rows.is_empty());
+    let exact_q = query(Scope::Inbox { account_id: 1 }, "from:<alice@example.com>");
+    assert!(store.thread_page(&exact_q, PageAt::First).unwrap().rows.is_empty());
+}

@@ -287,8 +287,9 @@ fn mailbox_like(columns: &[&str]) -> String {
         .map(|c| {
             format!(
                 "EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid({c}) THEN {c} ELSE '[]' END) j \
-                 WHERE json_extract(j.value, '$.name') LIKE ? ESCAPE '\\' \
-                 OR json_extract(j.value, '$.address') LIKE ? ESCAPE '\\')"
+                 WHERE j.type = 'object' \
+                 AND (json_extract(j.value, '$.name') LIKE ? ESCAPE '\\' \
+                 OR json_extract(j.value, '$.address') LIKE ? ESCAPE '\\'))"
             )
         })
         .collect::<Vec<_>>()
@@ -310,7 +311,8 @@ fn angled(value: &str) -> Option<&str> {
 fn mailbox_is(column: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid({column}) THEN {column} \
-         ELSE '[]' END) j WHERE json_extract(j.value, '$.address') = ? COLLATE NOCASE)"
+         ELSE '[]' END) j WHERE j.type = 'object' \
+         AND json_extract(j.value, '$.address') = ? COLLATE NOCASE)"
     )
 }
 

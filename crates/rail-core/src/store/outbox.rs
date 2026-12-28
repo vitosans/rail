@@ -455,7 +455,7 @@ pub(crate) fn complete(
         .flatten();
     if let Some(draft) = sent {
         if !draft_consumed && let Some((account_id, Some(remote))) = draft_remote(tx, draft)? {
-            let token = format!("after-send-{id}");
+            let token = format!("after-send-{}", crate::ops::client_token());
             insert_delete_draft(tx, account_id, draft, &remote, &token, now)?;
         }
         tx.execute(

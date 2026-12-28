@@ -137,7 +137,7 @@ pub(super) fn discard_in(
     tx.execute("DELETE FROM outbox WHERE draft_id = ?1", [id])?;
     tx.execute("DELETE FROM drafts WHERE id = ?1", [id])?;
     if let Some(remote) = remote {
-        let token = format!("discard-{id}-{now}");
+        let token = format!("discard-{}", crate::ops::client_token());
         insert_delete_draft(tx, account_id, id, &remote, &token, now)?;
     }
     Ok(DraftDeleteOutcome::Deleted)

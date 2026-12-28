@@ -157,6 +157,14 @@ fn move_message(
     touched: &mut BTreeSet<i64>,
 ) -> Result<(), StoreError> {
     if let Some((id, thread_id)) = message_row(tx, account, old)? {
+        if let Some((existing_id, existing_thread)) = message_row(tx, account, new)?
+            && existing_id != id
+        {
+            // A concurrent sync already inserted the destination row; drop the duplicate so
+            // the moved row keeps its rowid (referenced by in-flight outbox reversals) and body.
+            tx.execute("DELETE FROM messages WHERE id = ?1", [existing_id])?;
+            touched.insert(existing_thread);
+        }
         tx.execute(
             "UPDATE messages SET remote_id = ?2 WHERE id = ?1",
             params![id, new],
