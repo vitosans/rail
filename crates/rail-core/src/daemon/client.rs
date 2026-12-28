@@ -65,6 +65,38 @@ fn unparsable(what: &str, error: &serde_json::Error) -> OpError {
     .with_detail(error.to_string())
 }
 
+/// Distinguishes an application-level RPC failure from a closed transport so callers
+/// (`Connector::call`) never mistake a legitimate error followed by a socket close for a
+/// dropped connection.
+pub(super) enum CallError {
+    App(OpError),
+    Closed(OpError),
+}
+
+impl CallError {
+    fn into_op(self) -> OpError {
+        match self {
+            Self::App(error) | Self::Closed(error) => error,
+        }
+    }
+}
+
+/// Removes a pending call entry if the future awaiting it is dropped/cancelled before a
+/// response arrives.
+struct CallGuard<'a> {
+    waiting: &'a Mutex<Waiting>,
+    id: u64,
+    active: bool,
+}
+
+impl Drop for CallGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            state(self.waiting).calls.remove(&self.id);
+        }
+    }
+}
+
 impl DaemonClient {
     /// Start reading and writing on `stream` and say hello with `version` and this process's
     /// display and browser.
@@ -85,7 +117,9 @@ impl DaemonClient {
             browser,
         };
         let params = serde_json::to_value(&hello).map_err(|e| OpError::internal(e.to_string()))?;
-        let answer = call_raw(&inner, Hello::NAME, params).await?;
+        let answer = call_raw(&inner, Hello::NAME, params)
+            .await
+            .map_err(CallError::into_op)?;
         let hello: HelloResponse =
             serde_json::from_value(answer).map_err(|e| unparsable(Hello::NAME, &e))?;
         Ok(Self {
@@ -106,9 +140,20 @@ impl DaemonClient {
 
     /// Run operation `O` in the daemon.
     pub async fn call<O: Operation>(&self, request: &O::Request) -> Result<O::Response, OpError> {
-        let params = serde_json::to_value(request).map_err(|e| OpError::internal(e.to_string()))?;
+        self.call_checked::<O>(request)
+            .await
+            .map_err(CallError::into_op)
+    }
+
+    /// Run operation `O`, keeping transport closure distinct from an application error.
+    pub(super) async fn call_checked<O: Operation>(
+        &self,
+        request: &O::Request,
+    ) -> Result<O::Response, CallError> {
+        let params = serde_json::to_value(request)
+            .map_err(|e| CallError::App(OpError::internal(e.to_string())))?;
         let result = call_raw(&self.inner, O::NAME, params).await?;
-        serde_json::from_value(result).map_err(|e| unparsable(O::NAME, &e))
+        serde_json::from_value(result).map_err(|e| CallError::App(unparsable(O::NAME, &e)))
     }
 
     /// Every notification the daemon sends on this connection from now on.
@@ -123,7 +168,7 @@ fn start(stream: UnixStream) -> Inner {
     let waiting = Arc::new(Mutex::new(Waiting::default()));
     let (notifications, _) = broadcast::channel(NOTIFICATION_BUFFER);
     let reader = tokio::spawn(read_loop(read, waiting.clone(), notifications.clone()));
-    let writer = tokio::spawn(write_loop(write, outgoing));
+    let writer = tokio::spawn(write_loop(write, outgoing, waiting.clone()));
     Inner {
         frames,
         waiting,
@@ -151,24 +196,33 @@ fn closed_error(waiting: &Mutex<Waiting>) -> OpError {
     state(waiting).failure.clone().unwrap_or_else(disconnected)
 }
 
-async fn call_raw(inner: &Inner, method: &str, params: Value) -> Result<Value, OpError> {
+async fn call_raw(inner: &Inner, method: &str, params: Value) -> Result<Value, CallError> {
     let id = inner.next_id.fetch_add(1, Ordering::Relaxed);
-    let frame = encode_frame(&Request::new(id, method, params))?;
+    let frame = encode_frame(&Request::new(id, method, params))
+        .map_err(|e| CallError::App(OpError::from(e)))?;
     let (tx, rx) = oneshot::channel();
     {
         let mut waiting = state(&inner.waiting);
         if waiting.closed {
-            return Err(waiting.failure.clone().unwrap_or_else(disconnected));
+            return Err(CallError::Closed(
+                waiting.failure.clone().unwrap_or_else(disconnected),
+            ));
         }
         waiting.calls.insert(id, tx);
     }
+    let mut guard = CallGuard {
+        waiting: &inner.waiting,
+        id,
+        active: true,
+    };
     if inner.frames.send(frame).is_err() {
-        state(&inner.waiting).calls.remove(&id);
-        return Err(closed_error(&inner.waiting));
+        return Err(CallError::Closed(closed_error(&inner.waiting)));
     }
-    match rx.await {
-        Ok(response) => response.into_result(),
-        Err(_) => Err(closed_error(&inner.waiting)),
+    let answer = rx.await;
+    guard.active = false;
+    match answer {
+        Ok(response) => response.into_result().map_err(CallError::App),
+        Err(_) => Err(CallError::Closed(closed_error(&inner.waiting))),
     }
 }
 
@@ -210,11 +264,65 @@ async fn read_loop(
     waiting.calls.clear();
 }
 
-async fn write_loop(mut write: OwnedWriteHalf, mut frames: mpsc::UnboundedReceiver<Vec<u8>>) {
+async fn write_loop(
+    mut write: OwnedWriteHalf,
+    mut frames: mpsc::UnboundedReceiver<Vec<u8>>,
+    waiting: Arc<Mutex<Waiting>>,
+) {
     while let Some(frame) = frames.recv().await {
         if write.write_all(&frame).await.is_err() {
+            let mut waiting = state(&waiting);
+            waiting.closed = true;
+            waiting.calls.clear();
             break;
         }
     }
     let _ = write.shutdown().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::wire::Response;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn cancelled_call_removes_its_entry_from_waiting_calls() {
+        let (client_stream, _server_stream) = UnixStream::pair().unwrap();
+        let inner = Arc::new(start(client_stream));
+        let timed_out = tokio::time::timeout(
+            std::time::Duration::from_millis(20),
+            call_raw(&inner, "slow", Value::Null),
+        )
+        .await;
+        assert!(timed_out.is_err());
+        assert!(
+            state(&inner.waiting).calls.is_empty(),
+            "dropping the future must clean up waiting.calls"
+        );
+    }
+
+    #[tokio::test]
+    async fn app_error_followed_by_immediate_close_is_not_classified_as_closed() {
+        let (client_stream, server_stream) = UnixStream::pair().unwrap();
+        let inner = Arc::new(start(client_stream));
+        let server = tokio::spawn(async move {
+            let mut reader = BufReader::new(server_stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let req: Request = serde_json::from_str(&line).unwrap();
+            let err = crate::daemon::wire::RpcError::from_op(&OpError::invalid_input("bad input"));
+            let frame = encode_frame(&Response::err(Some(req.id), err)).unwrap();
+            let mut stream = reader.into_inner();
+            stream.write_all(&frame).await.unwrap();
+            // Immediately close socket after sending the error response.
+            drop(stream);
+        });
+        let outcome = call_raw(&inner, "test.op", Value::Null).await;
+        server.await.unwrap();
+        assert!(
+            matches!(outcome, Err(CallError::App(ref e)) if e.code == ErrorCode::InvalidInput),
+            "expected CallError::App(InvalidInput)"
+        );
+    }
 }

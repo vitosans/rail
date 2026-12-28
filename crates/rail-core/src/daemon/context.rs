@@ -1,6 +1,7 @@
 //! What every handler runs against: the paths, the shared HTTP client, the browser opener and
 //! the daemon's in-memory state.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use url::Url;
@@ -11,7 +12,83 @@ use crate::auth::{ItemIdCache, http_client};
 use crate::config::lock::lock_config;
 use crate::ops::{BrowserEnv, ErrorCode, OpError};
 use crate::paths::Paths;
+use crate::store::Store;
 use crate::sync::SyncManager;
+
+/// Maximum warm `query_only` SQLite reader connections cached on `DaemonContext`.
+const MAX_POOLED_READERS: usize = 8;
+
+#[cfg(unix)]
+type DbIdentity = (u64, u64);
+#[cfg(not(unix))]
+type DbIdentity = ();
+
+fn db_identity(path: &Path) -> Option<DbIdentity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Some(())
+    }
+}
+
+#[derive(Default)]
+struct ReaderPoolState {
+    identity: Option<DbIdentity>,
+    idle: Vec<Store>,
+}
+
+/// Bounded pool of warm `query_only` `Store` connections for daemon read handlers.
+/// Stale handles are discarded automatically if the database file is replaced on disk or if a
+/// read fails.
+#[derive(Default)]
+struct ReaderPool {
+    state: Mutex<ReaderPoolState>,
+}
+
+impl ReaderPool {
+    fn read<T>(
+        &self,
+        db: &Path,
+        work: impl FnOnce(&Store) -> Result<T, OpError>,
+    ) -> Result<T, OpError> {
+        let identity = db_identity(db);
+        let store = {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if guard.identity != identity {
+                guard.idle.clear();
+                guard.identity = identity;
+            }
+            guard.idle.pop()
+        };
+        let store = match store {
+            Some(store) => store,
+            None => Store::open_reader(db)?,
+        };
+        let result = work(&store);
+        if result.is_ok() {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if guard.identity == identity && guard.idle.len() < MAX_POOLED_READERS {
+                guard.idle.push(store);
+            }
+        }
+        result
+    }
+
+    #[cfg(test)]
+    fn idle_len(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .idle
+            .len()
+    }
+}
 
 /// Starts the browser on a URL. Injected so tests never start a real one; the binary passes
 /// its opener, which honours `RAIL_TEST_OPENER` in debug builds.
@@ -46,6 +123,8 @@ pub struct DaemonContext {
     pub(crate) pending: PendingTable,
     /// Messages whose body `attachment.image` fetched again for a missing Content-ID.
     pub(crate) inline_refreshes: InlineRefreshes,
+    /// Warm read-only SQLite connections shared across daemon handlers.
+    readers: Arc<ReaderPool>,
     /// Tests hold a save at its start to prove a disconnect cannot stop it.
     #[cfg(any(test, feature = "test-gates"))]
     pub save_gate: Arc<SaveGate>,
@@ -128,6 +207,7 @@ impl DaemonContext {
             config_lock: Mutex::new(()),
             pending: PendingTable::default(),
             inline_refreshes: InlineRefreshes::default(),
+            readers: Arc::new(ReaderPool::default()),
             #[cfg(any(test, feature = "test-gates"))]
             save_gate: Arc::new(SaveGate::default()),
             #[cfg(any(test, feature = "test-gates"))]
@@ -236,6 +316,22 @@ impl DaemonContext {
         tokio::task::spawn_blocking(work)
             .await
             .map_err(|e| OpError::internal(format!("blocking task failed: {e}")))?
+    }
+
+    /// Run a read-only store query against a pooled `Store::open_reader` connection on the
+    /// blocking pool.
+    pub(crate) async fn read_store<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Store) -> Result<T, OpError> + Send + 'static,
+    ) -> Result<T, OpError> {
+        let pool = Arc::clone(&self.readers);
+        let db = self.paths.db_file();
+        self.blocking(move || pool.read(&db, work)).await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pooled_readers(&self) -> usize {
+        self.readers.idle_len()
     }
 
     /// `blocking`, holding the config lock for the whole of `work`.

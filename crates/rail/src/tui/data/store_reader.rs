@@ -83,6 +83,12 @@ pub struct StoreReader {
     /// The newest select-all read's sequence number: an older one skips its query. Its own
     /// gate, so a select-all and the list never cancel each other.
     latest_match: Arc<AtomicU64>,
+    /// The newest sidebar read's sequence number: an older one skips its query.
+    latest_sidebar: Arc<AtomicU64>,
+    /// The newest thread-detail read's sequence number: an older one skips its query.
+    latest_thread: Arc<AtomicU64>,
+    /// The newest address-suggestion read's sequence number: an older one skips its query.
+    latest_suggest: Arc<AtomicU64>,
     /// Reads that reached the store (tests).
     #[cfg(test)]
     queries: Arc<AtomicUsize>,
@@ -96,6 +102,9 @@ impl StoreReader {
             detail_conn: Arc::default(),
             latest_list: Arc::default(),
             latest_match: Arc::default(),
+            latest_sidebar: Arc::default(),
+            latest_thread: Arc::default(),
+            latest_suggest: Arc::default(),
             #[cfg(test)]
             queries: Arc::default(),
         }
@@ -227,18 +236,25 @@ impl StoreReader {
         saved: Vec<Filter>,
         utc_offset: i32,
     ) -> Effect {
+        Self::newest(&self.latest_sidebar, seq);
         let reader = self.clone();
         job(move |sink| async move {
+            let gate = Some((reader.latest_sidebar.clone(), seq));
             let result = reader
-                .read(move |store| sidebar(store, &addresses, &names, &saved, utc_offset))
+                .read_on(&reader.conn, gate, move |store| {
+                    sidebar(store, &addresses, &names, &saved, utc_offset)
+                })
                 .await;
             send(&sink, MailEvent::Sidebar { seq, result });
         })
     }
 
     async fn read_thread(&self, seq: u64, thread_id: i64) -> MailEvent {
+        let gate = Some((self.latest_thread.clone(), seq));
         let result = self
-            .read_detail(move |store| store.thread_detail(thread_id))
+            .read_on(&self.detail_conn, gate, move |store| {
+                store.thread_detail(thread_id)
+            })
             .await;
         MailEvent::Thread {
             seq,
@@ -248,6 +264,7 @@ impl StoreReader {
     }
 
     pub fn thread(&self, seq: u64, thread_id: i64) -> Effect {
+        Self::newest(&self.latest_thread, seq);
         let reader = self.clone();
         job(move |sink| async move {
             send(&sink, reader.read_thread(seq, thread_id).await);
@@ -337,10 +354,14 @@ impl StoreReader {
 
     /// The best address-book matches for `prefix`.
     pub fn suggest(&self, seq: u64, prefix: String) -> Effect {
+        Self::newest(&self.latest_suggest, seq);
         let reader = self.clone();
         job(move |sink| async move {
+            let gate = Some((reader.latest_suggest.clone(), seq));
             let result = reader
-                .read(move |store| store.address_suggestions(&prefix, SUGGESTION_LIMIT))
+                .read_on(&reader.conn, gate, move |store| {
+                    store.address_suggestions(&prefix, SUGGESTION_LIMIT)
+                })
                 .await;
             send(&sink, MailEvent::Suggestions { seq, result });
         })

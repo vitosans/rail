@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use sha2::{Digest, Sha256};
 
-use super::attachments::{create_new_private, sweep_token, write_synced};
+use super::attachments::{create_new_private, write_synced};
 use super::inline_refresh::refresh_once;
 use crate::auth::random_token;
 use crate::daemon::DaemonContext;
@@ -27,7 +27,6 @@ use crate::ops::{
 };
 use crate::paths::{Paths, create_private_dir};
 use crate::provider::http::{RetryPolicy, with_retry_policy};
-use crate::store::Store;
 use crate::store::view::AttachmentView;
 use crate::sync::manager::Reach;
 
@@ -98,12 +97,9 @@ async fn inline_part(
     account_id: i64,
     request: &AttachmentImageRequest,
 ) -> Result<Option<AttachmentView>, OpError> {
-    let db = ctx.paths.db_file();
     let (message, content_id) = (request.message_id.clone(), request.content_id.clone());
-    ctx.blocking(move || {
-        Ok(Store::open_reader(&db)?.inline_part(account_id, &message, &content_id)?)
-    })
-    .await
+    ctx.read_store(move |store| Ok(store.inline_part(account_id, &message, &content_id)?))
+        .await
 }
 
 /// Never the Content-ID: it is the sender's text, and the front end already knows it.
@@ -126,17 +122,19 @@ fn cache_key(account_id: i64, request: &AttachmentImageRequest) -> String {
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Sweep and trim, then write `bytes` to a temporary 0600 file in `images_dir()` and rename it
-/// to `path`, so a reader never sees half a picture.
+/// Sweep and trim in a single directory scan, then write `bytes` to a temporary 0600 file in
+/// `images_dir()` and rename it to `path`, so a reader never sees half a picture.
 pub(super) fn write_cached(paths: &Paths, path: &Path, bytes: &[u8]) -> Result<(), OpError> {
     let dir = paths.images_dir();
     create_private_dir(&dir).map_err(|error| io_error("creating the image cache", &error))?;
-    if let Err(error) = sweep(&dir, SystemTime::now()) {
-        tracing::warn!(kind = ?error.kind(), "the cached pictures were not swept");
-    }
     let incoming = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    if let Err(error) = trim(&dir, MAX_IMAGE_CACHE_BYTES, incoming) {
-        tracing::warn!(kind = ?error.kind(), "the image cache was not trimmed");
+    if let Err(error) = sweep_and_trim(
+        &dir,
+        SystemTime::now().checked_sub(IMAGE_STALE_AFTER),
+        MAX_IMAGE_CACHE_BYTES,
+        incoming,
+    ) {
+        tracing::warn!(kind = ?error.kind(), "the image cache was not swept and trimmed");
     }
     let temporary = dir.join(format!(".{}.part", random_token()));
     let written = create_new_private(&temporary)
@@ -169,22 +167,23 @@ pub(super) fn cached(path: &Path) -> bool {
     }
 }
 
-/// Remove every regular file directly in `dir` last changed before `now - IMAGE_STALE_AFTER`;
-/// how many went. As the attachments sweep: a symlink or a directory is never followed or
-/// removed, and an entry it cannot read or remove does not stop the rest, the first such
-/// failure coming back at the end.
-fn sweep(dir: &Path, now: SystemTime) -> std::io::Result<usize> {
-    match now.checked_sub(IMAGE_STALE_AFTER) {
-        Some(cutoff) => sweep_token(dir, cutoff),
-        None => Ok(0),
-    }
-}
-
 /// Remove the oldest regular files directly in `dir` until they and `incoming` more bytes fit in
 /// `cap`; how many went. A symlink or a directory is never counted or removed, nor another
 /// write's temporary `.part` file. An entry it cannot read or remove does not stop the rest,
 /// the first such failure coming back at the end.
+#[cfg(test)]
 pub(super) fn trim(dir: &Path, cap: u64, incoming: u64) -> std::io::Result<usize> {
+    sweep_and_trim(dir, None, cap, incoming)
+}
+
+/// Remove regular files older than `cutoff` (when set) and, if the remaining files plus
+/// `incoming` exceed `cap`, remove the oldest files until they fit—in a single `read_dir` scan.
+fn sweep_and_trim(
+    dir: &Path,
+    cutoff: Option<SystemTime>,
+    cap: u64,
+    incoming: u64,
+) -> std::io::Result<usize> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -192,26 +191,38 @@ pub(super) fn trim(dir: &Path, cap: u64, incoming: u64) -> std::io::Result<usize
     };
     let mut failed = None;
     let mut files = Vec::new();
+    let mut removed = 0;
+    let mut total = 0_u64;
     for entry in entries {
         match entry.and_then(|entry| cached_file(&entry)) {
-            Ok(Some(file)) => files.push(file),
+            Ok(Some((path, len, modified))) => {
+                if cutoff.is_some_and(|c| modified < c) {
+                    match std::fs::remove_file(&path) {
+                        Ok(()) => removed += 1,
+                        Err(error) => keep_first(&mut failed, error),
+                    }
+                } else {
+                    total = total.saturating_add(len);
+                    files.push((path, len, modified));
+                }
+            }
             Ok(None) => {}
             Err(error) => keep_first(&mut failed, error),
         }
     }
-    files.sort_by_key(|(_, _, modified)| *modified);
-    let mut total = files.iter().map(|(_, len, _)| *len).sum::<u64>();
-    let mut removed = 0;
-    for (path, len, _) in files {
-        if total.saturating_add(incoming) <= cap {
-            break;
+    if total.saturating_add(incoming) > cap {
+        files.sort_by_key(|(_, _, modified)| *modified);
+        for (path, len, _) in files {
+            if total.saturating_add(incoming) <= cap {
+                break;
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => removed += 1,
+                Err(error) => keep_first(&mut failed, error),
+            }
+            // A file another trim removed first is room made all the same.
+            total = total.saturating_sub(len);
         }
-        match std::fs::remove_file(&path) {
-            Ok(()) => removed += 1,
-            Err(error) => keep_first(&mut failed, error),
-        }
-        // A file another trim removed first is room made all the same.
-        total = total.saturating_sub(len);
     }
     failed.map_or(Ok(removed), Err)
 }

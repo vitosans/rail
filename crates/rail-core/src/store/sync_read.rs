@@ -209,35 +209,38 @@ impl Store {
         account_id: i64,
         ids: &[String],
     ) -> Result<HashSet<String>, StoreError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT 1 FROM messages WHERE account_id = ?1 AND remote_id = ?2")?;
-        let mut known = HashSet::new();
-        for id in ids {
-            if stmt.exists(params![account_id, id])? {
-                known.insert(id.clone());
-            }
+        if ids.is_empty() {
+            return Ok(HashSet::new());
         }
-        Ok(known)
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT remote_id FROM messages
+             WHERE account_id = ?1 AND remote_id IN (SELECT value FROM json_each(?2))",
+        )?;
+        let ids = serde_json::Value::from(ids.to_vec()).to_string();
+        let rows = stmt.query_map(params![account_id, ids], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn counts(&self, account_id: i64) -> Result<StoreCounts, StoreError> {
+        let messages = count(
+            self,
+            "SELECT count(*) FROM messages WHERE account_id = ?1",
+            account_id,
+        )?;
+        let threads = count(
+            self,
+            "SELECT count(*) FROM threads WHERE account_id = ?1",
+            account_id,
+        )?;
+        let unfetched = count(
+            self,
+            "SELECT count(*) FROM messages WHERE account_id = ?1 AND body_fetched_at IS NULL",
+            account_id,
+        )?;
         Ok(StoreCounts {
-            messages: count(
-                self,
-                "SELECT count(*) FROM messages WHERE account_id = ?1",
-                account_id,
-            )?,
-            threads: count(
-                self,
-                "SELECT count(*) FROM threads WHERE account_id = ?1",
-                account_id,
-            )?,
-            bodies: count(
-                self,
-                "SELECT count(*) FROM messages WHERE account_id = ?1 AND body_fetched_at IS NOT NULL",
-                account_id,
-            )?,
+            messages,
+            threads,
+            bodies: messages.saturating_sub(unfetched),
         })
     }
 
@@ -266,21 +269,24 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The stored messages among `remote_ids`, in no particular order.
+    /// The stored messages among `remote_ids`, in that order: a provider's search lists its
+    /// hits best first, and hits of one date keep that order when they are merged.
     pub fn hits_for(
         &self,
         account_id: i64,
         remote_ids: &[String],
     ) -> Result<Vec<StoredHit>, StoreError> {
-        let sql = format!("SELECT {HIT_COLUMNS} WHERE m.account_id = ?1 AND m.remote_id = ?2");
-        let mut stmt = self.conn.prepare(&sql)?;
-        let mut hits = Vec::new();
-        for id in remote_ids {
-            if let Some(found) = stmt.query_row(params![account_id, id], hit).optional()? {
-                hits.push(found);
-            }
+        if remote_ids.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(hits)
+        let sql = format!(
+            "SELECT {HIT_COLUMNS} JOIN json_each(?2) j ON j.value = m.remote_id
+             WHERE m.account_id = ?1 ORDER BY j.key"
+        );
+        let ids = serde_json::Value::from(remote_ids.to_vec()).to_string();
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params![account_id, ids], hit)?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The body state of each of `ids` the store holds for the account; ids it does not hold
@@ -449,10 +455,12 @@ mod tests {
                 bodies: 0
             }
         );
-        let hits = store.hits_for(1, &ids).unwrap();
-        let mut found: Vec<&str> = hits.iter().map(|h| h.remote_id.as_str()).collect();
-        found.sort_unstable();
-        assert_eq!(found, ["m1", "m3"]);
+        // The provider's order, whatever order the rows are stored in (review round 1, S7).
+        for order in [["m3", "zz", "m1"], ["m1", "zz", "m3"]] {
+            let hits = store.hits_for(1, &order.map(String::from)).unwrap();
+            let found: Vec<&str> = hits.iter().map(|h| h.remote_id.as_str()).collect();
+            assert_eq!(found, [order[0], order[2]]);
+        }
     }
 
     #[test]

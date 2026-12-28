@@ -18,7 +18,6 @@ use crate::daemon::DaemonContext;
 use crate::ops::{BodyOutcome, OpError};
 use crate::provider::RemoteId;
 use crate::provider::http::{RetryPolicy, with_retry_policy};
-use crate::store::Store;
 use crate::sync::body_fetch;
 use crate::sync::manager::SearchTarget;
 
@@ -89,8 +88,7 @@ impl InlineRefreshes {
         if let Some(entry) = remembered.entries.get(&key) {
             return entry.clone();
         }
-        if remembered.order.len() >= REMEMBERED_REFRESHES {
-            forget_one_unused(&mut remembered);
+        while remembered.order.len() >= REMEMBERED_REFRESHES && forget_one_unused(&mut remembered) {
         }
         let entry = Entry::default();
         remembered.entries.insert(key.clone(), entry.clone());
@@ -124,8 +122,8 @@ impl InlineRefreshes {
     }
 }
 
-/// Forget the oldest entry only the record holds.
-fn forget_one_unused(remembered: &mut Remembered) {
+/// Forget the oldest entry only the record holds; returns whether one was removed.
+fn forget_one_unused(remembered: &mut Remembered) -> bool {
     let unused = remembered.order.iter().position(|key| {
         remembered
             .entries
@@ -134,7 +132,9 @@ fn forget_one_unused(remembered: &mut Remembered) {
     });
     if let Some(key) = unused.and_then(|index| remembered.order.remove(index)) {
         remembered.entries.remove(&key);
+        return true;
     }
+    false
 }
 
 /// Fetch message `id`'s body again and write it, once per daemon run, when its stored HTML
@@ -160,8 +160,8 @@ pub(super) async fn refresh_once(
 }
 
 async fn names_cid(ctx: &DaemonContext, account_id: i64, id: &RemoteId) -> Result<bool, OpError> {
-    let (db, id) = (ctx.paths.db_file(), id.clone());
-    ctx.blocking(move || Ok(Store::open_reader(&db)?.names_cid(account_id, &id)?))
+    let id = id.clone();
+    ctx.read_store(move |store| Ok(store.names_cid(account_id, &id)?))
         .await
 }
 

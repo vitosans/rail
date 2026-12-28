@@ -9,7 +9,7 @@ use rusqlite::params;
 
 use super::filter::Filter;
 use super::snoozes::HELD;
-use super::view::{AccountFilter, IN_INBOX, MAX_SIDEBAR_FOLDERS, count, ids_json, int};
+use super::view::{AccountFilter, MAX_SIDEBAR_FOLDERS, count, ids_json, int};
 use super::{Store, StoreError};
 
 /// An account's inbox: its threads and how many have unread mail.
@@ -74,17 +74,18 @@ impl Store {
         utc_offset: i32,
     ) -> Result<SidebarCounts, StoreError> {
         let ids = ids_json(accounts);
-        let drafts_by_account = accounts
-            .iter()
-            .map(|&id| Ok((id, self.drafts_count(&[id])?)))
-            .collect::<Result<Vec<(i64, u64)>, StoreError>>()?;
+        let drafts_by_account = self.drafts_counts_by_account(accounts)?;
         let drafts = drafts_by_account.iter().map(|(_, n)| n).sum();
-        let sql = format!(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT t.account_id, count(*), sum(t.unread_count > 0) FROM threads t
-             WHERE t.account_id IN (SELECT value FROM json_each(?1)) AND {IN_INBOX}
-             GROUP BY t.account_id"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
+             WHERE t.id IN (
+               SELECT mi.thread_id FROM folders f
+               JOIN message_folders mf ON mf.folder_id = f.id
+               JOIN messages mi ON mi.id = mf.message_id
+               WHERE f.kind = 'inbox' AND f.account_id IN (SELECT value FROM json_each(?1))
+             )
+             GROUP BY t.account_id",
+        )?;
         let found: HashMap<i64, (u64, u64)> = stmt
             .query_map(params![ids], |r| {
                 Ok((r.get(0)?, (count(r.get(1)?), count(r.get(2)?))))
@@ -142,13 +143,10 @@ impl Store {
     /// Every account's folders, at most `MAX_SIDEBAR_FOLDERS` of each: the inbox and the
     /// other system folders first, then labels by name.
     fn folder_counts(&self, ids: &str) -> Result<Vec<FolderCount>, StoreError> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT r.id, r.account_id, r.name, r.kind,
-               (SELECT count(DISTINCT m.thread_id) FROM message_folders mf
-                  JOIN messages m ON m.id = mf.message_id WHERE mf.folder_id = r.id),
-               (SELECT count(DISTINCT m.thread_id) FROM message_folders mf
-                  JOIN messages m ON m.id = mf.message_id
-                  WHERE mf.folder_id = r.id AND m.is_read = 0)
+               count(DISTINCT m.thread_id),
+               count(DISTINCT CASE WHEN m.is_read = 0 THEN m.thread_id END)
              FROM (SELECT f.id, f.account_id, f.name, f.kind,
                      row_number() OVER (PARTITION BY f.account_id ORDER BY
                        CASE f.kind WHEN 'inbox' THEN 0 WHEN 'sent' THEN 1
@@ -156,7 +154,10 @@ impl Store {
                          WHEN 'trash' THEN 5 WHEN 'user' THEN 6 ELSE 7 END, f.name) AS place
                    FROM folders f
                    WHERE f.account_id IN (SELECT value FROM json_each(?1))) r
+             LEFT JOIN message_folders mf ON mf.folder_id = r.id
+             LEFT JOIN messages m ON m.id = mf.message_id
              WHERE r.place <= ?2
+             GROUP BY r.id, r.account_id, r.name, r.kind, r.place
              ORDER BY r.account_id, r.place",
         )?;
         let rows = stmt.query_map(params![ids, int(MAX_SIDEBAR_FOLDERS)], |r| {

@@ -12,8 +12,8 @@ use wiremock::{Mock, ResponseTemplate};
 use super::drafts_tests::mail;
 use super::fixtures::{Graph, ROOT, api_at};
 use super::reconcile::FILE_ATTACHMENT;
-use super::upload::{Progress, progress};
-use super::{SMALL_ATTACHMENT_BYTES, UPLOAD_CHUNK};
+use super::upload::{Progress, pause_before_retry, progress};
+use super::{SMALL_ATTACHMENT_BYTES, UPLOAD_CHUNK, UPLOAD_TRIES};
 use crate::provider::http::ChunkAnswer;
 use crate::provider::{OutgoingAttachment, Provider, ProviderError};
 use crate::store::drafts::DraftKind;
@@ -296,5 +296,54 @@ async fn a_finished_session_reads_the_size_outlook_lists_from_one_listing() {
     assert_eq!(
         listings, 2,
         "the reconcile's listing, and one after the upload"
+    );
+}
+
+/// Review round 1, S6: the upload address answers 404 when its session expired or was lost.
+/// That says nothing about the draft, so the row is tried again (and reconciles first); as
+/// `NotFound` it failed the draft push or the send for good.
+#[tokio::test]
+async fn a_lost_upload_session_is_transient_and_a_refused_payload_is_not() {
+    for (status, transient) in [(404, true), (413, false)] {
+        let g = Graph::start().await;
+        session(&g, json!([])).await;
+        chunk(&g, range(0, 3_932_159), ResponseTemplate::new(status)).await;
+        let error = g.provider().draft_save(&with_big()).await.unwrap_err();
+        assert_eq!(
+            matches!(error, ProviderError::Transient { .. }),
+            transient,
+            "{status}: {error:?}"
+        );
+        assert_eq!(
+            puts(&g).await.len(),
+            1,
+            "{status}: the session is not tried again"
+        );
+    }
+}
+
+/// Review round 1, S6: Graph's Retry-After is waited out (30 seconds at most) only while a
+/// chunk attempt remains; after the last one the call answers at once.
+#[test]
+fn retry_after_is_waited_out_only_before_another_attempt() {
+    use std::time::Duration;
+    let busy = |secs| ProviderError::Transient {
+        message: "busy".into(),
+        detail: None,
+        retry_after: Some(Duration::from_secs(secs)),
+        hint: None,
+    };
+    assert_eq!(
+        pause_before_retry(&busy(2), 1),
+        Some(Duration::from_secs(2))
+    );
+    assert_eq!(
+        pause_before_retry(&busy(90), 2),
+        Some(Duration::from_secs(30))
+    );
+    assert_eq!(pause_before_retry(&busy(2), UPLOAD_TRIES), None);
+    assert_eq!(
+        pause_before_retry(&ProviderError::transient("busy"), 1),
+        None
     );
 }

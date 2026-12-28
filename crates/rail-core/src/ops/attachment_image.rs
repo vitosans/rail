@@ -39,9 +39,10 @@ pub const IMAGE_TYPES: [(&str, &str); 4] = [
 /// The extension a cached copy of `mime_type` gets; `None` for a type the reader does not draw.
 #[must_use]
 pub fn image_extension(mime_type: &str) -> Option<&'static str> {
+    let base = mime_type.split(';').next().unwrap_or_default().trim();
     IMAGE_TYPES
         .iter()
-        .find(|(mime, _)| mime.eq_ignore_ascii_case(mime_type.trim()))
+        .find(|(mime, _)| mime.eq_ignore_ascii_case(base))
         .map(|(_, extension)| *extension)
 }
 
@@ -95,5 +96,20 @@ impl fmt::Debug for AttachmentImageResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AttachmentImageResponse")
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::image_extension;
+
+    #[test]
+    fn image_extension_strips_mime_parameters() {
+        assert_eq!(image_extension("image/png; name=\"logo.png\""), Some("png"));
+        assert_eq!(
+            image_extension(" IMAGE/JPEG ; charset=binary "),
+            Some("jpg")
+        );
+        assert_eq!(image_extension("image/svg+xml; charset=utf-8"), None);
     }
 }

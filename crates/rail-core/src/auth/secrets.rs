@@ -339,6 +339,41 @@ impl FileSecretStore {
             .map_err(|e| SecretError::Encoding(json_message(&e)))?;
         write_private_atomic(&self.path, &json).map_err(|e| self.io_err(e))
     }
+
+    /// Run `f` under an exclusive lock on `secrets.lock` beside `self.path`, so concurrent
+    /// token refreshes and password updates cannot lose each other's writes.
+    fn edit<F>(&self, f: F) -> Result<(), SecretError>
+    where
+        F: FnOnce(&mut FileSecrets) -> bool,
+    {
+        let lock_path = self.path.with_file_name("secrets.lock");
+        if let Some(dir) = lock_path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty() && !d.is_dir())
+        {
+            crate::paths::create_private_dir(dir).map_err(|e| self.io_err(e))?;
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&lock_path).map_err(|e| self.io_err(e))?;
+        fs4::FileExt::lock(&file).map_err(|e| self.io_err(e))?;
+        let _guard = SecretsLock(file);
+        let mut secrets = self.read_all()?;
+        if f(&mut secrets) {
+            self.write_all(&secrets)?;
+        }
+        Ok(())
+    }
+}
+
+struct SecretsLock(std::fs::File);
+
+impl Drop for SecretsLock {
+    fn drop(&mut self) {
+        let _ = fs4::FileExt::unlock(&self.0);
+    }
 }
 
 impl SecretStore for FileSecretStore {
@@ -347,17 +382,14 @@ impl SecretStore for FileSecretStore {
     }
 
     fn set_tokens(&self, address: &str, tokens: &TokenSet) -> Result<(), SecretError> {
-        let mut secrets = self.read_all()?;
-        secrets.tokens.insert(address.to_string(), tokens.clone());
-        self.write_all(&secrets)
+        self.edit(|s| {
+            s.tokens.insert(address.to_string(), tokens.clone());
+            true
+        })
     }
 
     fn delete_tokens(&self, address: &str) -> Result<(), SecretError> {
-        let mut secrets = self.read_all()?;
-        if secrets.tokens.remove(address).is_some() {
-            self.write_all(&secrets)?;
-        }
-        Ok(())
+        self.edit(|s| s.tokens.remove(address).is_some())
     }
 
     fn get_password(&self, key: &str) -> Result<Option<Secret<String>>, SecretError> {
@@ -365,19 +397,15 @@ impl SecretStore for FileSecretStore {
     }
 
     fn set_password(&self, key: &str, password: &Secret<String>) -> Result<(), SecretError> {
-        let mut secrets = self.read_all()?;
-        secrets
-            .passwords
-            .insert(key.to_string(), password.expose().to_string());
-        self.write_all(&secrets)
+        self.edit(|s| {
+            s.passwords
+                .insert(key.to_string(), password.expose().to_string());
+            true
+        })
     }
 
     fn delete_password(&self, key: &str) -> Result<(), SecretError> {
-        let mut secrets = self.read_all()?;
-        if secrets.passwords.remove(key).is_some() {
-            self.write_all(&secrets)?;
-        }
-        Ok(())
+        self.edit(|s| s.passwords.remove(key).is_some())
     }
 
     fn backend_name(&self) -> &'static str {
@@ -729,6 +757,31 @@ mod tests {
             ErrorClass::Transient
         );
         assert!(permanent.iter().all(|e| e.class() == ErrorClass::Permanent));
+    }
+
+    #[test]
+    fn file_store_serializes_concurrent_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.json");
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let p = path.clone();
+                s.spawn(move || {
+                    FileSecretStore::new(p)
+                        .set_tokens(&format!("u{i}@example.com"), &tokens())
+                        .unwrap();
+                });
+            }
+        });
+        let store = FileSecretStore::new(path);
+        for i in 0..8 {
+            assert!(
+                store
+                    .get_tokens(&format!("u{i}@example.com"))
+                    .unwrap()
+                    .is_some()
+            );
+        }
     }
 
     /// Talks to the real OS keyring. Run with `cargo test -- --ignored keyring_live`.

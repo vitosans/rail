@@ -69,3 +69,46 @@ fn the_folder_cap_applies_to_each_account_on_its_own() {
     accounts.dedup();
     assert_eq!(accounts, [1, 2], "grouped by account, in order");
 }
+
+#[test]
+fn hot_store_queries_use_the_perf_indexes_without_temp_sorts() {
+    let store = Store::open_in_memory().unwrap();
+    let explain = |sql: &str| -> String {
+        let mut stmt = store
+            .conn()
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>();
+        rows.join("\n")
+    };
+    let bodies_plan = explain(
+        "SELECT m.remote_id FROM messages m
+         WHERE m.account_id = 1 AND m.body_fetched_at IS NULL
+           AND m.thread_id IN (SELECT thread_id FROM messages WHERE account_id = 1 AND internal_date >= 0)
+         ORDER BY m.internal_date DESC LIMIT 50",
+    );
+    assert!(
+        bodies_plan.contains("messages_without_body_date"),
+        "{bodies_plan}"
+    );
+    assert!(!bodies_plan.contains("TEMP B-TREE"), "{bodies_plan}");
+
+    let addr_plan =
+        explain("SELECT address, name FROM addresses ORDER BY hits DESC, last_seen DESC, address");
+    assert!(addr_plan.contains("addresses_by_rank"), "{addr_plan}");
+    assert!(!addr_plan.contains("TEMP B-TREE"), "{addr_plan}");
+
+    let outbox_plan = explain(
+        "SELECT min(o.not_before) FROM outbox o
+         WHERE o.account_id = 1 AND o.state = 'pending'
+           AND NOT EXISTS (
+             SELECT 1 FROM outbox p
+             WHERE p.account_id = o.account_id AND p.id < o.id AND p.state IN ('pending', 'inflight')
+           )",
+    );
+    assert!(outbox_plan.contains("outbox_by_state"), "{outbox_plan}");
+}

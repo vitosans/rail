@@ -221,6 +221,7 @@ impl Engine {
         });
         let batch = Batch {
             upserts: fetched.envelopes,
+            at: run.full.then(|| run.started.max((self.clock)())),
             state: StateUpdate {
                 phase: Some(SyncPhase::Backfill.as_str().to_string()),
                 backfill_before: marker.map(Some),

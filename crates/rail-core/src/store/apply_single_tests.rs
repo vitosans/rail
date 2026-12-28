@@ -564,3 +564,35 @@ fn an_undo_record_without_remote_ids_still_puts_the_message_back() {
         "a record from before remote ids"
     );
 }
+
+#[test]
+fn move_message_handles_a_destination_remote_id_already_synced() {
+    let mut store = seeded();
+    let dest = Envelope {
+        folders: vec!["f-arch".into()],
+        ..envelope("m1-new", "c1", 2_000)
+    };
+    store
+        .apply(
+            &Batch {
+                upserts: vec![dest],
+                ..Batch::new(1)
+            },
+            10,
+        )
+        .unwrap();
+    let moved = Batch {
+        moves: vec![("m1".into(), "m1-new".into())],
+        ..Batch::new(1)
+    };
+    store.apply(&moved, 20).unwrap();
+    let count: i64 = store
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM messages WHERE remote_id = 'm1-new'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+}

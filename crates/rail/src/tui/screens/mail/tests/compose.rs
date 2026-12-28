@@ -716,3 +716,26 @@ async fn an_open_prompt_shows_its_own_keys_in_the_bar() {
     let row = bar(&f);
     assert!(row.starts_with("y send  s save to Gmail"), "{row}");
 }
+
+/// Review round 1, S3: the store reader outlives a composer and remembers the newest
+/// suggestion request it was sent. A second draft's requests are numbered after the first's,
+/// so its first letters are answered; numbered from zero again they were dropped as stale.
+#[tokio::test]
+async fn a_second_draft_gets_suggestions_for_a_shorter_prefix() {
+    let mut f = compose_fixture().await;
+    press(&mut f, KeyCode::Char('1')).await;
+    press(&mut f, KeyCode::Char('c')).await;
+    type_text(&mut f, "sam@exam").await;
+    press(&mut f, KeyCode::Esc).await;
+    assert!(!compose_open(&f), "the first draft is dropped");
+
+    press(&mut f, KeyCode::Char('c')).await;
+    type_text(&mut f, "s").await;
+    press(&mut f, KeyCode::Tab).await;
+    press(&mut f, KeyCode::Enter).await;
+    assert_eq!(
+        f.screen.compose.as_ref().and_then(|c| c.prompt_label()),
+        Some("Subject"),
+        "sam@example.com was suggested and taken"
+    );
+}

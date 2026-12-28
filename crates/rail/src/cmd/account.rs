@@ -60,15 +60,18 @@ pub(crate) fn escaped(text: &str) -> String {
 /// `text` with every character `needs_escape` accepts written as its `escape_debug` form
 /// (`\n`, `\u{1b}`), the rest unchanged. The one loop behind each escaping helper.
 pub(crate) fn escape_chars(text: &str, needs_escape: impl Fn(char) -> bool) -> String {
-    text.chars()
-        .map(|c| {
-            if needs_escape(c) {
-                c.escape_debug().to_string()
-            } else {
-                c.to_string()
-            }
-        })
-        .collect()
+    if !text.chars().any(&needs_escape) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if needs_escape(c) {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Text Rail did not write, labelled as such and quoted.
@@ -151,8 +154,12 @@ fn flag_given_without_address(args: &AddArgs) -> Option<&'static str> {
             args.store_secret_in_1password,
         ),
         ("--imap-host", args.imap_host.is_some()),
-        ("--smtp-host", args.smtp_host.is_some()),
+        ("--imap-port", args.imap_port.is_some()),
+        ("--imap-user", args.imap_user.is_some()),
         ("--imap-tls", args.imap_tls.is_some()),
+        ("--smtp-host", args.smtp_host.is_some()),
+        ("--smtp-port", args.smtp_port.is_some()),
+        ("--smtp-user", args.smtp_user.is_some()),
         ("--smtp-tls", args.smtp_tls.is_some()),
     ]
     .into_iter()

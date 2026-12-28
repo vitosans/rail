@@ -570,11 +570,12 @@ impl Picker {
         let cols = usize::from(inner.width);
         let (typed, column) = input_row("> ", self.input.value(), self.input.cursor(), cols);
         let mut lines = vec![Line::styled(typed, theme.accent), Line::default()];
-        let first = (self.selected + 1).saturating_sub(SHOWN);
+        let visible = usize::from(inner.height).saturating_sub(3).min(SHOWN);
+        let first = (self.selected + 1).saturating_sub(visible);
         let rows = self.lead() + self.shown.len();
         lines.extend(
             (first..rows)
-                .take(SHOWN)
+                .take(visible)
                 .filter_map(|row| self.line(row, theme, cols)),
         );
         if rows == 0 {

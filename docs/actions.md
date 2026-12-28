@@ -358,8 +358,8 @@ devices show the thread archived until it comes back, and it comes back while th
 The return puts back exactly the messages the snooze took out of the inbox:
 
 - on Gmail it adds `INBOX` to them (one you trashed or reported as spam meanwhile stays there);
-- on Microsoft 365 it moves them from Archive back to Inbox (one you moved to another folder
-  meanwhile stays there).
+- on Microsoft 365 and on an IMAP/SMTP account it moves them from Archive back to Inbox (one
+  you moved to another folder meanwhile stays there).
 
 If the server refuses the archive, the snooze fails with it (`Could not archive: …`, and `Enter`
 in `:errors` sends it again). Snoozing the thread again starts afresh.

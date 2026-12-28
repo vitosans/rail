@@ -337,16 +337,13 @@ fn discard_is_refused_while_a_push_is_in_flight_then_deletes_at_gmail() {
     complete_push(&mut store, second, d, ("r1", "dm2"));
     assert_eq!(discard(&mut store, d, 300), DraftDeleteOutcome::Deleted);
     assert!(store.draft(d).unwrap().is_none());
+    let left = rows(&store);
+    assert_eq!(left.len(), 1);
     assert_eq!(
-        rows(&store),
-        vec![(
-            "delete_draft".into(),
-            None,
-            format!("discard-{d}-300"),
-            300,
-            "pending".into()
-        )]
+        (left[0].0.as_str(), left[0].1, left[0].3, left[0].4.as_str()),
+        ("delete_draft", None, 300, "pending")
     );
+    assert!(left[0].2.starts_with("discard-"), "{}", left[0].2);
     assert_eq!(payload_remote(&store), (d, "r1".into()));
     let pending = store.outbox_row(rows_id(&store)).unwrap().unwrap();
     assert_eq!(pending.state, OutboxState::Pending);
@@ -421,7 +418,7 @@ fn a_completed_send_of_a_pushed_draft_queues_its_gmail_delete() {
     assert_eq!(left.len(), 1);
     let (kind, draft_id, token, not_before, state) = left[0].clone();
     assert_eq!((kind.as_str(), draft_id), ("delete_draft", None));
-    assert_eq!(token, format!("after-send-{send}"));
+    assert!(token.starts_with("after-send-"), "{token}");
     assert!(not_before <= 500, "due now");
     assert_eq!(state, "pending");
     assert_eq!(payload_remote(&store), (d, "r1".into()));
@@ -680,4 +677,33 @@ fn a_send_attempt_keeps_its_first_stamp_and_takes_the_drafts_newest_ids() {
         (Some(100), Some("g2")),
         "no ids leaves them as they are"
     );
+}
+
+#[test]
+fn completing_a_send_does_not_collide_with_an_existing_after_send_token() {
+    let (mut store, account) = store_with_account();
+    let d = draft_in(&mut store, account, 1);
+    store.draft_set_remote(d, "gd-1", "gm-1").unwrap();
+    let id = enqueue(
+        &mut store,
+        account,
+        Action::Send { draft: d },
+        "send-tok",
+        100,
+    )[0];
+    // Another row already holds the predictable token `after-send-{id}`.
+    store
+        .conn()
+        .execute(
+            "INSERT INTO outbox (account_id, kind, thread_ids, payload, reversal, client_token, state, created_at)
+             VALUES (?1, 'set_flags', '[]', '{}', '[]', ?2, 'failed', 50)",
+            params![account, format!("after-send-{id}")],
+        )
+        .unwrap();
+    let done = OutboxWrite::Complete {
+        id,
+        draft_consumed: false,
+    };
+    store.outbox_write(&done, 200).unwrap();
+    assert!(store.draft(d).unwrap().is_none());
 }

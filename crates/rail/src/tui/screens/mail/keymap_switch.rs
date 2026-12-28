@@ -86,15 +86,19 @@ impl MailScreen {
             }
         };
         let previous = self.use_keymap(keymap.clone(), preset);
-        if previous.1 == preset {
-            // The preset in force, read again with `[keys]` as it is now: nothing to try.
+        let (prev_keymap, prev_preset) = match self.keymap_trial.take() {
+            Some(existing) => (existing.previous, existing.previous_preset),
+            None => previous,
+        };
+        if prev_preset == preset {
+            // Back on the original preset: no trial needed.
             self.status
                 .notify(format!("keys: {}", preset.as_str()), self.tick);
             return vec![Effect::Keymap(keymap)];
         }
         self.keymap_trial = Some(KeymapTrial {
-            previous: previous.0,
-            previous_preset: previous.1,
+            previous: prev_keymap,
+            previous_preset: prev_preset,
             deadline: self.tick.wrapping_add(KEEP_KEYS_TICKS),
         });
         self.ask_to_keep_keys();
@@ -144,7 +148,7 @@ impl MailScreen {
         let Some(trial) = &self.keymap_trial else {
             return Vec::new();
         };
-        let asking = matches!(self.modal, Some(Modal::Confirm(_)));
+        let asking = matches!(&self.modal, Some(Modal::Confirm(c)) if c.is_keep_keymap());
         if self.tick >= trial.deadline {
             if asking {
                 self.modal = None;

@@ -19,15 +19,17 @@ fn test_build_search_query() {
         after_ms: Some(1_704_067_200_000),
         before_ms: None,
     };
-    assert_eq!(build_search_query(&after_win), "SINCE 01-Jan-2024");
+    // Padded -1 day so RFC 3501 date-only SINCE never drops boundary-day mail across timezones.
+    assert_eq!(build_search_query(&after_win), "SINCE 31-Dec-2023");
 
     let range_win = Window {
         after_ms: Some(1_704_067_200_000),
         before_ms: Some(1_709_251_200_000),
     };
+    // Padded -1 day / +2 days so BEFORE (strictly earlier than calendar date) includes the boundary day.
     assert_eq!(
         build_search_query(&range_win),
-        "SINCE 01-Jan-2024 BEFORE 01-Mar-2024"
+        "SINCE 31-Dec-2023 BEFORE 03-Mar-2024"
     );
 }
 
@@ -140,6 +142,55 @@ Content-Type: text/plain\r\n\
 hi\r\n";
     let body = parse_body(raw).unwrap();
     assert_eq!(body.vouched_domains, Vec::<String>::new());
+}
+
+#[test]
+fn plain_text_message_with_html_attachment_keeps_its_body_and_strips_controls() {
+    let raw = b"From: alice@example.com\r\n\
+Subject: report\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"b1\"\r\n\
+\r\n\
+--b1\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+Hello \x1b[31mworld\r\n\
+--b1\r\n\
+Content-Type: text/html; name=\"report.html\"\r\n\
+Content-Disposition: attachment; filename=\"report.html\"\r\n\
+\r\n\
+<p>attached</p>\r\n\
+--b1--\r\n";
+    let body = parse_body(raw).unwrap();
+    assert!(
+        body.text.contains("Hello"),
+        "body text must not be empty: {:?}",
+        body.text
+    );
+    assert!(
+        !body.text.contains('\x1b'),
+        "ESC control char must be stripped"
+    );
+    assert!(
+        body.html.is_none(),
+        "attached html file is not the message body"
+    );
+    assert_eq!(body.attachments.len(), 1);
+}
+
+#[test]
+fn parse_envelope_rejects_far_future_spoofed_date_header() {
+    let raw = b"From: Alice <alice@example.com>\r\n\
+Subject: Future\r\n\
+Date: Thu, 1 Jan 2099 00:00:00 +0000\r\n\
+\r\n";
+    let fetched = Fetched {
+        uid: 1,
+        internal_date_ms: 1_704_110_400_000,
+        ..Fetched::default()
+    };
+    let env = parse_envelope("INBOX", 1, &fetched, raw).unwrap();
+    assert_eq!(env.date, 1_704_110_400);
 }
 
 mod wire {
@@ -358,7 +409,7 @@ mod wire {
         const RAW: &str = "Subject: hi\r\n\r\nhello there";
         if command.starts_with("EXAMINE") {
             selected(100)
-        } else if command.contains("BODY.PEEK[HEADER]") {
+        } else if command.contains("BODY.PEEK[HEADER.FIELDS") {
             format!("{}{}", envelope_record(7), ok())
         } else if command.contains("RFC822.SIZE") {
             format!("* 1 FETCH (UID 7 RFC822.SIZE {})\r\n{}", RAW.len(), ok())
@@ -394,7 +445,7 @@ mod wire {
         use super::super::test_server::{REFUSALS, is_refusal, refused};
         let id = "INBOX:100:7".to_string();
         for refusal in REFUSALS {
-            let (page, _) = refused("BODY.PEEK[HEADER]", refusal, message, async |s| {
+            let (page, _) = refused("BODY.PEEK[HEADER.FIELDS", refusal, message, async |s| {
                 fetch_envelopes(s, std::slice::from_ref(&id)).await
             })
             .await;

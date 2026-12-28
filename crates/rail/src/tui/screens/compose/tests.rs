@@ -480,8 +480,9 @@ fn a_new_message_opens_on_its_prompts_with_suggestions_and_refuses_a_bad_address
         c.key(None, k(KeyCode::Char('d'))),
         ComposeOutcome::SuggestionsWanted("d".into())
     );
-    let stale = c.next_seq();
-    let seq = c.next_seq();
+    let (stale, seq) = (7, 8);
+    c.expect_suggestions(stale);
+    c.expect_suggestions(seq);
     c.prompt_suggestions(stale, entries());
     assert_eq!(
         c.key(None, k(KeyCode::Enter)),
@@ -492,8 +493,8 @@ fn a_new_message_opens_on_its_prompts_with_suggestions_and_refuses_a_bad_address
     assert!(shown(&c, 90, 24).contains("to: an address has no @"));
     c.prompt_suggestions(seq, entries());
     c.key(None, k(KeyCode::Char('a')));
-    let seq = c.next_seq();
-    c.prompt_suggestions(seq, entries());
+    c.expect_suggestions(9);
+    c.prompt_suggestions(9, entries());
     assert!(shown(&c, 90, 24).contains("Dana Reyes <dana@example.com>"));
     c.key(None, k(KeyCode::Tab));
     assert_eq!(c.key(None, k(KeyCode::Enter)), ComposeOutcome::Stay);

@@ -123,6 +123,7 @@ impl Palette {
         }
     }
 
+    #[cfg(test)]
     pub fn shown(&self) -> Vec<&PaletteEntry> {
         self.shown
             .iter()
@@ -182,9 +183,11 @@ impl Palette {
         let cols = usize::from(inner.width);
         let (typed, column) = input_row(":", self.input.value(), self.input.cursor(), cols);
         let mut lines = vec![Line::styled(typed, theme.accent), Line::default()];
-        // A window of SHOWN rows that keeps the selection in view.
-        let first = (self.selected + 1).saturating_sub(SHOWN);
-        for (row, entry) in self.shown().into_iter().enumerate().skip(first).take(SHOWN) {
+        // A window of visible rows (at most SHOWN) that keeps the selection in view.
+        let visible = usize::from(inner.height).saturating_sub(2).min(SHOWN);
+        let first = (self.selected + 1).saturating_sub(visible);
+        for (row, &entry_idx) in self.shown.iter().enumerate().skip(first).take(visible) {
+            let entry = &self.entries[entry_idx];
             let style = if row == self.selected {
                 theme.selected
             } else {
@@ -193,7 +196,7 @@ impl Palette {
             let key = escape(&entry.key);
             let room = cols.saturating_sub(width(&key) + 1);
             lines.push(Line::from(vec![
-                Span::styled(pad(&escape(&entry.text), room), style),
+                Span::styled(pad(&entry.text, room), style),
                 Span::raw(" "),
                 Span::styled(key, theme.muted),
             ]));

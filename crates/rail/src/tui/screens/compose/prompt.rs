@@ -164,6 +164,9 @@ impl HeaderPrompt {
     /// The store's answer for the item being typed, shown with none highlighted: Enter must
     /// not replace a fully typed address with a longer known one.
     pub fn suggestions(&mut self, entries: Vec<AddressEntry>) {
+        if !self.completes {
+            return;
+        }
         self.highlight = None;
         self.matches = entries;
     }

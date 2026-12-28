@@ -313,6 +313,10 @@ fn imapsmtp_tls_flags_set_the_modes_and_their_default_ports() {
         assert!(refused.contains(mode.as_str()), "{refused}");
     }
     assert!(message(&["--smtp-tls", "implicit"]).contains("--smtp-tls needs --address"));
+    assert!(message(&["--imap-port", "143"]).contains("--imap-port needs --address"));
+    assert!(message(&["--imap-user", "u"]).contains("--imap-user needs --address"));
+    assert!(message(&["--smtp-port", "587"]).contains("--smtp-port needs --address"));
+    assert!(message(&["--smtp-user", "u"]).contains("--smtp-user needs --address"));
 }
 
 #[test]

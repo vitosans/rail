@@ -10,7 +10,8 @@ pub(crate) mod review;
 mod tests;
 mod view;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use rail_core::config::FieldKeys;
@@ -40,7 +41,8 @@ pub enum ComposeOutcome {
     Remove(usize),
     /// The header prompts finished; `composing().headers` holds the new values.
     HeadersChanged,
-    /// The open prompt wants address suggestions for this prefix: ask with `next_seq()`.
+    /// The open prompt wants address suggestions for this prefix: name the request with
+    /// `expect_suggestions`.
     SuggestionsWanted(String),
 }
 
@@ -64,16 +66,23 @@ const PAGE_ROWS: isize = 20;
 /// The width rows are laid out at before the first draw.
 const FIRST_WIDTH: usize = 80;
 
+type CachedRows = (usize, &'static str, u64, Rc<[review::Row]>);
+
 pub struct Composer {
     composing: Composing,
     cursor: usize,
     scroll: usize,
     prompting: Option<Prompting>,
     confirm_discard: bool,
-    seq: u64,
+    /// The suggestions request the open prompt waits for; `None` once the prompt moved on.
+    wanted: Option<u64>,
+    /// Bumped whenever `composing` changes so `row_cache` invalidates.
+    generation: u64,
+    row_cache: RefCell<Option<CachedRows>>,
     /// The review's width and body height at the last draw, for cursor moves.
     width: Cell<usize>,
     view_rows: Cell<usize>,
+    attachment_glyph: Cell<&'static str>,
 }
 
 /// A header's current value as its prompt starts with it.
@@ -125,10 +134,28 @@ impl Composer {
             scroll: 0,
             prompting: None,
             confirm_discard: false,
-            seq: 0,
+            wanted: None,
+            generation: 0,
+            row_cache: RefCell::new(None),
             width: Cell::new(FIRST_WIDTH),
             view_rows: Cell::new(0),
+            attachment_glyph: Cell::new(""),
         }
+    }
+
+    /// Cached laid-out rows for `(cols, attachment_glyph, generation)`.
+    fn cached_rows(&self, cols: usize, attachment_glyph: &'static str) -> Rc<[review::Row]> {
+        if let Some((w, g, generation, rows)) = self.row_cache.borrow().as_ref()
+            && *w == cols
+            && *g == attachment_glyph
+            && *generation == self.generation
+        {
+            return rows.clone();
+        }
+        let rows: Rc<[review::Row]> = review::rows(&self.composing, cols, attachment_glyph).into();
+        *self.row_cache.borrow_mut() =
+            Some((cols, attachment_glyph, self.generation, rows.clone()));
+        rows
     }
 
     /// A new message: the header prompts for `steps` first (`["To", "Subject"]`); Enter on the
@@ -144,11 +171,13 @@ impl Composer {
     }
 
     pub fn composing_mut(&mut self) -> &mut Composing {
+        self.generation = self.generation.wrapping_add(1);
         &mut self.composing
     }
 
     /// Show `text` as the last refusal on the review.
     pub fn set_error(&mut self, text: String) {
+        self.generation = self.generation.wrapping_add(1);
         self.composing.errors = vec![text];
     }
 
@@ -177,15 +206,17 @@ impl Composer {
         }
     }
 
-    /// The next sequence number for a suggestions request; earlier answers become stale.
-    pub fn next_seq(&mut self) -> u64 {
-        self.seq += 1;
-        self.seq
+    /// The open prompt's suggestions were asked for as request `seq`: only that answer is
+    /// shown. The caller numbers requests across composers, since the reader they go to
+    /// outlives each one and drops what is older than the newest it was sent.
+    pub fn expect_suggestions(&mut self, seq: u64) {
+        self.wanted = Some(seq);
     }
 
-    /// Suggestions for the open `To`/`Cc`/`Bcc` prompt; ignored when `seq` is stale.
+    /// Suggestions for the open `To`/`Cc`/`Bcc` prompt; ignored unless `seq` is the request
+    /// the prompt waits for.
     pub fn prompt_suggestions(&mut self, seq: u64, entries: Vec<AddressEntry>) {
-        if seq != self.seq {
+        if self.wanted != Some(seq) {
             return;
         }
         if let Some(Prompting::Headers(s)) = &mut self.prompting {
@@ -195,12 +226,13 @@ impl Composer {
 
     /// What the cursor row shows.
     pub fn cursor_row_kind(&self) -> RowKind {
-        let rows = review::rows(&self.composing, self.width.get(), "");
+        let rows = self.cached_rows(self.width.get(), self.attachment_glyph.get());
         rows.get(self.cursor.min(rows.len().saturating_sub(1)))
             .map_or(RowKind::Body, |r| r.kind)
     }
 
     fn start_headers(&mut self, steps: &'static [&'static str], opening: bool) {
+        self.wanted = None;
         let draft = self.composing.headers.clone();
         if let Some(prompt) = header_prompt(steps, 0, &draft) {
             self.prompting = Some(Prompting::Headers(HeaderState {
@@ -295,15 +327,24 @@ impl Composer {
 
     fn header_outcome(&mut self, mut s: HeaderState, outcome: PromptOutcome) -> ComposeOutcome {
         match outcome {
-            PromptOutcome::Cancel if s.opening => return ComposeOutcome::Discard,
-            PromptOutcome::Cancel => return ComposeOutcome::Stay,
+            PromptOutcome::Cancel if s.opening => {
+                self.wanted = None;
+                return ComposeOutcome::Discard;
+            }
+            PromptOutcome::Cancel => {
+                self.wanted = None;
+                return ComposeOutcome::Stay;
+            }
             PromptOutcome::Done(value) => {
                 if let Err(why) = store_header(&mut s.draft, s.prompt.label(), &value) {
                     s.prompt.refuse(why);
                 } else if let Some(next) = header_prompt(s.steps, s.step + 1, &s.draft) {
+                    self.wanted = None;
                     s.step += 1;
                     s.prompt = next;
                 } else {
+                    self.wanted = None;
+                    self.generation = self.generation.wrapping_add(1);
                     self.composing.headers = s.draft;
                     return ComposeOutcome::HeadersChanged;
                 }
@@ -320,7 +361,9 @@ impl Composer {
 
     /// Move the cursor by `delta` rows, inside the rows; the scroll follows it.
     fn move_cursor(&mut self, delta: isize) {
-        let len = review::rows(&self.composing, self.width.get(), "").len();
+        let len = self
+            .cached_rows(self.width.get(), self.attachment_glyph.get())
+            .len();
         let last = len.saturating_sub(1);
         self.cursor = self.cursor.saturating_add_signed(delta).min(last);
         self.scroll = view::top(self.cursor, self.scroll, self.view_rows.get());

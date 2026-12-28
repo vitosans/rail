@@ -34,9 +34,9 @@ macro_rules! return_still_owed {
                WHERE m.remote_id IN (SELECT value FROM json_each(",
             $o,
             ".payload, '$.messages'))
-                 AND CASE (SELECT a.kind FROM accounts a WHERE a.id = ",
+                 AND CASE WHEN (SELECT a.kind FROM accounts a WHERE a.id = ",
             $o,
-            ".account_id) WHEN 'm365' THEN ",
+            ".account_id) IN ('m365', 'imapsmtp') THEN ",
             $crate::store::snoozes::archived_in_folder!(),
             " ELSE ",
             $crate::store::snoozes::archived_by_labels!(),

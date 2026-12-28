@@ -490,7 +490,8 @@ pub(crate) fn restack(
         }
         save_threads_and_reversal(tx, row.id, &row.thread_ids, &kept)?;
     }
-    rollup::refresh(tx, threads)
+    rollup::refresh(tx, threads)?;
+    Ok(())
 }
 
 /// On a one-folder mailbox, `old` without the folder part of a prior whose message the fresh
@@ -541,26 +542,15 @@ pub(crate) fn reapply_live(
     Ok(())
 }
 
-/// After a rollup: threads of `touched` that no longer exist leave every outbox row (live or
-/// failed; a row left with no thread is deleted), with their reversal entries, so a reused
-/// rowid is never acted on.
-pub(crate) fn forget_threads(tx: &Transaction, touched: &BTreeSet<i64>) -> Result<(), StoreError> {
-    let mut gone = BTreeSet::new();
-    for &thread in touched {
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM threads WHERE id = ?1)",
-            [thread],
-            |r| r.get(0),
-        )?;
-        if !exists {
-            gone.insert(thread);
-        }
-    }
+/// After a rollup: `gone` (threads deleted by `rollup::refresh`) leave every outbox row
+/// (live or failed; a row left with no thread is deleted), with their reversal entries, so a
+/// reused rowid is never acted on.
+pub(crate) fn forget_threads(tx: &Transaction, gone: &BTreeSet<i64>) -> Result<(), StoreError> {
     if gone.is_empty() {
         return Ok(());
     }
-    for row in super::outbox::rows_touching(tx, &gone)? {
-        prune(tx, row, &gone)?;
+    for row in super::outbox::rows_touching(tx, gone)? {
+        prune(tx, row, gone)?;
     }
     Ok(())
 }

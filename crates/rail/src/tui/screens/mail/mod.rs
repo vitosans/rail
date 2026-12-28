@@ -738,12 +738,7 @@ impl Screen for MailScreen {
         let focus = self.focus;
         let mut effects = match msg {
             Msg::Key(key) => self.on_key(key),
-            Msg::Tick => {
-                self.tick = self.tick.wrapping_add(1);
-                self.status.tick(self.tick);
-                self.opened_attachments.expire(self.tick);
-                self.keymap_trial_tick()
-            }
+            Msg::Tick => self.on_tick(),
             Msg::Resize(..) | Msg::Paste(_) => Vec::new(),
             Msg::Task(TaskResult::Mail(event)) => self.mail_event(event),
             Msg::Task(TaskResult::EditorDone(result)) => {
@@ -762,6 +757,14 @@ impl Screen for MailScreen {
 
     fn view(&self, frame: &mut Frame, theme: &Theme) {
         self.render(frame, theme);
+    }
+
+    fn after_draw(&mut self) -> Vec<Effect> {
+        self.encode_visible_pictures().collect()
+    }
+
+    fn tick_changed(&self) -> bool {
+        self.status.tick_changed()
     }
 
     fn classic_placements(&self) -> Vec<crate::tui::classic_kitty::Placement> {
