@@ -53,10 +53,10 @@ pub(super) const ATTRIBUTE_BUDGET: u64 = 1 << 27;
 
 /// Parsed attributes a tag keeps whole: mail's fullest tags have a few dozen.
 pub(super) const MAX_ATTRIBUTES: usize = 64;
-/// The attributes Rail reads (paint, `hidden`, a link's address, a picture) and the ones the
-/// tree builder's rules look at.
+/// The attributes Rail reads (paint, `hidden`, a `dialog`'s `open`, a link's address, a
+/// picture) and the ones the tree builder's rules look at.
 const READ: &[&str] = &[
-    "style", "bgcolor", "color", "hidden", "href", "src", "alt", "width", "height", "type",
+    "style", "bgcolor", "color", "hidden", "open", "href", "src", "alt", "width", "height", "type",
     "encoding", "face", "size",
 ];
 /// The formatting elements: the tree builder compares their attributes to tell them apart,

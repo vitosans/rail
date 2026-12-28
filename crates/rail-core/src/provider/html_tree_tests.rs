@@ -450,6 +450,10 @@ fn what_a_browsers_own_sheet_does_not_draw_is_not_drawn() {
     ] {
         assert_only_visible(html);
     }
+    // A tag of many attributes keeps the ones Rail reads, `open` among them.
+    let crowd: String = (0..100).map(|n| format!(" a{n}=1")).collect();
+    assert_only_visible(&format!("<dialog{crowd} open>Visible</dialog>"));
+    assert_only_visible(&format!("<dialog{crowd}>secret</dialog>Visible"));
 }
 
 /// `display: inherit` takes the parent's display, which can be `contents`: on an element
