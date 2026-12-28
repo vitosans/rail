@@ -346,46 +346,46 @@ fn body(out: &mut Vec<ReaderLine>, index: usize, m: &MessageView, state: &State<
             );
         }
         BodyState::Text { text, cut } => {
-            let cut = match state.rich.and_then(|bodies| bodies.get(&m.id)) {
-                Some(body) if body.unavailable => {
-                    text_lines(out, index, m.id, text, state, width);
-                    status(out, index, rich::UNAVAILABLE, Tone::Muted, width);
-                    *cut
-                }
-                Some(body) => {
-                    let placing = state.pictures.map(|(states, font)| Placing {
-                        states,
-                        font,
-                        message_id: m.id,
-                        remote_hint: state
-                            .remote_held
-                            .filter(|held| {
-                                !held.released.contains(&m.id) && !trusts(held.trusted, m)
-                            })
-                            .map(|held| held.hint),
-                    });
-                    rich::lines(
-                        out,
-                        index,
-                        m.id,
-                        body,
-                        state.unfolded,
-                        width,
-                        placing.as_ref(),
-                    );
-                    body.cut
-                }
-                None => {
-                    text_lines(out, index, m.id, text, state, width);
-                    *cut
-                }
-            };
-            if cut {
+            if shown(out, index, m, (text, *cut), state, width) {
                 let note = "[Rail shows the first 500,000 characters of this message.]";
                 status(out, index, note, Tone::Muted, width);
             }
         }
     }
+}
+
+/// A fetched body's lines: the rich body where rich mode has one to draw, else the stored
+/// text, with the notice under it when the HTML has no rich text. Whether what was drawn is
+/// cut at the shown limit: the rich body's own answer, or the stored text's (`cut`).
+fn shown(
+    out: &mut Vec<ReaderLine>,
+    index: usize,
+    m: &MessageView,
+    (text, cut): (&str, bool),
+    state: &State<'_>,
+    width: usize,
+) -> bool {
+    let Some(body) = state.rich.and_then(|bodies| bodies.get(&m.id)) else {
+        text_lines(out, index, m.id, text, state, width);
+        return cut;
+    };
+    if body.unavailable {
+        text_lines(out, index, m.id, text, state, width);
+        status(out, index, rich::UNAVAILABLE, Tone::Muted, width);
+        return cut;
+    }
+    let placing = state.pictures.map(|(states, font)| Placing {
+        states,
+        font,
+        message_id: m.id,
+        remote_hint: state
+            .remote_held
+            .filter(|held| !held.released.contains(&m.id) && !trusts(held.trusted, m))
+            .map(|held| held.hint),
+    });
+    let placing = placing.as_ref();
+    rich::lines(out, index, m.id, body, state.unfolded, width, placing);
+    body.cut
 }
 
 fn text_lines(
