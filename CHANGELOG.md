@@ -37,6 +37,21 @@ All notable changes to Rail are recorded here. The format follows
   Beside an installed login unit that pins another `RAIL_CONFIG_DIR`, the warning about a
   refused `op_path` now says that a daemon started with this configuration cannot read
   secrets from 1Password; the unit's own daemon reads another config (#297).
+- **Paused accounts** (#339):
+  - `rail secrets password <name> && rail sync <name>` waits for the login the new password
+    makes. For an account that needed a login it printed `needs a login` and exited 2 while
+    that login was still in flight, and so did a `rail sync` right after a change to the
+    account in `config.toml`. The new login is made once: if the server refuses it too,
+    `rail sync` says `needs a login` then, and the actions queued for the account still
+    wait (they are sent only after that login has worked).
+  - Actions, drafts and sends queued for an account whose sync is paused for its
+    configuration wait for the pause to end, as they do for an account that needs a login.
+    Rail connected once for each of them (no password was sent) and recorded each as failed,
+    and one that landed made the paused sync connect once more.
+  - The docs say what makes Rail try a paused account again when it is the server's
+    administrator, not your configuration, that fixed the cause: `rail secrets password
+    <name>`, a changed value in the account's entry in `config.toml`, or a daemon restart
+    (`rail daemon stop`).
 - **Small IMAP/SMTP fixes** (#291):
   - The setup wizard no longer drops the warnings of its connection test. An account added
     with TLS `off` for a server shows the clear-text warning on a `Warning` line of the last

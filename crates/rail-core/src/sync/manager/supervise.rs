@@ -11,6 +11,8 @@ use super::parts::{
 use super::{MAX_WRITER_RESTARTS, SyncManager, lock};
 use crate::daemon::DaemonContext;
 use crate::ops::{AccountSyncStatus, ErrorCode, OpError};
+use crate::store::SyncStateRow;
+use crate::sync::batch::{Batch, StateUpdate};
 
 /// How long a dead writer's task is given to report how it ended.
 const DEAD_WRITER_GRACE: Duration = Duration::from_secs(1);
@@ -46,6 +48,45 @@ impl SyncManager {
         let due = self.writer_failure().is_none() && self.engines.lock().await.retry_due();
         if now != seen || due {
             self.reconcile(ctx).await;
+        }
+    }
+
+    /// Forget that the account needed a login: the store's flag, as a good pass would clear it.
+    pub(super) async fn clear_needs_auth(&self, ctx: &DaemonContext, account_id: i64) {
+        let clear = Batch {
+            state: StateUpdate {
+                needs_auth: Some(false),
+                ..StateUpdate::default()
+            },
+            ..Batch::new(account_id)
+        };
+        let written = match self.writer(ctx).await {
+            Ok(writer) => writer.write(clear).await.map(|_| ()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = written {
+            tracing::warn!(error = %error.message, "could not clear needs_auth");
+        }
+    }
+
+    /// The state a restarted engine starts from. With `new_login` (the account needed a login
+    /// and its password or configuration changed since), the pause is forgotten first, as
+    /// `logged_in` forgets it: the status then shows the new login in flight, not the old
+    /// refusal, and `rail sync` waits for it (issue #339). A login refused again sets it back.
+    pub(super) async fn before_a_new_login(
+        &self,
+        ctx: &DaemonContext,
+        account_id: i64,
+        state: SyncStateRow,
+        new_login: bool,
+    ) -> SyncStateRow {
+        if !new_login {
+            return state;
+        }
+        self.clear_needs_auth(ctx, account_id).await;
+        SyncStateRow {
+            needs_auth: false,
+            ..state
         }
     }
 
