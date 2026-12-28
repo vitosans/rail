@@ -85,6 +85,8 @@ pub enum NotOpened {
 pub enum PictureFailure {
     TemporaryNetwork,
     Unavailable,
+    /// Fetched, but not a picture Rail can decode: fetching it again would change nothing.
+    Undecodable,
 }
 
 /// One answer to the mail screen.

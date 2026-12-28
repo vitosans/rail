@@ -12,7 +12,7 @@ use ratatui_image::{FilterType, Resize};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 use super::Reader;
-use super::pictures::{DecodedPicture, MAX_PICTURES_IN_FLIGHT, Picture, Source};
+use super::pictures::{DecodedPicture, Failure, MAX_PICTURES_IN_FLIGHT, Picture, Source};
 use crate::tui::classic_kitty::{Bitmap, Placement as ClassicPlacement, in_zellij_kitty};
 
 // Old blocking work can finish after its reader closes. All reader sessions share these slots.
@@ -205,7 +205,8 @@ impl Reader {
                     cache.ready.insert(answer.placement, protocol);
                 } else {
                     let key = (answer.placement.message, answer.placement.source.clone());
-                    self.pictures.insert(key, Picture::Failed);
+                    self.pictures
+                        .insert(key, Picture::Failed(Failure::Unreadable));
                     self.changed();
                 }
             }
@@ -225,7 +226,7 @@ mod tests {
         reader.picture_read(
             4,
             Source::Inline("p0@x".into()),
-            Some(DecodedPicture {
+            Ok(DecodedPicture {
                 image: image::DynamicImage::new_rgba8(160, 64),
                 natural: (160, 64),
             }),
@@ -351,6 +352,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn i_retries_a_failed_download_and_leaves_a_picture_whose_encoding_failed() {
+        use super::super::rich::from_html;
+
+        static SLOTS: Semaphore = Semaphore::const_new(1);
+        let encoded = Source::Remote("https://cdn.example.com/a.png".into());
+        let downloaded = Source::Remote("https://cdn.example.com/b.png".into());
+        let mut reader = super::super::pictures_tests::reader_with_pictures(0).with_remote(
+            true,
+            Default::default(),
+            String::new(),
+        );
+        reader.rich_read(
+            4,
+            Some(from_html(
+                r#"<img src="https://cdn.example.com/a.png" width="160" height="64">
+                   <img src="https://cdn.example.com/b.png" width="160" height="64">"#,
+            )),
+        );
+        let picture = DecodedPicture {
+            image: image::DynamicImage::new_rgba8(160, 64),
+            natural: (160, 64),
+        };
+        reader.picture_read(4, encoded.clone(), Ok(picture));
+        reader.picture_read(4, downloaded.clone(), Err(Failure::Download));
+        assert!(reader.protocol(3, 0, 20, 4).is_none());
+        let mut answer = reader.picture_encodings_in(&SLOTS).remove(0).encode().await;
+        answer.protocol = None;
+        reader.picture_encoded(answer);
+
+        assert!(
+            reader.load_remote(),
+            "the failed download is asked for again"
+        );
+        let wanted: Vec<Source> = reader.pictures_wanted().into_iter().map(|w| w.2).collect();
+        assert_eq!(wanted, [downloaded]);
+        assert!(matches!(
+            reader.pictures.get(&(4, encoded)),
+            Some(Picture::Failed(Failure::Unreadable))
+        ));
+        reader.mark_pictures_asked(&reader.pictures_wanted());
+        assert!(
+            !reader.load_remote(),
+            "nothing left that a download would mend"
+        );
+    }
+
+    #[tokio::test]
     async fn classic_placements_respect_an_empty_or_one_column_pane() {
         static SLOTS: Semaphore = Semaphore::const_new(1);
         let mut reader = ready_reader(ProtocolType::Kitty);
@@ -412,7 +460,7 @@ mod tests {
             reader.picture_read(
                 4,
                 Source::Inline("p0@x".into()),
-                Some(DecodedPicture {
+                Ok(DecodedPicture {
                     image: image::DynamicImage::new_rgba8(32, 32),
                     natural: (32, 32),
                 }),

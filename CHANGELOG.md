@@ -30,6 +30,10 @@ All notable changes to Rail are recorded here. The format follows
 - IMAP: mail deleted or moved away in another mail client leaves Rail on the next sync.
   Before, it stayed in the inbox and in search until the account was synced from scratch
   (#314). See [IMAP / SMTP](docs/accounts.md#mailbox-discovery-and-capabilities).
+- **Reader: `i` downloads again only the pictures whose download failed.** A remote picture
+  that arrived but could not be decoded or drawn was fetched from its host again on every
+  press, to fail the same way. It now keeps its `[image unavailable]` placeholder and is not
+  asked for again (#225).
 
 ## [0.14.0] - 2026-12-28
 

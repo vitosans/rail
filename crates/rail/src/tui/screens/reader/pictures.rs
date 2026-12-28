@@ -92,7 +92,17 @@ pub struct DecodedPicture {
 pub enum Picture {
     Loading(Arc<()>),
     Ready(Arc<DecodedPicture>),
-    Failed,
+    Failed(Failure),
+}
+
+/// Why a picture is not to be had. Only a download is worth asking for again: the bytes of an
+/// unreadable picture arrived, and would arrive the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The daemon could not fetch it.
+    Download,
+    /// It was fetched, and could not be decoded or encoded for the terminal.
+    Unreadable,
 }
 
 /// The `cid:` and `https:` pictures among `images`, tiny declared ones left out.
@@ -335,11 +345,14 @@ impl Reader {
             crate::tui::screens::mail::visible_offset(self.scroll, self.cursor, self.page());
     }
 
+    /// Forget the remote pictures of `message` (`None`: of every message) whose download
+    /// failed, so they are asked for again. An unreadable one keeps its failure: its bytes
+    /// arrived, and another download would bring the same ones.
     fn retry_failed_remote(&mut self, message: Option<i64>) {
         self.pictures.retain(|(id, source), state| {
             !(message.is_none_or(|m| m == *id)
                 && matches!(source, Source::Remote(_))
-                && matches!(state, Picture::Failed))
+                && matches!(state, Picture::Failed(Failure::Download)))
         });
     }
 
@@ -463,9 +476,17 @@ impl Reader {
     }
 
     /// Store a completed fetch for the current reader.
-    pub fn picture_read(&mut self, id: i64, source: Source, image: Option<DecodedPicture>) {
+    pub fn picture_read(
+        &mut self,
+        id: i64,
+        source: Source,
+        image: Result<DecodedPicture, Failure>,
+    ) {
         let anchor = self.anchor();
-        let state = image.map_or(Picture::Failed, |image| Picture::Ready(Arc::new(image)));
+        let state = match image {
+            Ok(image) => Picture::Ready(Arc::new(image)),
+            Err(failure) => Picture::Failed(failure),
+        };
         self.pictures.insert((id, source), state);
         self.changed();
         self.restore(anchor);
