@@ -6,8 +6,9 @@ use std::sync::atomic::AtomicBool;
 
 use super::client::{
     IMAP_TRY_IMPLICIT, IMAP_TRY_STARTTLS, ImapCapabilities, ImapStream, LOGIN_DISABLED,
-    NO_CAPABILITIES, PREAUTH_HINT, PREAUTH_REFUSED, classify_imap_error, connect_imap, login_imap,
-    open_plain, parse_server_name, timed,
+    LOGIN_DISABLED_HINT, LOGIN_DISABLED_OVER_TLS, NO_CAPABILITIES, PREAUTH_HINT, PREAUTH_REFUSED,
+    classify_imap_error, connect_imap, login_allowed_over_tls, login_imap, open_plain,
+    parse_server_name, timed,
 };
 use super::test_server::{no, ok, serve, within};
 use crate::config::model::{TlsMode, TlsStart};
@@ -389,5 +390,42 @@ async fn a_preauth_greeting_is_refused_and_nothing_is_sent() {
         let refused = ProviderError::permanent(PREAUTH_REFUSED).with_hint(PREAUTH_HINT);
         assert_eq!(outcome, Err(refused), "{start:?}");
         assert_eq!(seen, Vec::<String>::new(), "{start:?}");
+    }
+}
+
+/// Issue #294: what a server listed before STARTTLS is discarded (RFC 3501 6.2.1). Once TLS is
+/// up Rail asks again, and a server that still says `LOGINDISABLED` is not sent `LOGIN`. One
+/// that lists nothing, or refuses to list, is logged in to as before: TLS covers the password.
+#[tokio::test]
+async fn after_starttls_the_capabilities_are_read_again_before_login() {
+    for (answer, allowed) in [
+        (
+            "* CAPABILITY IMAP4rev1 LOGINDISABLED\r\n{tag} OK done\r\n",
+            false,
+        ),
+        (
+            "* CAPABILITY IMAP4rev1 AUTH=PLAIN\r\n{tag} OK done\r\n",
+            true,
+        ),
+        ("{tag} OK done\r\n", true),
+        ("{tag} NO refused\r\n", true),
+    ] {
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let server = tokio::spawn(serve(server_io, move |_| answer.to_string()));
+        let outcome = within(async {
+            let mut client = async_imap::Client::new(ImapStream::Mock(client_io));
+            login_allowed_over_tls(&mut client).await?;
+            let password = Secret::new("s3cr3t".to_string());
+            login_imap(client, "user", &password).await.map(|_| ())
+        })
+        .await;
+        let seen = within(server).await.unwrap();
+
+        assert_eq!(seen[0], "CAPABILITY", "{answer}");
+        assert_eq!(seen.len() > 1, allowed, "{answer}: {seen:?}");
+        if !allowed {
+            let refused = ProviderError::permanent(LOGIN_DISABLED_OVER_TLS);
+            assert_eq!(outcome, Err(refused.with_hint(LOGIN_DISABLED_HINT)));
+        }
     }
 }

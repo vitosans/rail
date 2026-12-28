@@ -598,7 +598,10 @@ has seen what went wrong:
 A server that says it takes no password without TLS
 (`LOGINDISABLED`) is not sent one: the sync, or adding the account, fails with *the IMAP server
 refuses passwords on an unencrypted connection; set imap_tls = "required" for this account*.
-A server that does not list its capabilities at all is not sent one either.
+A server that does not list its capabilities at all is not sent one either. After STARTTLS Rail
+reads the server's capabilities again, as what it listed before TLS no longer counts; a server
+that still says `LOGINDISABLED` is not sent the password, and the error says *the IMAP server
+takes no password login, even over TLS (LOGINDISABLED)*.
 
 A server that greets with `PREAUTH` has logged the connection in already, as a user it chose.
 Rail does not use such a connection and sends nothing on it: the sync, or adding the account,

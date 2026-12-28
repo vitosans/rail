@@ -39,6 +39,13 @@ pub const IMAP_MIN_BYTES_PER_SECOND: u64 = 8 * 1024;
 /// What Rail says instead of logging in when TLS is off and the server says `LOGINDISABLED`.
 pub const LOGIN_DISABLED: &str = "the IMAP server refuses passwords on an unencrypted connection; set imap_tls = \"required\" for this account";
 
+/// What Rail says when the server still says `LOGINDISABLED` once TLS is up.
+pub const LOGIN_DISABLED_OVER_TLS: &str =
+    "the IMAP server takes no password login, even over TLS (LOGINDISABLED)";
+
+/// The advice that goes with `LOGIN_DISABLED_OVER_TLS`.
+pub const LOGIN_DISABLED_HINT: &str = "Rail logs in with a user name and password only; the server's administrator can allow the LOGIN command";
+
 /// What Rail says to a `PREAUTH` greeting: the connection is logged in already, as someone
 /// the server chose, so Rail neither uses it nor sends `LOGIN` on it.
 pub const PREAUTH_REFUSED: &str =
@@ -285,12 +292,28 @@ async fn refuse_disabled_login(
 ) -> Result<(), ProviderError> {
     let disabled = match greeting_says {
         Some(disabled) => disabled,
-        None => ask_login_disabled(client).await?,
+        // No list at all is not permission to send a password in clear.
+        None => (ask_login_disabled(client).await?)
+            .ok_or_else(|| ProviderError::permanent(NO_CAPABILITIES))?,
     };
     if disabled {
         return Err(ProviderError::permanent(LOGIN_DISABLED));
     }
     Ok(())
+}
+
+/// RFC 3501 6.2.1: what the server listed before STARTTLS is discarded. Ask again on the
+/// encrypted connection, and send no `LOGIN` to a server that still says `LOGINDISABLED`. One
+/// that lists nothing is logged in to: TLS covers the password.
+pub(super) async fn login_allowed_over_tls(
+    client: &mut Client<ImapStream>,
+) -> Result<(), ProviderError> {
+    match ask_login_disabled(client).await? {
+        Some(true) => {
+            Err(ProviderError::permanent(LOGIN_DISABLED_OVER_TLS).with_hint(LOGIN_DISABLED_HINT))
+        }
+        Some(false) | None => Ok(()),
+    }
 }
 
 fn says_login_disabled(caps: &[Capability<'_>]) -> bool {
@@ -299,10 +322,12 @@ fn says_login_disabled(caps: &[Capability<'_>]) -> bool {
     )
 }
 
-/// Send `CAPABILITY` before any login and read whether the answer says `LOGINDISABLED`.
-/// async-imap only offers the command on a logged-in session, so Rail writes it with its own
+/// Send `CAPABILITY` before any login and read whether the answer says `LOGINDISABLED`;
+/// `None` when the server listed nothing or refused. async-imap only offers the command on a logged-in session, so Rail writes it with its own
 /// tag; nothing else is in flight on this connection yet.
-async fn ask_login_disabled(client: &mut Client<ImapStream>) -> Result<bool, ProviderError> {
+async fn ask_login_disabled(
+    client: &mut Client<ImapStream>,
+) -> Result<Option<bool>, ProviderError> {
     const TAG: &str = "RAILCAP";
     let network = |e: std::io::Error| {
         ProviderError::transient("IMAP network error").with_detail(e.to_string())
@@ -335,11 +360,7 @@ async fn ask_login_disabled(client: &mut Client<ImapStream>) -> Result<bool, Pro
                 if let Some(ResponseCode::Capabilities(caps)) = &outcome.code {
                     listed = also_listed(listed, caps);
                 }
-                // No list at all is not permission to send a password in clear.
-                return match (status, listed) {
-                    (Status::Ok, Some(disabled)) => Ok(disabled),
-                    _ => Err(ProviderError::permanent(NO_CAPABILITIES)),
-                };
+                return Ok(listed.filter(|_| *status == Status::Ok));
             }
             _ => {}
         }
@@ -375,7 +396,9 @@ async fn upgrade_starttls(
         .map_err(|e| {
             ProviderError::transient("the IMAP TLS handshake failed").with_detail(e.to_string())
         })?;
-    Ok(Client::new(ImapStream::Tls(Box::new(tls))))
+    let mut client = Client::new(ImapStream::Tls(Box::new(tls)));
+    login_allowed_over_tls(&mut client).await?;
+    Ok(client)
 }
 
 /// Read the greeting. `Some` when it lists capabilities: whether `LOGINDISABLED` is one.
