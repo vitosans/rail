@@ -177,12 +177,20 @@ impl Paths {
     pub fn daemon_lock_file(&self) -> PathBuf {
         self.runtime_dir.join(DAEMON_LOCK_NAME)
     }
+
+    /// The lock the running daemon holds on the mail store for its whole life, beside
+    /// `rail.db`: one daemon per data directory, whatever runtime directory it listens in.
+    pub fn store_lock_file(&self) -> PathBuf {
+        self.data_dir.join(STORE_LOCK_NAME)
+    }
 }
 
 /// The lock a client holds while it starts the daemon, in the runtime directory.
 pub const SPAWN_LOCK_NAME: &str = "rail.lock";
 /// The lock the running daemon holds for its whole life, in the runtime directory.
 pub const DAEMON_LOCK_NAME: &str = "daemon.lock";
+/// The lock the running daemon holds on the mail store, in the data directory.
+pub const STORE_LOCK_NAME: &str = "store.lock";
 
 /// `$XDG_RUNTIME_DIR/rail` where there is one (Linux), else the state directory (macOS, and
 /// Linux sessions without a runtime directory).

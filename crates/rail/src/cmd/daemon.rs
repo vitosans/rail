@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use color_eyre::eyre::eyre;
 use rail_core::daemon::{
     DAEMON_EXIT_TIMEOUT, DaemonClient, DaemonContext, IDLE_TIMEOUT, Opener, ServeConfig, Server,
-    wait_for_daemon_exit,
+    store_in_use, wait_for_daemon_exit,
 };
 use rail_core::ops::op::{DaemonInfoOp, DaemonStop};
 use rail_core::ops::{DaemonInfo, DaemonInfoRequest, DaemonStopRequest, ErrorCode, OpError};
@@ -55,13 +55,18 @@ async fn serve(paths: &Paths) -> Result<(), OpError> {
     Server::bind(ctx, config).await?.run_until(signalled).await
 }
 
-/// Exit 0 when a daemon answers, 1 when none runs. Never starts one.
+/// Exit 0 when a daemon answers, 1 when none runs. Never starts one. When none runs here
+/// because a daemon in another runtime directory holds this mail store, that is the answer:
+/// the same refusal a command that needs the daemon gives (#343).
 pub async fn status(paths: &Paths) -> color_eyre::Result<ExitCode> {
     let Some(client) = daemon_link::connector(paths)
         .connect_existing()
         .await
         .map_err(report)?
     else {
+        if let Some(refusal) = store_in_use(paths) {
+            return Err(report(refusal));
+        }
         println!(
             "rail daemon is not running (socket {})",
             paths.socket_file().display()

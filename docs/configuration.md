@@ -386,6 +386,7 @@ concealed fields. Values reach `op` only on its standard input, never as command
 | Config lock (held while Rail edits the config) | `~/.config/rail/config.lock` | `~/Library/Application Support/rail/config.lock` |
 | Presets | `~/.config/rail/presets/*.toml`, `/etc/rail/presets/*.toml` | `~/Library/Application Support/rail/presets/*.toml`, `/etc/rail/presets/*.toml` |
 | Store | `~/.local/share/rail/rail.db` | `~/Library/Application Support/rail/rail.db` |
+| Store lock (held by the running daemon; names its runtime directory and its process id) | `~/.local/share/rail/store.lock` | `~/Library/Application Support/rail/store.lock` |
 | Token file (`secrets = "file"`) | `~/.local/share/rail/secrets.json` | `~/Library/Application Support/rail/secrets.json` |
 | Attachments of imported Gmail drafts | `~/.local/share/rail/draft-files/` | `~/Library/Application Support/rail/draft-files/` |
 | Attachments opened from the reader | `~/.cache/rail/attachments/` | `~/Library/Caches/rail/attachments/` |
@@ -404,7 +405,10 @@ Override any location with these variables:
 | `RAIL_STATE_DIR` | State |
 | `RAIL_RUNTIME_DIR` | The directory that holds the daemon's socket |
 
-Give each setup its own `RAIL_RUNTIME_DIR` to run two side by side.
+Give each setup its own `RAIL_RUNTIME_DIR` to run two side by side, and its own `RAIL_DATA_DIR`
+too: one mail store has one daemon. A daemon holds `store.lock` beside `rail.db` while it runs, and
+a second one started over the same data directory from another runtime directory refuses with
+"another Rail daemon is using this mail store".
 
 ## The background daemon
 

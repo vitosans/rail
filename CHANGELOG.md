@@ -8,6 +8,15 @@ All notable changes to Rail are recorded here. The format follows
 
 ### Fixed
 
+- **One mail store has one daemon.** Two daemons started with different `RAIL_RUNTIME_DIR`s
+  and the same data directory both ran, and both wrote `rail.db`. The daemon now holds
+  `store.lock` beside `rail.db` for as long as it runs, and a second one over the same data
+  directory refuses to start: "another Rail daemon is using this mail store", with the other
+  daemon's runtime directory and how to stop it. The command that would have started it
+  shows that at once instead of "the daemon did not start within 5s", and `rail daemon status`
+  says the same. A daemon that outlived its runtime directory (a logout removed it and left
+  the process) is named too, with its process id and a hint to stop it, instead of the bare
+  timeout. Replacing a daemon from an older build is unchanged (#343).
 - **`rail daemon stop` always returns within its 35 seconds.** The limit covered only the wait
   for the daemon to exit, not the stop request before it, so a daemon that took the request
   and never answered held the command for good. The request now counts against the same
