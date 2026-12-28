@@ -201,7 +201,9 @@ fn string_end(bytes: &[u8], at: usize) -> usize {
     let mut end = at + 1;
     while let Some(&b) = bytes.get(end) {
         match b {
-            b'\\' => end += 1,
+            // Whole, as everywhere: after hex digits it takes a line break with it. Before
+            // a line break alone it takes that, and the string goes on.
+            b'\\' => end += escape_len(bytes, end),
             _ if b == bytes[at] => return end,
             b'\n' => return end - 1,
             _ => {}

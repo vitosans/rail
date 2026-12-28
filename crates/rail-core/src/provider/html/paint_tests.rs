@@ -335,11 +335,18 @@ fn escapes_and_line_breaks_are_read_whole_when_a_style_is_parted() {
         // `aburl(` is a function, not a URL: its comment swallows `display:block`.
         "display:none;x:a\\62 url(/*);display:block;y:*/)",
         "x:'a\r\n;display:none",
+        // In a string too an escape takes the line break after its digits: the string
+        // goes on, and `display:block` is inside it.
+        "display:none;x:'\\41\n;display:block;y:'",
+        "display:none;x:'\\41\r\n;display:block;y:'",
+        "display:none;x:\"\\000041\n;display:block;y:\"",
     ] {
         assert!(decoded(None, None, Some(style), false).2, "{style:?}");
     }
     for style in [
         "font-family:'a\\\r\n;display:none",
+        "x:'\\41\n;display:none;y:'",
+        "x:'\\41\r\n;display:none;y:'",
         "font-family:'a\\\r;display:none",
         "font-family:'a\\\x0c;display:none",
         "display:none;display:block\r",
