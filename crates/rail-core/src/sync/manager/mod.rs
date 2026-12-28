@@ -25,7 +25,6 @@ use self::parts::{
     shutting_down, stop_engine, stop_engine_within, unsupported, writer_gone,
 };
 pub(crate) use self::parts::{retry_delay, unobserved};
-use super::batch::{Batch, StateUpdate};
 use super::engine::{Engine, EngineParts};
 use super::outbox::{Worker, WorkerParts};
 use super::status::{StatusBoard, Subscriber};
@@ -238,7 +237,7 @@ impl SyncManager {
             if self.is_stopping() {
                 break;
             }
-            let prepared = self.prepare(ctx, &config, &planned.account).await;
+            let prepared = self.prepare(ctx, &config, &planned).await;
             self.install(ctx, &planned, prepared).await;
         }
         Ok(())
@@ -281,7 +280,7 @@ impl SyncManager {
         if self.is_stopping() {
             return Ok(Vec::new());
         }
-        self.stop_unwanted(&mut engines, config).await;
+        let restarted = self.stop_unwanted(&mut engines, config).await;
         if self.writer_failure().is_some() {
             engines.postpone_retries();
             return Ok(Vec::new());
@@ -302,6 +301,7 @@ impl SyncManager {
                     continue;
                 }
                 wanted.push(PlannedAccount {
+                    restarted: restarted.contains(&address),
                     account: account.clone(),
                     key,
                     settings: SyncSettings::for_account(&config.general, account),
@@ -318,7 +318,8 @@ impl SyncManager {
         Ok(wanted)
     }
 
-    async fn stop_unwanted(&self, engines: &mut Engines, config: &Config) {
+    /// Stops the engines `config` no longer has as they run; answers those it has changed.
+    async fn stop_unwanted(&self, engines: &mut Engines, config: &Config) -> Vec<String> {
         let keep: std::collections::HashMap<String, parts::EngineKey> = config
             .accounts
             .iter()
@@ -330,8 +331,8 @@ impl SyncManager {
             .filter(|(address, running)| keep.get(*address) != Some(&running.key))
             .map(|(address, _)| address.clone())
             .collect();
-        for address in changed {
-            if let Some(running) = engines.running.remove(&address) {
+        for address in &changed {
+            if let Some(running) = engines.running.remove(address) {
                 stop_engine(running).await;
             }
         }
@@ -346,6 +347,7 @@ impl SyncManager {
                 self.board.remove(&status.address);
             }
         }
+        changed
     }
 
     /// Without the engines lock: the account's store rows, a reader and its provider.
@@ -353,8 +355,9 @@ impl SyncManager {
         &self,
         ctx: &DaemonContext,
         config: &Config,
-        account: &AccountConfig,
+        planned: &PlannedAccount,
     ) -> Result<Prepared, OpError> {
+        let account = &planned.account;
         let db = ctx.paths.db_file();
         // The writer checks `config.toml` again in the transaction that writes the row: this
         // reconcile read the file a while ago, and an add that failed since has taken its
@@ -378,10 +381,15 @@ impl SyncManager {
                 ))
             })
             .await?;
+        let new_login = planned.restarted && state.needs_auth;
+        let state = self
+            .before_a_new_login(ctx, account_id, state, new_login)
+            .await;
         let provider = self.provider_for(ctx, config, account).await?;
         Ok(Prepared {
             account_id,
             state,
+            new_login,
             reader,
             outbox_reader,
             provider,
@@ -521,6 +529,7 @@ impl SyncManager {
             key: planned.key.clone(),
             name: account.name.clone(),
             account_id: prepared.account_id,
+            new_login: prepared.new_login,
             wake,
             stop,
             task: tokio::spawn(engine.run(stopped)),
@@ -575,20 +584,7 @@ impl SyncManager {
                 s.phase = SyncPhase::Idle;
             }
         });
-        let clear = Batch {
-            state: StateUpdate {
-                needs_auth: Some(false),
-                ..StateUpdate::default()
-            },
-            ..Batch::new(account_id)
-        };
-        let written = match self.writer(ctx).await {
-            Ok(writer) => writer.write(clear).await.map(|_| ()),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = written {
-            tracing::warn!(error = %error.message, "could not clear needs_auth");
-        }
+        self.clear_needs_auth(ctx, account_id).await;
         wake.notify_one();
         outbox_signal.notify_one();
     }
@@ -597,7 +593,9 @@ impl SyncManager {
     /// `notify_one` keeps a permit, so a wake that arrives during a pass is not lost. A paused
     /// account is not woken: its target names a pass that is over, so the caller reports the
     /// pause at once, and what ends the pause wakes the engine itself (a login) or restarts it
-    /// (a changed password or configuration). `config.toml` is read first when an account
+    /// (a changed password or configuration). An engine restarted for an account that needed
+    /// a login is not woken before its first pass either: that pass is the new login, the one
+    /// the caller waits for, and a login the server refuses is not made twice. `config.toml` is read first when an account
     /// asked for is paused, so a change made a moment ago has restarted its engine and that
     /// engine's first pass is the target. An account named here whose engine failed is
     /// tried again first, inline (the caller asked for that account); a wake of every account
@@ -635,7 +633,8 @@ impl SyncManager {
                 continue;
             }
             let running_pass = u64::from(status.pass_running);
-            let pass = if status.paused() {
+            let first_login = running.new_login && status.passes_completed == 0;
+            let pass = if status.paused() || first_login {
                 // A status that only remembers a pause belongs to an engine that has not
                 // finished its first pass: that pass is the answer, not one already over.
                 (status.passes_completed + running_pass).max(1)

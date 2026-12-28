@@ -108,6 +108,9 @@ pub(super) struct Running {
     pub(super) key: EngineKey,
     pub(super) name: String,
     pub(super) account_id: i64,
+    /// Started in place of an engine whose account needed a login: its first pass is the new
+    /// login, and nothing wakes a second one before it ends.
+    pub(super) new_login: bool,
     pub(super) wake: Arc<Notify>,
     pub(super) stop: watch::Sender<bool>,
     pub(super) task: JoinHandle<()>,
@@ -128,6 +131,8 @@ pub(super) struct Failed {
 
 /// An account `plan` decided to start, with what it was planned from.
 pub(super) struct PlannedAccount {
+    /// Its engine was stopped just now because its password or its configuration changed.
+    pub(super) restarted: bool,
     pub(super) account: AccountConfig,
     pub(super) key: EngineKey,
     pub(super) settings: SyncSettings,
@@ -138,6 +143,8 @@ pub(super) struct PlannedAccount {
 pub(super) struct Prepared {
     pub(super) account_id: i64,
     pub(super) state: SyncStateRow,
+    /// The account needed a login and what the user changed restarted it (`Running`).
+    pub(super) new_login: bool,
     pub(super) reader: Store,
     pub(super) outbox_reader: Store,
     pub(super) provider: Arc<dyn Provider>,

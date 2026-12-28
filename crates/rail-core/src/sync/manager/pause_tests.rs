@@ -1,9 +1,11 @@
 //! A paused account waits for the user: `sync.now` makes no attempt for it, and what the user
 //! changes (the configuration, a login) ends the pause.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::tests::{context, until};
+use crate::daemon::DaemonContext;
 use crate::provider::ProviderError;
 use crate::provider::mock::{Call, MockProvider};
 
@@ -107,4 +109,85 @@ fn the_needs_a_login_hint_names_the_password_command_for_imap() {
         hint(ImapSmtp),
         "log in again with `rail secrets password mail` or `rail account login mail`"
     );
+}
+
+/// An account that needs a login, its failed pass over, and the next `folders` call slowed so
+/// a new engine's first pass is still in flight when the test looks.
+async fn needing_a_login(tmp: &tempfile::TempDir, mock: &MockProvider) -> Arc<DaemonContext> {
+    mock.fail_next(Call::Folders, ProviderError::NeedsAuth { detail: None });
+    let ctx = context(tmp, mock);
+    ctx.sync.reconcile(&ctx).await;
+    until(&ctx, |s| s.needs_auth && s.passes_completed == 1).await;
+    mock.with(|m| m.folders_delay = Duration::from_millis(300));
+    ctx
+}
+
+fn stored_needs_auth(ctx: &DaemonContext) -> bool {
+    let store = crate::store::Store::open_reader(&ctx.paths.db_file()).unwrap();
+    store.sync_state(1).unwrap().needs_auth
+}
+
+/// Issue #339: `rail secrets password <name> && rail sync <name>` must wait for the login the
+/// new password makes, not report the pause the old one left. The flag is cleared (status and
+/// store) before the new engine's first pass, and that pass is the one a client waits for.
+#[tokio::test]
+async fn a_changed_password_clears_needs_auth_before_the_new_login() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = MockProvider::new();
+    let ctx = needing_a_login(&tmp, &mock).await;
+
+    ctx.sync.password_changed(&ctx, "me@example.com").await;
+
+    let status = ctx.sync.board().get("me@example.com").unwrap();
+    assert!(!status.needs_auth && !status.paused(), "{status:?}");
+    assert_ne!(status.phase, crate::ops::SyncPhase::NeedsAuth);
+    assert_eq!(status.passes_completed, 0, "the new login is in flight");
+    assert!(!stored_needs_auth(&ctx), "the store forgot the pause too");
+    let targets = ctx.sync.wake(&ctx, Some("work")).await.unwrap();
+    assert_eq!(targets[0].pass, 1, "the new engine's first pass");
+    let synced = until(&ctx, |s| s.last_success_at.is_some()).await;
+    assert!(!synced.needs_auth, "{synced:?}");
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+/// Issue #339: the same after a changed `config.toml`, which restarts the engine as well.
+#[tokio::test]
+async fn a_changed_config_clears_needs_auth_before_the_new_login() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = MockProvider::new();
+    let ctx = needing_a_login(&tmp, &mock).await;
+
+    let path = ctx.paths.config_file();
+    let edited = std::fs::read_to_string(&path).unwrap().replace("5s", "6s");
+    std::fs::write(&path, edited).unwrap();
+    let targets = ctx.sync.wake(&ctx, Some("work")).await.unwrap();
+
+    let status = ctx.sync.board().get("me@example.com").unwrap();
+    assert!(!status.needs_auth, "{status:?}");
+    assert_eq!(status.passes_completed, 0, "the new login is in flight");
+    assert_eq!(targets[0].pass, 1, "the new engine's first pass");
+    assert!(!stored_needs_auth(&ctx), "the store forgot the pause too");
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+/// Issue #339 with #294: a new password the server refuses as well is tried once. The sync
+/// that follows the password waits for that one login and wakes no second attempt.
+#[tokio::test]
+async fn a_new_password_that_is_refused_is_tried_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = MockProvider::new();
+    let ctx = needing_a_login(&tmp, &mock).await;
+    let calls = mock.calls().len();
+    mock.fail_next(Call::Folders, ProviderError::NeedsAuth { detail: None });
+
+    ctx.sync.password_changed(&ctx, "me@example.com").await;
+    let targets = ctx.sync.wake(&ctx, Some("work")).await.unwrap();
+
+    assert_eq!(targets[0].pass, 1, "the new engine's first pass");
+    let refused = until(&ctx, |s| s.passes_completed == 1).await;
+    assert!(refused.needs_auth, "{refused:?}");
+    assert!(stored_needs_auth(&ctx), "the pause is remembered again");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(mock.calls().len(), calls + 1, "one attempt and no second");
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
 }

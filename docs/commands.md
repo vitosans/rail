@@ -112,7 +112,8 @@ up.
 - `--no-wait` wakes it and exits 0.
 - An account that needs a login is not tried again with the password or token Rail already
   has: `rail sync` reports `needs a login` at once. A new login, or a changed password, starts
-  its sync again. An account paused for its configuration is reported the same way, with its
+  its sync again, and a `rail sync` right after it (`rail secrets password <name> && rail sync
+  <name>`) waits for that one new login. An account paused for its configuration is reported the same way, with its
   error, until `config.toml` changes for it. `rail sync` reads `config.toml` first, so a run
   right after the change waits for the sync that the change started.
 
