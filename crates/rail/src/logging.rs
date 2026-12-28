@@ -47,15 +47,13 @@ const PINNED: &[&str] = &[
 /// Libraries capped at `warn` with no way round it: at trace async-imap logs every command
 /// it sends, `LOGIN` with the password among them, and lettre logs what it writes, `AUTH
 /// PLAIN` and the message among it. A password does not expire as an access token does.
-/// html5ever (the rich reader's HTML parser) logs the characters it reads at trace and the
-/// tags at debug: mail text.
-const CAPPED: &[&str] = &[
-    "async_imap",
-    "imap_proto",
-    "lettre",
-    "html5ever",
-    "markup5ever",
-];
+const CAPPED: &[&str] = &["async_imap", "imap_proto", "lettre"];
+
+/// Libraries that write nothing at any level: html5ever, the rich reader's HTML parser. At
+/// trace it logs the characters it reads and at debug the tags, which is mail text; at warn
+/// it logs `foster parenting not implemented` for every token it moves out of a table, which
+/// ordinary table mail would fill the log with. None of its lines is Rail's to act on.
+const SILENT: &[&str] = &["html5ever", "markup5ever"];
 
 /// `RUST_LOG`, or `info`, with `PINNED` on top; for `rail mcp` also `rmcp=error`.
 fn filter(mcp: bool) -> EnvFilter {
@@ -82,8 +80,8 @@ fn within(target: &str, krate: &str) -> bool {
 
 /// Whether a line for `target` at `level` may be written at all.
 fn allowed(target: &str, level: Level) -> bool {
-    let capped = CAPPED.iter().any(|krate| within(target, krate));
-    !capped || level <= Level::WARN
+    let among = |crates: &[&str]| crates.iter().any(|krate| within(target, krate));
+    !among(SILENT) && (!among(CAPPED) || level <= Level::WARN)
 }
 
 /// The cap as a filter of its own, beside `RUST_LOG`'s. Inside one `EnvFilter` the most
@@ -197,19 +195,26 @@ mod tests {
         assert!(!log.contains("hunter2"), "{log}");
     }
 
-    /// The HTML parser logs the characters it reads at trace, and the tags at debug.
+    /// The HTML parser logs the characters it reads at trace, the tags at debug, and a
+    /// warning for every token it foster-parents, which ordinary table mail has many of.
     #[test]
-    fn the_html_parser_never_writes_mail_text_to_the_log() {
+    fn the_html_parser_writes_nothing_to_the_log_at_any_level() {
         let parsing = || {
             tracing::trace!(target: "html5ever::tokenizer", "got characters \"dear Dana\"");
             tracing::debug!(target: "html5ever::tree_builder", "processing dear Dana");
             tracing::trace!(target: "markup5ever::interface", "dear Dana");
-            tracing::warn!(target: "html5ever::tokenizer", "a warning is kept");
+            tracing::warn!(target: "html5ever::tree_builder", "foster parenting not implemented");
+            tracing::error!(target: "markup5ever", "an error of the parser's");
+            tracing::warn!(target: "lettre::transport::smtp", "a mail library's warning is kept");
+            tracing::info!(target: "html5ever_like::thing", "another crate");
         };
         for rust_log in ["trace", "info,html5ever::tokenizer=trace,markup5ever=trace"] {
             let log = logged(rust_log, false, parsing);
             assert!(!log.contains("dear Dana"), "{rust_log}: {log}");
-            assert!(log.contains("a warning is kept"), "{rust_log}: {log}");
+            assert!(!log.contains("foster parenting"), "{rust_log}: {log}");
+            assert!(!log.contains("the parser's"), "{rust_log}: {log}");
+            assert!(log.contains("warning is kept"), "{rust_log}: {log}");
+            assert!(log.contains("another crate"), "{rust_log}: {log}");
         }
     }
 
