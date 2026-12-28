@@ -572,3 +572,42 @@ async fn a_move_with_an_unknown_outcome_is_still_tried_again() {
     let error = applied.result.expect_err("no answer is no success");
     assert_eq!(error.class(), ErrorClass::Transient, "{error:?}");
 }
+
+/// Review round 1, S5: a tagged `NO` the server marks as its own trouble (RFC 5530) is tried
+/// again, on the move and on the copy; before, it failed the action for good. A `BAD` is a
+/// refusal whatever code it carries.
+#[tokio::test]
+async fn a_temporary_refusal_of_a_move_or_a_copy_is_transient() {
+    use super::test_server::{ok, refused, selected};
+    let unavailable: fn() -> String = || "{tag} NO [UNAVAILABLE] later\r\n".into();
+    let in_use: fn() -> String = || "{tag} NO [INUSE] later\r\n".into();
+    let bad: fn() -> String = || "{tag} BAD [UNAVAILABLE] later\r\n".into();
+    let cases = [
+        (WITH_MOVE, "UID MOVE", unavailable, ErrorClass::Transient),
+        (WITH_MOVE, "UID MOVE", in_use, ErrorClass::Transient),
+        (COPY_ONLY, "UID COPY", unavailable, ErrorClass::Transient),
+        (COPY_ONLY, "UID COPY", in_use, ErrorClass::Transient),
+        (WITH_MOVE, "UID MOVE", bad, ErrorClass::Permanent),
+        (COPY_ONLY, "UID COPY", bad, ErrorClass::Permanent),
+    ];
+    for (caps, what, refusal, class) in cases {
+        let otherwise = |command: &str| match command.starts_with("SELECT") {
+            true => selected(100),
+            false => ok(),
+        };
+        let (applied, seen) = refused(what, refusal, otherwise, async |session| {
+            let (folders, targets) = (standard_folders(), threads(INBOX_42));
+            apply_change(session, &caps, &folders, &targets, &Change::Trash).await
+        })
+        .await;
+        let error = applied.result.expect_err("a refusal is no success");
+        assert_eq!(error.class(), class, "{what}: {error:?}");
+        assert!(error.detail().is_some_and(|d| d.contains("later")));
+        assert!(applied.moves.is_empty(), "{what}");
+        assert_eq!(
+            seen.len(),
+            2,
+            "{what}: nothing follows the refusal: {seen:?}"
+        );
+    }
+}

@@ -287,11 +287,7 @@ async fn exchange_copyuid(
                 outcome,
             } if tag == &id => {
                 if *status != Status::Ok {
-                    let text = outcome
-                        .information
-                        .as_ref()
-                        .map_or_else(String::new, ToString::to_string);
-                    let refused = super::client::classify_refused_read(text);
+                    let refused = super::client::tagged_refusal(status, outcome);
                     return Err(Unfinished::Refused(refused));
                 }
                 return Ok(copyuid_of(outcome.code.as_ref(), limit).or(untagged));

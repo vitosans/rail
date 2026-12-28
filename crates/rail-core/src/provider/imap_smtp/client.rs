@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_imap::error::Error as ImapError;
-use async_imap::imap_proto::{Capability, Response, ResponseCode, Status};
+use async_imap::imap_proto::{Capability, Outcome, Response, ResponseCode, Status};
 use async_imap::types::Capabilities;
 use async_imap::{Client, Session};
 use rustls_pki_types::ServerName;
@@ -524,14 +524,15 @@ fn classify_login_error(err: &ImapError) -> ProviderError {
     }
 }
 
-/// A tagged `NO` to a read. One the server marks as its own trouble is tried again: as a
-/// permanent error it would store an unreadable-body marker or fail an outbox row for good.
-pub(super) fn classify_refused_read(said: String) -> ProviderError {
-    if is_temporary_refusal(&said) {
-        return ProviderError::transient("the IMAP server cannot answer right now")
-            .with_detail(sanitize_detail(&said));
+/// The error a tagged answer other than `OK` stands for. A `NO` the server marks as its own
+/// trouble is tried again: as a permanent error it would store an unreadable-body marker or
+/// fail an outbox row for good. A `BAD` is a refusal whatever code it carries.
+pub(super) fn tagged_refusal(status: &Status, outcome: &Outcome<'_>) -> ProviderError {
+    let said = format!("code: {:?}, info: {:?}", outcome.code, outcome.information);
+    match status {
+        Status::Bad => classify_imap_error(&ImapError::Bad(said)),
+        _ => classify_imap_error(&ImapError::No(said)),
     }
-    classify_imap_error(&ImapError::No(said))
 }
 
 /// The RFC 5530 response codes that say the password was not the problem: a subsystem is down
