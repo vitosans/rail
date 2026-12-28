@@ -17,7 +17,7 @@ use tokio::net::UnixStream;
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::client::{CallError, DaemonClient};
-use super::store_lock::store_in_use;
+use super::store_lock::{store_held_after_start, store_in_use};
 use super::version;
 use super::wire::PROTOCOL_VERSION;
 use crate::error::ErrorClass;
@@ -373,7 +373,7 @@ impl Connector {
             return Ok(client);
         }
         // No daemon in this runtime directory; one in another may still hold the mail store.
-        if let Some(refusal) = self.store_holder().await? {
+        if let Some(refusal) = self.store_holder(store_in_use).await? {
             return Err(refusal);
         }
         remove_stale_socket(&self.paths.socket_file())?;
@@ -457,8 +457,9 @@ impl Connector {
             }
             if tokio::time::Instant::now() >= deadline {
                 // The daemon may have lost the mail store to one that started meanwhile in
-                // another runtime directory; its own words went to rail.log only.
-                if let Some(refusal) = self.store_holder().await? {
+                // another runtime directory, or to one left over in this one whose socket is
+                // gone; its own words went to rail.log only.
+                if let Some(refusal) = self.store_holder(store_held_after_start).await? {
                     return Err(refusal);
                 }
                 return Err(OpError::new(
@@ -472,10 +473,13 @@ impl Connector {
         }
     }
 
-    /// `store_in_use` for this connector's directories, on the blocking pool.
-    async fn store_holder(&self) -> Result<Option<OpError>, OpError> {
+    /// `look` (one of `store_lock`'s two) at this connector's directories, on the blocking pool.
+    async fn store_holder(
+        &self,
+        look: fn(&Paths) -> Option<OpError>,
+    ) -> Result<Option<OpError>, OpError> {
         let paths = self.paths.clone();
-        tokio::task::spawn_blocking(move || store_in_use(&paths))
+        tokio::task::spawn_blocking(move || look(&paths))
             .await
             .map_err(|e| OpError::internal(format!("lock task failed: {e}")))
     }

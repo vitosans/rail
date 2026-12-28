@@ -386,7 +386,7 @@ concealed fields. Values reach `op` only on its standard input, never as command
 | Config lock (held while Rail edits the config) | `~/.config/rail/config.lock` | `~/Library/Application Support/rail/config.lock` |
 | Presets | `~/.config/rail/presets/*.toml`, `/etc/rail/presets/*.toml` | `~/Library/Application Support/rail/presets/*.toml`, `/etc/rail/presets/*.toml` |
 | Store | `~/.local/share/rail/rail.db` | `~/Library/Application Support/rail/rail.db` |
-| Store lock (held by the running daemon; names its runtime directory) | `~/.local/share/rail/store.lock` | `~/Library/Application Support/rail/store.lock` |
+| Store lock (held by the running daemon; names its runtime directory and its process id) | `~/.local/share/rail/store.lock` | `~/Library/Application Support/rail/store.lock` |
 | Token file (`secrets = "file"`) | `~/.local/share/rail/secrets.json` | `~/Library/Application Support/rail/secrets.json` |
 | Attachments of imported Gmail drafts | `~/.local/share/rail/draft-files/` | `~/Library/Application Support/rail/draft-files/` |
 | Attachments opened from the reader | `~/.cache/rail/attachments/` | `~/Library/Caches/rail/attachments/` |

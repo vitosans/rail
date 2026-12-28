@@ -91,7 +91,8 @@ async fn the_lock_is_private_names_the_runtime_directory_and_goes_with_the_daemo
     // Assert
     assert_eq!(lock.parent(), first.db_file().parent(), "beside rail.db");
     assert_eq!(mode, 0o600);
-    assert_eq!(content.trim_end(), first.runtime_dir.display().to_string());
+    let expected = format!("{}\n{}\n", first.runtime_dir.display(), std::process::id());
+    assert_eq!(content, expected, "the runtime directory, then the pid");
     assert_names_the_holder(&seen_by_another.expect("held"), &first);
     assert!(
         seen_by_its_own_client.is_none(),
@@ -150,6 +151,74 @@ async fn a_look_at_a_free_store_does_not_collide_with_another_look() {
 
     // Assert
     assert!(seen.is_none(), "{seen:?}");
+}
+
+/// A lock file held by something else, with `content` in it: a daemon this test does not run.
+fn held_store(paths: &Paths, content: &str) -> std::fs::File {
+    std::fs::create_dir_all(&paths.data_dir).unwrap();
+    std::fs::write(paths.store_lock_file(), content).unwrap();
+    let held = std::fs::File::open(paths.store_lock_file()).unwrap();
+    fs4::FileExt::try_lock(&held).unwrap();
+    held
+}
+
+/// A daemon that outlived its runtime directory (a logout removed `/run/user/UID`, the process
+/// stayed): the line names the client's own directory, nothing answers there, and the daemon
+/// the client starts must refuse. The client says which process to stop, not only the time.
+#[tokio::test]
+async fn a_leftover_daemon_in_the_clients_own_runtime_directory_is_named_at_the_timeout() {
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+    let _held = held_store(&paths, &format!("{}\n4242\n", paths.runtime_dir.display()));
+    let spawn: SpawnFn = Arc::new(|| Ok(()));
+    let connector =
+        Connector::new(paths.clone(), spawn).with_start_timeout(Duration::from_millis(400));
+
+    // Act
+    let before_spawn = store_in_use(&paths);
+    let outcome = tokio::time::timeout(LIMIT, connector.connect())
+        .await
+        .expect("bounded");
+
+    // Assert
+    assert!(before_spawn.is_none(), "it may be this client's own daemon");
+    let error = outcome.err().expect("refused");
+    assert_eq!(error.class, ErrorClass::Permanent);
+    assert_eq!(
+        error.message,
+        "another Rail daemon is using this mail store"
+    );
+    let detail = error.detail.as_ref().expect("the pid is known").get();
+    assert!(detail.contains("process id is 4242"), "{detail}");
+    let hint = error.hint.as_deref().expect("a hint");
+    assert!(hint.contains("`rail daemon run`"), "{hint}");
+    assert!(!hint.contains("4242"), "the pid is outside text: {hint}");
+}
+
+#[tokio::test]
+async fn a_pid_is_shown_only_when_it_is_a_few_digits() {
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::all_in(tmp.path());
+
+    for (second_line, shown) in [
+        ("4242", true),
+        ("42 rm -rf", false),
+        ("99999999999999999999", false),
+        ("", false),
+    ] {
+        let held = held_store(&paths, &format!("/elsewhere/run\n{second_line}\n"));
+
+        // Act
+        let error = store_in_use(&paths).expect("held");
+        drop(held);
+
+        // Assert
+        let detail = error.detail.as_ref().expect("a holder").get();
+        assert!(detail.contains("/elsewhere/run"), "{detail}");
+        assert_eq!(detail.contains("process id"), shown, "{detail}");
+    }
 }
 
 /// A daemon that loses the race for the store after its client looked: the client's start
@@ -232,5 +301,5 @@ async fn an_older_daemon_releases_the_store_before_its_successor_takes_it() {
         .unwrap()
         .unwrap();
     let content = std::fs::read_to_string(paths.store_lock_file()).unwrap();
-    assert_eq!(content.trim_end(), paths.runtime_dir.display().to_string());
+    assert_eq!(content.lines().next(), paths.runtime_dir.to_str());
 }
