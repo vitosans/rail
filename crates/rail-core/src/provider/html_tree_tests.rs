@@ -519,6 +519,15 @@ fn hostile_trees_stay_bounded() {
         // again for every formatting tag and every paragraph after it.
         filled(format!("<b{crowd}>"), "<b>x</b>"),
         filled(format!("<b{attributes}>"), "<b>x</b>"),
+        // Many formatting tags of one name, each told apart from every one after it.
+        filled(
+            (0..500).map(|n| format!("<b{attributes} n={n}>")).collect(),
+            "<b></b>",
+        ),
+        filled(
+            (0..2_000).map(|n| format!("<b n={n}>")).collect(),
+            "<b>x</b>",
+        ),
         filled(format!("<p><b{crowd}>"), "</p><p>x"),
     ] {
         let started = Instant::now();

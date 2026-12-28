@@ -16,6 +16,10 @@
 //! either a formatting tag, which is a cap passed, or loses the attributes neither Rail nor
 //! the tree builder reads, which changes nothing in the tree.
 //!
+//! The comparing itself is charged to the work cap (`tree::Sink::weigh`): every formatting
+//! start tag spends the attributes of the elements of its name the builder holds, so many
+//! formatting tags that each stay under the cap cannot multiply the cost either.
+//!
 //! **During the parse** (`deviates`): the parser differs from browsers in three known ways.
 //! Each is checked on every tag met while such an element is open, against the parser's own
 //! stack of open elements.
@@ -52,7 +56,7 @@ const READ: &[&str] = &[
 ];
 /// The formatting elements: the tree builder compares their attributes to tell them apart,
 /// so theirs cannot be dropped.
-const FORMATTING: &[&str] = &[
+pub(super) const FORMATTING: &[&str] = &[
     "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u",
 ];
 

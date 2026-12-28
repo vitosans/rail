@@ -19,7 +19,7 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use html5ever::tendril::StrTendril;
-use html5ever::tokenizer::{BufferQueue, Token, TokenSink, TokenSinkResult, Tokenizer};
+use html5ever::tokenizer::{BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer};
 use html5ever::tree_builder::{
     ElemName, ElementFlags, NodeOrText, QuirksMode, Tracer, TreeBuilder, TreeBuilderOpts, TreeSink,
 };
@@ -32,6 +32,9 @@ use crate::provider::gmail::body::MAX_BODY_BYTES;
 use crate::provider::links::MAX_LINK_BYTES;
 
 pub(super) const DOCUMENT: u32 = 0;
+/// A formatting start tag spends one unit of work for this many elements the builder holds:
+/// walking them is cheap beside the comparing, and deep ordinary mail must not pay for it.
+const TRACE_SHARE: usize = 8;
 /// Stands for every comment and processing instruction: never attached, never read.
 const SPARE: u32 = 1;
 const NONE: u32 = u32::MAX;
@@ -67,6 +70,8 @@ pub(super) struct Element {
     pub(super) image: Option<Image>,
     integration_point: bool,
     risk: Risk,
+    /// How many attributes its tag had.
+    attributes: u16,
 }
 
 pub(super) struct Node {
@@ -159,6 +164,30 @@ impl Sink {
         Some((parent, index))
     }
 
+    /// Charge what the builder is about to spend on a formatting start tag: it walks its
+    /// formatting elements and, for each of `tag`'s name, copies and sorts both attribute
+    /// lists to tell the two apart. What it holds is counted from above: an element both
+    /// open and in the formatting list is met twice.
+    fn weigh(&self, tag: &html5ever::tokenizer::Tag, builder: &TreeBuilder<u32, Sink>) {
+        if tag.kind != TagKind::StartTag || !guard::FORMATTING.contains(&&*tag.name) {
+            return;
+        }
+        let trace = Trace(RefCell::new(Vec::new()));
+        builder.trace_handles(&trace);
+        let handles = trace.0.into_inner();
+        let nodes = self.nodes.borrow();
+        let own = tag.attrs.len() + 1;
+        let alike = handles
+            .iter()
+            .filter_map(|&handle| match &nodes[handle as usize].kind {
+                Kind::Element(element) if element.name.local == tag.name => {
+                    Some(own + usize::from(element.attributes))
+                }
+                Kind::Element(_) | Kind::Root | Kind::Text(_) => None,
+            });
+        self.spend(handles.len() / TRACE_SHARE + alike.sum::<usize>());
+    }
+
     /// Check `tag` against the parser's known differences from browsers while a risky
     /// element may be open on `builder`'s stack.
     fn check(&self, tag: &html5ever::tokenizer::Tag, builder: &TreeBuilder<u32, Sink>) {
@@ -227,6 +256,7 @@ fn element(name: QualName, attrs: &[Attribute], integration_point: bool) -> Elem
         image: is("img").then(|| image::read(value)).flatten(),
         integration_point,
         risk: guard::risk(&name),
+        attributes: u16::try_from(attrs.len()).unwrap_or(u16::MAX),
         name,
     }
 }
@@ -379,6 +409,7 @@ impl TokenSink for Watch {
                 self.0.sink.stop(Fallback::Cap);
                 return TokenSinkResult::Continue;
             }
+            self.0.sink.weigh(tag, &self.0);
             self.0.sink.check(tag, &self.0);
         }
         self.0.process_token(token, line)
