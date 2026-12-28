@@ -416,6 +416,39 @@ fn display_contents_hides_what_cannot_be_unboxed() {
     assert_only_visible("<svg hidden style=\"display:contents\"><text>x</text></svg>Visible");
 }
 
+/// `display: inherit` takes the parent's display, which can be `contents`: on an element
+/// `contents` draws nothing of, or Rail cannot say what, the style has no reading. On any
+/// other element what the parent's display does to it, the tree already does.
+#[test]
+fn display_inherit_falls_back_on_what_cannot_be_unboxed() {
+    for html in [
+        "<div style=\"display:contents\"><textarea style=\"display:inherit\">secret</textarea>\
+         <img style=\"display:inherit\" src=\"cid:x\"></div>",
+        "<textarea style=\"display:INHERIT\">secret</textarea>",
+        "<img style=\"display:none; display:inherit !important\" src=\"cid:x\">",
+        "<svg><text style=\"display:inherit\">secret</text></svg>",
+        "<math style=\"display:inherit\"><mi>secret</mi></math>",
+    ] {
+        assert_falls_back(html, Fallback::Deviation);
+    }
+    for html in [
+        "<div style=\"display:inherit\">Visible</div>",
+        "<span style=\"display:inherit\">Visible</span>",
+        "<div style=\"display:contents\"><span style=\"display:none;display:inherit\">Visible</span></div>",
+        "<div style=\"display:none\"><span style=\"display:inherit\">secret</span></div>Visible",
+        // Another display wins, or the `hidden` attribute hides: read as before.
+        "<textarea style=\"display:inherit; display:none\">secret</textarea>Visible",
+        "<textarea hidden style=\"display:inherit\">secret</textarea>Visible",
+        // The other CSS-wide keywords never give `contents`.
+        "<object style=\"display:none; display:initial\">Visible</object>",
+        "<object style=\"display:none; display:unset\">Visible</object>",
+        "<object style=\"display:none; display:revert\">Visible</object>",
+        "<object style=\"display:revert-layer\">Visible</object>",
+    ] {
+        assert_only_visible(html);
+    }
+}
+
 /// A `template` with `shadowrootmode` is a shadow root in a browser, which puts the host's
 /// own children where its `slot` stands. The parser builds none.
 #[test]

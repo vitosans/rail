@@ -56,6 +56,7 @@ pub(super) enum Unboxed {
 /// there is a `hidden` attribute. `None` when Rail cannot say what a browser draws: browsers
 /// do not agree on what the style says (`readings`), or its display is a column's
 /// (`Display::Column`), or is `contents` on an element of which `contents` cannot say, or
+/// is `inherit` on an element `contents` would not leave shown, or
 /// is what a function gives (`Declared::computed`).
 pub(super) fn read(
     bgcolor: Option<&str>,
@@ -79,6 +80,10 @@ pub(super) fn read(
         (Some(Display::Contents), Unboxed::Children) => Some(Display::Shown),
         (Some(Display::Contents), Unboxed::Nothing) => Some(Display::None),
         (Some(Display::Contents), Unboxed::Unknown) => Some(Display::Column),
+        // The parent's display, `contents` perhaps: what that does to any other element,
+        // the tree does (a hidden parent hides its children, an unboxed one shows them).
+        (Some(Display::Inherit), Unboxed::Children) => Some(Display::Shown),
+        (Some(Display::Inherit), _) => Some(Display::Column),
         (display, _) => display,
     };
     let unknown = declared.computed || display == Some(Display::Column);
@@ -293,6 +298,8 @@ enum Display {
     Column,
     /// `contents`: shown or not by what the element is (`Unboxed`).
     Contents,
+    /// `inherit`: the parent's display, which Rail knows only as shown or hidden.
+    Inherit,
 }
 
 /// Honor literal display keywords in source order. Unknown declarations leave the last
@@ -311,6 +318,9 @@ fn shown(value: &str) -> Option<Display> {
     }
     if value.eq_ignore_ascii_case("contents") {
         return Some(Display::Contents);
+    }
+    if value.eq_ignore_ascii_case("inherit") {
+        return Some(Display::Inherit);
     }
     const VISIBLE: &[&str] = &[
         "block",
@@ -331,7 +341,6 @@ fn shown(value: &str) -> Option<Display> {
         "table-header-group",
         "table-footer-group",
         "initial",
-        "inherit",
         "unset",
         "revert",
     ];

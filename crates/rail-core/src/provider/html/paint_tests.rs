@@ -356,6 +356,24 @@ fn a_display_not_known_everywhere_does_not_unhide_and_a_column_is_unreadable() {
         assert_eq!(hidden(Unboxed::Nothing), on_a_control, "{style}");
         assert_eq!(hidden(Unboxed::Unknown), on_svg, "{style}");
     }
+    // `inherit` may take a parent's `contents`: no reading where that could hide.
+    for (style, ordinary, on_a_control) in [
+        ("display:inherit", false, None),
+        ("display:none; display:Inherit", false, None),
+        (
+            "display:none; display:inherit !important; display:block",
+            false,
+            None,
+        ),
+        ("display:inherit; display:block", false, Some(false)),
+        ("display:inherit; display:none", true, Some(true)),
+        ("display:none; display:inherit x", true, Some(true)),
+    ] {
+        let hidden = |contents| super::read(None, None, Some(style), false, contents).map(|p| p.2);
+        assert_eq!(hidden(Unboxed::Children), Some(ordinary), "{style}");
+        assert_eq!(hidden(Unboxed::Nothing), on_a_control, "{style}");
+        assert_eq!(hidden(Unboxed::Unknown), on_a_control, "{style}");
+    }
     let hidden = super::read(None, None, Some("display:contents"), true, Unboxed::Unknown);
     assert_eq!(hidden, Some((None, None, true)));
     // The `hidden` attribute hides whatever the style says, as before.
