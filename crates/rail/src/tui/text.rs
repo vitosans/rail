@@ -47,45 +47,57 @@ pub fn escape(text: &str) -> String {
 /// the sequence width of the whole string, which is narrower for joined scripts such as
 /// Arabic). Only for escaped text.
 pub fn width(text: &str) -> usize {
+    if text.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return text.len();
+    }
     text.graphemes(true).map(UnicodeWidthStr::width).sum()
 }
 
 /// `text` escaped and cut to at most `cols` columns, ending in `…` when it was cut.
 pub fn fit(text: &str, cols: usize) -> String {
-    let escaped = escape(text);
-    if width(&escaped) <= cols {
-        return escaped;
+    fit_measured(text, cols).0
+}
+
+fn fit_measured(text: &str, cols: usize) -> (String, usize) {
+    fit_escaped(escape(text), cols)
+}
+
+fn fit_escaped(escaped: String, cols: usize) -> (String, usize) {
+    let w = width(&escaped);
+    if w <= cols {
+        return (escaped, w);
     }
     let Some(room) = cols.checked_sub(1) else {
-        return String::new();
+        return (String::new(), 0);
     };
-    let mut out = String::new();
+    let mut out = String::with_capacity(escaped.len().min(cols + ELLIPSIS.len()));
     let mut used = 0;
     for grapheme in escaped.graphemes(true) {
-        let w = width(grapheme);
-        if used + w > room {
+        let gw = UnicodeWidthStr::width(grapheme);
+        if used + gw > room {
             break;
         }
         out.push_str(grapheme);
-        used += w;
+        used += gw;
     }
     out.push_str(ELLIPSIS);
-    out
+    (out, used + 1)
 }
 
 /// `fit`, padded with spaces on the right to exactly `cols` columns.
 pub fn pad(text: &str, cols: usize) -> String {
-    let mut out = fit(text, cols);
-    let short = cols.saturating_sub(width(&out));
+    let (mut out, used) = fit_measured(text, cols);
+    let short = cols.saturating_sub(used);
     out.extend(std::iter::repeat_n(' ', short));
     out
 }
 
 /// `fit`, padded with spaces on the left to exactly `cols` columns.
 pub fn pad_left(text: &str, cols: usize) -> String {
-    let fitted = fit(text, cols);
-    let short = cols.saturating_sub(width(&fitted));
-    let mut out: String = std::iter::repeat_n(' ', short).collect();
+    let (fitted, used) = fit_measured(text, cols);
+    let short = cols.saturating_sub(used);
+    let mut out = String::with_capacity(short + fitted.len());
+    out.extend(std::iter::repeat_n(' ', short));
     out.push_str(&fitted);
     out
 }
@@ -104,7 +116,7 @@ pub fn input_row(prefix: &str, value: &str, cursor: usize, cols: usize) -> (Stri
     let mut used = 0;
     let mut start = head.len();
     for (i, grapheme) in head.grapheme_indices(true).rev() {
-        let w = width(grapheme);
+        let w = UnicodeWidthStr::width(grapheme);
         if used + w > room {
             break;
         }
@@ -112,7 +124,8 @@ pub fn input_row(prefix: &str, value: &str, cursor: usize, cols: usize) -> (Stri
         start = i;
     }
     let head = &head[start..];
-    (fit(&format!("{head}{}", escape(after)), cols), used)
+    let combined = format!("{head}{}", escape(after));
+    (fit_escaped(combined, cols).0, used)
 }
 
 /// Text from outside Rail (the provider's or the system's words), escaped and labelled.
@@ -137,7 +150,7 @@ pub fn expand_tabs(line: &str) -> String {
             col += spaces;
         } else {
             out.push_str(grapheme);
-            col += width(grapheme);
+            col += UnicodeWidthStr::width(grapheme);
         }
     }
     out
@@ -291,12 +304,16 @@ pub fn markers(row: &str, links: usize) -> Vec<Marker> {
     let bytes = row.as_bytes();
     let mut found = Vec::new();
     let mut at = 0;
+    let mut last_byte = 0;
+    let mut col = 0;
     while let Some(open) = bytes[at..].iter().position(|&b| b == b'[').map(|p| at + p) {
         if let Some((end, number)) = marker_at(row, open)
             && number <= links
         {
+            col += width(&row[last_byte..open]);
+            last_byte = open;
             found.push(Marker {
-                col: width(&row[..open]),
+                col,
                 width: end - open,
                 number,
             });
@@ -396,7 +413,7 @@ fn fit_end(text: &str, cols: usize) -> String {
     let mut kept: Vec<&str> = Vec::new();
     let mut used = 1;
     for grapheme in escaped.graphemes(true).rev() {
-        let w = width(grapheme);
+        let w = UnicodeWidthStr::width(grapheme);
         if used + w > cols {
             break;
         }

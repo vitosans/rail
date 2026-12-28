@@ -27,6 +27,12 @@ pub trait Screen {
         Vec::new()
     }
 
+    /// Follow-up effects to run immediately after a frame is drawn (for example, encoding
+    /// pictures that became visible during `view`).
+    fn after_draw(&mut self) -> Vec<Effect> {
+        Vec::new()
+    }
+
     /// True while focus is in a text field, so `q` is typed instead of quitting.
     fn captures_text(&self) -> bool {
         false

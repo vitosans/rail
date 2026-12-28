@@ -107,7 +107,10 @@ async fn drive_loop<E: Stream<Item = io::Result<TermEvent>> + Unpin>(
         input: &mut input,
     };
     start_screen(app, &mut tasks, &mut hands);
-    redraw(terminal, app, hands.suspend)?;
+    if !app.quit {
+        redraw(terminal, app, hands.suspend)?;
+        run_effects(app.screen.after_draw(), app, &mut tasks, &mut hands);
+    }
     while !app.quit {
         if ownership.should_quit() {
             app.quit = true;
@@ -130,14 +133,27 @@ async fn drive_loop<E: Stream<Item = io::Result<TermEvent>> + Unpin>(
             () = signals.recv() => continue,
         };
         dispatch(msg, app, &mut tasks, &mut hands);
-        redraw(terminal, app, hands.suspend)?;
+        if !app.quit {
+            redraw(terminal, app, hands.suspend)?;
+            run_effects(app.screen.after_draw(), app, &mut tasks, &mut hands);
+        }
     }
     Ok(())
 }
 
 fn start_screen(app: &mut App<impl Screen>, tasks: &mut Tasks, hand: &mut impl Hand) {
+    let effects = app.screen.start();
+    run_effects(effects, app, tasks, hand);
+}
+
+fn run_effects(
+    effects: Vec<Effect>,
+    app: &mut App<impl Screen>,
+    tasks: &mut Tasks,
+    hand: &mut impl Hand,
+) {
     let mut pending = VecDeque::new();
-    for effect in app.screen.start() {
+    for effect in effects {
         pending.extend(apply(effect, app, tasks, hand));
     }
     for msg in pending {

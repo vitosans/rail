@@ -45,6 +45,35 @@ pub(super) fn list_lines(groups: &[Group]) -> Vec<ListLine> {
     lines
 }
 
+/// Position of `ListLine::Thread(thread)` in `lines`, in O(log n) using the fact that thread
+/// indices appear in strictly increasing order `0, 1, 2, ...`.
+fn line_of(lines: &[ListLine], thread: usize) -> usize {
+    let mut lo = 0;
+    let mut hi = lines.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        // Every `Group` sits immediately before a `Thread`, so peeking `mid + 1` gives a
+        // monotonic thread index for any position in `lines`.
+        let key = match lines[mid] {
+            ListLine::Thread(i) => i,
+            ListLine::Group(_) => match lines.get(mid + 1) {
+                Some(&ListLine::Thread(i)) => i,
+                _ => usize::MAX,
+            },
+        };
+        if key < thread || (key == thread && matches!(lines[mid], ListLine::Group(_))) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lines.get(lo) == Some(&ListLine::Thread(thread)) {
+        lo
+    } else {
+        0
+    }
+}
+
 /// The lines drawn in a pane `height` rows tall, the cursor on thread `selected` and the
 /// remembered first thread `offset` (thread indices). The first row is the group row of the
 /// line the pane starts at, drawn over that line when it is a thread. The pane starts one
@@ -58,13 +87,7 @@ pub(super) fn frame_lines(
     selected: usize,
     height: usize,
 ) -> Vec<ListLine> {
-    let line_of = |thread: usize| {
-        lines
-            .iter()
-            .position(|l| *l == ListLine::Thread(thread))
-            .unwrap_or(0)
-    };
-    let cursor = line_of(selected);
+    let cursor = line_of(lines, selected);
     if lines.is_empty() || height < 2 {
         return lines
             .get(cursor)
@@ -73,7 +96,7 @@ pub(super) fn frame_lines(
             .take(height)
             .collect();
     }
-    let top = line_of(offset).saturating_sub(1);
+    let top = line_of(lines, offset).saturating_sub(1);
     let last_screen = lines.len().saturating_sub(height);
     let mut start = visible_offset(top, cursor, height).min(last_screen);
     if start == cursor && matches!(lines[start], ListLine::Thread(_)) {
@@ -103,9 +126,23 @@ pub(super) fn frame_lines(
 }
 
 /// The last thread a pane `height` rows tall draws when it starts at thread `top` with the
-/// cursor on it: how far a page from `top` reaches.
+/// cursor on it: how far a page from `top` reaches, without allocating a frame buffer.
 pub(super) fn last_thread_from(lines: &[ListLine], top: usize, height: usize) -> usize {
-    frame_lines(lines, top, top, height)
+    if lines.is_empty() || height < 2 {
+        return top;
+    }
+    let cursor = line_of(lines, top);
+    let start_top = cursor.saturating_sub(1);
+    let last_screen = lines.len().saturating_sub(height);
+    let mut start = visible_offset(start_top, cursor, height).min(last_screen);
+    if start == cursor && matches!(lines[start], ListLine::Thread(_)) {
+        start = start.saturating_sub(1);
+    }
+    if matches!(lines.get(start + 1), Some(ListLine::Group(_))) {
+        start += 1;
+    }
+    let tail_end = (start + height).min(lines.len());
+    lines[start + 1..tail_end]
         .iter()
         .rev()
         .find_map(|line| match line {

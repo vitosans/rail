@@ -10,7 +10,8 @@ pub(crate) mod review;
 mod tests;
 mod view;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use rail_core::config::FieldKeys;
@@ -64,6 +65,8 @@ const PAGE_ROWS: isize = 20;
 /// The width rows are laid out at before the first draw.
 const FIRST_WIDTH: usize = 80;
 
+type CachedRows = (usize, &'static str, u64, Rc<[review::Row]>);
+
 pub struct Composer {
     composing: Composing,
     cursor: usize,
@@ -71,9 +74,13 @@ pub struct Composer {
     prompting: Option<Prompting>,
     confirm_discard: bool,
     seq: u64,
+    /// Bumped whenever `composing` changes so `row_cache` invalidates.
+    generation: u64,
+    row_cache: RefCell<Option<CachedRows>>,
     /// The review's width and body height at the last draw, for cursor moves.
     width: Cell<usize>,
     view_rows: Cell<usize>,
+    attachment_glyph: Cell<&'static str>,
 }
 
 /// A header's current value as its prompt starts with it.
@@ -126,9 +133,26 @@ impl Composer {
             prompting: None,
             confirm_discard: false,
             seq: 0,
+            generation: 0,
+            row_cache: RefCell::new(None),
             width: Cell::new(FIRST_WIDTH),
             view_rows: Cell::new(0),
+            attachment_glyph: Cell::new(""),
         }
+    }
+
+    /// Cached laid-out rows for `(cols, attachment_glyph, generation)`.
+    pub(super) fn cached_rows(&self, cols: usize, attachment_glyph: &'static str) -> Rc<[review::Row]> {
+        if let Some((w, g, generation, rows)) = self.row_cache.borrow().as_ref()
+            && *w == cols
+            && *g == attachment_glyph
+            && *generation == self.generation
+        {
+            return rows.clone();
+        }
+        let rows: Rc<[review::Row]> = review::rows(&self.composing, cols, attachment_glyph).into();
+        *self.row_cache.borrow_mut() = Some((cols, attachment_glyph, self.generation, rows.clone()));
+        rows
     }
 
     /// A new message: the header prompts for `steps` first (`["To", "Subject"]`); Enter on the
@@ -144,11 +168,13 @@ impl Composer {
     }
 
     pub fn composing_mut(&mut self) -> &mut Composing {
+        self.generation = self.generation.wrapping_add(1);
         &mut self.composing
     }
 
     /// Show `text` as the last refusal on the review.
     pub fn set_error(&mut self, text: String) {
+        self.generation = self.generation.wrapping_add(1);
         self.composing.errors = vec![text];
     }
 
@@ -195,7 +221,7 @@ impl Composer {
 
     /// What the cursor row shows.
     pub fn cursor_row_kind(&self) -> RowKind {
-        let rows = review::rows(&self.composing, self.width.get(), "");
+        let rows = self.cached_rows(self.width.get(), self.attachment_glyph.get());
         rows.get(self.cursor.min(rows.len().saturating_sub(1)))
             .map_or(RowKind::Body, |r| r.kind)
     }
@@ -313,6 +339,7 @@ impl Composer {
                     s.prompt = next;
                 } else {
                     self.next_seq();
+                    self.generation = self.generation.wrapping_add(1);
                     self.composing.headers = s.draft;
                     return ComposeOutcome::HeadersChanged;
                 }
@@ -329,7 +356,9 @@ impl Composer {
 
     /// Move the cursor by `delta` rows, inside the rows; the scroll follows it.
     fn move_cursor(&mut self, delta: isize) {
-        let len = review::rows(&self.composing, self.width.get(), "").len();
+        let len = self
+            .cached_rows(self.width.get(), self.attachment_glyph.get())
+            .len();
         let last = len.saturating_sub(1);
         self.cursor = self.cursor.saturating_add_signed(delta).min(last);
         self.scroll = view::top(self.cursor, self.scroll, self.view_rows.get());

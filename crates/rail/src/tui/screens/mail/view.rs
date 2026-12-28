@@ -11,7 +11,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 
 use super::layout::{self, areas};
-use super::list_view::{ListLine, frame_lines, list_lines};
+use super::list_view::{ListLine, frame_lines};
 use super::{Focus, MailScreen, StoreState};
 use super::{header, hints};
 use crate::tui::data::ScopeChoice;
@@ -282,9 +282,9 @@ impl MailScreen {
         }
         let height = usize::from(area.height);
         self.list_rows.set(height);
-        let groups = self.list_groups.groups(&self.list, &self.ctx.clock);
+        let (groups, lines) = self.list_groups.lines(&self.list, &self.ctx.clock);
         let shown = frame_lines(
-            &list_lines(&groups),
+            &lines,
             self.list.offset(),
             self.list.selected_index(),
             height,

@@ -60,15 +60,18 @@ pub(crate) fn escaped(text: &str) -> String {
 /// `text` with every character `needs_escape` accepts written as its `escape_debug` form
 /// (`\n`, `\u{1b}`), the rest unchanged. The one loop behind each escaping helper.
 pub(crate) fn escape_chars(text: &str, needs_escape: impl Fn(char) -> bool) -> String {
-    text.chars()
-        .map(|c| {
-            if needs_escape(c) {
-                c.escape_debug().to_string()
-            } else {
-                c.to_string()
-            }
-        })
-        .collect()
+    if !text.chars().any(&needs_escape) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if needs_escape(c) {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Text Rail did not write, labelled as such and quoted.

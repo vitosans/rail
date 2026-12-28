@@ -8,6 +8,7 @@ impl StoreReader {
     /// Publish the first page before starting sidebar counts on the same connection.
     pub fn initial_list(&self, list: ListRequest, sidebar_seq: u64) -> Effect {
         Self::newest(&self.latest_list, list.seq);
+        Self::newest(&self.latest_sidebar, sidebar_seq);
         let reader = self.clone();
         job(move |sink| async move {
             reader.list_then_sidebar(list, sidebar_seq, &sink).await;
@@ -18,8 +19,11 @@ impl StoreReader {
         let (addresses, names) = (list.addresses.clone(), list.names.clone());
         let (saved, utc_offset) = (list.saved_all.clone(), list.utc_offset);
         send(sink, self.read_list(list).await);
+        let gate = Some((self.latest_sidebar.clone(), sidebar_seq));
         let result = self
-            .read(move |store| sidebar(store, &addresses, &names, &saved, utc_offset))
+            .read_on(&self.conn, gate, move |store| {
+                sidebar(store, &addresses, &names, &saved, utc_offset)
+            })
             .await;
         send(
             sink,
@@ -39,6 +43,10 @@ impl StoreReader {
         end: u64,
     ) -> Effect {
         Self::newest(&self.latest_list, list.seq);
+        Self::newest(&self.latest_sidebar, sidebar_seq);
+        if let Some((seq, _)) = thread {
+            Self::newest(&self.latest_thread, seq);
+        }
         let reader = self.clone();
         refresh_job(end, move |sink| async move {
             reader.list_then_sidebar(list, sidebar_seq, &sink).await;

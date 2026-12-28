@@ -37,6 +37,7 @@ impl Composer {
         frame.render_widget(Clear, area);
         let cols = usize::from(area.width);
         self.width.set(cols);
+        self.attachment_glyph.set(glyphs.attachment);
         let body = Rect::new(area.x, area.y + 2, area.width, area.height - 2);
         self.view_rows.set(usize::from(body.height));
         let title = review::title(&self.composing);
@@ -46,7 +47,7 @@ impl Composer {
             area.y,
             Span::styled(fit(&title, cols), theme.accent),
         );
-        let rows = review::rows(&self.composing, cols, glyphs.attachment);
+        let rows = self.cached_rows(cols, glyphs.attachment);
         self.render_rows(frame, body, theme, &rows);
         match &self.prompting {
             Some(Prompting::Headers(state)) => state.prompt.render(frame, area, theme),

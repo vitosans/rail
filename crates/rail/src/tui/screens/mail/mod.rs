@@ -764,6 +764,10 @@ impl Screen for MailScreen {
         self.render(frame, theme);
     }
 
+    fn after_draw(&mut self) -> Vec<Effect> {
+        self.encode_visible_pictures().collect()
+    }
+
     fn classic_placements(&self) -> Vec<crate::tui::classic_kitty::Placement> {
         self.reader
             .as_ref()

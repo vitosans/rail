@@ -391,31 +391,45 @@ fn push_rows(
     source: SourceRange,
 ) {
     let from = out.len();
-    let escaped: Vec<(String, Tone)> = segments
-        .iter()
-        .map(|(text, style)| {
-            let mut style = *style;
-            style.quote |= matches!(kind, LineKind::Quote { .. });
-            (escape(text), tone(style))
-        })
-        .collect();
-    let chars: Vec<(char, Tone)> = escaped
-        .iter()
-        .flat_map(|(text, tone)| text.chars().map(move |c| (c, *tone)))
-        .collect();
-    let line: String = escaped.iter().map(|(text, _)| text.as_str()).collect();
-    let mut at = 0;
+    let cap: usize = segments.iter().map(|(text, _)| text.len()).sum();
+    let mut line = String::with_capacity(cap);
+    let mut runs: Vec<(usize, Tone)> = Vec::with_capacity(segments.len());
+    for (text, style) in segments {
+        let mut style = *style;
+        style.quote |= matches!(kind, LineKind::Quote { .. });
+        let t = tone(style);
+        let esc = escape(text);
+        if !esc.is_empty() {
+            line.push_str(&esc);
+            match runs.last_mut() {
+                Some((end, last_tone)) if *last_tone == t => *end = line.len(),
+                _ => runs.push((line.len(), t)),
+            }
+        }
+    }
+    let mut pos = 0;
+    let mut run = 0;
     for row in wrap_markers(&line, width) {
         let mut parts: Vec<(String, Tone)> = Vec::new();
         for c in row.chars() {
-            while chars.get(at).is_some_and(|&(found, _)| found != c) {
-                at += 1;
+            while let Some(found) = line[pos..].chars().next() {
+                if found == c {
+                    break;
+                }
+                pos += found.len_utf8();
             }
-            let tone = chars.get(at).map_or(Tone::Plain, |&(_, tone)| tone);
-            at += 1;
+            while run < runs.len() && pos >= runs[run].0 {
+                run += 1;
+            }
+            let tone = runs.get(run).map_or(Tone::Plain, |&(_, t)| t);
+            pos += c.len_utf8();
             match parts.last_mut() {
                 Some((text, last)) if *last == tone => text.push(c),
-                _ => parts.push((c.to_string(), tone)),
+                _ => {
+                    let mut text = String::new();
+                    text.push(c);
+                    parts.push((text, tone));
+                }
             }
         }
         out.push(ReaderLine::of(kind, parts));
