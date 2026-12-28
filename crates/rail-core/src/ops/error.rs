@@ -237,6 +237,14 @@ fn onepassword_error(error: &SecretError, class: ErrorClass) -> OpError {
             text,
         )
         .with_hint("unlock the 1Password app or run `op signin`, then try again"),
+        SecretError::OnePasswordAppDataDenied(text) => secrets_error(
+            class,
+            "macOS is keeping Rail's daemon from the 1Password app's data, so the 1Password CLI cannot reach the app".to_string(),
+            text,
+        )
+        .with_hint(
+            "run `rail daemon uninstall` and start Rail from a terminal, or give the `rail` binary Full Disk Access in System Settings > Privacy & Security and restart the daemon",
+        ),
         SecretError::OnePasswordTimeout => fixed("1Password did not answer in time")
             .with_hint("if 1Password is waiting for you to unlock it, unlock it and try again"),
         SecretError::OnePasswordMissing { program, message } => secrets_error(

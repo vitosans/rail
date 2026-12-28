@@ -66,7 +66,7 @@ fn after_a_recorded_copy_the_originals_id_means_nothing_to_the_store() {
     assert_eq!(starred, 0, "the refresh for the original touched nothing");
 }
 
-fn row_id(store: &Store, remote: &str) -> i64 {
+pub(super) fn row_id(store: &Store, remote: &str) -> i64 {
     store
         .conn()
         .query_row(
@@ -94,6 +94,7 @@ fn forward_of(message: i64) -> DraftWrite {
         attachments: vec![Attachment::Part {
             message,
             part: "2".into(),
+            source: Some("Archive:777:99".into()),
             name: "report.pdf".into(),
             mime: "application/pdf".into(),
             size: 10,

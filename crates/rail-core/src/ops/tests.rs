@@ -330,6 +330,7 @@ fn secret_store_text_is_only_ever_detail() {
         },
         SecretError::Encoding(INJECTION.into()),
         SecretError::OnePasswordLocked(INJECTION.into()),
+        SecretError::OnePasswordAppDataDenied(INJECTION.into()),
         SecretError::OnePasswordMissing {
             program: "op".into(),
             message: INJECTION.into(),
@@ -359,6 +360,20 @@ fn a_locked_1password_says_to_unlock_it_in_fixed_text() {
     assert_eq!(op.class, crate::error::ErrorClass::Permanent);
     assert!(op.message.contains("not unlocked or not signed in"));
     assert!(op.hint.unwrap().contains("op signin"));
+}
+
+/// Issue #324: Rail's words name the cause and both ways out; `op`'s text is detail only.
+#[test]
+fn a_1password_app_macos_keeps_op_from_is_named_with_both_fixes() {
+    use crate::auth::SecretError;
+    let op: OpError = SecretError::OnePasswordAppDataDenied(INJECTION.into()).into();
+    assert_eq!(op.class, crate::error::ErrorClass::Permanent);
+    assert!(op.message.contains("macOS is keeping Rail's daemon"));
+    assert!(!op.message.contains("signed in"), "{}", op.message);
+    let hint = op.hint.unwrap();
+    assert!(hint.contains("rail daemon uninstall"), "{hint}");
+    assert!(hint.contains("Full Disk Access"), "{hint}");
+    assert_eq!(op.detail.unwrap().get(), INJECTION);
 }
 
 #[test]

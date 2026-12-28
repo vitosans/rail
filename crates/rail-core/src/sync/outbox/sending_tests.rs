@@ -415,6 +415,7 @@ async fn a_forwarded_part_is_fetched_and_attached() {
         vec![Attachment::Part {
             message: h.message_id("m1"),
             part: "p1".into(),
+            source: Some("m1".into()),
             name: "orig.pdf".into(),
             mime: "application/pdf".into(),
             size: 3,
@@ -436,6 +437,7 @@ async fn a_part_whose_message_is_gone_fails_the_send_permanently() {
         vec![Attachment::Part {
             message: 9_999,
             part: "p1".into(),
+            source: None,
             name: "orig.pdf".into(),
             mime: "application/pdf".into(),
             size: 3,
