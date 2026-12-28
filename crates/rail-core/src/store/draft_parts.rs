@@ -162,11 +162,14 @@ pub(super) fn settled(conn: &Connection, w: &DraftWrite) -> Result<Vec<Attachmen
 /// The provider id of the message a part is fetched from, or `None` when the store cannot
 /// show it is the message the part was taken from. A part that carries its source's provider
 /// id needs a message with that id in the account. One saved before Rail kept it has only
-/// its row id, which other mail may hold by now: its row must still list an attachment with
-/// the part's id, name and size.
+/// its row id, which other mail may hold by now, even mail with a like attachment: the row
+/// must be the message the draft forwards (`original`, the draft's `source_remote_id`, which
+/// a move keeps current) and still list an attachment with the part's id, name and size. A
+/// draft with no such record sends no such part.
 fn source_in(
     conn: &Connection,
     account: i64,
+    original: Option<&str>,
     attachment: &Attachment,
 ) -> Result<Option<String>, StoreError> {
     let Attachment::Part {
@@ -183,12 +186,15 @@ fn source_in(
     if let Some(source) = source {
         return Ok(row_of(conn, account, source)?.map(|_| source.clone()));
     }
+    let Some(original) = original else {
+        return Ok(None);
+    };
     Ok(conn
         .query_row(
             "SELECT m.remote_id FROM messages m JOIN attachments a ON a.message_id = m.id
-             WHERE m.id = ?1 AND m.account_id = ?2 AND a.remote_part_id = ?3
-               AND a.filename = ?4 AND a.size = ?5 LIMIT 1",
-            params![message, account, part, name, size],
+             WHERE m.id = ?1 AND m.account_id = ?2 AND m.remote_id = ?3
+               AND a.remote_part_id = ?4 AND a.filename = ?5 AND a.size = ?6 LIMIT 1",
+            params![message, account, original, part, name, size],
             |r| r.get(0),
         )
         .optional()?)
@@ -196,13 +202,15 @@ fn source_in(
 
 impl Store {
     /// Where a part of one of the account's drafts is fetched from: its source message's
-    /// provider id. `None` when the source left the store or cannot be told from other mail
-    /// (`source_in`), and for a file: a send then fails rather than attach other mail's bytes.
+    /// provider id. `original` is the draft's `source_remote_id`, the message it forwards.
+    /// `None` when the source left the store or cannot be told from other mail (`source_in`),
+    /// and for a file: a send then fails rather than attach other mail's bytes.
     pub fn part_source(
         &self,
         account_id: i64,
+        original: Option<&str>,
         attachment: &Attachment,
     ) -> Result<Option<String>, StoreError> {
-        source_in(&self.conn, account_id, attachment)
+        source_in(&self.conn, account_id, original, attachment)
     }
 }

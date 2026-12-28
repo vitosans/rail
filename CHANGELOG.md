@@ -38,8 +38,8 @@ All notable changes to Rail are recorded here. The format follows
   the provider's own id of its message and fetches from that message only. When the message
   is gone the send fails with `the message an attachment was forwarded from is no longer in
   the store` and the draft stays open for editing. A forward saved by an older version is sent
-  only while the mail it points at still lists that attachment with the same name and size;
-  otherwise it fails the same way (#317).
+  only while the mail it points at is still the message the draft forwards and lists that
+  attachment with the same name and size; otherwise it fails the same way (#317).
 
 ## [0.13.1] - 2026-12-28
 

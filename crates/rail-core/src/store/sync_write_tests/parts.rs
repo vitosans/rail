@@ -57,7 +57,9 @@ fn source_of(store: &Store, draft: DraftId) -> Option<String> {
     let [part] = stored.attachments.as_slice() else {
         panic!("one part attachment: {:?}", stored.attachments);
     };
-    store.part_source(1, part).unwrap()
+    store
+        .part_source(1, stored.source_remote_id.as_deref(), part)
+        .unwrap()
 }
 
 /// Give `remote` the attachment list a forward's part was taken from.
@@ -150,14 +152,22 @@ fn a_part_of_a_pruned_message_never_resolves_to_the_mail_that_took_its_row() {
     assert_eq!(source_of(&store, draft), None, "the source is gone");
 }
 
-/// A part saved before Rail kept the provider id is sent only while its row still lists that
-/// very attachment: other mail on the row does not.
+/// A forward of `original` saved before Rail kept a part's provider id.
+fn older_forward(row: i64, original: Option<&str>) -> DraftWrite {
+    DraftWrite {
+        source_remote_id: original.map(str::to_string),
+        ..forward(None, vec![part(row, None)])
+    }
+}
+
+/// A part saved before Rail kept the provider id is sent only while its row is still the
+/// message the draft forwards: other mail on the row is not, even with a like attachment.
 #[test]
-fn a_part_without_a_provider_id_needs_its_row_to_list_the_same_attachment() {
+fn a_part_without_a_provider_id_needs_its_row_to_be_the_message_forwarded() {
     let mut store = store();
     let row = seed(&mut store, "m1", 150);
     list_the_part(&mut store, "m1");
-    let draft = save(&mut store, forward(None, vec![part(row, None)]));
+    let draft = save(&mut store, older_forward(row, Some("m1")));
     assert_eq!(source_of(&store, draft).as_deref(), Some("m1"));
 
     let deletes = Batch {
@@ -166,8 +176,33 @@ fn a_part_without_a_provider_id_needs_its_row_to_list_the_same_attachment() {
     };
     store.apply(&deletes, NOW).unwrap();
     reuse(&mut store, "other", row);
+    list_the_part(&mut store, "other");
 
-    assert_eq!(source_of(&store, draft), None, "not provably the same mail");
+    assert_eq!(source_of(&store, draft), None, "not the mail forwarded");
+}
+
+#[test]
+fn a_part_without_a_provider_id_in_a_draft_that_records_no_original_is_refused() {
+    let mut store = store();
+    let row = seed(&mut store, "m1", 150);
+    list_the_part(&mut store, "m1");
+
+    let draft = save(&mut store, older_forward(row, None));
+
+    assert_eq!(source_of(&store, draft), None);
+}
+
+/// A move changes the original's provider id (Graph) and the draft's record of it together.
+#[test]
+fn a_part_without_a_provider_id_follows_its_original_through_a_move() {
+    let mut store = store();
+    let row = seed(&mut store, "INBOX:1", 150);
+    list_the_part(&mut store, "INBOX:1");
+    let draft = save(&mut store, older_forward(row, Some("INBOX:1")));
+
+    move_to(&mut store, "INBOX:1", "Archive:9");
+
+    assert_eq!(source_of(&store, draft).as_deref(), Some("Archive:9"));
 }
 
 #[test]

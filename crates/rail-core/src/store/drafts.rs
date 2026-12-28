@@ -605,9 +605,9 @@ impl Store {
         Ok(())
     }
 
-    /// The provider id of one of the account's stored messages: where a forwarded part is
-    /// fetched from.
-    pub fn message_remote_id(
+    /// The provider id of one of the account's stored messages.
+    #[cfg(test)]
+    pub(crate) fn message_remote_id(
         &self,
         account_id: i64,
         message: i64,
