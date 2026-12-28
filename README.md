@@ -75,7 +75,8 @@ so an AI coding agent can help you set it up without ever seeing your secrets.
   folded quotes and numbered, clickable links. HTML newsletters can show a picture beside
   its caption and retain colored banners and buttons. Nested rows keep their own backgrounds
   when columns stack in narrow panes. The rich reader omits text marked with the HTML `hidden`
-  attribute or inline `display: none`. By default, remote pictures load only when you ask. You can
+  attribute or inline `display: none`, reading the HTML as a browser does; a message it cannot
+  read safely is shown as plain text with the line `Rich view unavailable for this message`. By default, remote pictures load only when you ask. You can
   allow them for a trusted sender or domain, or for all mail. Pictures render at pixel resolution
   in Zellij inside Kitty when the pane supports Kitty graphics.
 - **Fast to drive.** Filter as you type, saved searches, a command palette, selections and bulk
