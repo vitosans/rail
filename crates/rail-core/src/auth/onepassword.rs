@@ -388,10 +388,6 @@ impl OnePasswordSecretStore {
         Ok(&self.vault)
     }
 
-    fn find(&self, title: &str) -> Result<Option<String>, SecretError> {
-        Ok(self.find_with_source(title)?.map(|(id, _)| id))
-    }
-
     /// Returns `(id, from_cache)` so callers can retry once with a fresh `look_up` when a
     /// cached item id has been replaced externally.
     fn find_with_source(&self, title: &str) -> Result<Option<(String, bool)>, SecretError> {
@@ -417,10 +413,15 @@ impl OnePasswordSecretStore {
         } else {
             parse_json(&out)?
         };
-        let mut found = None;
+        // Of several items with one title the first listed is the one answered and the one
+        // cached, so a read and the write after it meet the same item.
+        let (mut found, mut seen) = (None, std::collections::HashSet::new());
         for item in items {
+            if !seen.insert(item.title.clone()) {
+                continue;
+            }
             self.ids.put(&scope, &item.title, &item.id);
-            if found.is_none() && item.title == title {
+            if item.title == title {
                 found = Some(item.id);
             }
         }
@@ -510,6 +511,53 @@ impl OnePasswordSecretStore {
         Ok(())
     }
 
+    /// `op item edit` with the template on stdin; `Ok(false)` when `id` names no item.
+    fn edit(&self, id: &str, json: &[u8], redact: &[&str]) -> Result<bool, SecretError> {
+        let args = [
+            "item",
+            "edit",
+            id,
+            "--vault",
+            self.vault()?,
+            "--format",
+            "json",
+        ];
+        match self.op.run(&args, Some(json), redact) {
+            Ok(_) => Ok(true),
+            Err(SecretError::OnePasswordNoItem(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Write `title`'s item: edit it where it exists and have `verify` read it back, create
+    /// it only where it is confirmed absent. A cached id that names no item was replaced
+    /// outside Rail: the vault is listed once more and the replacement edited, since a create
+    /// beside it would leave two items of one title.
+    fn write(
+        &self,
+        title: &str,
+        json: &[u8],
+        redact: &[&str],
+        verify: impl Fn(&str, &str) -> Result<(), SecretError>,
+    ) -> Result<(), SecretError> {
+        let Some((id, from_cache)) = self.find_with_source(title)? else {
+            return self.create(title, json, redact);
+        };
+        let vault = self.vault()?;
+        if self.edit(&id, json, redact)? {
+            return verify(&id, vault);
+        }
+        self.ids.forget(&self.scope(vault), title);
+        if from_cache
+            && let Some(fresh) = self.look_up(title)?
+            && self.edit(&fresh, json, redact)?
+        {
+            return verify(&fresh, vault);
+        }
+        self.ids.forget(&self.scope(vault), title);
+        self.create(title, json, redact)
+    }
+
     fn delete_by_title(&self, title: &str) -> Result<(), SecretError> {
         let Some((id, from_cache)) = self.find_with_source(title)? else {
             return Ok(());
@@ -572,19 +620,9 @@ impl SecretStore for OnePasswordSecretStore {
         let title = item_title(address);
         let json = template_json(&token_template(&title, tokens))?;
         let redact = [tokens.access_token.as_str(), tokens.refresh_token.as_str()];
-        let Some(id) = self.find(&title)? else {
-            return self.create(&title, &json, &redact);
-        };
-        let vault = self.vault()?;
-        let args = ["item", "edit", &id, "--vault", vault, "--format", "json"];
-        match self.op.run(&args, Some(&json), &redact) {
-            Ok(_) => self.verify_edit(&id, vault, tokens),
-            Err(SecretError::OnePasswordNoItem(_)) => {
-                self.ids.forget(&self.scope(vault), &title);
-                self.create(&title, &json, &redact)
-            }
-            Err(e) => Err(e),
-        }
+        self.write(&title, &json, &redact, |id, vault| {
+            self.verify_edit(id, vault, tokens)
+        })
     }
 
     fn delete_tokens(&self, address: &str) -> Result<(), SecretError> {
@@ -620,19 +658,9 @@ impl SecretStore for OnePasswordSecretStore {
         let title = item_title(key);
         let json = template_json(&password_template(&title, password))?;
         let redact = [password.expose()];
-        let Some(id) = self.find(&title)? else {
-            return self.create(&title, &json, &redact);
-        };
-        let vault = self.vault()?;
-        let args = ["item", "edit", &id, "--vault", vault, "--format", "json"];
-        match self.op.run(&args, Some(&json), &redact) {
-            Ok(_) => self.verify_password_edit(&id, vault, password),
-            Err(SecretError::OnePasswordNoItem(_)) => {
-                self.ids.forget(&self.scope(vault), &title);
-                self.create(&title, &json, &redact)
-            }
-            Err(e) => Err(e),
-        }
+        self.write(&title, &json, &redact, |id, vault| {
+            self.verify_password_edit(id, vault, password)
+        })
     }
 
     fn delete_password(&self, key: &str) -> Result<(), SecretError> {
