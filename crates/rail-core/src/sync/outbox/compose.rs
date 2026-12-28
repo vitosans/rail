@@ -77,12 +77,12 @@ fn listed(
                 listed: *listed,
             }),
             Attachment::Part {
-                message,
                 part,
                 name,
                 mime,
                 size,
-            } => match store.message_remote_id(account_id, *message)? {
+                ..
+            } => match store.part_source(account_id, attachment)? {
                 Some(remote) => parts.push(PartRef {
                     message_remote: remote,
                     part: part.clone(),

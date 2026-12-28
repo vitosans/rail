@@ -341,6 +341,11 @@ keeps in the `draft-files` folder of the data directory (folders 0700, files 060
 - Only regular files can be attached, and they are read when the message goes out. One that was
   moved or deleted in the meantime fails the send
   (`Could not send: could not read an attachment of this message`) and the review opens again.
+- A forwarded attachment is fetched from the message you forwarded when the message goes out,
+  and from no other. If that message has left Rail's store by then (deleted, or older than the
+  synced window), or Rail cannot show that the mail it holds is still that message, the send
+  fails (`Could not send: the message an attachment was forwarded from is no longer in the
+  store`) and the review opens again: remove the attachment, or forward the message again.
 
 ## Your address and signature
 

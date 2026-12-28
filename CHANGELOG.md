@@ -30,6 +30,16 @@ All notable changes to Rail are recorded here. The format follows
   The plain view still uses the stored list.
 - `RUST_LOG=trace` no longer writes HTML mail text to the log file through the HTML reader's
   own trace lines.
+- **A saved forward never sends an attachment from other mail.** A forward remembered the
+  message its attachments come from by a number in Rail's store, and the store gives that
+  number to new mail once the message is deleted. A forward left as a draft while its message
+  was deleted (at the provider, or by falling out of the synced window) could then send the
+  same-numbered attachment of unrelated mail under the original's name. A forward now keeps
+  the provider's own id of its message and fetches from that message only. When the message
+  is gone the send fails with `the message an attachment was forwarded from is no longer in
+  the store` and the draft stays open for editing. A forward saved by an older version is sent
+  only while the mail it points at still lists that attachment with the same name and size;
+  otherwise it fails the same way (#317).
 
 ## [0.13.1] - 2026-12-28
 

@@ -345,6 +345,7 @@ fn every_drafts_file_paths_are_listed_and_an_unreadable_list_stops_the_answer() 
     let part = Attachment::Part {
         message: 1,
         part: "p".into(),
+        source: None,
         name: "n".into(),
         mime: "m".into(),
         size: 1,
