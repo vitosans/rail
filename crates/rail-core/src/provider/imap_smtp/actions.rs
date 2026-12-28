@@ -27,6 +27,8 @@ use crate::actions::scope::touched;
 use crate::provider::{Applied, Change, FolderKind, ProviderError, RemoteId, ThreadTarget};
 
 type MoveMap = Vec<(RemoteId, RemoteId)>;
+/// A destination's UIDVALIDITY and each (old UID, new UID).
+type CopyUidPairs = (u32, Vec<(u32, u32)>);
 
 /// What a copy's or a move's answer said of the UIDs it made.
 enum CopyUid {
@@ -49,7 +51,7 @@ impl CopyUid {
         }
     }
 
-    fn pairs(self) -> Option<(u32, Vec<(u32, u32)>)> {
+    fn pairs(self) -> Option<CopyUidPairs> {
         match self {
             Self::Pairs(uidvalidity, pairs) => Some((uidvalidity, pairs)),
             Self::Absent | Self::Unusable => None,
@@ -225,13 +227,13 @@ async fn copy_then_delete(
     };
     // The copy exists from here on. Its ids are reported whatever the delete does: a retry
     // that still held the old ids would copy the mail a second time.
-    let copied = confirmed(source, copyuid);
-    let moves = moves_from_copyuid(source, destination, copied.pairs);
+    let (originals, pairs) = confirmed(source, copyuid);
+    let moves = moves_from_copyuid(source, destination, pairs);
     // Asked before any delete, of the mailbox as the copy left it.
-    let rest = rest_is_gone(session, source, &copied.originals).await;
-    let mut result = match copied.originals.is_empty() {
+    let rest = rest_is_gone(session, source, &originals).await;
+    let mut result = match originals.is_empty() {
         true => Ok(()),
-        false => delete_uids(session, &sequence_set(&copied.originals)).await,
+        false => delete_uids(session, &sequence_set(&originals)).await,
     };
     if let Err(error) = &result {
         tracing::warn!(
@@ -274,37 +276,20 @@ async fn rest_is_gone(
     Err(copy_unconfirmed(&cause))
 }
 
-/// What a copy's answer lets Rail act on.
-struct Copied {
-    /// The originals to remove.
-    originals: BTreeSet<u32>,
-    /// The `COPYUID` of those, if the server sent one.
-    pairs: Option<(u32, Vec<(u32, u32)>)>,
-}
-
-/// The originals a copy's answer confirms. A server with UIDPLUS says in `COPYUID` what it
-/// copied; RFC 3501 makes `COPY` all or nothing, but should a server copy only part, only the
-/// originals it names (and Rail asked for) are removed. Without a `COPYUID` (the destination
-/// keeps no stable UIDs, say) the tagged `OK` is all there is, and it confirms every one. A
-/// `COPYUID` Rail cannot read confirms none.
-fn confirmed(source: &Source<'_>, copyuid: CopyUid) -> Copied {
-    let (uidvalidity, pairs) = match copyuid {
-        CopyUid::Pairs(uidvalidity, pairs) => (uidvalidity, pairs),
-        CopyUid::Absent | CopyUid::Unusable => {
-            let originals = match copyuid {
-                CopyUid::Absent => source.wanted.clone(),
-                _ => BTreeSet::new(),
-            };
-            let pairs = None;
-            return Copied { originals, pairs };
+/// The originals a copy's answer confirms, and the `COPYUID` pairs of those. A server with
+/// UIDPLUS says in `COPYUID` what it copied; RFC 3501 makes `COPY` all or nothing, but should
+/// a server copy only part, only the originals it names (and Rail asked for) are removed.
+/// Without a `COPYUID` (the destination keeps no stable UIDs, say) the tagged `OK` is all
+/// there is, and it confirms every one. A `COPYUID` Rail cannot read confirms none.
+fn confirmed(source: &Source<'_>, copyuid: CopyUid) -> (BTreeSet<u32>, Option<CopyUidPairs>) {
+    match copyuid {
+        CopyUid::Absent => (source.wanted.clone(), None),
+        CopyUid::Unusable => (BTreeSet::new(), None),
+        CopyUid::Pairs(uidvalidity, mut pairs) => {
+            pairs.retain(|(old, _)| source.wanted.contains(old));
+            let originals = pairs.iter().map(|(old, _)| *old).collect();
+            (originals, Some((uidvalidity, pairs)))
         }
-    };
-    let pairs: Vec<(u32, u32)> = (pairs.into_iter())
-        .filter(|(old, _)| source.wanted.contains(old))
-        .collect();
-    Copied {
-        originals: pairs.iter().map(|(old, _)| *old).collect(),
-        pairs: Some((uidvalidity, pairs)),
     }
 }
 
@@ -333,7 +318,7 @@ fn copy_unconfirmed(cause: &ProviderError) -> ProviderError {
 fn moves_from_copyuid(
     source: &Source<'_>,
     destination: &str,
-    copyuid: Option<(u32, Vec<(u32, u32)>)>,
+    copyuid: Option<CopyUidPairs>,
 ) -> MoveMap {
     let Some((destination_uidvalidity, pairs)) = copyuid else {
         // The mail moved but the server did not say where to: the stored ids are stale until
