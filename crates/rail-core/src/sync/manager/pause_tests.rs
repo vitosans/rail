@@ -220,3 +220,25 @@ async fn a_new_password_that_is_refused_is_tried_once() {
     assert_eq!(store.outbox_depth(1).unwrap().pending, 1, "still queued");
     ctx.sync.shutdown(Duration::from_secs(5)).await;
 }
+
+/// Issue #339: a second restart before the new login's first pass has ended (the SMTP password
+/// set right after the IMAP one) still makes one login: the sync that follows waits for the
+/// newest engine's first pass and wakes no second attempt.
+#[tokio::test]
+async fn a_second_restart_before_the_first_pass_ends_makes_one_login() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = MockProvider::new();
+    let ctx = needing_a_login(&tmp, &mock).await;
+    let calls = mock.calls().len();
+    mock.fail_next(Call::Folders, ProviderError::NeedsAuth { detail: None });
+
+    ctx.sync.password_changed(&ctx, "me@example.com").await;
+    ctx.sync.password_changed(&ctx, "me@example.com").await;
+    let targets = ctx.sync.wake(&ctx, Some("work")).await.unwrap();
+
+    assert_eq!(targets[0].pass, 1, "the newest engine's first pass");
+    until(&ctx, |s| s.needs_auth && s.passes_completed == 1).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(mock.calls()[calls..], [Call::Folders], "one login only");
+    ctx.sync.shutdown(Duration::from_secs(5)).await;
+}

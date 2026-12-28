@@ -108,9 +108,6 @@ pub(super) struct Running {
     pub(super) key: EngineKey,
     pub(super) name: String,
     pub(super) account_id: i64,
-    /// Started in place of an engine whose account needed a login: its first pass is the new
-    /// login, and nothing wakes a second one before it ends.
-    pub(super) new_login: bool,
     pub(super) wake: Arc<Notify>,
     pub(super) stop: watch::Sender<bool>,
     pub(super) task: JoinHandle<()>,
@@ -143,7 +140,8 @@ pub(super) struct PlannedAccount {
 pub(super) struct Prepared {
     pub(super) account_id: i64,
     pub(super) state: SyncStateRow,
-    /// The account needed a login and what the user changed restarted it (`Running`).
+    /// The account needed a login and what the user changed restarted it: the outbox worker
+    /// holds its queue until the engine's first pass ends.
     pub(super) new_login: bool,
     pub(super) reader: Store,
     pub(super) outbox_reader: Store,

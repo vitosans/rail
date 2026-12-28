@@ -530,7 +530,6 @@ impl SyncManager {
             key: planned.key.clone(),
             name: account.name.clone(),
             account_id: prepared.account_id,
-            new_login: prepared.new_login,
             wake,
             stop,
             task: tokio::spawn(engine.run(stopped)),
@@ -594,11 +593,12 @@ impl SyncManager {
     /// `notify_one` keeps a permit, so a wake that arrives during a pass is not lost. A paused
     /// account is not woken: its target names a pass that is over, so the caller reports the
     /// pause at once, and what ends the pause wakes the engine itself (a login) or restarts it
-    /// (a changed password or configuration). An engine restarted for an account that needed
-    /// a login is not woken before its first pass either: that pass is the new login, the one
-    /// the caller waits for, and a login the server refuses is not made twice. `config.toml` is read first when an account
-    /// asked for is paused, so a change made a moment ago has restarted its engine and that
-    /// engine's first pass is the target. An account named here whose engine failed is
+    /// (a changed password or configuration). An engine that has not finished its first pass
+    /// is not woken either: it makes that pass by itself, that pass is the one the caller
+    /// waits for, and when it is a new login (the account needed one, however often its engine
+    /// was restarted since) a login the server refuses is not made twice. `config.toml` is
+    /// read first when an account asked for is paused, so a change made a moment ago has
+    /// restarted its engine and that engine's first pass is the target. An account named here whose engine failed is
     /// tried again first, inline (the caller asked for that account); a wake of every account
     /// retries, in the background, only the failed accounts whose backoff has passed, so
     /// running engines are woken at once even while a build waits on 1Password, and repeated
@@ -634,10 +634,9 @@ impl SyncManager {
                 continue;
             }
             let running_pass = u64::from(status.pass_running);
-            let first_login = running.new_login && status.passes_completed == 0;
-            let pass = if status.paused() || first_login {
-                // A status that only remembers a pause belongs to an engine that has not
-                // finished its first pass: that pass is the answer, not one already over.
+            let pass = if status.paused() || status.passes_completed == 0 {
+                // A paused engine's last pass is the answer; one that has finished none
+                // (it may only remember a pause) answers with its first.
                 (status.passes_completed + running_pass).max(1)
             } else {
                 running.wake.notify_one();
