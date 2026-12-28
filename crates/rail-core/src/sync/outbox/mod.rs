@@ -2,7 +2,8 @@
 //! due row, sends it through the account's provider (outside the engine's retry status), and
 //! completes or fails it through the writer. It sleeps until the earliest `not_before` (at
 //! least `MIN_IDLE`, at most `MAX_IDLE`) or the new-row signal; it pauses while the account
-//! needs a login; stopping drops a call in flight (the row stays inflight, and the restart rule
+//! needs a login or its configuration fixed (rows stay queued, no call is made, and a row
+//! that lands late does not wake the paused engine); stopping drops a call in flight (the row stays inflight, and the restart rule
 //! sends it again), except a draft being sent or pushed to Gmail, which it lets finish (and
 //! records) within the manager's stop deadline, so a create is never cut off before its ids are
 //! kept. A `Send` row goes through `sending` (the never-twice rule); a `PushDraft` or
@@ -21,6 +22,8 @@ mod gmail_send_tests;
 mod graph_send_tests;
 #[cfg(test)]
 mod imap_send_tests;
+#[cfg(test)]
+mod pause_tests;
 mod plan;
 #[cfg(test)]
 mod plan_tests;
@@ -113,7 +116,7 @@ pub struct Worker {
     board: StatusBoard,
     signal: Arc<Notify>,
     clock: Clock,
-    /// How often a paused worker re-reads the account's `needs_auth` flag.
+    /// How often a paused worker looks at the account's status again.
     paused_poll: Duration,
     from_name: Option<String>,
     sync_wake: Arc<Notify>,
@@ -192,11 +195,13 @@ impl Worker {
         self.publish().await;
         loop {
             if self.paused() {
-                // The store can still put snoozed threads back; their calls wait for the login.
+                // The store can still put snoozed threads back; their calls wait for the pause
+                // to end.
                 self.wake_due().await;
                 tokio::select! {
                     () = self.signal.notified() => continue,
-                    // The engine clears `needs_auth` without telling the worker: look again.
+                    // The engine ends a pause (a good pass) without telling the worker: look
+                    // again.
                     () = tokio::time::sleep(self.paused_poll) => continue,
                     () = stopped(&mut stop) => break,
                 }
@@ -228,8 +233,11 @@ impl Worker {
         None
     }
 
+    /// True while the account waits for the user: for a login, or for a configuration that
+    /// can work (`AccountSyncStatus::paused`). Every call would be refused or make the paused
+    /// engine's connection in its place, so nothing is claimed.
     fn paused(&self) -> bool {
-        self.board.get(&self.address).is_some_and(|s| s.needs_auth)
+        self.board.get(&self.address).is_some_and(|s| s.paused())
     }
 
     async fn read<T: Send + 'static>(
@@ -499,7 +507,10 @@ impl Worker {
                 self.notify(failed, result.err());
             }
             Ok(OutboxOutcome::Done) if landed => {
-                self.sync_wake.notify_one();
+                // A paused engine is not woken: its next attempt is the user's to start.
+                if !self.paused() {
+                    self.sync_wake.notify_one();
+                }
                 if let (Some(dir), Some(draft)) = (files, row.action.draft_id()) {
                     remove_import_dir(draft, dir).await;
                 }

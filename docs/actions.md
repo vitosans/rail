@@ -200,6 +200,10 @@ the server refused (`1 failed`).
 - When Gmail cannot be reached it tries again after 1, then 5, then 15 minutes, then every 15
   minutes, and gives up on an action after 20 attempts.
 - While an account needs a login, its actions wait and are sent after the login.
+- While an account's sync is paused for its configuration (for example an IMAP server that
+  takes no password without TLS), its actions, drafts and sends wait in the same way: Rail
+  does not connect for them, and they go out once a sync of the account has worked again,
+  within a minute of it.
 - An action still waiting when Rail starts again is sent.
 - If recording a server result in the local store fails, that account's queue waits while the
   daemon retries the store write after one second, doubling the wait up to one minute. It keeps

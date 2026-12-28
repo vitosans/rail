@@ -34,6 +34,10 @@ All notable changes to Rail are recorded here. The format follows
     that login was still in flight, and so did a `rail sync` right after a change to the
     account in `config.toml`. The new login is made once: if the server refuses it too,
     `rail sync` says `needs a login` then.
+  - Actions, drafts and sends queued for an account whose sync is paused for its
+    configuration wait for the pause to end, as they do for an account that needs a login.
+    Rail connected once for each of them (no password was sent) and recorded each as failed,
+    and one that landed made the paused sync connect once more.
 - **Small IMAP/SMTP fixes** (#291):
   - The setup wizard no longer drops the warnings of its connection test. An account added
     with TLS `off` for a server shows the clear-text warning on a `Warning` line of the last
